@@ -15,6 +15,7 @@ from UnityPy.helpers import TypeTreeHelper
 from UnityPy.streams import EndianBinaryWriter
 
 from runtime import ROOT, PLAYER, PAYLOAD, LIBS, PATCH_SHA, PATCHED, digest
+from compatibility import gpui
 
 NAME = "Survival Fountain of Youth"
 BUILD = ROOT / ".build"
@@ -185,6 +186,8 @@ def build(app, work, diagnostic):
             clone(source, resources / path.name)
             report["default_resources"] = digest(source)
         clone(source, data / rel)
+        if str(rel) == "resources.assets":
+            report["gpu_instancer"] = gpui.patch(data / rel)
     for rel in patched:
         require((data / rel).is_file(), f"Missing {rel}")
     report["omitted_windows_plugins"] = sorted(p.name for p in (DATA / "Plugins").rglob("*.dll"))

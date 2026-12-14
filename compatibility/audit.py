@@ -202,6 +202,10 @@ def asset_audit(root, dest, issues, native=True):
     import UnityPy
     from UnityPy.enums import TextureFormat
     from UnityPy.enums.GraphicsFormat import GraphicsFormat
+    if __package__:
+        from . import gpui
+    else:
+        import gpui
 
     if dest:
         dest.mkdir(mode=0o700, parents=True)
@@ -209,6 +213,8 @@ def asset_audit(root, dest, issues, native=True):
     kinds, maxima, formats = Counter(), defaultdict(Counter), Counter()
     streamable, nonstreamable = 0, 0
     quality = {}
+    instancer = {}
+    settings_found = False
     scan = MetalSources(issues)
     unconverted = []
     paths = [root / "globalgamemanagers", *sorted(root.glob("*.assets")),
@@ -217,8 +223,23 @@ def asset_audit(root, dest, issues, native=True):
         paths.append(root / "Resources" / "unity_builtin_extra")
     for path in paths:
         env = UnityPy.load(str(path))
+        if path.name == "resources.assets":
+            instancer = gpui.settings(env.file)
+            if native:
+                instancer.update(gpui.inspect_shaders(env.file))
+                if not instancer["custom"] or instancer["metal_threads"] != 512:
+                    issues.append("GPU Instancer dispatch does not match the 512-thread kernels")
+                if gpui.digest(root / "Managed/GPUInstancer.dll") != gpui.ASSEMBLY:
+                    issues.append("Unknown GPU Instancer assembly")
         for obj in env.objects:
             kind = obj.type.name
+            if kind == "ResourceManager" and path.name == "globalgamemanagers":
+                index = dict(obj.read_typetree()["m_Container"])
+                ref = index.get("settings/gpuinstancersettings", {})
+                file_id = ref.get("m_FileID", 0)
+                settings_found = (ref.get("m_PathID") == gpui.SETTINGS and
+                                  0 < file_id <= len(env.file.externals) and
+                                  env.file.externals[file_id-1].name == "resources.assets")
             if kind == "QualitySettings":
                 for setting in obj.read_typetree()["m_QualitySettings"]:
                     quality[setting["name"]] = {key: setting[key] for key in (
@@ -231,11 +252,7 @@ def asset_audit(root, dest, issues, native=True):
                 else:
                     name = tree["m_ParsedForm"]["m_Name"]
                     unconverted.append(name)
-                    empty = name in {"Hidden/Nature/Terrain/Utilities",
-                                     "Hidden/Crest/Inputs/Animated Waves/Add Height From Geometry",
-                                     "UI/Default Font"} and len(tree["compressedBlob"]) == 5
-                    if not empty and name != "Hidden/VR/BlitFromTex2DToTexArraySlice":
-                        issues.append(f"Unexpected shader without a Metal payload: {name}")
+                    issues.append(f"Shader without a Metal platform table: {name}")
             if kind == "ComputeShader" and native:
                 extract_kernel(obj, obj.read_typetree(), dest, rows, scan)
             if kind not in {"Texture2D", "Texture2DArray", "Cubemap", "Texture3D", "CubemapArray", "RenderTexture"}:
@@ -263,9 +280,11 @@ def asset_audit(root, dest, issues, native=True):
                     nonstreamable += 1
     if native and (len(rows) != 126 or not any(r["asset"] == "QueryDisplacements" for r in rows)):
         issues.append(f"Unexpected compute inventory, found {len(rows)} records")
+    if not settings_found or not instancer:
+        issues.append("Missing GPU Instancer settings resource")
     if dest:
         (dest / "programs.json").write_text(json.dumps(rows, indent=2))
-    return {"quality": quality, "textureCount": kinds, "textureMaxima": maxima,
+    return {"quality": quality, "gpuInstancer": instancer, "textureCount": kinds, "textureMaxima": maxima,
             "packedMSL": scan.report() if native else None, "graphicsWithoutMetal": unconverted,
             "textureFormats": formats, "mipStreaming2D": {"enabled": streamable, "disabled": nonstreamable},
             "metalComputePrograms": len(rows) if native else None}
