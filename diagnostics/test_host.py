@@ -7,7 +7,7 @@ import unittest
 
 from .host import (LOW_SETTINGS, check_flicker, check_lighting, check_shadow_study, check_temporal,
                    controller_report, evaluate, gameplay_metrics, memory_report, pad_report, phase_counts,
-                   prepare_low_memory, verify_profile)
+                   parse_args, prepare_low_memory, verify_profile)
 from compatibility.metal_log import Validation
 
 
@@ -18,6 +18,17 @@ class PrivateProfileTests(unittest.TestCase):
         self.base = Path(temp.name).resolve()
         self.root = self.base / "profile"
         self.slot = self.root / "saves_coop" / "Slot1" / "quick"
+
+    def test_dive_can_validate_but_needs_an_isolated_reload(self):
+        import contextlib
+        from io import StringIO
+        for args in ([], ["--low-memory"], ["--validate", "--low-memory"]):
+            self.assertTrue(parse_args(["--underwater", "--reload", *args]).underwater)
+        for args in ([], ["--reload", "--capture"], ["--reload", "--look"],
+                     ["--reload", "--warm-timing"], ["--reload", "--performance", "single"],
+                     ["--reload", "--low-memory", "--check-taa", "apply"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                parse_args(["--underwater", *args])
 
     def test_create_requires_empty_profile_and_reload_requires_saved_world(self):
         verify_profile(self.root, False)

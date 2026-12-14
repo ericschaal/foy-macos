@@ -41,6 +41,7 @@ xcuserdata/
 *.metalsym
 *.tracev3
 *.rgba
+*.rgba16f
 *.r8
 *.f32
 *.mov
@@ -71,6 +72,8 @@ __pycache__/
 *.log
 *.crash
 *.ips
+*.sample.txt
+*.spin
 *.trace/
 /check_metal
 /check_visibility

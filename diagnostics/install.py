@@ -40,7 +40,8 @@ def build(managed):
                     ROOT / "diagnostics/FlickerCapture.cs", ROOT / "diagnostics/LightingCapture.cs",
                     ROOT / "diagnostics/FramePerformance.cs", ROOT / "diagnostics/OverrideChecks.cs",
                     ROOT / "diagnostics/ErrorTrace.cs", ROOT / "diagnostics/CrestObservation.cs",
-                    ROOT / "diagnostics/EntityChecks.cs", ROOT / "diagnostics/WarmTiming.cs")
+                    ROOT / "diagnostics/EntityChecks.cs", ROOT / "diagnostics/WarmTiming.cs",
+                    ROOT / "diagnostics/UnderwaterChecks.cs")
     return (BUILD / DLL).read_bytes()
 
 

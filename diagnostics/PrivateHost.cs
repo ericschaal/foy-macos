@@ -136,7 +136,7 @@ namespace FoyDiagnostics
         void HoldCameraTest()
         {
             if (!reload || cameraTest || InputManager.SuppressMidLevelHandlers) return;
-            if (!OverrideRequested && !temporalTest && !flickerTest && !lightingTest && !shadowTest &&
+            if (!OverrideRequested && !temporalTest && !flickerTest && !lightingTest && !shadowTest && !waterTest &&
                 String.IsNullOrEmpty(performanceMode)) return;
             InputManager.SuppressMidLevelHandlers = true;
             cameraTest = true;
@@ -270,7 +270,7 @@ namespace FoyDiagnostics
                 HoldCameraTest();
                 CheckMovement();
                 StartPadTest();
-                if (!movementTested || !CompletedPadTest() || !CheckFlicker() || !CheckView() ||
+                if (!movementTested || !CompletedPadTest() || !CheckFlicker() || !CheckView() || !CheckDive() ||
                     !CheckOverride() || Now - readySince < playSeconds || !CheckPerformance()) return;
                 ReleaseCameraTest();
                 EndControllers();

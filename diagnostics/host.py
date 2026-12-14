@@ -169,6 +169,13 @@ def temporal_support(events):
             and info["shader"] and info["passes"] >= 2)
 
 
+def valid_dive_mode(underwater, reload, **options):
+    incompatible = ("look", "capture", "flicker", "temporal", "lighting", "shadow_study",
+                    "shadow_trace", "performance", "controllers", "pad_test", "trace_errors",
+                    "check_taa", "warm_timing", "prepare_shaders")
+    return not underwater or (reload and not any(options.get(k) for k in incompatible))
+
+
 def valid_override_mode(check_taa, reload, low_memory, **options):
     other = ("look", "capture", "validate", "flicker", "temporal", "lighting", "shadow_study",
              "shadow_trace", "performance", "controllers", "pad_test")
@@ -433,7 +440,10 @@ def pad_report(events):
 
 def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12, flicker=False,
         performance=None, temporal=False, lighting=False, shadow_study=False, controllers=False, pad_test=False,
-        shadow_trace=False, check_taa=None, trace_errors=False, warm_timing=False, prepare_shaders=False):
+        shadow_trace=False, check_taa=None, trace_errors=False, warm_timing=False, prepare_shaders=False,
+        underwater=False):
+    if not valid_dive_mode(**locals()):
+        raise ValueError("--underwater requires --reload without another study")
     if not valid_override_mode(**locals()):
         raise ValueError("--check-taa requires --reload --low-memory without other tests or captures")
     exe, version, identifier = check_bundle(host=True)
@@ -452,6 +462,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
     env = dict(os.environ, FOY_PROBE_DIR=str(directory), FOY_PROBE_SECONDS=str(seconds),
                FOY_PROBE_MENU="private-reload" if reload else "private-host",
                FOY_PROBE_LOOK="1" if look else "0",
+               FOY_PROBE_UNDERWATER="1" if underwater else "0",
                FOY_PROBE_CHECK_TAA=check_taa or "",
                FOY_PROBE_TRACE_ERRORS="1" if trace_errors else "0",
                FOY_PROBE_WARM_TIMING="1" if warm_timing else "0",
@@ -533,6 +544,11 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
         report["controllers"] = devices
     if pad_test:
         report["controller_play"] = pad
+    if underwater:
+        from diagnostics.underwater import underwater_report
+        report["underwater"] = underwater_report(events, directory)
+        tests["underwater"] = report["underwater"]["ok"]
+        report["ok"] &= tests["underwater"]
     if warm_timing:
         from converter import settings
         from diagnostics.warm_timing import warm_timing_report, warmup_report
@@ -567,6 +583,8 @@ def parse_args(argv=None):
     parser.add_argument("--capture", action="store_true", help="Keep local game frames in the private logs directory")
     parser.add_argument("--trace-errors", action="store_true",
                         help="Observe managed error callers, ocean readiness and controller lifetime")
+    parser.add_argument("--underwater", action="store_true",
+                        help="Check air, surface and submerged camera colors in a reloaded private world")
     parser.add_argument("--warm-timing", action="store_true",
                         help="Measure private-host frame times during startup, loading and control")
     parser.add_argument("--prepare-shaders", action="store_true", help="Time the one-launch preparation option")
@@ -586,6 +604,8 @@ def parse_args(argv=None):
     parser.add_argument("--performance", choices=("single", "compare", "matrix", "temporal"),
                         help="Time uncapped private gameplay")
     args = parser.parse_args(argv)
+    if not valid_dive_mode(**vars(args)):
+        parser.error("--underwater requires --reload without another study")
     if args.prepare_shaders and not args.warm_timing:
         parser.error("--prepare-shaders requires --warm-timing")
     if args.warm_timing and any((args.capture, args.validate, args.trace_errors, args.performance, args.check_taa,
