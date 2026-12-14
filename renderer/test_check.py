@@ -67,6 +67,25 @@ class TourTests(unittest.TestCase):
         self.assertEqual(report["views"]["sulfur-aerial"]["checked_probes"], 1024)
         self.assertFalse(check.check(self.run_dir)["ok"])
 
+    def test_scoped_route_reuses_build_indices_and_requires_each_frame(self):
+        for path in self.run_dir.glob("*.png"):
+            path.unlink()
+        self.fixture([8, 10])
+        lines = self.metrics.read_text().splitlines()
+        second = [line.replace("view=", "view=cycle2-") for line in lines[1:-1]
+                  if not line.startswith("platform=")]
+        self.metrics.write_text("\n".join([*lines[:-1], *second, lines[-1]]) + "\n")
+        for path in list(self.run_dir.glob("*.png")):
+            path.with_name("cycle2-" + path.name).write_bytes(path.read_bytes())
+        report = check.check(self.run_dir, [8, 10], cycles=2)
+        self.assertTrue(report["ok"], report["problems"])
+        self.assertEqual(len(report["views"]), 8)
+        self.assertFalse(check.check(self.run_dir, [10, 8], cycles=2)["ok"])
+        self.assertFalse(check.check(self.run_dir, [8, 10])["ok"])
+        self.assertFalse(check.check(self.run_dir, [8, 10], cycles=3)["ok"])
+        (self.run_dir / "cycle2-iron-aerial.png").unlink()
+        self.assertFalse(check.check(self.run_dir, [8, 10], cycles=2)["ok"])
+
     def test_runtime_errors_and_missing_streams_are_independent(self):
         self.metrics.write_text(self.metrics.read_text().replace("finished=true errors=0",
                                                                 "finished=true errors=3"))

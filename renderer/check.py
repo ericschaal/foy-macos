@@ -129,7 +129,15 @@ def number(value):
     return result
 
 
-def measurements(path, islands, report):
+def route(islands, cycles):
+    for cycle in range(cycles):
+        prefix = f"cycle{cycle + 1}-" if cycle else ""
+        for index, island in enumerate(islands):
+            scene, sea, views = ISLANDS[island]
+            yield cycle, index, scene, sea, [prefix + v for v in views]
+
+
+def measurements(path, islands, report, cycles=1):
     problems = report["problems"]
     records = deque()
     for line in path.read_text().splitlines():
@@ -161,12 +169,11 @@ def measurements(path, islands, report):
         raise ValueError
     report["size"] = [width, height]
 
-    for index, island in enumerate(islands):
-        scene, sea, views = ISLANDS[island]
+    for cycle, index, scene, sea, views in route(islands, cycles):
         info = take("scene")
         if info["scene"] != scene or int(info["index"]) != index or info["sky"] != "Skybox":
             problems.append(f"Expected {scene} at scene index {index} with skybox")
-        if index == 0 and not GPUI.items() <= take("platform").items():
+        if cycle == 0 and index == 0 and not GPUI.items() <= take("platform").items():
             problems.append("Expected Metal GPU Instancer configuration with 512 threads")
         terrain = take("terrain")
         if (int(terrain["terrain"]) < 1 or terrain["ocean"] != "True"
@@ -253,14 +260,16 @@ def mesh_results(path, required, problems):
     return counts
 
 
-def check(directory, island=None, require_meshes=False, *, require_validation=False):
-    islands = [island] if island else list(ISLANDS)
-    expected = [name for i in islands for name in ISLANDS[i][2]]
+def check(directory, island=None, require_meshes=False, *, require_validation=False, cycles=1):
+    islands = [island] if isinstance(island, int) else list(island or ISLANDS)
+    if cycles < 1 or len(set(islands)) != len(islands):
+        raise ValueError("A tour needs a positive cycle count and distinct scenes")
+    expected = [name for *_, views in route(islands, cycles) for name in views]
     problems = []
     report = dict(expected_views=len(expected), views={}, errors=0, warnings=0,
                   finished=False, problems=problems)
     try:
-        measurements(directory / "measurements.txt", islands, report)
+        measurements(directory / "measurements.txt", islands, report, cycles)
     except (OSError, ValueError, KeyError):
         problems.append("Incomplete or malformed measurements")
     if not report["finished"]:
@@ -297,11 +306,12 @@ def write_summary(path, report, *, build=BUILD):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path)
-    parser.add_argument("--island", type=int, choices=ISLANDS, help="Match a single-island build")
+    parser.add_argument("--island", nargs="+", type=int, choices=ISLANDS, help="Match these lab islands in order")
+    parser.add_argument("--cycles", type=int, default=1, help="Expected number of full tour cycles")
     parser.add_argument("--json", type=Path, help="Write a summary under .build")
     parser.add_argument("--require-meshes", action="store_true", help="Require a complete FOY_MESH_TEST run")
     args = parser.parse_args()
-    report = check(args.run_dir, args.island, args.require_meshes)
+    report = check(args.run_dir, args.island, args.require_meshes, cycles=args.cycles)
     if args.json:
         try:
             write_summary(args.json, report)

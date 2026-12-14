@@ -198,16 +198,19 @@ namespace Renderer
             Emit($"platform={p} custom={s.hasCustomRenderingSettings} mode={s.GetMatrixHandlingType(p)} threads={s.GetComputeThreadCount(p)} dispatch={GPUInstancerConstants.COMPUTE_SHADER_THREAD_COUNT} side={GPUInstancerConstants.COMPUTE_SHADER_THREAD_COUNT_2D}");
             if (automated && Environment.GetEnvironmentVariable("FOY_MESH_TEST") == "1") yield return CheckMeshes();
             int count = SceneManager.sceneCountInBuildSettings;
+            if (!int.TryParse(Environment.GetEnvironmentVariable("FOY_TOUR_CYCLES"), out int cycles) || cycles < 1)
+                cycles = 1;
+            for (int cycle = 0; cycle < cycles; ++cycle)
             for (int i = 0; i < count; ++i)
             {
-                if (i > 0) yield return LoadIsland(i);
-                yield return MeasureIsland();
+                if (cycle > 0 || i > 0) yield return LoadIsland(i);
+                yield return MeasureIsland(cycle == 0 ? "" : $"cycle{cycle + 1}-");
             }
             Emit($"finished=true errors={errors} warnings={warnings}");
             Application.Quit(errors > 0 ? 1 : 0);
         }
 
-        IEnumerator MeasureIsland()
+        IEnumerator MeasureIsland(string prefix)
         {
             var ocean = OceanRenderer.Instance;
             Emit($"terrain={Terrain.activeTerrains.Length} ocean={ocean != null} provider={ocean?.CollisionProvider?.GetType().Name}");
@@ -239,7 +242,7 @@ namespace Renderer
                 int active = 0;
                 var managers = FindObjectsByType<GPUInstancerManager>(FindObjectsSortMode.None);
                 foreach (var m in managers) if (m.isInitialized) ++active;
-                var name = views[i].name;
+                var name = prefix + views[i].name;
                 Emit($"textures={Texture.currentTextureMemory} target={Texture.targetTextureMemory} fixed={Texture.nonStreamingTextureMemory} desired={Texture.desiredTextureMemory} budget_mb={QualitySettings.streamingMipmapsMemoryBudget}");
                 Emit($"view={name} fps={fps:F1} managers={managers.Length} initialized={active} water={samples} missed={failed} invalid={invalid} min={(samples > 5 ? low : 0):F5} max={(samples > 5 ? high : 0):F5} speed={maxSpeed:F5} errors={errors} warnings={warnings}");
                 Capture(name);

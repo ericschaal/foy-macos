@@ -155,7 +155,7 @@ def build(bundle, scenes, linked_test=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--island", type=int, choices=ISLANDS, help="Build just one test island")
+    mode.add_argument("--island", nargs="+", type=int, choices=ISLANDS, help="Build the selected islands in order")
     mode.add_argument("--viewer", action="store_true", help="Install all five islands beside the game in out")
     parser.add_argument("--linked-test", action="store_true", help="Link read-only data into the temporary lab")
     parser.add_argument("--refresh", action="store_true", help="Regenerate the island fixture")
@@ -163,7 +163,9 @@ def main():
     if args.viewer and args.linked_test:
         parser.error("The interactive viewer must remain self-contained")
     scenes = {}
-    for i in ((args.island,) if args.island else ISLANDS):
+    for i in (args.island or ISLANDS):
+        if i in scenes:
+            parser.error("Choose each island once. Use run.py --cycles to repeat the route.")
         scene = LAB / f"island-{i}/level0"
         if (args.refresh or not (scene.parent / "scene.json").exists() or not scene.exists() or
                 scene.stat().st_mtime < max(f.stat().st_mtime for f in

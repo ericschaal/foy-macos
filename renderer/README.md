@@ -36,6 +36,18 @@ python renderer/run.py --island 6 --validate
 python renderer/run.py --water --validate
 ```
 
+To reproduce a problem between scenes, build just the affected islands
+in the order you want to test. Use the same order when running the lab.
+Each cycle includes all views and, after the first cycle, the transition
+back to the starting island. Later screenshots have a `cycle2-` or
+similar prefix. The checker requires every visit and verifies its scene
+index and fresh capture.
+
+```sh
+python renderer/build.py --linked-test --island 8 10
+python renderer/run.py --island 8 10 --cycles 3 --validate
+```
+
 ## What the tests measure
 
 * The tour checks 14 known camera positions, 512 Crest displacement,
