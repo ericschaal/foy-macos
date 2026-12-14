@@ -16,6 +16,7 @@ import UnityPy
 import compute_support
 import inject
 import metalsub
+import bindings
 from metal_check import atomic_write
 from probe_metalport import recover_counters
 
@@ -75,14 +76,14 @@ def packed_programs(obj, sources, stats):
         stats["compute_programs"] += len(new)
         stats["compute_assets"] += 1
     else:
-        counts = entries(tree)
+        slots = tree["platforms"].index(14)
+        programs, _ = inject.read_subs(tree, slots, bytes(tree["compressedBlob"]))
+        counts = bindings.validate_stage_bindings(tree, programs)
         if (counts[23] != counts[15] + counts[16] or counts[24] != counts[17] + counts[18]
                 or not counts[23] + counts[24]):
             raise RuntimeError(f"Graphics stage count mismatch on {obj.path_id}: {counts}")
         stats["vertex_entries"] += counts[23]
         stats["fragment_entries"] += counts[24]
-        slots = tree["platforms"].index(14)
-        programs, _ = inject.read_subs(tree, slots, bytes(tree["compressedBlob"]))
         for blob in programs:
             tag = struct.unpack_from("<I", blob, 4)[0] if len(blob) >= 8 else -1
             if tag in (15, 16, 17, 18) and b"DXBC" in blob:
@@ -121,6 +122,7 @@ def append_asset(path, index, sources):
             if not row["programs"] and not entries(tree):
                 preserved[pid] = "Empty shader"
                 continue
+            bindings.expand_shared_resources(tree, stats)
             if not inject.patch_shader(tree, stats):
                 raise RuntimeError(f"{path}, {pid}, {row['name']} incomplete. Stats {stats}")
         else:
