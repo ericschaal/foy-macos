@@ -1,0 +1,253 @@
+"""Build a self-contained, locally signed ARM64 macOS app from the verified overlays."""
+import argparse
+import io
+import json
+from pathlib import Path
+import plistlib
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+import UnityPy
+from UnityPy.helpers import TypeTreeHelper
+from UnityPy.streams import EndianBinaryWriter
+
+from runtime import ROOT, PLAYER, PAYLOAD, LIBS, PATCH_SHA, PATCHED, digest
+
+NAME = "Survival Fountain of Youth"
+BUILD = ROOT / ".build"
+GAME = ROOT / "game"
+DATA = GAME / (NAME + "_Data")
+GRAPHICS = BUILD / "graphics"
+STEAM = BUILD / "steam"
+TEMPLATE = PAYLOAD / "Source/Player/MacPlayer/MacPlayerEntryPoint"
+EXE = "FountainOfYouth"
+APP = ROOT / "out" / (NAME + ".app")
+PROBE = BUILD / "test" / (NAME + ".app")
+
+
+def run(*cmd):
+    subprocess.run(cmd, check=True)
+
+
+def require(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+def read_json(path):
+    return json.loads(path.read_text())
+
+
+def clone(source, destination):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if not destination.exists() and not subprocess.run(
+            ["cp", "-c", source, destination], stderr=subprocess.DEVNULL).returncode:
+        return
+    shutil.copyfile(source, destination)
+
+
+def serialize(obj, tree):
+    w = EndianBinaryWriter(endian=obj.reader.endian)
+    TypeTreeHelper.write_typetree(tree, obj._get_typetree_node(), w, obj.assets_file)
+    return w.bytes
+
+
+def settings(dest):
+    """Replace only the target fields in four fixed-length serialized objects."""
+    src = DATA / "globalgamemanagers"
+    raw = bytearray(src.read_bytes())
+    env = UnityPy.load(str(src))
+    require(env.file.unity_version == "2022.3.7f1", "Unexpected Unity version")
+    changes = {}
+    for obj in env.objects:
+        kind = obj.type.name
+        if kind not in {"BuildSettings", "GraphicsSettings", "PlayerSettings", "QualitySettings"}:
+            continue
+        tree = obj.read_typetree()
+        require(serialize(obj, tree) == bytes(obj.get_raw_data()), f"Opaque data in {kind}")
+        if kind == "BuildSettings":
+            require(tree["m_GraphicsAPIs"] == [2], "Unexpected graphics API list")
+            fields = tree
+            update = {"m_GraphicsAPIs": [16]}
+        elif kind == "GraphicsSettings":
+            platforms = tree["m_ShaderDefinesPerShaderCompiler"]
+            require(len(platforms) == 1 and platforms[0]["shaderPlatform"] == 4,
+                    "Unexpected shader compiler list")
+            fields, update = platforms[0], {"shaderPlatform": 14}
+        elif kind == "PlayerSettings":
+            fields = tree
+            update = dict(defaultScreenWidth=1280, defaultScreenHeight=720, fullscreenMode=3,
+                          defaultIsNativeResolution=False, resizableWindow=True, macRetinaSupport=False)
+        else:
+            require(len(tree["m_QualitySettings"]) == 1, "Unexpected quality settings")
+            fields = tree["m_QualitySettings"][0]
+            # Keep the initial working set reasonable for 8 GB M1 machines.
+            update = dict(streamingMipmapsMemoryBudget=1536.0, asyncUploadBufferSize=64)
+        changes[kind] = {k: [fields[k], v] for k, v in update.items()}
+        fields.update(update)
+        edited = serialize(obj, tree)
+        require(len(edited) == obj.byte_size, f"Size changed for {kind}")
+        raw[obj.byte_start:obj.byte_start+obj.byte_size] = edited
+    require(len(changes) == 4, "Missing player settings")
+    dest.write_bytes(raw)
+    return changes
+
+
+def icon(dest, work):
+    """Package the game's embedded Windows icon into the macOS icon container."""
+    import pefile
+    with pefile.PE(str(GAME / (NAME + ".exe"))) as pe:
+        resources = {r.id: r.directory.entries for r in pe.DIRECTORY_ENTRY_RESOURCE.entries}
+        def contents(entry):
+            desc = entry.directory.entries[0].data.struct
+            return pe.get_data(desc.OffsetToData, desc.Size)
+        images = {r.id: contents(r) for r in resources[3]}
+        group = contents(resources[14][0])
+        count, = struct.unpack_from("<H", group, 4)
+        output = io.BytesIO()
+        output.write(group[:6])
+        offset = 6 + count*16
+        bits = []
+        for i in range(count):
+            record = group[6+14*i:6+14*(i+1)]
+            src = images[struct.unpack_from("<H", record, 12)[0]]
+            output.write(record[:12] + struct.pack("<I", offset))
+            offset += len(src)
+            bits.append(src)
+    ico = work / "PlayerIcon.ico"
+    ico.write_bytes(output.getvalue() + b"".join(bits))
+    run("sips", "-s", "format", "icns", ico, "--out", dest)
+    require(dest.stat().st_size > 16, "Icon conversion failed")
+
+
+def managed(dest):
+    def index(path):
+        return {f.name: f for f in path.rglob("*.dll")}
+    engine = index(PAYLOAD / "Variations/mono/Managed")
+    win, mac = (index(LIBS / v) for v in ("unityjit-win32", "unityjit-macos"))
+    wrapper = STEAM / "stage/Contents/Resources/Data/Managed"
+    sources = {}
+    inventory = read_json(ROOT / "build-inventory.json")["managed"]
+    for orig in sorted((DATA / "Managed").glob("*.dll")):
+        name = orig.name
+        if name in inventory:
+            require(digest(orig) == inventory[name]["sha256"], f"Wrong assembly build: {name}")
+        if (wrapper / name).is_file():
+            path, label = wrapper / name, "Steamworks.NET macOS"
+        elif name in engine:
+            path, label = engine[name], "Unity Mac player"
+        elif name in win:
+            require(digest(orig) == digest(win[name]), f"Unexpected Mono library: {name}")
+            path, label = mac[name], "unityjit-macos"
+        else:
+            path, label = orig, "original"
+        clone(path, dest / name)
+        sources[name] = dict(source=label, sha256=digest(dest / name))
+    for name in ("Assembly-CSharp.dll", "Photon.Realtime.dll", "PhotonClient.dll"):
+        require(sources[name]["source"] == "original", f"Changed multiplayer dependency: {name}")
+    return sources
+
+
+def build(app, work, diagnostic):
+    contents = app / "Contents"
+    resources = contents / "Resources"
+    data = resources / "Data"
+    data.mkdir(parents=True)
+    (contents / "MacOS").mkdir()
+    require(digest(PATCHED) == PATCH_SHA, "Run runtime.py to obtain the patched Unity player")
+    report = dict(game=NAME, steam_build="26728037", photon_version="Coop_1842", diagnostic=diagnostic,
+                  player="2022.3.7f1", arch="arm64", graphics=read_json(GRAPHICS / "coverage.json"),
+                  steam=read_json(STEAM / "verification.json"))
+    report["managed"] = managed(data / "Managed")
+    report["settings"] = settings(data / "globalgamemanagers")
+    patched = report["graphics"]["files"]
+    print("Cloning local assets and verifying converted shader files", flush=True)
+    for path in sorted(DATA.rglob("*")):
+        rel = path.relative_to(DATA)
+        if path.is_dir() or rel.parts[0] in ("Managed", "Plugins", "globalgamemanagers") or path.name.startswith("."):
+            continue
+        source = path
+        if str(rel) in patched:
+            metadata = patched[str(rel)]
+            source = GRAPHICS / "overlay" / rel
+            require(digest(path) == metadata["original_sha256"] and digest(source) == metadata["sha256"],
+                    f"Stale conversion for {rel}")
+        if str(rel) == "Resources/unity default resources":
+            source = PLAYER / "Resources" / path.name
+            def ids(f):
+                return {o.path_id: o.type.name for o in UnityPy.load(str(f)).objects}
+            require(ids(path) == ids(source), "Incompatible engine resource IDs")
+            # The Mac player opens this before the first scene. A copy under
+            # Data/Resources alone crashes Unity in InitializeDefaultMaterial.
+            clone(source, resources / path.name)
+            report["default_resources"] = digest(source)
+        clone(source, data / rel)
+    for rel in patched:
+        require((data / rel).is_file(), f"Missing {rel}")
+    report["omitted_windows_plugins"] = sorted(p.name for p in (DATA / "Plugins").rglob("*.dll"))
+    shutil.copytree(PAYLOAD / "MonoBleedingEdge", contents / "MonoBleedingEdge")
+    for path in (PLAYER / "Frameworks").glob("*.dylib"):
+        lib = contents / "Frameworks" / path.name
+        clone(PATCHED if path.name == PATCHED.name else path, lib)
+        lib.chmod(0o755)
+        run("codesign", "--force", "--timestamp=none", "-s", "-", lib)
+    for subdir in ["PlugIns", "Resources/Notices"]:
+        shutil.copytree(STEAM / "stage/Contents" / subdir, contents / subdir)
+    shutil.copytree(TEMPLATE / "Resources/MainMenu.nib", resources / "MainMenu.nib")
+    icon(resources / "PlayerIcon.icns", work)
+    info = plistlib.loads((TEMPLATE / "Info.plist").read_bytes())
+    info.update(CFBundleExecutable=EXE, CFBundleName=NAME, CFBundleDisplayName=NAME,
+                CFBundleIdentifier="local.foy.prototype" + (".test" if diagnostic else ""),
+                CFBundleGetInfoString=NAME + " – local Mac prototype", UnityBuildNumber="2022.3.7f1",
+                CFBundleVersion=report["steam_build"], CFBundleShortVersionString="1.0",
+                LSMinimumSystemVersion="11.0", LSApplicationCategoryType="public.app-category.games",
+                NSAppSleepDisabled=True, NSHighResolutionCapable=False)
+    (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+    clone(PLAYER / "MacOS/UnityPlayer", contents / "MacOS" / EXE)
+    (contents / "MacOS" / EXE).chmod(0o755)
+    if diagnostic:
+        run(sys.executable, ROOT / "diagnostics/install.py", app)
+    print("Signing local app and checking resource seals", flush=True)
+    run("codesign", "--force", "--timestamp=none", "-s", "-", app)
+    run("codesign", "--verify", "--strict", "--deep", app)
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--diagnostic", action="store_true", help="Build a separate instrumented test app")
+    args = parser.parse_args()
+    app = PROBE if args.diagnostic else APP
+    app.parent.mkdir(parents=True, exist_ok=True)
+    # Unity sets its working directory to the directory containing the .app
+    # before SteamAPI_RestartAppIfNecessary. A file inside the bundle is ignored.
+    steam_id = app.parent / "steam_appid.txt"
+    if steam_id.exists():
+        require(steam_id.read_text().strip() == "1967630", "Another game's Steam app ID is in the output directory")
+    else:
+        with steam_id.open("x") as f:
+            f.write("1967630\n")
+    with tempfile.TemporaryDirectory(dir=BUILD) as d:
+        work = Path(d)
+        new = work / app.name
+        report = build(new, work, args.diagnostic)
+        if app.exists():
+            old_info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+            require(old_info.get("CFBundleIdentifier", "").startswith("local.foy.prototype"),
+                    "Refusing to replace an unrelated app")
+            app.rename(work / "previous.app")
+        try:
+            new.rename(app)
+        except OSError:
+            if (work / "previous.app").exists():
+                (work / "previous.app").rename(app)
+            raise
+        (app.parent / "manifest.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    print(app)
+
+
+if __name__ == "__main__":
+    main()
