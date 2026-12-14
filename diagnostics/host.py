@@ -222,33 +222,72 @@ def check_shadow_study(events):
 
 
 def controller_report(events):
-    """Distinguish a successful Steam Input query from a working physical pad."""
-    rows = [r for r in events if r["event"].startswith("controllers")]
-    if [r["event"] for r in rows] != ["controllers_begin", "controllers", "controllers_end"]:
+    """Keep initial enumeration separate from any sample taken after the stick test."""
+    rows = [r for r in events if r["event"].startswith("controllers") or r["event"] in ("pad_ready", "pad_play")]
+    if not rows or rows[0]["event"] != "controllers_begin":
         return dict(ok=False, reason="Controller query did not finish")
-    start, devices, end = rows
-    if not (start.get("licensed") and start.get("initialized")
-            and devices.get("steam_sampled") and end.get("shutdown")):
+    start = rows[0]
+    # Older probes had neither a mode flag nor session opt-in evidence.
+    current = "pad_test" in start
+    if current and type(start["pad_test"]) is not bool:
+        return dict(ok=False, reason="Invalid controller test mode")
+    expected = ["controllers_begin", "controllers"]
+    if start.get("pad_test"):
+        expected += ["pad_ready", "controllers_late", "pad_play"]
+    elif not current and any(r["event"].startswith("pad_") for r in rows):
+        expected += ["pad_ready", "pad_play"]
+    if [r["event"] for r in rows] != expected + ["controllers_end"]:
+        return dict(ok=False, reason="Controller query did not finish")
+    if (start.get("licensed") is not True or start.get("initialized") is not True
+            or rows[-1].get("shutdown") is not True):
         return dict(ok=False, reason="Steam Input was unavailable or failed to close")
     fields = ("unity_gamepads", "unity_joysticks", "xbox_paths", "playstation_paths",
               "other_paths", "steam_connected", "steam_emulated", "steam_slots")
     layouts = ("mac_xbox_layout", "windows_xbox_layout", "dualshock_layout", "dualsense_layout")
-    if (not all(type(devices.get(k)) is int and devices[k] >= 0 for k in fields)
-            or not all(type(devices.get(k)) is bool for k in layouts)
-            or devices["unity_gamepads"] != sum(devices[k] for k in fields[2:5])
-            or devices["steam_emulated"] > devices["steam_connected"]
-            or not devices["steam_emulated"] <= devices["steam_slots"] <= 4):
-        return dict(ok=False, reason="Inconsistent controller counts")
-    return dict(ok=True, **{k: devices[k] for k in fields + layouts})
+    ps = ("steam_playstation_connected", "steam_playstation_emulated")
+    flags = ("steam_playstation_opted_in", "sample_focused")
+    hid = ("xbox_hid_active", "xbox_hid_unmatched")
+    samples = []
+    for row in rows:
+        if row["event"] not in ("controllers", "controllers_late"):
+            continue
+        if row.get("steam_sampled") is not True or (not current and any(k in row for k in ps + flags)):
+            return dict(ok=False, reason="Incomplete Steam Input sample")
+        counts = fields + (ps if current else ())
+        if current or any(k in row for k in hid):
+            counts += hid
+        booleans = layouts + (flags if current else ())
+        if (not all(type(row.get(k)) is int and row[k] >= 0 for k in counts)
+                or not all(type(row.get(k)) is bool for k in booleans)
+                or row["unity_gamepads"] != row["xbox_paths"] + row["playstation_paths"] + row["other_paths"]
+                or not row["steam_emulated"] <= row["steam_connected"] <= 16
+                or not row["steam_emulated"] <= row["steam_slots"] <= 4):
+            return dict(ok=False, reason="Inconsistent controller counts")
+        if current:
+            connected, emulated = (row[k] for k in ps)
+            if (not emulated <= connected <= row["steam_connected"]
+                    or not 0 <= row["steam_emulated"] - emulated <= row["steam_connected"] - connected):
+                return dict(ok=False, reason="Inconsistent PlayStation counts")
+        samples.append({k: row[k] for k in counts + booleans})
+    return dict(ok=True, **samples[0], late=samples[1] if len(samples) == 2 else None)
 
 
 def pad_report(events):
     rows = [r for r in events if r["event"] in ("pad_ready", "pad_play")]
     if [r["event"] for r in rows] != ["pad_ready", "pad_play"]:
         return dict(ok=False, reason="Interactive controller check did not finish")
-    response = {k: rows[1].get(k) is True for k in ("playstation", "xbox", "movement", "camera")}
-    passed = (response["playstation"] or response["xbox"]) and response["movement"] and response["camera"]
-    return dict(ok=passed, **response)
+    # Historical pad-only fixtures establish gameplay but have no late sample.
+    late = None
+    if any(r["event"].startswith("controllers") for r in events):
+        query = controller_report(events)
+        if not query["ok"]:
+            return query
+        late = query["late"]
+    response = {k: rows[1].get(k) is True for k in ("playstation", "xbox", "movement", "camera",
+                                                   "focused", "left", "right")}
+    passed = (response["playstation"] or response["xbox"]) and all(
+        response[k] for k in ("movement", "camera", "focused", "left", "right"))
+    return dict(ok=passed, late_sampled=late is not None, **response)
 
 
 def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12, flicker=False,
@@ -363,6 +402,7 @@ if __name__ == "__main__":
                 args.capture, args.validate)):
             parser.error("--pad-test runs on its own in a reloaded private world")
         args.controllers = True
+        args.seconds = max(args.seconds, 360)
     if not 60 <= args.seconds <= 600:
         parser.error("Use a timeout from 60 through 600 seconds")
     if args.look and not args.reload:

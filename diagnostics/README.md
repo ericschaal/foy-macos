@@ -166,7 +166,9 @@ automated walk, focus the window and follow the prompts to move the camera
 with the right stick and walk briefly with the left. The observer checks
 the game's active input method and a corresponding change on screen. Only
 success flags are recorded for the sticks. This check is separate from all
-graphics tests. The diagnostic exits after success or a 60-second timeout.
+graphics tests. The diagnostic exits after success or a four-minute timeout.
+It checks Steam Input again at the end so a device connected after the first
+sample is visible in the report. See the [reported fields](../input/README.md#steam-input-and-live-verification).
 
 ### Measuring foliage shimmer
 

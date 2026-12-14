@@ -150,6 +150,8 @@ class PrivateProfileTests(unittest.TestCase):
         result = controller_report(events)
         self.assertTrue(result["ok"])
         self.assertEqual(result["steam_emulated"], 0)
+        self.assertIsNone(result["late"])
+        self.assertNotIn("steam_playstation_opted_in", result)
         self.assertNotIn("private_value", result)
         self.assertFalse(controller_report(events[:-1])["ok"])
         events[1].update(steam_connected=1, steam_emulated=1, steam_slots=1)
@@ -161,12 +163,77 @@ class PrivateProfileTests(unittest.TestCase):
             modified[i] = dict(events[i], **change)
             self.assertFalse(controller_report(modified)["ok"])
 
+    @staticmethod
+    def controller_samples():
+        early = dict(event="controllers", mac_xbox_layout=True, windows_xbox_layout=False,
+                     dualshock_layout=True, dualsense_layout=True, xbox_paths=0, playstation_paths=1,
+                     other_paths=0, unity_gamepads=1, unity_joysticks=0, xbox_hid_active=0, xbox_hid_unmatched=0,
+                     steam_sampled=True, steam_connected=0, steam_emulated=0, steam_slots=0,
+                     sample_focused=False, steam_playstation_opted_in=True,
+                     steam_playstation_connected=0, steam_playstation_emulated=0)
+        late = dict(early, event="controllers_late", xbox_paths=1, playstation_paths=0, sample_focused=True,
+                    steam_connected=1, steam_emulated=1, steam_slots=1,
+                    steam_playstation_connected=1, steam_playstation_emulated=1, private_value="ignored")
+        return [dict(event="controllers_begin", licensed=True, initialized=True, pad_test=True), early,
+                dict(event="pad_ready"), late,
+                dict(event="pad_play", playstation=False, xbox=True, movement=True, camera=True,
+                     focused=True, left=True, right=True), dict(event="controllers_end", shutdown=True)]
+
+    def test_controller_samples_separate_session_opt_in_from_gamepad_emulation(self):
+        events = self.controller_samples()
+        result = controller_report(events)
+        self.assertTrue(result["ok"] and result["steam_playstation_opted_in"])
+        self.assertEqual(result["steam_playstation_emulated"], 0)
+        self.assertEqual(result["late"]["steam_playstation_emulated"], 1)
+        self.assertTrue(result["late"]["sample_focused"])
+        self.assertNotIn("private_value", result["late"])
+        self.assertTrue(pad_report(events)["late_sampled"])
+        # A plain --controllers probe has no interactive phase.
+        single = [dict(events[0], pad_test=False), events[1], events[-1]]
+        self.assertIsNone(controller_report(single)["late"])
+        # A focused physical pad can work without any Steam Input association.
+        events[3] = dict(events[1], event="controllers_late", sample_focused=True,
+                         steam_playstation_opted_in=False)
+        events[4].update(playstation=True, xbox=False)
+        self.assertTrue(pad_report(events)["ok"])
+        self.assertFalse(controller_report(events)["late"]["steam_playstation_opted_in"])
+
+    def test_incomplete_or_inconsistent_controller_samples_fail(self):
+        events = self.controller_samples()
+        invalid = [events[:3] + events[4:], events[:2] + [events[3], events[2]] + events[4:],
+                   events[:3] + [events[3]] + events[3:]]
+        for i, change in [(0, dict(pad_test=False)), (0, dict(pad_test=1)),
+                          (1, dict(steam_playstation_connected=1)), (3, dict(steam_sampled=False)),
+                          (3, dict(steam_playstation_opted_in=1)), (3, dict(steam_playstation_emulated=0)),
+                          (3, dict(steam_playstation_connected=0)), (3, dict(steam_emulated=0)),
+                          (3, dict(steam_connected=17)), (3, dict(steam_playstation_connected=True))]:
+            rows = events.copy()
+            rows[i] = dict(rows[i], **change)
+            invalid.append(rows)
+        for rows in invalid:
+            self.assertFalse(controller_report(rows)["ok"])
+            self.assertFalse(pad_report(rows)["ok"])
+
+    def test_historical_pad_run_has_no_late_or_opt_in_evidence(self):
+        start, sample, ready, _, play, end = self.controller_samples()
+        del start["pad_test"]
+        for key in ("sample_focused", "steam_playstation_opted_in",
+                    "steam_playstation_connected", "steam_playstation_emulated"):
+            del sample[key]
+        play.update(playstation=True, xbox=False)
+        events = [start, sample, ready, play, end]
+        self.assertTrue(pad_report(events)["ok"])
+        self.assertFalse(pad_report(events)["late_sampled"])
+        self.assertIsNone(controller_report(events)["late"])
+        self.assertNotIn("steam_playstation_opted_in", controller_report(events))
+
     def test_live_stick_test_requires_effective_gameplay_input(self):
         begin = dict(event="pad_ready")
-        play = dict(event="pad_play", playstation=True, xbox=False, movement=True, camera=True)
+        play = dict(event="pad_play", playstation=True, xbox=False, movement=True, camera=True,
+                    focused=True, left=True, right=True)
         self.assertTrue(pad_report([begin, play])["ok"])
         self.assertTrue(pad_report([begin, dict(play, playstation=False, xbox=True)])["ok"])
-        for field in ("playstation", "camera", "movement"):
+        for field in ("playstation", "camera", "movement", "focused", "left", "right"):
             self.assertFalse(pad_report([begin, dict(play, **{field: False})])["ok"])
         self.assertFalse(pad_report([play])["ok"])
 

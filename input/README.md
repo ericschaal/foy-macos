@@ -79,9 +79,39 @@ Xbox decoder.
 With one controller connected, use the normal foreground game window.
 Check left-stick menu navigation, south-button confirmation, east-button
 cancel, then movement and camera control in a world. Check for double
-input and changes in the displayed prompts. An opt-in diagnostic can count
-Unity gamepad paths and [Steam Input associations](https://partner.steamgames.com/doc/api/ISteamInput#GetControllerForGamepadIndex).
-The counts alone cannot establish that the controller moved the player.
+input and changes in the displayed prompts.
+
+The [private host diagnostic](../diagnostics/README.md#testing-controller-input)
+uses the game's signed-in client and an isolated save. `--controllers`
+samples once after entering the world. `--pad-test` repeats that sample
+when the stick test completes or times out. The controller report keeps
+the initial counts at the top level and the second sample under `late`.
+Earlier logs and single-sample runs have `late: null`. A missing opt-in
+field means that setting was never sampled.
+
+| Report field | What the sample establishes |
+|---|---|
+| `sample_focused` | Whether the game window had focus at that instant |
+| `steam_playstation_opted_in` | Steam's [session setting for PlayStation controllers](https://partner.steamgames.com/doc/api/ISteamInput#GetSessionInputConfigurationSettings) |
+| `steam_playstation_connected` | Number of Steam Input handles identified as PS4 or PS5 |
+| `steam_playstation_emulated` | Number of those handles that map to a [gamepad slot](https://partner.steamgames.com/doc/api/ISteamInput#GetControllerForGamepadIndex) and back |
+| `playstation_paths` and `xbox_paths` | Unity gamepad paths recognized by the game |
+| `controller_play` in the host report | Stick activity accompanied by movement and camera change using the game's active controller mode |
+
+A physical DualSense passed movement and camera checks in a private Steam
+co-op session using the PlayStation path. The earlier probe saw no Steam
+Input handles or slots at its initial sample. It did not sample again after
+the stick movements. This establishes direct controller play. A custom
+Steam remap still needs its own test.
+
+To confirm a particular remap, compare a harmless, distinctive
+[per-game binding](https://partner.steamgames.com/doc/features/steam_controller/getting_started_for_players)
+with its normal behavior in a menu, then restore the previous layout.
+Keyboard or mouse emulation can work without a gamepad slot. The diagnostic
+does not change any mappings or record individual button presses.
+Keep the [direct local development launch](https://partner.steamgames.com/doc/sdk/api#SteamAPI_RestartAppIfNecessary)
+and adjacent `steam_appid.txt` for this prototype. That file supplies
+the game identity without guaranteeing that a Steam layout is active.
 
 ## Upstream
 
