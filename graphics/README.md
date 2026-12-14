@@ -54,6 +54,12 @@ layout, keywords and four-digit resource index. The player uses that
 index to look up the shader and checks its name before submission.
 The mask allows the player to retry relevant rows when an island loads.
 
+The [assembly test](../test_assembly.py) follows all resource keys in
+the converted player. It checks each requested pass and keyword set on
+that specific Metal shader. In this build, 192 rows use a shader name
+shared by multiple objects. For 107 of those rows another object with
+the same name lacks the requested pass or keyword combination.
+
 For Steam build 26728037 the 190,752-byte plan contains 1,702 rows
 across 55 shader names. Of the 201,227 material slots on 183,975 stored
 mesh renderers, 200,392 have at least one candidate. **99.59% describes

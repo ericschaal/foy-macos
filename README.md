@@ -107,12 +107,14 @@ remains visible in some scenes.
   to disable this independently of AA.
 
 The [warmup plan](graphics/README.md#optional-startup-and-scene-warmup)
-uses data from all 17 scenes. Metal manages the on-disk compiler cache.
-The game can still create additional pipelines as weather, cameras,
-lighting, effects or render targets change.
+includes 1,702 combinations from all 17 scenes. Metal manages the
+on-disk compiler cache. The game can still create additional pipelines
+as weather, cameras, lighting, effects or render targets change.
 In an [offscreen test on an M5 Pro](renderer/README.md#measurements-with-the-complete-list),
-the full list took 104.5 seconds in warmup calls on the first run and
-0.28 seconds on the second. These timings exclude the rest of loading.
+Unity spent 117.9 seconds on warmup the first time and 0.23 seconds on
+the repeat. These timings exclude the rest of loading. If you're seeing
+first-use stalls, try the full pass once before playing online. The
+optional checkbox keeps future attempts short if the cache changes.
 
 **For an 8 GB Mac**, a starting point for testing is a smaller texture budget,
 a 720p window, Low or Medium and the game's 30 FPS limit. This profile still

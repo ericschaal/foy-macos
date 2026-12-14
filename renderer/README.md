@@ -48,10 +48,11 @@ index and fresh capture.
 
 Build the temporary lab from a conversion with shader warmup support.
 The [remapper](warmup_plan.py) checks the source plan and maps the original
-game scene indices to the chosen lab order. It retains all 1,505 startup
-entries, including 151 with no island trigger. The five islands reference
-1,354 distinct entries. Trigger counts are 621, 696, 684, 719 and 608 in
-the default order. Some combinations occur on multiple islands.
+game scene indices to the chosen lab order. It retains all 1,702 startup
+entries and their exact shader references, including 173 entries with
+no island trigger. The five islands reference 1,529 distinct entries.
+Trigger counts are 699, 790, 757, 777 and 684 in the default order.
+Some combinations occur on multiple islands.
 
 ```sh
 python renderer/build.py --warmup-lab --linked-test
@@ -103,16 +104,17 @@ entry selected parallel compilation.
 
 | Launch order | Unique rows submitted | Unity warmup time | Entire route | Peak footprint |
 | --- | ---: | ---: | ---: | ---: |
-| Prepare | 1,505 | 104.524 s | 180.08 s | 6.19 GiB |
-| Prepare again | 1,505 | 0.278 s | 34.79 s | 6.24 GiB |
-| On | 1,505 | 0.312 s | 35.90 s | 6.25 GiB |
-| Off | 0 | 0 s | 35.47 s | 6.22 GiB |
-| On again | 1,505 | 0.304 s | 36.97 s | 6.22 GiB |
+| Prepare | 1,702 | 117.911 s | 192.30 s | 6.25 GiB |
+| Prepare again | 1,702 | 0.226 s | 36.14 s | 6.27 GiB |
+| On | 1,702 | 0.358 s | 36.29 s | 6.25 GiB |
+| Off | 0 | 0 s | 35.74 s | 6.14 GiB |
+| On again | 1,702 | 0.235 s | 35.50 s | 6.22 GiB |
 
-Each enabled run submitted 1,568 variants in 371 batches during startup.
-The extra 63 came from distinct live instances of the same shader names.
-There were no rejected batches or additional submissions on the later
-islands. All five runs completed all views.
+Each enabled run submitted 1,702 variants in 391 batches during startup.
+In both **Prepare** runs the first camera view already had a submission
+for every entry in the plan. There were no rejected batches, duplicate
+submissions or further submissions on later islands. All five runs
+completed all views.
 
 Unity warmup time includes plan parsing, shader asset loading, calls into
 the renderer and later scene scans. Driver work can continue afterward.
@@ -122,11 +124,20 @@ could affect timing. Off ran after preparation. These data cannot show
 a cold comparison against Off, a gameplay frame-rate improvement, or
 memory headroom on an 8 GB M1.
 
-Three additional runs enabled both Metal API and shader validation.
-Prepare and On each submitted all 1,505 entries. Off submitted none.
-All three completed the 14 draws without a Metal diagnostic. The lab
-intentionally omits gameplay scripts, which Unity still mentions in its
-player log. Keep validation separate from performance measurements.
+Four additional runs enabled both Metal API and shader validation.
+On the low-memory preset, Prepare and On each submitted all 1,702
+entries. Off submitted none. The fourth run repeated Prepare on the
+viewer’s highest quality preset, again submitting every entry. All
+four completed the 14 offscreen draws without a Metal diagnostic.
+This test always uses a 320 × 180 HDR target. The presets change
+texture quality, shadows and foliage. They cannot establish performance
+at full display resolution.
+
+The lab intentionally omits gameplay scripts, which Unity still mentions
+in its player log. Keep validation separate from performance measurements.
+With validation enabled, Prepare reached 8.18 GiB of peak footprint on
+the low-memory preset and 10.36 GiB on the highest preset. These values
+include the cost of the validation layers.
 
 ```sh
 python renderer/build.py --linked-test --island 8 10
