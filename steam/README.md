@@ -20,7 +20,7 @@ For Steam build 26728037, all 924 wrapper imports exported by the supplied Windo
 
 ## Live checks
 
-Use the signed-in Mac Steam client and a license for app 1967630. For a direct local development launch follow [Valve's app-ID instructions](https://partner.steamgames.com/doc/sdk/api) with `steam_appid.txt` containing `1967630` in the executable directory and that directory as the process working directory. Keep the helper file local to the development launch. The builder leaves Steam, the original game and saves untouched.
+Use the signed-in Mac Steam client and a license for app 1967630. For a direct local development launch follow [Valve's app-ID instructions](https://partner.steamgames.com/doc/sdk/api). This Unity Mac player changes its working directory to the directory containing the app bundle. The assembler places the local development file `steam_appid.txt` containing `1967630` beside each app. Keep the file there. Starting this Windows-only listing through the Steam Play button on macOS produces an invalid platform error.
 
 * If the app exits before the menu, check the Unity log for a missing `steam_api` library or invalid code signature. `SteamPlatform.Awake` also exits when Steam requests a relaunch or initialization fails.
 * If native initialization succeeds but the wrapper reports failure, [Steamworks.NET initializes a client interface table](https://github.com/rlabrecque/Steamworks.NET/blob/53d17180582752d7d8c9a757742da3a52dfc33d4/com.rlabrecque.steamworks.net/Runtime/Steam.cs#L304-L409). A missing interface can fail this second stage. Confirm the matching bundle is loaded.

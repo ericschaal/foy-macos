@@ -1,4 +1,31 @@
-# Optional Unity startup observer
+# Optional Unity startup and co-op smoke tests
+
+Run `python assemble.py --diagnostic` to build a separate signed test player under
+`.build/test`. Its Unity company and product select a dedicated Mac save root.
+The normal app contains no test assembly. Without explicit menu automation the
+test player only observes the existing clients and requests a normal exit at
+the selected timeout.
+
+Run the lobby check with a signed-in licensed Mac Steam client.
+
+```sh
+python assemble.py --diagnostic
+python diagnostics/lobby.py
+```
+
+The second command verifies the signed bundle, runs the test in a 1280 × 720
+window and writes an account-free summary to a private directory under
+`.build/logs`. Its status is nonzero if the observed Steam identity, Photon
+version, lobby state, game shutdown or isolation check fails. The raw Unity
+log is private. Screenshots require an explicit `--capture` flag. The live
+check succeeded on 14 December 2026 in the EU region with `Coop_1842`.
+
+Set `FOY_PROBE_MENU=coop` for the optional lobby check. It requires the isolated
+profile. The test sends a Submit action to the title menu and opens the game's
+Multiplayer menu only after Steam reports a valid logged-in identity for the
+expected app. The game performs its own networking. This check creates no room,
+selects no character and opens no world. A successful lobby connection alone
+cannot establish Windows gameplay compatibility.
 
 This observer is for **disposable test copies**. Leave it out of the playable build. Run `python3 diagnostics/install.py --check` from the workspace for a compile and manifest check using the supplied game assemblies, without modifying an app. Installing a probe requires a Mac player whose data and managed directories are real directories in the copy.
 
@@ -9,4 +36,4 @@ This observer is for **disposable test copies**. Leave it out of the playable bu
 
 Each JSON line records elapsed seconds and an event. Scene changes and five-second FPS windows show forward progress. Warning and error categories appear once per severity, with cumulative counts in frame reports. Raw messages, addresses, stack traces, IDs, player names and room codes are never logged by the observer. The game's own Unity log is independent and may include private data.
 
-`steam_identity_verified` means the game has initialized callbacks and joined its platform, the local client reports app 1967630 and a logged-in valid individual identity. This checks local client state only. It does not authenticate a remote session or prove ownership. Photon state comes from the game's existing client. The active and configured version fields stay empty until the client supplies a recognized `Coop_<digits>` value. Idle main-menu state may legitimately be disconnected. The observer never initiates networking, opens menus or changes saved data.
+`steam_identity_verified` means the game has initialized callbacks and joined its platform, the local client reports app 1967630 and a logged-in valid individual identity. This checks local client state only. It does not authenticate a remote session or prove ownership. Photon state comes from the game's existing client. The active and configured version fields stay empty until the client supplies a recognized `Coop_<digits>` value. Idle main-menu state may legitimately be disconnected.

@@ -1,4 +1,4 @@
-// Optional development observer. No Steam initialization, Photon operations or input.
+// Optional test player. Only the explicit lobby smoke test sends UI actions.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -8,6 +8,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UI.GameMenuV2;
+using Common.Islander;
 
 namespace FoyDiagnostics
 {
@@ -29,6 +31,8 @@ namespace FoyDiagnostics
         double lastCapture = -100;
         int frames, captureIndex, images, errors, warnings;
         bool capturing, stopping, screenshots;
+        bool lobbyTest, submitted, opened;
+        double menuAfter;
         string previousStatus;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -57,6 +61,22 @@ namespace FoyDiagnostics
         {
             started = Time.realtimeSinceStartupAsDouble;
             log = Path.Combine(directory, "events.jsonl");
+            lobbyTest = Environment.GetEnvironmentVariable("FOY_PROBE_MENU") == "coop";
+            // This Mac player uses its CFBundleIdentifier under Application Support.
+            const string testId = "local.foy.prototype.test";
+            bool isolated = Application.companyName == "FOY Diagnostics"
+                         && Application.productName == "FOY Network Test"
+                         && Application.identifier == testId
+                         && Application.persistentDataPath.TrimEnd('/').EndsWith(
+                                "/Library/Application Support/" + testId, StringComparison.Ordinal);
+            Emit("profile", $"\"isolated\":{Bool(isolated)},\"lobby_test\":{Bool(lobbyTest)}");
+            if (lobbyTest && !isolated)
+            {
+                stopping = true;
+                Emit("probe_error", "\"stage\":\"isolation\"");
+                Application.Quit(2);
+                return;
+            }
             screenshots = Environment.GetEnvironmentVariable("FOY_PROBE_SCREENSHOTS") != "0"
                           && !Application.isBatchMode;
             double.TryParse(Environment.GetEnvironmentVariable("FOY_PROBE_SECONDS"),
@@ -134,6 +154,26 @@ namespace FoyDiagnostics
                             $"\"players\":{client?.CurrentRoom?.PlayerCount ?? 0}";
             if (fields != previousStatus) Emit("status", fields);
             previousStatus = fields;
+            if (lobbyTest && !opened && Now > menuAfter)
+            {
+                if (!submitted && ready && !joined && FindFirstObjectByType<JoinWindow>() is JoinWindow join
+                    && join.isActiveAndEnabled)
+                {
+                    // Same public Submit event as the game's normal input handler.
+                    submitted = join.HandleInputAction(new Game.InputV2.InputAction { Name = "Submit" });
+                    Emit("action", $"\"submit\":{Bool(submitted)}");
+                    menuAfter = Now + 3;
+                }
+                else if (joined && app && loggedOn && valid
+                         && FindFirstObjectByType<MainMenuWindow>() is MainMenuWindow main
+                         && main.isActiveAndEnabled)
+                {
+                    opened = true;
+                    Emit("action", "\"menu\":\"coop\"");
+                    main.OnMultiplayerClick();
+                    captureAfter = Now + 5;
+                }
+            }
         }
 
         void Update()
@@ -162,7 +202,13 @@ namespace FoyDiagnostics
             {
                 stopping = true;
                 Emit("quit_requested", "\"reason\":\"timeout\"");
-                Application.Quit();
+                if (lobbyTest && LoadManager.Instance != null)
+                {
+                    var menu = FindFirstObjectByType<MainMenuController>();
+                    if (menu && menu.IsShown) menu.OpenWindow(null);
+                    LoadManager.Instance.TransitionQuit();
+                }
+                else Application.Quit();
                 return;
             }
             if (!screenshots || capturing || images >= 12 || t - lastCapture < 2) return;

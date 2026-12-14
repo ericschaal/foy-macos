@@ -1,0 +1,89 @@
+"""Run the signed diagnostic player up to the game's co-op lobby, then exit."""
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BUILD = ROOT / ".build"
+TEST = BUILD / "test"
+
+
+def summary(events, expected_version):
+    """Keep local evidence free of player names, account IDs, tickets, and room codes."""
+    telemetry = [r for r in events if r["event"] == "status"]
+    versions = sorted({r["photon_version"] for r in telemetry if r["photon_version"]})
+    states = [r["photon_state"] for r in telemetry]
+    verified = any(r.get("steam_identity_verified") and r["steam_initialized"]
+                   and r["steam_app_matches"] and r["steam_logged_on"]
+                   and r["platform_joined"] for r in telemetry)
+    connected = any(r["photon_state"] == "JoinedLobby" and r["photon_version"] == expected_version
+                    and r.get("steam_identity_verified") for r in telemetry)
+    profile = [r for r in events if r["event"] == "profile"]
+    isolated = len(profile) == 1 and profile[0]["isolated"] and profile[0]["lobby_test"]
+    bad = [r for r in events if r["event"] == "probe_error" or
+           r["event"] == "unity_log" and r["severity"] != "Warning"]
+    closed = sum(r["event"] == "quitting" for r in events) == 1
+    player = any(r["event"] == "started" and r["renderer"] == "Metal" for r in events)
+    room = any(r["in_room"] for r in telemetry)
+    errors = max([int(r.get("errors", 0)) for r in events] + [len(bad)])
+    passed = (isolated and verified and connected and player and closed and not room and not errors
+              and versions == [expected_version])
+    return dict(ok=passed, metal=player, isolated=isolated, verified_steam=verified,
+                joined_lobby=connected, entered_room=room, received_versions=versions,
+                expected_version=expected_version, states=states, closed=closed, errors=errors)
+
+
+def check_bundle():
+    manifest = json.loads((TEST / "manifest.json").read_bytes())
+    bundle = TEST / (manifest["game"] + ".app")
+    if not manifest["diagnostic"] or bundle.resolve().parent != TEST.resolve():
+        raise ValueError("Build a separate diagnostic application with assemble.py --diagnostic")
+    contents = bundle / "Contents"
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    data = contents / "Resources/Data"
+    if (info["CFBundleIdentifier"] != "local.foy.prototype.test" or
+            info["CFBundleExecutable"] != "FountainOfYouth" or
+            (data / "app.info").read_text().splitlines() != ["FOY Diagnostics", "FOY Network Test"] or
+            not (data / "Managed/FoyDiagnostics.dll").is_file() or
+            (TEST / "steam_appid.txt").read_text().strip() != "1967630"):
+        raise ValueError("Use the isolated diagnostic build and the matching local Steam app ID")
+    subprocess.run(["codesign", "--verify", "--strict", "--deep", bundle], check=True)
+    return contents / "MacOS" / info["CFBundleExecutable"], manifest["photon_version"]
+
+
+def run(seconds, capture):
+    exe, version = check_bundle()
+    logs = BUILD / "logs"
+    logs.mkdir(exist_ok=True)
+    directory = Path(tempfile.mkdtemp(prefix="lobby-", dir=logs))
+    print(f"Private local run at {directory}", flush=True)
+    env = dict(os.environ, FOY_PROBE_DIR=str(directory), FOY_PROBE_SECONDS=str(seconds),
+               FOY_PROBE_MENU="coop", FOY_PROBE_SCREENSHOTS="1" if capture else "0")
+    with (directory / "console.log").open("xb") as f:
+        result = subprocess.run([exe, "-screen-fullscreen", "0", "-screen-width", "1280",
+                                 "-screen-height", "720", "-logFile", directory / "Player.log"],
+                                cwd=TEST, stdout=f, stderr=subprocess.STDOUT, env=env)
+    path = directory / "events.jsonl"
+    events = [json.loads(row) for row in path.read_text().splitlines()] if path.is_file() else []
+    report = summary(events, version)
+    report["return_code"] = result.returncode
+    report["ok"] &= result.returncode == 0
+    text = json.dumps(report, indent=2)
+    (directory / "summary.json").write_text(text + "\n")
+    print(text)
+    return 0 if report["ok"] else 1
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seconds", type=int, default=55, help="In-player seconds before normal exit")
+    parser.add_argument("--capture", action="store_true", help="Keep private game screenshots for debugging")
+    args = parser.parse_args()
+    if not 15 <= args.seconds <= 600:
+        parser.error("Choose a test length of 15 to 600 seconds")
+    raise SystemExit(run(args.seconds, args.capture))
