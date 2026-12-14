@@ -20,8 +20,11 @@ namespace FoyDiagnostics
         Vector3 startPosition;
         double pressedAt;
         readonly bool lookTest = Environment.GetEnvironmentVariable("FOY_PROBE_LOOK") == "1";
+        readonly int playSeconds = int.TryParse(Environment.GetEnvironmentVariable("FOY_PROBE_PLAY_SECONDS"),
+                                               out int requested) && requested >= 12 && requested <= 180
+                                   ? requested : 12;
         int turns, checkedTurns;
-        float initialYaw;
+        float initialYaw, beforeYaw;
         bool pendingLook;
         double nextTurn;
         ServerSettingsWindow settings;
@@ -73,6 +76,7 @@ namespace FoyDiagnostics
             if (!pendingLook || stopping) return;
             pendingLook = false;
             var hud = UI.UIRoot.Instance.Hud;
+            beforeYaw = Game.PlayerController.Instance.MainCamera.transform.eulerAngles.y;
             float scale = GameInputState.ModifyLookXPC(1f);
             if (!hud || !(scale > 0) || !InputManager.IsMidLevelHandler(hud)
                 || !hud.HandleInputAction(new Game.InputV2.InputAction {
@@ -90,7 +94,8 @@ namespace FoyDiagnostics
             {
                 float deviation = Mathf.Abs(Mathf.DeltaAngle(initialYaw + 90 * turns, yaw));
                 bool ok = deviation < 4f;
-                Emit("look", $"\"turn\":{turns},\"ok\":{Bool(ok)}");
+                Emit("look", $"\"turn\":{turns},\"ok\":{Bool(ok)},\"deviation\":{Number(deviation)}," +
+                     $"\"degrees\":{Number(Mathf.DeltaAngle(beforeYaw, yaw))},\"focused\":{Bool(Application.isFocused)}");
                 if (!ok) { StopHost("look_mismatch"); return false; }
                 checkedTurns = turns;
                 captureAfter = Now + .25;
@@ -218,12 +223,13 @@ namespace FoyDiagnostics
                     captureAfter = Now + 4;
                 }
                 CheckMovement();
-                if (!movementTested || !CheckView() || Now - readySince < 12) return;
+                if (!movementTested || !CheckView() || Now - readySince < playSeconds) return;
                 ReadDirectionalShadows();
                 Emit("display", $"\"width\":{Screen.width},\"height\":{Screen.height}," +
                     $"\"preset\":{Game.GraphicsSettings.CurrentPresetIndex},\"mip_limit\":{QualitySettings.globalTextureMipmapLimit}," +
+                    $"\"vsync\":{QualitySettings.vSyncCount},\"target_fps\":{Application.targetFrameRate}," +
                     $"\"shadows_m\":{Number(QualitySettings.shadowDistance)},\"textures\":{Texture.currentTextureMemory}");
-                Emit("playable", $"\"restored\":{Bool(restored)}");
+                Emit("playable", $"\"restored\":{Bool(restored)},\"seconds\":{Number(Now - readySince)}");
                 if (!reload) sceneName = LoadManager.Instance.GetLastLoadedSceneName();
                 Menu.Instance.ShowGameMenu();
                 Advance(reload ? "quit_menu" : "save_menu");

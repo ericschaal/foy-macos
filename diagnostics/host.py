@@ -4,7 +4,8 @@ from collections import Counter
 import json
 import os
 from pathlib import Path
-import resource
+import re
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,10 @@ else:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from lobby import BUILD, TEST, check_bundle
 from compatibility.metal_log import ENVIRONMENT, Validation
+
+
+# Let the game resolve its own Low defaults. Override only its frame pacing.
+LOW_SETTINGS = dict(CurrentPresetIndex=1, VSyncCount=0, FPSLimit=30)
 
 
 def verify_profile(root, reload):
@@ -38,6 +43,45 @@ def verify_profile(root, reload):
         raise ValueError("The diagnostic world has no saved state")
 
 
+def prepare_low_memory(root, reload):
+    """Only invoked after verifying the signed, disposable profile."""
+    settings = root / "GraphicsSettings.json"
+    if settings.is_symlink() or root.is_symlink() or root.resolve() != root.absolute():
+        raise ValueError("Linked graphics preferences cannot be used for host tests")
+    if reload:
+        if not settings.is_file():
+            raise ValueError("The saved test profile lacks graphics preferences")
+        current = json.loads(settings.read_text())
+        if any(current.get(k) != v for k, v in LOW_SETTINGS.items()):
+            raise ValueError("Use a new low-memory diagnostic world for this comparison")
+    else:
+        root.mkdir(mode=0o700, exist_ok=True)
+        with settings.open("x") as f:
+            json.dump(LOW_SETTINGS, f)
+
+
+def memory_report(text):
+    """Parse only the tested player's output from macOS /usr/bin/time -l."""
+    fields = {"maximum resident set size": "peak_rss_bytes", "peak memory footprint": "peak_footprint_bytes"}
+    return {fields[key]: int(value) for value, key in re.findall(
+        r"^[ \t]*(\d+)[ \t]+(maximum resident set size|peak memory footprint)[ \t]*$", text, re.M)}
+
+
+def gameplay_metrics(events):
+    """Take only full frame windows within the last uninterrupted playable interval."""
+    played = [e for e in events if e["event"] == "playable" and "seconds" in e]
+    if len(played) != 1:
+        return {}
+    end = played[0]["t"]
+    start = end - played[0]["seconds"]
+    rows = [e for e in events if e["event"] == "frames" and start <= e["t"] <= end]
+    fps = [e["fps"] for e in rows[1:]]
+    result = dict(play_seconds=played[0]["seconds"], full_windows=len(fps))
+    if fps:
+        result.update(min_fps=min(fps), median_fps=statistics.median(fps), max_fps=max(fps))
+    return result
+
+
 def ready_world(row, reload):
     return (row["private"] and row["master"] and row["players"] == 1
             and all(row[k] for k in ("spawned", "host_ready", "loaded", "control", "clear", "can_save"))
@@ -56,6 +100,8 @@ def phase_counts(events, reload):
                 phase = "saving"
             elif event["stage"] in ("quit_menu", "quit_confirm", "return"):
                 phase = "exit"
+        elif event["event"] in ("host_stop", "quit_requested"):
+            phase = "exit"
         elif event["event"] == "unity_log" and event["severity"] != "Warning":
             counts[phase] += 1
     return counts
@@ -96,9 +142,12 @@ def evaluate(events, version, reload, *, validate=False, look=False):
     return checks
 
 
-def run(seconds, reload, capture, validate=False, look=False):
+def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12):
     exe, version, identifier = check_bundle(host=True)
-    verify_profile(Path.home() / "Library/Application Support" / identifier, reload)
+    root = Path.home() / "Library/Application Support" / identifier
+    verify_profile(root, reload)
+    if low_memory:
+        prepare_low_memory(root, reload)
     logs = BUILD / "logs"
     logs.mkdir(exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="reload-" if reload else "host-", dir=logs))
@@ -106,25 +155,39 @@ def run(seconds, reload, capture, validate=False, look=False):
     env = dict(os.environ, FOY_PROBE_DIR=str(directory), FOY_PROBE_SECONDS=str(seconds),
                FOY_PROBE_MENU="private-reload" if reload else "private-host",
                FOY_PROBE_LOOK="1" if look else "0",
+               FOY_PROBE_PLAY_SECONDS=str(play_seconds),
                FOY_PROBE_SCREENSHOTS="1" if capture else "0")
     if validate:
         env.update(ENVIRONMENT)
         env["FOY_PROBE_SHADOWS"] = "1"
+    width, height = (1280, 720) if low_memory else (1920, 1080)
+    stats = directory / "process.txt"
     with (directory / "console.log").open("xb") as f:
-        result = subprocess.run([exe, "-screen-fullscreen", "0", "-screen-width", "1920",
-                                 "-screen-height", "1080", "-logFile", directory / "Player.log"],
+        result = subprocess.run(["/usr/bin/time", "-l", "-o", stats, exe, "-screen-fullscreen", "0",
+                                 "-screen-width", str(width), "-screen-height", str(height),
+                                 "-logFile", directory / "Player.log"],
                                 cwd=TEST, stdout=f, stderr=subprocess.STDOUT, env=env)
     path = directory / "events.jsonl"
     events = [json.loads(row) for row in path.read_text().splitlines()] if path.is_file() else []
     tests = evaluate(events, version, reload, validate=validate, look=look)
+    metrics = gameplay_metrics(events)
+    keys = ("width", "height", "preset", "mip_limit", "vsync", "target_fps", "shadows_m", "textures")
+    display = [{key: e[key] for key in keys if key in e} for e in events if e["event"] == "display"]
+    if play_seconds > 12:
+        tests["duration"] = metrics.get("play_seconds", 0) >= play_seconds
+    if low_memory:
+        requested = dict(width=width, height=height, preset=1, mip_limit=2, vsync=0, target_fps=30)
+        tests["low_memory"] = len(display) == 1 and requested.items() <= display[0].items()
     kinds = Counter(e["category"] for e in events if e["event"] == "unity_log" and e["severity"] != "Warning")
     errors = max([int(r.get("errors", 0)) for r in events] + [sum(kinds.values())])
     report = dict(checks=tests, version=version, reload=reload, return_code=result.returncode,
                   errors=errors, error_categories=dict(kinds), errors_by_phase=phase_counts(events, reload),
-                  peak_rss_bytes=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss,
+                  validation=validate, gameplay=metrics, display=display,
                   stages=[e["stage"] for e in events if e["event"] == "host"],
                   stop=[e["reason"] for e in events if e["event"] == "host_stop"],
                   ok=all(tests.values()) and result.returncode == 0 and not errors)
+    if stats.is_file():
+        report.update(memory_report(stats.read_text()))
     if validate:
         report["metal_validation"] = Validation.report(directory)
         report["ok"] &= report["metal_validation"]["ok"]
@@ -141,9 +204,14 @@ if __name__ == "__main__":
     parser.add_argument("--capture", action="store_true", help="Keep local game frames in the private logs directory")
     parser.add_argument("--validate", action="store_true", help="Require Apple Metal API and shader validation")
     parser.add_argument("--look", action="store_true", help="Verify four camera turns in a reloaded test world")
+    parser.add_argument("--low-memory", action="store_true", help="Use a dedicated Low world at 720p and 30 FPS")
+    parser.add_argument("--play-seconds", type=int, default=12, help="Require 12 to 180 seconds of control")
     args = parser.parse_args()
     if not 60 <= args.seconds <= 600:
         parser.error("Use a timeout from 60 through 600 seconds")
     if args.look and not args.reload:
         parser.error("--look requires --reload")
-    raise SystemExit(run(args.seconds, args.reload, args.capture, args.validate, args.look))
+    if not 12 <= args.play_seconds <= 180 or args.play_seconds >= args.seconds:
+        parser.error("Use 12 to 180 seconds of play and leave time for loading and exit")
+    raise SystemExit(run(args.seconds, args.reload, args.capture, args.validate, args.look,
+                         args.low_memory, args.play_seconds))

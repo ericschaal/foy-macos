@@ -1,10 +1,12 @@
 """Private co-op checks using disposable paths and synthetic player events."""
 import copy
+import json
 from pathlib import Path
 import tempfile
 import unittest
 
-from .host import evaluate, phase_counts, verify_profile
+from .host import (LOW_SETTINGS, evaluate, gameplay_metrics, memory_report,
+                   phase_counts, prepare_low_memory, verify_profile)
 from compatibility.metal_log import Validation
 
 
@@ -32,6 +34,41 @@ class PrivateProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_profile(self.root, False)
         self.assertEqual(save.read_bytes(), b"test")
+
+    def test_graphics_preset_only_created_once_and_verified_on_reload(self):
+        prepare_low_memory(self.root, False)
+        path = self.root / "GraphicsSettings.json"
+        self.assertEqual(json.loads(path.read_text()), LOW_SETTINGS)
+        with self.assertRaises(FileExistsError):
+            prepare_low_memory(self.root, False)
+        path.write_text(json.dumps(dict(LOW_SETTINGS, TextureQuality=2)))
+        prepare_low_memory(self.root, True)
+        path.write_text('{"CurrentPresetIndex": 4}')
+        with self.assertRaises(ValueError):
+            prepare_low_memory(self.root, True)
+        self.assertEqual(path.read_text(), '{"CurrentPresetIndex": 4}')
+        path.unlink()
+        path.symlink_to(self.base / "untouched")
+        for reload in (True, False):
+            with self.assertRaises(ValueError):
+                prepare_low_memory(self.root, reload)
+        self.assertFalse((self.base / "untouched").exists())
+
+    def test_gameplay_metrics_exclude_loading_and_teardown(self):
+        events = [dict(event="frames", fps=v, t=t) for t, v in
+                  [(5, 1), (10, 4), (15, 20), (20, 32), (25, 30), (30, 2)]]
+        self.assertEqual(gameplay_metrics(events), {})
+        events.append(dict(event="playable", t=27, seconds=18))
+        self.assertEqual(gameplay_metrics(events), dict(play_seconds=18, full_windows=3,
+                                                       min_fps=20, median_fps=30, max_fps=32))
+        events[-1]["seconds"] = 4
+        self.assertEqual(gameplay_metrics(events), dict(play_seconds=4, full_windows=0))
+
+    def test_memory_report_tracks_only_measured_bytes(self):
+        self.assertEqual(memory_report("  1234  maximum resident set size\n"
+                                      "  101   instructions retired\n  1230  peak memory footprint\n"),
+                         dict(peak_rss_bytes=1234, peak_footprint_bytes=1230))
+        self.assertEqual(memory_report("time: sysctl failed"), {})
 
     def test_validation_requires_both_layers_and_reports_only_counts(self):
         path = self.base / "Player.log"
@@ -115,6 +152,9 @@ class HostTests(unittest.TestCase):
                   dict(event="host", stage="quit_menu"), error, dict(error, severity="Exception")]
         self.assertEqual(phase_counts(series, False), dict(loading=1, gameplay=2, saving=1, exit=2))
         self.assertEqual(phase_counts(series, True), dict(loading=3, gameplay=0, saving=1, exit=2))
+        for stop in ("host_stop", "quit_requested"):
+            aborted = [self.events[4], error, dict(event=stop), error]
+            self.assertEqual(phase_counts(aborted, False), dict(loading=0, gameplay=1, saving=0, exit=1))
 
     def test_require_four_ordered_camera_turns(self):
         turns = [dict(event="look", turn=i, ok=True) for i in range(1, 5)]

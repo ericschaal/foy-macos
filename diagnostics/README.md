@@ -82,6 +82,47 @@ single-client observations do not test another player's ability to join,
 see the same world state or restore their character. Follow the
 [two-player checklist](CROSSPLAY.md) when a Windows peer is available.
 
+### Measuring memory and frame times
+
+The `--low-memory` option starts an isolated 1280 × 720 game with its
+own Low preset, VSync off and a 30 FPS cap. The first run creates a new
+graphics settings file exclusively in the disposable profile. It refuses to
+overwrite an existing one. Reload checks those preferences and the observer
+verifies the effective settings, including the two-mip limit. The playable
+app and its preferences stay separate.
+
+```sh
+python assemble.py --diagnostic --fresh-profile
+python diagnostics/host.py --low-memory --seconds 360
+python diagnostics/host.py --reload --low-memory --play-seconds 45 --seconds 270
+```
+
+For comparison, repeat with another fresh profile without `--low-memory`.
+The runner uses macOS `/usr/bin/time -l` around the player alone. The summary
+reports peak physical footprint and resident set size in bytes when the OS
+provides them. These peaks include menus, world loading and teardown. FPS
+statistics use only complete five-second windows inside the final continuous
+interval with character control. Captures, validation and concurrent GPU
+jobs can affect the measurements. The low preset does not restrict system
+memory or emulate an M1 GPU.
+
+On 14 December 2026 two saved private co-op profiles on a 48 GiB M5 Pro
+completed movement, 45 seconds of control and a return to the menu.
+Validation and captures were off. Each had eight full sample windows.
+
+| Reload configuration | Median FPS | Range | Peak footprint | Peak resident set |
+| --- | ---: | ---: | ---: | ---: |
+| 1920 × 1080 Very High, VSync on | 57.01 | 56.70–57.32 | 7.84 GiB | 6.01 GiB |
+| 1280 × 720 Low, 30 FPS cap | 29.31 | 29.18–29.37 | 6.77 GiB | 4.30 GiB |
+
+Both runs had 11 errors before play, zero during control and nine at exit.
+These are short stationary beach measurements after a movement check.
+The low preset still leaves little headroom on an 8 GiB machine running
+macOS and Steam. Each used its own new world, so the two starting points
+may differ. Separately, an uninstrumented `--look` attempt failed on its
+third turn. The observer now records each turn's measured angle, focus
+state and deviation to help distinguish unexpected camera input.
+
 ### Interpreting errors
 
 The summary counts reported errors separately during loading, controllable
