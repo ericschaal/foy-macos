@@ -22,7 +22,9 @@ int main(void) {
         }
         NSDictionary *custom = @{@"version": @1, @"aa": @"taa"};
         NSDictionary *warm = @{@"version": @1, @"aa": @"taa", @"prewarm": @YES};
-        CHECK(![store load] && store.supportsPrewarm && [store.values isEqual:warm]);
+        NSDictionary *reports = @{@"version": @1, @"aa": @"taa", @"hang_reports": @YES};
+        NSDictionary *both = @{@"version": @1, @"aa": @"taa", @"prewarm": @YES, @"hang_reports": @YES};
+        CHECK(![store load] && store.supportsPrewarm && store.supportsHangReports && [store.values isEqual:both]);
         CHECK([FOYDefaults() isEqual:@{@"version": @1, @"aa": @"game"}]);
         for (NSString *key in @[@"aa", @"version"]) {
             NSMutableDictionary *invalid = [custom mutableCopy];
@@ -34,12 +36,16 @@ int main(void) {
         }
 
         NSString *file = @"foy-fixes.json";
-        NSDictionary *off = @{@"version": @1, @"aa": @"taa", @"prewarm": @NO};
+        NSDictionary *off = @{@"version": @1, @"aa": @"taa", @"prewarm": @NO, @"hang_reports": @NO};
         CHECK(![store save:off] && [store.values isEqual:custom]);
         NSData *bytes = [NSData dataWithContentsOfFile:file];
         CHECK([[NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] isEqual:custom]);
         CHECK(Write(file, @"{\"prew\\u0061rm\":false,\"aa\":\"taa\",\"version\":1}"));
         CHECK(![store load] && [store.values isEqual:custom]);
+        CHECK(Write(file, @"{\"hang\\u005freports\":true,\"prewarm\":false,\"aa\":\"taa\",\"version\":1}"));
+        CHECK(![store load] && [store.values isEqual:reports]);
+        CHECK(Write(file, @"{\"hang_reports\":false,\"prewarm\":true,\"aa\":\"taa\",\"version\":1}"));
+        CHECK(![store load] && [store.values isEqual:warm]);
         CHECK(![store save:FOYDefaults()]);
         CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
         CHECK(!unlink(file.fileSystemRepresentation));
@@ -72,6 +78,16 @@ int main(void) {
                                 @"{\"version\":1,\"aa\":\"taa\",\"prewarm\":null}",
                                 @"{\"version\":1,\"aa\":\"taa\",\"prewarm\":true,}",
                                 @"{\"version\":1,\"aa\":\"taa\",\"prewarm\":true,\"prew\\u0061rm\":false}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"hang_reports\":0}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"hang_reports\":1}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"hang_reports\":\"true\"}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"hang_reports\":null}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"hang_reports\":[]}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"prewarm\":true,\"hang_reports\":1}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"hang_reports\":true,\"prewarm\":null}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"hang_reports\":true,\"hang\\u005freports\":false}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"prewarm\":true,\"hang_reports\":true,}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"hang-reports\":true}",
                                 @"{\"version\":1,\"aa\":\"taa\",\"future\":true}",
                                 @"{\"version\":1,\"aa\":\"game\",\"resolution\":\"game\",\"window\":\"game\"}"]) {
             CHECK(Write(file, raw) && [store load] && [store save:custom]);
@@ -89,18 +105,26 @@ int main(void) {
             @"\"bundle_identifier\":\"local.foy.prototype\"}") && [store save:custom]);
         CHECK(Write(@"manifest.json", @"{\"game\":\"" FOY_NAME @"\",\"arch\":\"arm64\",\"diagnostic\":false,"
             @"\"fixes\":{\"version\":1,\"aa\":true,\"controls\":[\"aa\"]},\"bundle_identifier\":\"local.foy.prototype\"}"));
-        CHECK([store save:warm] && ![store load] && !store.supportsPrewarm);
+        CHECK([store save:warm] && ![store load] && !store.supportsPrewarm && !store.supportsHangReports);
         CHECK([store save:warm] && ![store save:custom] && ![store load] && [store.values isEqual:custom]);
+        CHECK(Write(@"manifest.json", @"{\"game\":\"" FOY_NAME @"\",\"arch\":\"arm64\",\"diagnostic\":false,"
+            @"\"fixes\":{\"version\":1,\"aa\":true,\"controls\":[\"aa\",\"prewarm\"]},\"bundle_identifier\":\"local.foy.prototype\"}"));
+        CHECK(![store load] && store.supportsPrewarm && !store.supportsHangReports);
+        CHECK([store save:reports] && [store save:both] && ![store save:warm]);
+        CHECK(Write(file, @"{\"version\":1,\"aa\":\"taa\",\"hang_reports\":true}") && [store load]);
+        CHECK(Write(@"manifest.json", @"{\"game\":\"" FOY_NAME @"\",\"arch\":\"arm64\",\"diagnostic\":false,"
+            @"\"fixes\":{\"version\":1,\"aa\":true,\"controls\":[\"aa\",\"hang-reports\"]},\"bundle_identifier\":\"local.foy.prototype\"}"));
+        CHECK(![store load] && !store.supportsPrewarm && store.supportsHangReports && [store.values isEqual:reports]);
+        CHECK([store save:both] && ![store save:reports]);
         CHECK([manifest writeToFile:@"manifest.json" atomically:YES]);
         CHECK(Write(@"steam_appid.txt", @"wrong") && [store save:custom]);
         CHECK(Write(@"steam_appid.txt", FOY_STEAM_ID @"\n") && ![store load]);
-        NSMutableDictionary *settings = [custom mutableCopy];
         for (NSString *aa in @[@"game", @"taa", @"off", @"fxaa", @"smaa"]) {
-            settings[@"aa"] = aa;
-            [settings removeObjectForKey:@"prewarm"];
-            CHECK(![store save:settings] && ![store load] && [store.values isEqual:settings]);
-            settings[@"prewarm"] = @YES;
-            CHECK(![store save:settings] && ![store load] && [store.values isEqual:settings]);
+            for (NSDictionary *choice in @[custom, warm, reports, both]) {
+                NSMutableDictionary *settings = [choice mutableCopy];
+                settings[@"aa"] = aa;
+                CHECK(![store save:settings] && ![store load] && [store.values isEqual:settings]);
+            }
         }
     }
     return 0;

@@ -21,9 +21,11 @@ def _fixes(parser):
     parser.add_argument("--aa", choices=settings.AA,
                         help="Follow the game preset or override only anti-aliasing")
     parser.add_argument("--prewarm", action=argparse.BooleanOptionalAction, default=None,
-                        help="Warm up shaders at launch. May increase loading time. Off by default")
+                        help="Prepare the shader list on first launch with progress, then use bounded warm-up. Off by default")
+    parser.add_argument("--hang-reports", action=argparse.BooleanOptionalAction, default=None,
+                        help="Save local game thread samples in ~/Library/Logs/FOY during hangs. Off by default")
     parser.add_argument("--reset", action="store_true",
-                        help="Return anti-aliasing to the game and turn off shader warm-up")
+                        help="Follow the game's AA setting and disable shader warm-up and hang reports")
 
 
 class _UsageError(ValueError):
@@ -76,8 +78,9 @@ def parse(argv=None):
             cmd.add_argument("--apply", action="store_true", help="Remove only the recognized artifacts in the preview")
             cmd.add_argument("--captures", action="store_true", help="Include completed raw test frames and shadow planes")
     args = parser.parse_args(argv)
-    if args.command in ("convert", "fixes") and args.reset and (args.aa is not None or args.prewarm is not None):
-        parser.error("--reset cannot be combined with --aa, --prewarm or --no-prewarm")
+    if args.command in ("convert", "fixes") and args.reset and any(
+            v is not None for v in (args.aa, args.prewarm, args.hang_reports)):
+        parser.error("Use --reset on its own without AA, prewarm or hang report options")
     return args
 
 
@@ -98,12 +101,15 @@ def direct(args):
             raise ValueError("Invalid settings capabilities in the installation manifest")
         result = initial
         if args.command == "fixes":
-            result = settings.update(initial, aa=args.aa, prewarm=args.prewarm, reset=args.reset)
+            result = settings.update(initial, aa=args.aa, prewarm=args.prewarm,
+                                     hang_reports=args.hang_reports, reset=args.reset)
             if result["aa"] != "game" and not capabilities.get("aa"):
                 raise ValueError("This app predates AA overrides. Run 'foy convert' to update it first.")
         controls = capabilities.get("controls")
         if result.get("prewarm") and not (isinstance(controls, list) and "prewarm" in controls):
             raise ValueError("This app predates shader warm-up. Run 'foy convert' to update it first.")
+        if result.get("hang_reports") and not (isinstance(controls, list) and "hang-reports" in controls):
+            raise ValueError("This app predates hang reports. Run 'foy convert' to update it first.")
         if args.command == "fixes":
             if result != initial:
                 settings.write(out, result, legacy=legacy)
@@ -157,7 +163,8 @@ def dispatch(args):
     with settings.locked(build):
         if args.command == "convert":
             return pipeline.convert(game, out, offline=args.offline, launcher=args.launcher, memory=args.memory,
-                                    overrides=dict(aa=args.aa, prewarm=args.prewarm, reset=args.reset))
+                                    overrides=dict(aa=args.aa, prewarm=args.prewarm,
+                                                   hang_reports=args.hang_reports, reset=args.reset))
         with settings.locked(out):
             source = source_check.verify(game)
             job = pipeline.Pipeline(game, offline=args.offline)

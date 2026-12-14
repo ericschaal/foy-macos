@@ -54,6 +54,25 @@ class SettingsTest(unittest.TestCase):
             s.write(self.folder, s.DEFAULTS)
         self.assertEqual(self.file.read_bytes(), raw)
 
+    def test_hang_reports_are_explicit_and_independent(self):
+        on = s.update(s.DEFAULTS, aa="taa", prewarm=True, hang_reports=True)
+        with s.locked(self.folder):
+            s.write(self.folder, on)
+            self.assertEqual(s.read(self.folder), on)
+            self.assertEqual(s.update(on, hang_reports=False), dict(s.DEFAULTS, aa="taa", prewarm=True))
+            only = s.update(on, prewarm=False, aa="game")
+            self.assertEqual(only, dict(s.DEFAULTS, hang_reports=True))
+            self.assertEqual(s.update(only, reset=True), s.DEFAULTS)
+            self.assertEqual(s.validate(dict(on, prewarm=False, hang_reports=False)), dict(s.DEFAULTS, aa="taa"))
+            with self.assertRaises(ValueError):
+                s.write(self.folder, only, legacy=True)
+        for value in (0, 1, None, "true", [], {}, 0.0):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                s.validate(dict(s.DEFAULTS, hang_reports=value))
+        self.file.write_bytes(b'{"version":1,"aa":"game","hang_reports":true,"hang\\u005freports":true}')
+        with self.assertRaises(ValueError):
+            s.read(self.folder)
+
     def test_do_not_clobber_invalid_linked_or_future_settings(self):
         other = self.folder / "other"
         other.write_text(json.dumps(s.DEFAULTS))

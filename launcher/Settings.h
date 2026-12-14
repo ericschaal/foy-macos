@@ -8,6 +8,7 @@ NSDictionary *FOYDefaults(void);
 @property (nonatomic, readonly) NSURL *player;
 @property (nonatomic, readonly) NSDictionary *values;
 @property (nonatomic, readonly) BOOL supportsPrewarm;
+@property (nonatomic, readonly) BOOL supportsHangReports;
 - (instancetype)initWithDirectory:(NSURL *)directory;
 - (NSString *)load;
 - (NSString *)save:(NSDictionary *)values;

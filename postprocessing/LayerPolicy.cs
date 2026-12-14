@@ -119,22 +119,22 @@ namespace UnityEngine.Rendering.PostProcessing
 
         static string ParseLocalAntialiasing(string json)
         {
-            // Version and AA are required. The optional prewarm flag is a literal
-            // Boolean. Capture and validate every member, including escaped keys.
+            // Version and AA are required. Validate both optional Boolean
+            // flags, including escaped keys. The native entry owns hang reports.
             const string space = @"[ \t\r\n]*";
-            const string word = @"""(?:[a-z]|\\u[0-9a-fA-F]{4}){2,7}""";
+            const string word = @"""(?:[a-z_]|\\u[0-9a-fA-F]{4}){2,12}""";
             const string member = "(" + word + ")" + space + ":" + space + "(1|true|false|" + word + ")";
+            const string optional = "(?:," + space + member + space + ")?";
             const string schema = @"\A" + space + @"\{" + space + member + space +
-                                  "," + space + member + space + "(?:," + space + member + space +
-                                  @")?\}" + space + @"\z";
+                                  "," + space + member + space + optional + optional + @"\}" + space + @"\z";
             var fields = Regex.Match(json, schema);
             if (!fields.Success)
                 return "game";
 
-            bool version = false;
+            bool version = false, reports = false;
             bool? warm = null;
             string mode = null;
-            for (int i = 1; i <= 5 && fields.Groups[i].Success; i += 2)
+            for (int i = 1; i < fields.Groups.Count && fields.Groups[i].Success; i += 2)
             {
                 string key = Regex.Unescape(fields.Groups[i].Value.Trim('"'));
                 string value = fields.Groups[i + 1].Value;
@@ -144,6 +144,8 @@ namespace UnityEngine.Rendering.PostProcessing
                     mode = Regex.Unescape(value.Trim('"'));
                 else if (key == "prewarm" && warm == null && (value == "true" || value == "false"))
                     warm = value == "true";
+                else if (key == "hang_reports" && !reports && (value == "true" || value == "false"))
+                    reports = true;
                 else
                     return "game";
             }

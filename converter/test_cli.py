@@ -71,7 +71,7 @@ class CommandTests(unittest.TestCase):
                 fixture(folder, launcher=launcher)
                 manifest = folder / publish.MANIFEST
                 meta = json.loads(manifest.read_text())
-                meta.update(memory=memory, fixes=dict(version=1, aa=True, controls=["aa", "prewarm"]))
+                meta.update(memory=memory, fixes=dict(version=1, aa=True, controls=["aa", "prewarm", "hang-reports"]))
                 manifest.write_text(json.dumps(meta))
                 return 1
             job.return_value.build.side_effect = create
@@ -80,13 +80,13 @@ class CommandTests(unittest.TestCase):
             first = self.invoke(*args)
             self.assertFalse(first["launcher"])
             self.assertEqual((first["memory"], first["fixes"]), ("game", settings.DEFAULTS))
-            self.invoke(*args, "--launcher", "--memory", "compact", "--aa", "taa", "--prewarm")
+            self.invoke(*args, "--launcher", "--memory", "compact", "--aa", "taa", "--prewarm", "--hang-reports")
             kept = self.invoke(*args)
             self.assertTrue(kept["launcher"])
             self.assertEqual((kept["memory"], kept["fixes"]),
-                             ("compact", dict(settings.DEFAULTS, aa="taa", prewarm=True)))
+                             ("compact", dict(settings.DEFAULTS, aa="taa", prewarm=True, hang_reports=True)))
             off = self.invoke(*args, "--no-prewarm")
-            self.assertEqual(off["fixes"], dict(settings.DEFAULTS, aa="taa"))
+            self.assertEqual(off["fixes"], dict(settings.DEFAULTS, aa="taa", hang_reports=True))
             self.invoke(*args, "--prewarm")
             reset = self.invoke(*args, "--reset", "--no-launcher", "--memory", "game")
             self.assertFalse(reset["launcher"])
@@ -99,6 +99,7 @@ class CommandTests(unittest.TestCase):
         for args in (["fixes", "--aa", "unknown"], ["convert", "--resolution", "1920x1080"],
                      ["fixes", "--window", "windowed"], ["fixes", "--reset", "--aa", "taa"],
                      ["fixes", "--reset", "--no-prewarm"], ["convert", "--prewarm", "--reset"],
+                     ["fixes", "--reset", "--hang-reports"], ["convert", "--no-hang-reports", "--reset"],
                      ["play", "--prepare-shaders", "--launcher"], ["unsupported"]):
             output = StringIO()
             with redirect_stdout(output):
@@ -172,6 +173,21 @@ class CommandTests(unittest.TestCase):
             self.invoke("play", *self.args)
             run.assert_called_once_with(["/usr/bin/open", self.out / APP_NAME], check=True)
         self.assertEqual(self.invoke("fixes", *self.args, "--reset")["fixes"], settings.DEFAULTS)
+
+    def test_hang_report_toggle_needs_new_app(self):
+        fixture(self.out)
+        manifest = self.out / publish.MANIFEST
+        meta = json.loads(manifest.read_text())
+        meta["fixes"] = dict(version=1, aa=True, controls=["aa", "prewarm"])
+        manifest.write_text(json.dumps(meta))
+        self.invoke("fixes", *self.args, "--hang-reports", success=False)
+        self.assertEqual(settings.read(self.out), settings.DEFAULTS)
+        meta["fixes"]["controls"].append("hang-reports")
+        manifest.write_text(json.dumps(meta))
+        on = self.invoke("fixes", *self.args, "--hang-reports", "--prewarm", "--aa", "taa")
+        self.assertEqual(on["fixes"], dict(settings.DEFAULTS, aa="taa", prewarm=True, hang_reports=True))
+        off = self.invoke("fixes", *self.args, "--no-hang-reports")
+        self.assertEqual(off["fixes"], dict(settings.DEFAULTS, aa="taa", prewarm=True))
 
     def test_no_display_arguments_and_launcher_can_acquire_the_lock_immediately(self):
         fixture(self.out, launcher=True)

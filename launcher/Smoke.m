@@ -31,27 +31,8 @@ static void Choose(NSPopUpButton *menu, NSString *value) {
     CHECK([menu sendAction:menu.action to:menu.target]);
 }
 
-static void Exercise(void) {
-    FOYSettings *store = [[FOYSettings alloc] initWithDirectory:Fixture()];
-    CHECK(![store load]);
-    NSView *view = nil;
-    for (NSWindow *window in NSApp.windows)
-        if ([window.title isEqual:@"FOY Launcher"]) view = window.contentView;
-    CHECK(view);
-    NSMutableDictionary<NSString *, NSButton *> *buttons = [NSMutableDictionary dictionary];
-    NSMutableDictionary<NSString *, NSPopUpButton *> *menus = [NSMutableDictionary dictionary];
-    for (NSView *child in view.subviews) {
-        if ([child isKindOfClass:NSPopUpButton.class]) menus[child.accessibilityLabel] = (id)child;
-        else if ([child isKindOfClass:NSButton.class]) buttons[((NSButton *)child).title] = (id)child;
-    }
-    CHECK(buttons.count == 4 && menus.count == 1);
-    NSButton *prewarm = buttons[@"Warm up shaders"];
-    CHECK(prewarm.enabled && prewarm.state == NSControlStateValueOn);
-    NSPopUpButton *aa = menus[@"Anti-aliasing"];
-    CHECK([[aa.itemArray valueForKey:@"representedObject"] isEqual:@[@"game", @"taa", @"fxaa", @"smaa", @"off"]]);
-    CHECK([aa.itemArray.firstObject.title isEqual:@"Use game setting"]);
-    CHECK([aa.selectedItem.representedObject isEqual:@"taa"]);
-    CHECK(!buttons[@"Save"].enabled && buttons[@"Play"].enabled && buttons[@"Restore Defaults"].enabled);
+static void Snapshot(NSView *view, NSString *name) {
+    [view displayIfNeeded];
     NSBitmapImageRep *image = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
     [view cacheDisplayInRect:view.bounds toBitmapImageRep:image];
     // AppKit draws the panel background separately from the content view.
@@ -65,27 +46,63 @@ static void Exercise(void) {
     }];
     [NSGraphicsContext restoreGraphicsState];
     NSData *png = [image representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-    CHECK([png writeToURL:[Fixture() URLByAppendingPathComponent:@"panel.png"] atomically:YES]);
+    CHECK([png writeToURL:[Fixture() URLByAppendingPathComponent:name] atomically:YES]);
+}
+
+static void Exercise(void) {
+    FOYSettings *store = [[FOYSettings alloc] initWithDirectory:Fixture()];
+    CHECK(![store load]);
+    NSView *view = nil;
+    for (NSWindow *window in NSApp.windows)
+        if ([window.title isEqual:@"FOY Launcher"]) view = window.contentView;
+    CHECK(view);
+    NSMutableDictionary<NSString *, NSButton *> *buttons = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSPopUpButton *> *menus = [NSMutableDictionary dictionary];
+    for (NSView *child in view.subviews) {
+        if ([child isKindOfClass:NSPopUpButton.class]) menus[child.accessibilityLabel] = (id)child;
+        else if ([child isKindOfClass:NSButton.class]) buttons[((NSButton *)child).title] = (id)child;
+    }
+    CHECK(buttons.count == 5 && menus.count == 1);
+    NSButton *prewarm = buttons[@"Warm up shaders"];
+    NSButton *reports = buttons[@"Save local hang reports"];
+    CHECK(prewarm.enabled && prewarm.state == NSControlStateValueOn);
+    CHECK(reports.enabled && reports.state == NSControlStateValueOn);
+    NSPopUpButton *aa = menus[@"Anti-aliasing"];
+    CHECK([[aa.itemArray valueForKey:@"representedObject"] isEqual:@[@"game", @"taa", @"fxaa", @"smaa", @"off"]]);
+    CHECK([aa.itemArray.firstObject.title isEqual:@"Use game setting"]);
+    CHECK([aa.selectedItem.representedObject isEqual:@"taa"]);
+    CHECK(!buttons[@"Save"].enabled && buttons[@"Play"].enabled && buttons[@"Restore Defaults"].enabled);
+    Snapshot(view, @"enabled.png");
     [buttons[@"Restore Defaults"] performClick:nil];
     CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
     CHECK([aa.selectedItem.representedObject isEqual:@"game"] && !buttons[@"Restore Defaults"].enabled);
-    CHECK(prewarm.state == NSControlStateValueOff);
+    CHECK(prewarm.state == NSControlStateValueOff && reports.state == NSControlStateValueOff);
+    Snapshot(view, @"defaults.png");
+    [reports performClick:nil];
+    CHECK(buttons[@"Save"].enabled && buttons[@"Restore Defaults"].enabled);
+    [buttons[@"Save"] performClick:nil];
+    CHECK(![store load] && [store.values[@"hang_reports"] boolValue] && !store.values[@"prewarm"]);
     [prewarm performClick:nil];
     CHECK(buttons[@"Save"].enabled && buttons[@"Restore Defaults"].enabled);
     [buttons[@"Save"] performClick:nil];
     CHECK(![store load] && [store.values[@"aa"] isEqual:@"game"] && [store.values[@"prewarm"] boolValue]);
+    CHECK([store.values[@"hang_reports"] boolValue]);
     for (NSString *choice in @[@"fxaa", @"smaa", @"off", @"game"]) {
         Choose(aa, choice);
         CHECK(buttons[@"Save"].enabled);
         [buttons[@"Save"] performClick:nil];
         CHECK(![store load] && [store.values[@"aa"] isEqual:choice] && [store.values[@"prewarm"] boolValue]);
-        CHECK(!buttons[@"Save"].enabled);
+        CHECK([store.values[@"hang_reports"] boolValue] && !buttons[@"Save"].enabled);
     }
+    [reports performClick:nil];
+    [buttons[@"Save"] performClick:nil];
+    CHECK(![store load] && !store.values[@"hang_reports"] && [store.values[@"prewarm"] boolValue]);
     [prewarm performClick:nil];
     [buttons[@"Save"] performClick:nil];
     CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
     Choose(aa, @"taa");
     [prewarm performClick:nil];
+    [reports performClick:nil];
     [buttons[@"Play"] performClick:nil];
 }
 

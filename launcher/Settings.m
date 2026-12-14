@@ -10,7 +10,7 @@ NSDictionary *FOYDefaults(void) {
     return @{@"version": @1, @"aa": @"game"};
 }
 
-static BOOL Playable(int dir, BOOL *supportsPrewarm) {
+static BOOL Playable(int dir, NSArray **controls) {
     NSData *appID = FOYReadFile(dir, "steam_appid.txt", 64, NULL);
     NSString *steam = appID ? [[NSString alloc] initWithData:appID encoding:NSASCIIStringEncoding] : nil;
     if (![[steam stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] isEqual:FOY_STEAM_ID])
@@ -21,8 +21,7 @@ static BOOL Playable(int dir, BOOL *supportsPrewarm) {
         || ![fixes isKindOfClass:NSDictionary.class] || ![fixes[@"version"] isEqual:@1]
         || fixes[@"aa"] != (__bridge id)kCFBooleanTrue
         || ![manifest[@"arch"] isEqual:@"arm64"] || ![manifest[@"bundle_identifier"] isEqual:FOYPlayerID]) return NO;
-    NSArray *controls = fixes[@"controls"];
-    *supportsPrewarm = [controls isKindOfClass:NSArray.class] && [controls containsObject:@"prewarm"];
+    *controls = [fixes[@"controls"] isKindOfClass:NSArray.class] ? fixes[@"controls"] : @[];
     int app = FOYOpenDirectory(dir, (FOY_NAME @".app").fileSystemRepresentation);
     if (app < 0) return NO;
     int contents = FOYOpenDirectory(app, "Contents");
@@ -80,20 +79,23 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
         struct stat transaction;
         if (!fstatat(dir, ".foy-transaction.json", &transaction, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
             return @"Finish the interrupted upgrade with the converter, then reopen the launcher.";
-        BOOL supportsPrewarm = NO;
-        if (!Playable(dir, &supportsPrewarm)) return @"Keep the launcher beside the playable game, manifest and Steam app ID.";
+        NSArray *controls;
+        if (!Playable(dir, &controls)) return @"Keep the launcher beside the playable game, manifest and Steam app ID.";
         BOOL missing;
         NSData *bytes = FOYReadFile(dir, FOYSettingsFile, FOYSettingsLimit, &missing);
         if (!bytes && !missing) return @"Cannot read foy-fixes.json. Check the file and its permissions.";
+        NSDictionary *values = pending ?: (missing ? FOYDefaults() : FOYDecodeSettings(bytes));
+        if (!FOYValidSettings(values)) return @"Check foy-fixes.json. Use the converter to update older settings.";
+        if (values[@"prewarm"] && ![controls containsObject:@"prewarm"])
+            return @"Update the game with the converter to use shader warm-up.";
+        if (values[@"hang_reports"] && ![controls containsObject:@"hang-reports"])
+            return @"Update the game with the converter to save local hang reports.";
         if (!pending) {
-            NSDictionary *loaded = missing ? FOYDefaults() : FOYDecodeSettings(bytes);
-            if (!FOYValidSettings(loaded)) return @"Check foy-fixes.json. Use the converter to update older settings.";
-            if (!supportsPrewarm && loaded[@"prewarm"]) return @"Update the game with the converter to use shader warm-up.";
-            _supportsPrewarm = supportsPrewarm;
+            _supportsPrewarm = [controls containsObject:@"prewarm"];
+            _supportsHangReports = [controls containsObject:@"hang-reports"];
             _snapshot = bytes;
-            _values = loaded;
+            _values = values;
         } else {
-            if (!supportsPrewarm && pending[@"prewarm"]) return @"Update the game with the converter to use shader warm-up.";
             if (!(_snapshot == bytes || [_snapshot isEqualToData:bytes]))
                 return @"Settings changed outside this window. Reopen the launcher to load them.";
             if ([_values isEqual:pending]) return nil;
@@ -111,11 +113,12 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
 - (NSString *)load {
     _values = nil;
     _supportsPrewarm = NO;
+    _supportsHangReports = NO;
     return [self access:nil];
 }
 
 - (NSString *)save:(NSDictionary *)values {
-    if (!_values || !FOYValidSettings(values)) return @"Check the rendering options before saving.";
+    if (!_values || !FOYValidSettings(values)) return @"Check the launcher settings before saving.";
     return [self access:FOYCanonicalSettings(values)];
 }
 @end

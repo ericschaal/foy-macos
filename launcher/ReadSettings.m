@@ -7,9 +7,14 @@ const char FOYSettingsFile[] = "foy-fixes.json";
 
 BOOL FOYValidSettings(NSDictionary *settings) {
     if (![settings isKindOfClass:NSDictionary.class]) return NO;
-    id prewarm = settings[@"prewarm"];
-    if (settings.count != (prewarm ? 3 : 2) ||
-        (prewarm && CFGetTypeID((__bridge CFTypeRef)prewarm) != CFBooleanGetTypeID())) return NO;
+    NSUInteger fields = 2;
+    for (NSString *key in @[@"prewarm", @"hang_reports"]) {
+        id flag = settings[key];
+        if (!flag) continue;
+        if (flag != (__bridge id)kCFBooleanTrue && flag != (__bridge id)kCFBooleanFalse) return NO;
+        ++fields;
+    }
+    if (settings.count != fields) return NO;
     NSNumber *version = settings[@"version"];
     return [version isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)version) == CFNumberGetTypeID()
         && !CFNumberIsFloatType((__bridge CFNumberRef)version) && [version isEqual:@1]
@@ -17,9 +22,10 @@ BOOL FOYValidSettings(NSDictionary *settings) {
 }
 
 NSDictionary *FOYCanonicalSettings(NSDictionary *settings) {
-    if (settings[@"prewarm"] == (__bridge id)kCFBooleanFalse)
-        return @{@"version": @1, @"aa": settings[@"aa"]};
-    return settings;
+    NSMutableDictionary *result = [settings mutableCopy];
+    for (NSString *key in @[@"prewarm", @"hang_reports"])
+        if (settings[key] == (__bridge id)kCFBooleanFalse) [result removeObjectForKey:key];
+    return [result copy];
 }
 
 int FOYOpenDirectory(int parent, const char *path) {

@@ -21,9 +21,10 @@ def main():
         (folder / ".foy-test-only").touch()
         (folder / "manifest.json").write_text(json.dumps(dict(
             game=NAME, diagnostic=False, bundle_identifier=identifier, arch="arm64",
-            fixes=dict(version=1, aa=True, controls=["aa", "prewarm"]))))
+            fixes=dict(version=1, aa=True, controls=["aa", "prewarm", "hang-reports"]))))
         (folder / "steam_appid.txt").write_text(STEAM_ID + "\n")
-        settings.write(folder, dict(settings.DEFAULTS, aa="taa", prewarm=True))
+        enabled = dict(settings.DEFAULTS, aa="taa", prewarm=True, hang_reports=True)
+        settings.write(folder, enabled)
         for app, exe, bundle_id, source, extra in (
             (APP_NAME, "FountainOfYouth", identifier, "Smoke.m", ["-DFOY_STUB"]),
             (APP, EXE, identifier + ".launcher", "Launcher.m", [HERE / "Smoke.m"]),
@@ -42,14 +43,15 @@ def main():
             if receipt.exists():
                 break
             time.sleep(0.05)
-        if settings.read(folder) != {"version": 1, "aa": "taa", "prewarm": True}:
-            raise RuntimeError("Play did not save both rendering options")
+        if settings.read(folder) != enabled:
+            raise RuntimeError("Play did not save the selected launcher settings")
         if not receipt.is_file() or json.loads(receipt.read_text()) != []:
             raise RuntimeError("Expected the disposable player to start with zero launch arguments")
-        with tempfile.NamedTemporaryFile(prefix="panel-", suffix=".png", dir=scratch, delete=False) as image:
-            with (folder / "panel.png").open("rb") as source:
-                shutil.copyfileobj(source, image)
-        print("AA and shader warm-up passed. Play supplied no launch arguments. Panel snapshot:", image.name)
+        previews = Path(tempfile.mkdtemp(prefix="panels-", dir=scratch))
+        for name in ("defaults.png", "enabled.png"):
+            shutil.copyfile(folder / name, previews / name)
+        print("AA, shader warm-up and local hang reports passed. Play supplied no launch arguments.")
+        print("Panel previews saved in", previews)
 
 
 if __name__ == "__main__":

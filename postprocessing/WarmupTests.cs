@@ -211,6 +211,10 @@ namespace UnityEngine.Rendering.PostProcessing
                 "{\"version\":1,\"aa\":\"taa\",\"prewarm\":\"true\"}",
                 "{\"version\":1,\"aa\":\"taa\",\"prewarm\":1}",
                 "{\"version\":1,\"aa\":\"taa\",\"prewarm\":null}",
+                "{\"version\":1,\"aa\":\"taa\",\"hang_reports\":1}",
+                "{\"version\":1,\"aa\":\"taa\",\"hang_reports\":\"true\"}",
+                "{\"version\":1,\"aa\":\"taa\",\"hang_reports\":null}",
+                "{\"version\":1,\"aa\":\"taa\",\"hang_reports\":false,\"hang\\u005freports\":true}",
                 "{\"version\":1,\"prewarm\":true,\"prew\\u0061rm\":true}",
                 "{\"version\":1,\"aa\":\"off\",\"aa\":\"taa\"}",
                 "{\"version\":1,\"aa\":\"x\",\"prewarm\":true}",
@@ -223,6 +227,12 @@ namespace UnityEngine.Rendering.PostProcessing
                   ShaderWarmup.calls == 0, "explicit off keeps AA");
             Check(Start("{\"prew\\u0061rm\":true,\"aa\":\"game\",\"version\":1}") == "game" &&
                   ShaderWarmup.calls == 1, "warmup independent of AA override");
+            Check(Start("{\"version\":1,\"hang_reports\":true,\"aa\":\"taa\"}") == "taa" &&
+                  ShaderWarmup.calls == 0, "native reporting does not enable warmup");
+            Check(Start("{\"version\":1,\"aa\":\"fxaa\",\"hang_reports\":true,\"prewarm\":true}") == "fxaa" &&
+                  ShaderWarmup.calls == 1, "all optional settings can coexist");
+            Check(Start("{\"hang\\u005freports\":false,\"prewarm\":true,\"aa\":\"smaa\",\"version\":1}") == "smaa" &&
+                  ShaderWarmup.calls == 1, "native reporting does not disable rendering settings");
             Check(Start(enabled) == "taa" && ShaderWarmup.calls == 1 && Object.destroyed == 1,
                   "one available variant and temporary collection released");
             Check(Requested() == "0000,8191" && ShaderWarmup.variant.shader == first &&

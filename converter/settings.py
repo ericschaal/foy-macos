@@ -14,6 +14,7 @@ from .files import move_exclusive
 FILE = "foy-fixes.json"
 DEFAULTS = {"version": 1, "aa": "game"}
 AA = ("game", "taa", "fxaa", "smaa", "off")
+FLAGS = ("prewarm", "hang_reports")
 PREPARE_ARGS = ("-foy-prepare-shaders", "-max-async-pso-job-count", "1")
 
 
@@ -32,15 +33,13 @@ def locked(directory):
 
 
 def validate(value):
-    if (type(value) is not dict or value.keys() - {"prewarm"} != DEFAULTS.keys()
+    if (type(value) is not dict or value.keys() - set(FLAGS) != DEFAULTS.keys()
             or type(value["version"]) is not int or value["version"] != 1
-            or type(value.get("prewarm", False)) is not bool
+            or any(type(value.get(k, False)) is not bool for k in FLAGS)
             or value["aa"] not in AA):
         raise ValueError(f"Invalid or unsupported {FILE}. Preserve it before replacing it.")
-    # Keep the original two-key representation whenever warm-up is off.
-    if value.get("prewarm") is False:
-        return {key: value[key] for key in DEFAULTS}
-    return value
+    # Keep the original representation when optional flags are off.
+    return {k: v for k, v in value.items() if k not in FLAGS or v}
 
 
 def _unique(pairs):
@@ -85,8 +84,8 @@ def read(directory, *, legacy=False):
 def write(directory, value, *, legacy=False):
     """Call under locked(directory) when modifying an existing installation."""
     value = validate(value)
-    if legacy and value.get("prewarm"):
-        raise ValueError("This launcher predates shader warm-up. Run 'foy convert' to update it first.")
+    if legacy and any(value.get(k) for k in FLAGS):
+        raise ValueError("This launcher predates these settings. Run 'foy convert' to update it first.")
     before = _read(directory)
     if before is not None and _decode(before, legacy) == value:
         return
@@ -112,9 +111,9 @@ def write(directory, value, *, legacy=False):
         raise ValueError("Failed to verify saved launcher settings")
 
 
-def update(old, *, aa=None, prewarm=None, reset=False):
+def update(old, *, aa=None, prewarm=None, hang_reports=None, reset=False):
     if reset:
-        if aa is not None or prewarm is not None:
+        if aa is not None or prewarm is not None or hang_reports is not None:
             raise ValueError("Use --reset on its own")
         return DEFAULTS.copy()
     result = old.copy()
@@ -122,4 +121,6 @@ def update(old, *, aa=None, prewarm=None, reset=False):
         result["aa"] = aa
     if prewarm is not None:
         result["prewarm"] = prewarm
+    if hang_reports is not None:
+        result["hang_reports"] = hang_reports
     return validate(result)
