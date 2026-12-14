@@ -79,6 +79,10 @@ programs in `msl/`. Only the manifest identifies the current set.
   pass writes the destination array layer directly, which HLSLcc translates to
   `render_target_array_index`. Its SM4 geometry fallback stays D3D-only. The
   tests compare the fallback and original D3D bytecode to the supplied data.
+* **Light Streaks.** The luminance pass uses the camera's color format. Metal
+  rejected its RGB-only fragment output on RGBA targets. The conversion retains
+  its RGB calculations and passes through the sampled alpha. The corrected pass
+  linked on RGBA16Float, RG11B10Float, BGRA8Unorm and RGBA8Unorm.
 
 ## Measured coverage
 

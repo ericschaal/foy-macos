@@ -82,6 +82,16 @@ class StagingTest(unittest.TestCase):
             self.assertEqual(group[1]["m_BlobIndex"], index)
             self.assertNotIn(b"DXBC", metal[index])
 
+    def test_light_streaks_camera_target(self):
+        tree = objects(BUILD / "staged", "resources.assets")[8668].read_typetree()
+        self.assertEqual(tree["m_ParsedForm"]["m_Name"], "Hidden/SC Post Effects/Light Streaks")
+        first = tree["m_ParsedForm"]["m_SubShaders"][0]["m_Passes"][0]
+        fragment, = (p for g in first["progFragment"]["m_PlayerSubPrograms"]
+                     for p in g if p["m_GpuProgramType"] == 24)
+        code = programs(tree, 14)[fragment["m_BlobIndex"]]
+        self.assertIn(b"float4 SV_Target0 [[ color(", code)
+        self.assertIn(b"output.SV_Target0.w = u_xlat0.w;", code)
+
 
 if __name__ == "__main__":
     unittest.main()

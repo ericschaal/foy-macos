@@ -182,6 +182,26 @@ def expand_shared_resources(tree, stats):
 
 
 def patch_graphics(tree, stats):
+    if tree["m_ParsedForm"]["m_Name"] == "Hidden/SC Post Effects/Light Streaks":
+        # The luminance pass writes RGB to a temporary target in the camera's
+        # format. Metal rejects the three-channel output on RGBA attachments.
+        # Preserve its sampled alpha while leaving all RGB calculations intact.
+        cached = inject.cached_msl
+
+        def camera_color(blob):
+            source = cached(blob)
+            if metalsub.dxbc_hash(blob) != "f72108827a7b82fb":
+                return source
+            if (source.count(b"float3 SV_Target0 [[ color(") != 1
+                    or source.count(b"u_xlat0 = tex0.sample(") != 1
+                    or source.count(b"return output;") != 1):
+                raise ValueError("Unexpected Light Streaks luminance program")
+            stats["camera_color_outputs"] += 1
+            return (source.replace(b"float3 SV_Target0", b"float4 SV_Target0")
+                    .replace(b"return output;", b"output.SV_Target0.w = u_xlat0.w;\n    return output;"))
+
+        with patch.object(inject, "cached_msl", camera_color):
+            return inject.patch_shader(tree, stats)
     if not expand_shared_resources(tree, stats):
         return inject.patch_shader(tree, stats)
     # In these materials $Globals is cb0. Numeric offsets alone also match
