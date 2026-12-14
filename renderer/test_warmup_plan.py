@@ -33,6 +33,16 @@ class LabPlanTests(unittest.TestCase):
                          b"3\t4\tA\t00000300\tLIGHT\n4\t8\tB\t00000300\t\n"
                          b"1\t0\tC\t00000300\t\n2\t0\tD\t00000300\t\n")
 
+    def test_remapping_keeps_exact_shader_keys_with_duplicate_names(self):
+        source = b"6\t4\tA\t00000300\tLIGHT\t0000\n1\t8\tA\t00000300\t\t0001\n"
+        receipt = dict(format=2, rows=2, scenes=3, scene_rows=[1, 1, 1],
+                       bytes=len(source), sha256=sha256(source).hexdigest())
+        self.assertEqual(for_islands(source, receipt, [2]),
+                         b"1\t4\tA\t00000300\tLIGHT\t0000\n2\t8\tA\t00000300\t\t0001\n")
+        for incompatible in (dict(receipt, format=1), dict(receipt, format=3)):
+            with self.assertRaises(ValueError):
+                for_islands(source, incompatible, [2])
+
     def test_full_sweep_counts_extra_instances_separately_and_rejects_bad_evidence(self):
         path = Mock()
         stats = dict(smoke_only=True, enabled=True, variants=4)

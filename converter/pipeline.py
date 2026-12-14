@@ -64,16 +64,40 @@ def _links():
     return len(seen)
 
 
+def _check_shader_catalog(refs, by_index):
+    """Each numbered resource maps to one distinct external Unity PPtr."""
+    if set(by_index) != set(range(len(refs))):
+        raise ValueError("Metal warmup catalog indices are missing or out of range")
+    previous = None
+    for ref in refs:
+        if not isinstance(ref, dict) or ref.keys() != {"m_FileID", "m_PathID"}:
+            raise ValueError("Invalid Metal warmup catalog reference")
+        file_id, path_id = ref["m_FileID"], ref["m_PathID"]
+        if (type(file_id) is not int or not 0 < file_id < 2**31
+                or type(path_id) is not int or not -2**63 <= path_id < 2**63 or not path_id
+                or previous is not None and (file_id, path_id) <= previous):
+            raise ValueError("Invalid, repeated or unsorted Metal warmup catalog reference")
+        previous = file_id, path_id
+
+
 def _warmup(directory, manifest, *, scenes):
     """Check that the signed local plan and the advertised player feature agree."""
     plan = directory / APP_NAME / "Contents/Resources/FOYWarmup.tsv"
-    controls = manifest.get("fixes", {}).get("controls", [])
-    if "prewarm" not in controls and "warmup" not in manifest and not os.path.lexists(plan):
+    fixes = manifest.get("fixes", {})
+    controls = fixes.get("controls", []) if isinstance(fixes, dict) else None
+    if not isinstance(controls, list) or not all(isinstance(c, str) for c in controls):
+        raise ValueError("Invalid Metal warmup capabilities")
+    catalog = "prepare-shaders" in controls
+    if not catalog and "prewarm" not in controls and "warmup" not in manifest and not os.path.lexists(plan):
         return None  # Older conversions have no plan.
     meta = manifest.get("warmup")
     if ("prewarm" not in controls or not isinstance(meta, dict) or not plan.is_file()
             or plan.is_symlink() or plan.stat().st_size > 1024 * 1024):
         raise ValueError("Missing or unexpected Metal warmup plan")
+    # Earlier five-column plans had no format field, even when they had a catalog.
+    indexed = "format" in meta
+    if indexed and (type(meta["format"]) is not int or meta["format"] != 2 or not catalog):
+        raise ValueError("Unsupported Metal warmup catalog format or capability")
     entry = manifest.get("entry")
     executable = directory / APP_NAME / "Contents/MacOS/FountainOfYouth"
     if (not isinstance(entry, dict) or entry.get("option") != "-max-async-pso-job-count"
@@ -84,7 +108,8 @@ def _warmup(directory, manifest, *, scenes):
     rows = payload.splitlines()
     counts = meta.get("scene_rows")
     covered, total = meta.get("covered_references"), meta.get("references")
-    if (meta.get("backend") != "metal-async" or len(payload) != meta.get("bytes")
+    if (meta.get("backend") != "metal-async" or any(type(meta.get(k)) is not int for k in ("bytes", "rows", "scenes"))
+            or len(payload) != meta.get("bytes")
             or hashlib.sha256(payload).hexdigest() != meta.get("sha256")
             or not 0 < len(rows) <= 8192 or len(rows) != meta.get("rows")
             or not isinstance(counts, list) or len(counts) != scenes or meta.get("scenes") != scenes
@@ -94,8 +119,16 @@ def _warmup(directory, manifest, *, scenes):
     # Check the actual requests, independently of the builder's exclusion counts.
     actual = [0] * scenes
     names = set()
+    by_index = {}
     for row in rows:
-        mask, kind, name, layout, keys = row.split(b"\t")
+        fields = row.split(b"\t")
+        if len(fields) != (6 if indexed else 5):
+            raise ValueError("Unexpected Metal warmup column count")
+        mask, kind, name, layout, keys = fields[:5]
+        if indexed:
+            slot = fields[5]
+            if len(slot) != 4 or not slot.isdigit() or by_index.setdefault(int(slot), name) != name:
+                raise ValueError("Invalid Metal warmup catalog index or inconsistent shader name")
         if (not mask.isdigit() or not 0 < int(mask) < 1 << scenes or kind not in (b"0", b"4", b"5", b"8")
                 or not name or not 0 < len(layout) <= 112 or len(layout) % 8):
             raise ValueError("Invalid Metal warmup request")
@@ -111,12 +144,17 @@ def _warmup(directory, manifest, *, scenes):
             actual[i] += (bits >> i) & 1
     if actual != counts:
         raise ValueError("Metal warmup plan has inconsistent scene coverage")
-    if "prepare-shaders" in controls:
+    if catalog:
         refs = meta.get("shader_resources")
+        player = manifest.get("settings")
+        manager = player.get("ResourceManager") if isinstance(player, dict) else None
+        count = manager.get("shader_references") if isinstance(manager, dict) else None
         if (not isinstance(refs, list) or not len(names) <= len(refs) <= 8192
-                or meta.get("shader_names") != len(names)
-                or manifest.get("settings", {}).get("ResourceManager", {}).get("shader_references") != len(refs)):
+                or type(meta.get("shader_names")) is not int or meta["shader_names"] != len(names)
+                or type(count) is not int or count != len(refs)):
             raise ValueError("Metal warmup shader catalog differs from the plan")
+        if indexed:
+            _check_shader_catalog(refs, by_index)
     return dict(backend=meta["backend"], rows=len(rows), scenes=scenes, shader_names=len(names),
                 covered_references=covered, references=total)
 

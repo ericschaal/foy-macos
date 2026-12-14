@@ -51,8 +51,8 @@ class PlayerDefaults(unittest.TestCase):
         root = Path(os.environ["FOY_CANDIDATE_DIR"])
         data = root / APP_NAME / "Contents/Resources/Data"
         receipt = json.loads((root / "manifest.json").read_bytes())["warmup"]
-        rows = (data.parent / "FOYWarmup.tsv").read_text().splitlines()
-        names = {row.split("\t")[2] for row in rows}
+        rows = [line.split("\t") for line in (data.parent / "FOYWarmup.tsv").read_text().splitlines()]
+        names = {row[2] for row in rows}
 
         def table(folder):
             file = UnityPy.load(str(folder / "globalgamemanagers")).file
@@ -72,7 +72,7 @@ class PlayerDefaults(unittest.TestCase):
             self.assertTrue(1 <= i <= len(files))
             selected[files[i - 1]].add(ref["m_PathID"])
         self.assertEqual(sum(map(len, selected.values())), len(aliases))
-        found = set()
+        found = {}
         for filename, ids in selected.items():
             path = data / filename
             if filename.casefold() == "library/unity default resources":
@@ -81,8 +81,18 @@ class PlayerDefaults(unittest.TestCase):
             for pid in ids:
                 obj = file.objects[pid]
                 self.assertEqual(obj.type.name, "Shader")
-                found.add(obj.read_typetree()["m_ParsedForm"]["m_Name"])
+                found[filename, pid] = obj.read_typetree()["m_ParsedForm"]["m_Name"]
             del obj, file
             gc.collect()
-        self.assertEqual(names, found)
+        self.assertEqual(names, set(found.values()))
         self.assertEqual(len(names), receipt["shader_names"])
+        if receipt.get("format") == 2:
+            catalog = {key: found[files[ref["m_FileID"] - 1], ref["m_PathID"]] for key, ref in aliases}
+            used = set()
+            for _, _, name, _, _, slot in rows:
+                self.assertRegex(slot, r"^[0-9]{4}$")
+                key = "foyshaderwarmup/" + slot
+                self.assertIn(key, catalog)
+                self.assertEqual(catalog[key], name, key)
+                used.add(key)
+            self.assertEqual(used, set(catalog))

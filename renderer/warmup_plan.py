@@ -28,8 +28,9 @@ def trial_settings(directory, enabled):
 
 def for_islands(plan, receipt, islands):
     """Keep all startup rows, remapping scene callbacks to actual lab indices."""
+    version = receipt.get("format", 1)
     if (len(plan) != receipt["bytes"] or sha256(plan).hexdigest() != receipt["sha256"]
-            or len(plan.splitlines()) != receipt["rows"]):
+            or len(plan.splitlines()) != receipt["rows"] or version not in (1, 2)):
         raise ValueError("Warmup plan differs from its converter receipt")
     if (not islands or len(set(islands)) != len(islands)
             or any(type(i) is not int or not 0 <= i < receipt["scenes"] for i in islands)):
@@ -37,7 +38,7 @@ def for_islands(plan, receipt, islands):
     result, totals = bytearray(), [0] * len(islands)
     for row in plan.splitlines(keepends=True):
         head, sep, body = row.partition(b"\t")
-        if not sep or not head.isdigit() or body.count(b"\t") != 3:
+        if not sep or not head.isdigit() or body.count(b"\t") != (4 if version == 2 else 3):
             raise ValueError("Unexpected warmup row")
         old, mask = int(head), 0
         for i, island in enumerate(islands):

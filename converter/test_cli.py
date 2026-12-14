@@ -289,3 +289,46 @@ class CommandTests(unittest.TestCase):
             updated = dict(meta, bytes=len(unsafe), sha256=hashlib.sha256(unsafe).hexdigest())
             with self.assertRaisesRegex(ValueError, "Unsupported"):
                 pipeline._warmup(self.out, dict(current, warmup=updated), scenes=2)
+
+    def test_exact_shader_catalog_distinguishes_same_name_resources(self):
+        fixture(self.out, "fixture")
+        path = self.out / APP_NAME / "Contents/Resources/FOYWarmup.tsv"
+        path.parent.mkdir()
+        payload = (b"1\t4\tA\t00000300\tLIGHT\t0001\n"
+                   b"1\t4\tA\t00000300\tLIGHT\t0000\n"
+                   b"1\t8\tA\t00000300\t\t0001\n"
+                   b"1\t0\tB\t00000300\t\t0002\n")
+        a, b, c = [dict(m_FileID=i, m_PathID=j) for i, j in ((1, 7), (1, 9), (2, 7))]
+        metadata = dict(format=2, backend="metal-async", rows=4, scenes=1, scene_rows=[4],
+                        covered_references=3, references=4, shader_names=2, shader_resources=[a, b, c])
+        manifest = dict(fixes=dict(controls=["aa", "prewarm", "prepare-shaders"]),
+                        entry=dict(option="-max-async-pso-job-count", value="1",
+                                   sha256=hashlib.sha256(b"fixture").hexdigest()),
+                        settings=dict(ResourceManager=dict(shader_references=3)))
+
+        def verify(raw=payload, meta=metadata, **changes):
+            path.write_bytes(raw)
+            warmup = dict(meta, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+            return pipeline._warmup(self.out, dict(manifest, warmup=warmup, **changes), scenes=1)
+
+        self.assertEqual(verify()["shader_names"], 2)
+        with self.assertRaises(ValueError):
+            verify(fixes=dict(controls=["aa", "prewarm"]))
+        for slot in (b"000", b"00000", b"+000", b"000A", b"0003", b"0001", b"00\xc2\xb2"):
+            with self.subTest(slot=slot), self.assertRaises(ValueError):
+                verify(payload.replace(b"0000\n", slot + b"\n"))
+        with self.assertRaisesRegex(ValueError, "inconsistent shader name"):
+            verify(payload.replace(b"8\tA", b"8\tB"))
+        for refs in ([a, a, c], [b, a, c], [a, b, None], [a, b, {}],
+                     [a, b, dict(c, m_PathID=0)], [a, b, dict(c, m_FileID=True)]):
+            with self.subTest(refs=refs), self.assertRaises(ValueError):
+                verify(meta=dict(metadata, shader_resources=refs))
+        for version in (None, 1, 2.0, "2", 3):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                verify(meta=dict(metadata, format=version))
+        legacy = metadata.copy()
+        del legacy["format"]
+        with self.assertRaisesRegex(ValueError, "column"):
+            verify(meta=legacy)
+        with self.assertRaisesRegex(ValueError, "column"):
+            verify(payload.replace(b"\t0001\n", b"\n"))
