@@ -40,7 +40,8 @@ PY
 "$PYTHON" text/build.py
 sh graphics/build.sh
 "$PYTHON" -m unittest compatibility.test_mesh_access compatibility.test_managed_mesh \
-    compatibility.test_gpui diagnostics.test_lobby diagnostics.test_host renderer.test_check \
+    compatibility.test_gpui diagnostics.test_lobby diagnostics.test_host diagnostics.test_crossplay renderer.test_check \
     renderer.test_camera_fixture renderer.test_daylight renderer.test_water text.test_build
 "$PYTHON" assemble.py
+"$PYTHON" -m diagnostics.crossplay
 sh compatibility/check.sh
