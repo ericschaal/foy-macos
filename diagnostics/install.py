@@ -39,7 +39,8 @@ def build(managed):
                     ROOT / "diagnostics/ControllerChecks.cs", ROOT / "diagnostics/ShadowTrace.cs",
                     ROOT / "diagnostics/FlickerCapture.cs", ROOT / "diagnostics/LightingCapture.cs",
                     ROOT / "diagnostics/FramePerformance.cs", ROOT / "diagnostics/OverrideChecks.cs",
-                    ROOT / "diagnostics/ErrorTrace.cs", ROOT / "diagnostics/CrestObservation.cs")
+                    ROOT / "diagnostics/ErrorTrace.cs", ROOT / "diagnostics/CrestObservation.cs",
+                    ROOT / "diagnostics/EntityChecks.cs")
     return (BUILD / DLL).read_bytes()
 
 

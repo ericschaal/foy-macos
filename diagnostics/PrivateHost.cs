@@ -279,6 +279,7 @@ namespace FoyDiagnostics
                     $"\"vsync\":{QualitySettings.vSyncCount},\"target_fps\":{Application.targetFrameRate}," +
                     $"\"shadows_m\":{Number(QualitySettings.shadowDistance)},\"textures\":{Texture.currentTextureMemory}");
                 Emit("playable", $"\"restored\":{Bool(restored)},\"seconds\":{Number(Now - readySince)}");
+                if (traceErrors && reload) CheckStoredChildren();
                 TracePlayer();
                 if (!reload) sceneName = LoadManager.Instance.GetLastLoadedSceneName();
                 Menu.Instance.ShowGameMenu();
@@ -304,6 +305,7 @@ namespace FoyDiagnostics
                     || header.IsBroken || header.SaveInterrupted || header.LastScene != sceneName
                     || String.IsNullOrEmpty(sceneName)) { StopHost("invalid_save"); return; }
                 Emit("save", "\"complete\":true");
+                if (traceErrors) CheckStoredChildren();
                 Menu.Instance.ShowGameMenu();
                 Advance("quit_menu");
                 return;

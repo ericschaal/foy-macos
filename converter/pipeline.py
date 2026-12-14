@@ -19,7 +19,7 @@ TESTS = (
     "converter.test_settings", "converter.test_publish", "converter.test_cli",
     "compatibility.test_audit", "compatibility.test_mesh_access", "compatibility.test_managed_mesh",
     "compatibility.test_gpui", "diagnostics.test_lobby", "diagnostics.test_host",
-    "diagnostics.test_crossplay", "diagnostics.test_flicker", "diagnostics.test_pan",
+    "diagnostics.test_crossplay", "diagnostics.test_errors", "diagnostics.test_flicker", "diagnostics.test_pan",
     "diagnostics.test_performance", "diagnostics.test_shimmer", "diagnostics.test_shadow_trace",
     "diagnostics.test_cascade_edge", "diagnostics.test_overrides", "input.test_build",
     "text.test_build", "postprocessing.test_build", "renderer.test_camera_fixture",
