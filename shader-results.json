@@ -1,0 +1,2427 @@
+{
+  "device": "Apple M5 Pro",
+  "msl": "2.3",
+  "compute": {
+    "baseline_passed": 91,
+    "final_passed": 126,
+    "programs": [
+      {
+        "asset": "CSTreeInstantiationKernel",
+        "file": "resources.assets",
+        "id": 0,
+        "kernel": "CSTreeInstantiationKernel",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8814,
+        "sha256": "3901afa27e36a3ea6069a37ac55cf1c0fca1ba57d83749aa307b676bdc352f54",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "GaiaConcavity",
+        "file": "resources.assets",
+        "id": 1,
+        "kernel": "ConcavityMultiply",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8815,
+        "sha256": "e94361f0504a949d8a165135474706977d4246faeb78674fcdc585883c96bfe4",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "GaiaConcavity",
+        "file": "resources.assets",
+        "id": 2,
+        "kernel": "ConcavityGreaterThan",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8815,
+        "sha256": "cbc832b80b9d2b1f87c5d651b1304dc20975a931dce150a523e08d0a134b1d0d",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "GaiaConcavity",
+        "file": "resources.assets",
+        "id": 3,
+        "kernel": "ConcavitySmallerThan",
+        "kernel_index": 2,
+        "max_threads": 1024,
+        "path_id": 8815,
+        "sha256": "640919b5eea7edf78040f116aeabfa608376b404be774a7d939f57af9035872c",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "GaiaConcavity",
+        "file": "resources.assets",
+        "id": 4,
+        "kernel": "ConcavityAdd",
+        "kernel_index": 3,
+        "max_threads": 1024,
+        "path_id": 8815,
+        "sha256": "3107acf4950f8a17af4e17f489ae7abd1b49ab591506a4b032095de782720205",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "GaiaConcavity",
+        "file": "resources.assets",
+        "id": 5,
+        "kernel": "ConcavitySubtract",
+        "kernel_index": 4,
+        "max_threads": 1024,
+        "path_id": 8815,
+        "sha256": "fe84a451f16b4e866506317742ebf69c0bbf3d7051050778ae8401247cf724ee",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedRenderingGrassInstantiationKernel",
+        "file": "resources.assets",
+        "id": 6,
+        "kernel": "CSInstancedRenderingGrassInstantiationKernel",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8816,
+        "sha256": "cf02aa3ccb30dfa2794303abb641f2e821655d09d1e28923b87a2da1f9d7c7c4",
+        "thread_group": [
+          16,
+          1,
+          16
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "UpdateFoam",
+        "file": "resources.assets",
+        "id": 7,
+        "kernel": "UpdateFoam",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8817,
+        "sha256": "32c7a76234ce27acbbd838ffa9294c9a9f86317a00dd5ed5570d9e88b7419536",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CrestFillMaskArtefacts",
+        "file": "resources.assets",
+        "id": 8,
+        "kernel": "FillMaskArtefacts",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8818,
+        "sha256": "588722480d13bd0fbc476ecbd48213ddef5c6be2720cb478def5966ca3da6aae",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CrestFillMaskArtefacts",
+        "file": "resources.assets",
+        "id": 9,
+        "kernel": "FillMaskArtefacts",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8818,
+        "sha256": "e311e1f9ab9f4d571edfc1ff79b8444f59359109f5e5fdb185deac2cf3a9ceb1",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 1,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "SelectionJumpFlood",
+        "file": "resources.assets",
+        "id": 10,
+        "kernel": "JumpFloodInit",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8819,
+        "sha256": "3fd3b8c68c66176002570f0ed7110d9cf0213df51e95f5f5da8280450f4cfc3e",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "SelectionJumpFlood",
+        "file": "resources.assets",
+        "id": 11,
+        "kernel": "JumpFloodPass",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8819,
+        "sha256": "90d2f1c9547db1ccafbbd53b622cd324f12fbea41c238fb7e6c181066d54b2b2",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedCameraCalculationKernelVR",
+        "file": "resources.assets",
+        "id": 12,
+        "kernel": "CSInstancedCameraCalculationKernel",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8820,
+        "sha256": "c00afa6d81a6b2ef42caeae1d273ca63cf33813205f4934fb8684181e1d48e94",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedCameraCalculationKernelVR",
+        "file": "resources.assets",
+        "id": 13,
+        "kernel": "CSInstancedCameraCalculationKernelCrossFade",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8820,
+        "sha256": "96efe28cfea7cfbdc40c5b40c5b6b704d7285e3c8cd1a9d8e417eea4b79e3efa",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Hydraulic",
+        "file": "resources.assets",
+        "id": 14,
+        "kernel": "SimulateWaterFlow",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8821,
+        "sha256": "494af3d49543a458aa0bc7e02f3572d6a8ffa44a3bae76376ea03627fa95d481",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Hydraulic",
+        "file": "resources.assets",
+        "id": 15,
+        "kernel": "HydraulicErosion",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8821,
+        "sha256": "b94cfbc46a523607e5fb859154680bc4f3530a98ecc9127d1ffc9b2e420d24b0",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "ShapeCombine",
+        "file": "resources.assets",
+        "id": 16,
+        "kernel": "ShapeCombine",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8822,
+        "sha256": "d34a5fd3baf772204d7f32427260be936c2963a23997c01d403bdf3ea81f1fc5",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "ShapeCombine",
+        "file": "resources.assets",
+        "id": 17,
+        "kernel": "ShapeCombine_DISABLE_COMBINE",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8822,
+        "sha256": "9bfe883d1a66b657f3b9ee6dccb815ba42d8412f4555c6919258c32eb8358c6c",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "ShapeCombine",
+        "file": "resources.assets",
+        "id": 18,
+        "kernel": "ShapeCombine_FLOW_ON",
+        "kernel_index": 2,
+        "max_threads": 1024,
+        "path_id": 8822,
+        "sha256": "97c0edd96725ea18504e36fa496c803551d557f7c225b920013c8acfd225a7df",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "ShapeCombine",
+        "file": "resources.assets",
+        "id": 19,
+        "kernel": "ShapeCombine_FLOW_ON_DISABLE_COMBINE",
+        "kernel_index": 3,
+        "max_threads": 1024,
+        "path_id": 8822,
+        "sha256": "5e78ac48b6ea4d33ee36bb4e02f27d914fab6baebddccc062db7dd67170cb163",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "ShapeCombine",
+        "file": "resources.assets",
+        "id": 20,
+        "kernel": "ShapeCombine_DYNAMIC_WAVE_SIM_ON",
+        "kernel_index": 4,
+        "max_threads": 1024,
+        "path_id": 8822,
+        "sha256": "43c7333d1fd85f8d32ad055d89509a4d697bafd5c01e0e9de071d4f7f1501c83",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "ShapeCombine",
+        "file": "resources.assets",
+        "id": 21,
+        "kernel": "ShapeCombine_DYNAMIC_WAVE_SIM_ON_DISABLE_COMBINE",
+        "kernel_index": 5,
+        "max_threads": 1024,
+        "path_id": 8822,
+        "sha256": "dd304708c10fa885708fef0ea08525138dc4848bcd8cb8d8b9d1d40cfc0d1bc1",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "ShapeCombine",
+        "file": "resources.assets",
+        "id": 22,
+        "kernel": "ShapeCombine_FLOW_ON_DYNAMIC_WAVE_SIM_ON",
+        "kernel_index": 6,
+        "max_threads": 1024,
+        "path_id": 8822,
+        "sha256": "0a52feb7e1b8324778a6ae4d17657be9ed921eada48245d641a046639e8014f8",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "ShapeCombine",
+        "file": "resources.assets",
+        "id": 23,
+        "kernel": "ShapeCombine_FLOW_ON_DYNAMIC_WAVE_SIM_ON_DISABLE_COMBINE",
+        "kernel_index": 7,
+        "max_threads": 1024,
+        "path_id": 8822,
+        "sha256": "d2b541468d804b5efe05ac2fed1532c110e2cc4777faf4424e7f8c430785f689",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTSpectrum",
+        "file": "resources.assets",
+        "id": 24,
+        "kernel": "SpectrumInitalize",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8823,
+        "sha256": "609d3eadf9656ac70f1c81c94abd3625d15407576edc45eb98479d960a8358b7",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTSpectrum",
+        "file": "resources.assets",
+        "id": 25,
+        "kernel": "SpectrumUpdate",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8823,
+        "sha256": "810b7c6486f8650e760dbd80f2b9e3b730c6c9ffd5f41c524e8a12caec0d5de5",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Advection",
+        "file": "resources.assets",
+        "id": 26,
+        "kernel": "Advect",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8824,
+        "sha256": "fc640026b888d328b4b357905dd6952cf6e924f1e9087406c28dfd4d96f07d02",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "JumpFlood",
+        "file": "resources.assets",
+        "id": 27,
+        "kernel": "JumpFloodInit",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8825,
+        "sha256": "1be951f411e2b05a666ad51696027425e3b5ba903c200f09290d06bb60dce1fd",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "JumpFlood",
+        "file": "resources.assets",
+        "id": 28,
+        "kernel": "JumpFloodPass",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8825,
+        "sha256": "90d2f1c9547db1ccafbbd53b622cd324f12fbea41c238fb7e6c181066d54b2b2",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSRuntimeModification",
+        "file": "resources.assets",
+        "id": 29,
+        "kernel": "CSInstancedTransformOffsetKernel",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8826,
+        "sha256": "8e780b0a7e9441738b6c98ea22ccab8781ef5bcb24b0f2e7b6fcbe3e85fd4521",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSRuntimeModification",
+        "file": "resources.assets",
+        "id": 30,
+        "kernel": "CSRemoveInsideBounds",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8826,
+        "sha256": "345cf102a56f41a501570ed056b935960211663ff795462742eb127014f928bc",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSRuntimeModification",
+        "file": "resources.assets",
+        "id": 31,
+        "kernel": "CSRemoveInsideBox",
+        "kernel_index": 2,
+        "max_threads": 1024,
+        "path_id": 8826,
+        "sha256": "f7167c1bf79078e2c4a1271ee7a442643759a5bfb25edb966c3fb3d1198caeba",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSRuntimeModification",
+        "file": "resources.assets",
+        "id": 32,
+        "kernel": "CSRemoveInsideSphere",
+        "kernel_index": 3,
+        "max_threads": 1024,
+        "path_id": 8826,
+        "sha256": "cea146fdb79c73a544a38d2cb5b38bfc96a4e3c45255040ecc9a83cd8887f7f2",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSRuntimeModification",
+        "file": "resources.assets",
+        "id": 33,
+        "kernel": "CSRemoveInsideCapsule",
+        "kernel_index": 4,
+        "max_threads": 1024,
+        "path_id": 8826,
+        "sha256": "043aa351c731f1a9e20d1ef00159a2de71f4c8c8de44f3d82568760c45007667",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSRuntimeModification",
+        "file": "resources.assets",
+        "id": 34,
+        "kernel": "CSInstancedMatrixOffsetKernel",
+        "kernel_index": 5,
+        "max_threads": 1024,
+        "path_id": 8826,
+        "sha256": "a3207083494cd86e396ef884c76aef38ca2657134763ce7e4f8590a74252f2c3",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "VolumetricLighting",
+        "file": "resources.assets",
+        "id": 35,
+        "kernel": "RenderVolume",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8827,
+        "sha256": "f81685ae9806a42ffd7e454b0e84b6da29cf17eca531a6adfbe7eaba06d0db51",
+        "thread_group": [
+          4,
+          4,
+          4
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "VolumetricLighting",
+        "file": "resources.assets",
+        "id": 36,
+        "kernel": "SolveScattering",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8827,
+        "sha256": "c7b32d79f8b683bb867dc55badfab53b7c5ca628d16a7a09d2d20b671a5ef435",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "VolumetricLighting",
+        "file": "resources.assets",
+        "id": 37,
+        "kernel": "Blur3D",
+        "kernel_index": 2,
+        "max_threads": 1024,
+        "path_id": 8827,
+        "sha256": "5a8f5f7a68d6ef91a94619ddea9dfaa51944dbca24800da93db716ddad2a512a",
+        "thread_group": [
+          8,
+          8,
+          8
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "VolumetricLighting",
+        "file": "resources.assets",
+        "id": 38,
+        "kernel": "ClearTexture",
+        "kernel_index": 3,
+        "max_threads": 1024,
+        "path_id": 8827,
+        "sha256": "2876b53995a7fc618d6d156f9a4bc3b00d198dd4829613a4a40d606c00b4cdc1",
+        "thread_group": [
+          8,
+          8,
+          8
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedComputeBufferSetDataPartialKernel",
+        "file": "resources.assets",
+        "id": 39,
+        "kernel": "CSInstancedComputeBufferSetDataPartialKernel",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8828,
+        "sha256": "84923b096c10fb3709f0e8cf9eaabded0e0b5dcec21b06d3f0abf9ca8228e985",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedComputeBufferSetDataPartialKernel",
+        "file": "resources.assets",
+        "id": 40,
+        "kernel": "CSInstancedComputeBufferSetDataSingleKernel",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8828,
+        "sha256": "65b834c23d4ef23cb9f3dc23a865f9c4afeb059f7684ccdfa9e0628872b51888",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSBillboard",
+        "file": "resources.assets",
+        "id": 41,
+        "kernel": "CSBillboardDilate",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8829,
+        "sha256": "6f0540e1da97d0d776944880a5e431546da53df55126d1b6e558de7de979b3a7",
+        "thread_group": [
+          16,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "ClearToBlack",
+        "file": "resources.assets",
+        "id": 42,
+        "kernel": "ClearToBlack",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8830,
+        "sha256": "d96aa4cbb0d1edfdb4947a484d7ad3adc574c224c37fa05e32be27128607e822",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedBufferToTexture",
+        "file": "resources.assets",
+        "id": 43,
+        "kernel": "CSInstancedBufferToTextureKernel",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8831,
+        "sha256": "0029782688b799bb70d3483644b2d82989d229a6fc205b3aecc08251e2f3f427",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedBufferToTexture",
+        "file": "resources.assets",
+        "id": 44,
+        "kernel": "CSBufferToTextureCrossFadeKernel",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8831,
+        "sha256": "1035e89480644ccf94515803f9e6b2bae22912f81a48ecb695f4775261bb3b7d",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Aeolian",
+        "file": "resources.assets",
+        "id": 45,
+        "kernel": "WindSedimentErode",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8832,
+        "sha256": "7665884f6f3f12a7352a367b43ff07c7e64d3efda6590943fac73a3dbf6861cc",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Aeolian",
+        "file": "resources.assets",
+        "id": 46,
+        "kernel": "ApplyHeightfieldDrag",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8832,
+        "sha256": "925accc9f9fbd6c673c9ad2d885582659d39f22e0efe62828d4f2e90e342a015",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedRenderingVisibilityKernelVulkan",
+        "file": "resources.assets",
+        "id": 47,
+        "kernel": "CSInstancedRenderingVisibilityKernelLOD0",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8833,
+        "sha256": "b41563ab92033fda6f69ce7c8bd3f9c58e2126b23a8723ae6ecc1657934cb29b",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedRenderingVisibilityKernelVulkan",
+        "file": "resources.assets",
+        "id": 48,
+        "kernel": "CSInstancedRenderingVisibilityKernelLOD1",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8833,
+        "sha256": "79c1c156aa55556485f916e597f582ca667d7e8964d371c8e1cc48849f563e0d",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedRenderingVisibilityKernelVulkan",
+        "file": "resources.assets",
+        "id": 49,
+        "kernel": "CSInstancedRenderingVisibilityKernelLOD2",
+        "kernel_index": 2,
+        "max_threads": 1024,
+        "path_id": 8833,
+        "sha256": "d08e6b504dd1165d5914e96bea12e3aecc1eb7b40b274ed913ec11a7be803427",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedCameraCalculationKernel",
+        "file": "resources.assets",
+        "id": 50,
+        "kernel": "CSInstancedCameraCalculationKernel",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8834,
+        "sha256": "65d1166c57e6d8de4fde6cc68b378fbc78e828e0837bca8d77fbf804484903a0",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedCameraCalculationKernel",
+        "file": "resources.assets",
+        "id": 51,
+        "kernel": "CSInstancedCameraCalculationKernelCrossFade",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8834,
+        "sha256": "0e74bf302861b1d8bbaebf43c05bce7c47599d7b7a5f8f2245c91aa992d2ff55",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTBake",
+        "file": "resources.assets",
+        "id": 52,
+        "kernel": "FFTBakeMultiRes",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8835,
+        "sha256": "c0c3949ad8cecb5c08d725c9b96963c5c0f873046f2526bffd0a577dd3f4cdbb",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "VolumetricClouds",
+        "file": "resources.assets",
+        "id": 53,
+        "kernel": "Render",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8836,
+        "sha256": "6f11795a3a23730f0bff6bc843a52bfba5919a896f9a4a7f9108a82a252adbc8",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Thermal",
+        "file": "resources.assets",
+        "id": 54,
+        "kernel": "ThermalErosion",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8837,
+        "sha256": "4171f0311f5fb319eff4f8d9c6bd8ea955e862f85e36cca086f3d08cdce3f6ee",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Projection",
+        "file": "resources.assets",
+        "id": 55,
+        "kernel": "Divergence",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8838,
+        "sha256": "8fb4b348188fd6783ed5669a11de320ba84820453d79e1cc5082d2a283ec3ff7",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Projection",
+        "file": "resources.assets",
+        "id": 56,
+        "kernel": "GradientSubtract",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8838,
+        "sha256": "aaa8da2d9647b26e95033db205bad1780d7ff0e1d2ff9b0c3c41b4fc30c1bad9",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "QueryFlow",
+        "file": "resources.assets",
+        "id": 57,
+        "kernel": "CSMain",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8839,
+        "sha256": "4b4c1ba86d5b1bf9cf6733d3731dc65184d7c52be8db40583ae3328b75820f34",
+        "thread_group": [
+          64,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "ImageUtility",
+        "file": "resources.assets",
+        "id": 58,
+        "kernel": "AddConstant",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8840,
+        "sha256": "c42156fa794bcb3277f07624b91e5fb625d4ae33750887762b9fe4c78589924f",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "ImageUtility",
+        "file": "resources.assets",
+        "id": 59,
+        "kernel": "RemapValues",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8840,
+        "sha256": "44617b87f3540b0c65d55bd1f02b55899d5d56819447958aa0891fc356d1060d",
+        "thread_group": [
+          1,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 60,
+        "kernel": "ComputeFFT",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "5fda8482ae13e9da06278051a4dd1a971ebce852232f11c80ae9b3dbd3ad0947",
+        "stride_fixes": 6,
+        "thread_group": [
+          8,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 61,
+        "kernel": "ComputeFFT",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "32ca8bba60a09a010e3142820a1e14ad046cb454ff156f185c24836ceecec299",
+        "stride_fixes": 6,
+        "thread_group": [
+          1,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 62,
+        "kernel": "ComputeFFT",
+        "kernel_index": 2,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "2b6fa33db117f9cd0de1b89058bfb525cc673160c4b97b13b8cb79c6d1342f4f",
+        "stride_fixes": 6,
+        "thread_group": [
+          16,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 63,
+        "kernel": "ComputeFFT",
+        "kernel_index": 3,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "e29e849a1c1015abcad6b15b7a36b103ad27354aa14100d0a0bffaeb7dc67a44",
+        "stride_fixes": 6,
+        "thread_group": [
+          1,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 64,
+        "kernel": "ComputeFFT",
+        "kernel_index": 4,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "7f8042c725d35bc72aa7d5c140e7e0fbffe92ae72b2e665cde8015dc11171881",
+        "stride_fixes": 6,
+        "thread_group": [
+          32,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 65,
+        "kernel": "ComputeFFT",
+        "kernel_index": 5,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "fb158725e9a8b478aec0a428f83a7ef449562d988d9abc45cefaaa87f35e3b60",
+        "stride_fixes": 6,
+        "thread_group": [
+          1,
+          32,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 66,
+        "kernel": "ComputeFFT",
+        "kernel_index": 6,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "51b365ca34ece1e60465289675831892a50d8295d3bd6139e130bb0ec82046a6",
+        "stride_fixes": 6,
+        "thread_group": [
+          64,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 67,
+        "kernel": "ComputeFFT",
+        "kernel_index": 7,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "8f9428e79dddf2ee43d7ed7441dee403c4a202b3252d63696676ae954abd08ff",
+        "stride_fixes": 6,
+        "thread_group": [
+          1,
+          64,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 68,
+        "kernel": "ComputeFFT",
+        "kernel_index": 8,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "8745f628afc2cb7d6318250843b42fb7df8a3d2502ead111dec7b625fdda351a",
+        "stride_fixes": 6,
+        "thread_group": [
+          128,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 69,
+        "kernel": "ComputeFFT",
+        "kernel_index": 9,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "d3e6485eda6358a42be169ce2cd7d37566f56df64b52fd83bd9a8216b771321b",
+        "stride_fixes": 6,
+        "thread_group": [
+          1,
+          128,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 70,
+        "kernel": "ComputeFFT",
+        "kernel_index": 10,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "499619430a8f2ed22a7cad36a81453423c7c12e0ef977b1f58465795e49d97fc",
+        "stride_fixes": 6,
+        "thread_group": [
+          256,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 71,
+        "kernel": "ComputeFFT",
+        "kernel_index": 11,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "5bafff204975d016c603c8f83adc441f6dd0b8b5ee4c23f7c0010bd7fed1bd77",
+        "stride_fixes": 6,
+        "thread_group": [
+          1,
+          256,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 72,
+        "kernel": "ComputeFFT",
+        "kernel_index": 12,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "edf3bec9316df745ec1875af0a31d756d7e9ef7d783a00007a6fd4e624e4d7e5",
+        "stride_fixes": 6,
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "FFTCompute",
+        "file": "resources.assets",
+        "id": 73,
+        "kernel": "ComputeFFT",
+        "kernel_index": 13,
+        "max_threads": 1024,
+        "path_id": 8841,
+        "sha256": "a9bed915551e15957fb1da005bb5cabc945f31835dd01a47aae2808b397dd343",
+        "stride_fixes": 6,
+        "thread_group": [
+          1,
+          512,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "Gerstner",
+        "file": "resources.assets",
+        "id": 74,
+        "kernel": "Gerstner",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8842,
+        "sha256": "f1a2252099236808ea2c21868157fa63557ab2e51b9616048cac368426fb840e",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Diffusion",
+        "file": "resources.assets",
+        "id": 75,
+        "kernel": "Diffuse",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8843,
+        "sha256": "f3ac40463ea7a45f47fb9905524535a881edb9e19a110a9cab31dbaca0a1be36",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "UpdateDynWaves",
+        "file": "resources.assets",
+        "id": 76,
+        "kernel": "UpdateDynWaves",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8844,
+        "sha256": "db9e112be9094dab10844246f59ea99d613589848c587bbd6425d743e2d8f7ee",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSArgsBuffer",
+        "file": "resources.assets",
+        "id": 77,
+        "kernel": "CSArgsBufferDoubleInstanceCount",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8845,
+        "sha256": "1c67191a533a98ed51fb74acbcf1f606718c655f577589988bf802e2694a1787",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSTextureUtils",
+        "file": "resources.assets",
+        "id": 78,
+        "kernel": "CSCopyTexture",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8846,
+        "sha256": "234d49a6e1824f95b718b223c3da7e3bcce2ced8e9e5ea89dd93ffe7d939a4a5",
+        "thread_group": [
+          16,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSTextureUtils",
+        "file": "resources.assets",
+        "id": 79,
+        "kernel": "CSReduceTexture",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8846,
+        "sha256": "7ae2df78617c6efadafd9e34b1fff538d1b9b95a29e8138ee781f52b2bc48502",
+        "thread_group": [
+          16,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSTextureUtils",
+        "file": "resources.assets",
+        "id": 80,
+        "kernel": "CSCopyTextureArray",
+        "kernel_index": 2,
+        "max_threads": 1024,
+        "path_id": 8846,
+        "sha256": "2b5f5833e9b795eb4120aabe91c6c0ce8a35e26ba3f3f91616a26b6cd91dbb3b",
+        "thread_group": [
+          16,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedRenderingVisibilityKernel",
+        "file": "resources.assets",
+        "id": 81,
+        "kernel": "CSInstancedRenderingVisibilityKernelLOD0",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8847,
+        "sha256": "3753f91a23d4ff2d755bc93dedd00a3142c53a98aae90a79d446022b1a73746c",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedRenderingVisibilityKernel",
+        "file": "resources.assets",
+        "id": 82,
+        "kernel": "CSInstancedRenderingVisibilityKernelLOD1",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8847,
+        "sha256": "c071d9b0b4aae39ca4c886752addac1d7bcd414d90cce4b4eacd7a02575cbf98",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "CSInstancedRenderingVisibilityKernel",
+        "file": "resources.assets",
+        "id": 83,
+        "kernel": "CSInstancedRenderingVisibilityKernelLOD2",
+        "kernel_index": 2,
+        "max_threads": 1024,
+        "path_id": 8847,
+        "sha256": "e62b5e3002e10d9c82a57cacc295b09abf8d760237579f4b02a91979ef90f222",
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "QueryDisplacements",
+        "file": "resources.assets",
+        "id": 84,
+        "kernel": "CSMain",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8848,
+        "sha256": "3938da09a6384c038789621ca06b14ae1c2f6605ea8eb8a0b22dfc69c5815783",
+        "thread_group": [
+          64,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "WorldAmbientOcclusion",
+        "file": "resources.assets",
+        "id": 85,
+        "kernel": "Blur2D",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8849,
+        "sha256": "ddabaa400319e813302097978b531b8dd98ac489c420b01272cfd4dd73f2d589",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Histogram",
+        "file": "sharedassets1.assets",
+        "id": 86,
+        "kernel": "KHistogramGather",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 568,
+        "sha256": "f49fa3582fceb3b93601751fabf56c9f0bc35ce8246ecb7b77aed5646af30512",
+        "stride_fixes": 1,
+        "thread_group": [
+          16,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "Histogram",
+        "file": "sharedassets1.assets",
+        "id": 87,
+        "kernel": "KHistogramClear",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 568,
+        "sha256": "8a55711ef40567b394a9cf89ffcda63429c6a82aabcffb5299692b3a295edc86",
+        "thread_group": [
+          16,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Texture3DLerp",
+        "file": "sharedassets1.assets",
+        "id": 88,
+        "kernel": "KTexture3DLerp",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 569,
+        "sha256": "9088ce91d64a6b70ea13b16cbcb278e72bebe01d9dbbbbfd81ad92b9155fb07b",
+        "thread_group": [
+          4,
+          4,
+          4
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Texture3DLerp",
+        "file": "sharedassets1.assets",
+        "id": 89,
+        "kernel": "KTexture3DLerpToColor",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 569,
+        "sha256": "cef164c55d8fdb8de934edcf14304df0ca419531cf631e9ecc247fabc4fe9df5",
+        "thread_group": [
+          4,
+          4,
+          4
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "AutoExposure",
+        "file": "sharedassets1.assets",
+        "id": 90,
+        "kernel": "KAutoExposureAvgLuminance_fixed",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 570,
+        "sha256": "de83cbb1332b870f203463d824120c40d8f042e03f1b486a676b230ecb6c8f2e",
+        "stride_fixes": 1,
+        "thread_group": [
+          16,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "AutoExposure",
+        "file": "sharedassets1.assets",
+        "id": 91,
+        "kernel": "KAutoExposureAvgLuminance_progressive",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 570,
+        "sha256": "1704d9a85db4fb9a94ee9438dd598b1bdef7b51115eff7522c2ba9241550e444",
+        "stride_fixes": 1,
+        "thread_group": [
+          16,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVORender",
+        "file": "sharedassets1.assets",
+        "id": 92,
+        "kernel": "MultiScaleVORender",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 571,
+        "sha256": "1e352c5e9deecf44d61fd2c270680acef782d061965cbd32a0a9939ee238a20d",
+        "stride_fixes": 1,
+        "thread_group": [
+          16,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVORender",
+        "file": "sharedassets1.assets",
+        "id": 93,
+        "kernel": "MultiScaleVORender_interleaved",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 571,
+        "sha256": "c126ddd0543c9b9ec1ee7ab5f206ed64c887dd0f9c65d0f8f8600341a775b170",
+        "stride_fixes": 1,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVORender",
+        "file": "sharedassets1.assets",
+        "id": 94,
+        "kernel": "MultiScaleVORender_MSAA",
+        "kernel_index": 2,
+        "max_threads": 1024,
+        "path_id": 571,
+        "sha256": "c825d11169edd854efb5361583ccff1e1d90c0c7db814b764d3ecb1cde6e2f51",
+        "stride_fixes": 1,
+        "thread_group": [
+          16,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVORender",
+        "file": "sharedassets1.assets",
+        "id": 95,
+        "kernel": "MultiScaleVORender_MSAA_interleaved",
+        "kernel_index": 3,
+        "max_threads": 1024,
+        "path_id": 571,
+        "sha256": "181946bada5d1aa98f138920458740b709ff668c3ffacc96e5056a1236f4673f",
+        "stride_fixes": 1,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "VolumetricBending",
+        "file": "sharedassets1.assets",
+        "id": 96,
+        "kernel": "Disperse",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 572,
+        "sha256": "ef33020b6f3a24904465aa96668e5ba737bd90bdd1e29e776ee5ec0051e3f5e2",
+        "thread_group": [
+          8,
+          8,
+          8
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "VolumetricBending",
+        "file": "sharedassets1.assets",
+        "id": 97,
+        "kernel": "InjectPoints",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 572,
+        "sha256": "abf5e9dbafd0f6374d53174061e6afb552956b26598d0d78c8cc101853cd621a",
+        "thread_group": [
+          8,
+          8,
+          8
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Lut3DBaker",
+        "file": "sharedassets1.assets",
+        "id": 98,
+        "kernel": "KGenLut3D_NoTonemap",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 573,
+        "sha256": "2977548a42d6a552e1b63f4d251ee8e02988e42a4328af8cc1cdf557cb8dd086",
+        "thread_group": [
+          4,
+          4,
+          4
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Lut3DBaker",
+        "file": "sharedassets1.assets",
+        "id": 99,
+        "kernel": "KGenLut3D_AcesTonemap",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 573,
+        "sha256": "c656f7e3a348717b39b2558ddaceffc338946dd70398be175d0be43acbfbd21d",
+        "thread_group": [
+          4,
+          4,
+          4
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Lut3DBaker",
+        "file": "sharedassets1.assets",
+        "id": 100,
+        "kernel": "KGenLut3D_NeutralTonemap",
+        "kernel_index": 2,
+        "max_threads": 1024,
+        "path_id": 573,
+        "sha256": "775d5238cbc17c038e0e86f26fd3af53a0c2518c6acac1dd4a2a96b6b4c66c06",
+        "thread_group": [
+          4,
+          4,
+          4
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Lut3DBaker",
+        "file": "sharedassets1.assets",
+        "id": 101,
+        "kernel": "KGenLut3D_CustomTonemap",
+        "kernel_index": 3,
+        "max_threads": 1024,
+        "path_id": 573,
+        "sha256": "a82dd2dcd4b938f65d8bd227179057b66011ca06751864374af4cd8be7177cee",
+        "thread_group": [
+          4,
+          4,
+          4
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVODownsample1",
+        "file": "sharedassets1.assets",
+        "id": 102,
+        "kernel": "MultiScaleVODownsample1",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 574,
+        "sha256": "5264a8b71b7e1aaf668f701781e272e358e3273d6b97d3eb6ec81f361c974c60",
+        "stride_fixes": 1,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVODownsample1",
+        "file": "sharedassets1.assets",
+        "id": 103,
+        "kernel": "MultiScaleVODownsample1_MSAA",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 574,
+        "sha256": "0e59452943d2d97c7459d7a3ac15db34989ba9ad6fc6089516829d4e96a52ca3",
+        "stride_fixes": 1,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVOUpsample",
+        "file": "sharedassets1.assets",
+        "id": 104,
+        "kernel": "MultiScaleVOUpSample",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 575,
+        "sha256": "5a6bfa4a419f203c72106847fa14e5e23b3a78384e94ef9da3a8321f377b94a6",
+        "stride_fixes": 3,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVOUpsample",
+        "file": "sharedassets1.assets",
+        "id": 105,
+        "kernel": "MultiScaleVOUpSample_invert",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 575,
+        "sha256": "5bd36fe2a64e98aa9f4302770d8e15b17da5de51fec688bc612e0c9c3d4e213c",
+        "stride_fixes": 3,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVOUpsample",
+        "file": "sharedassets1.assets",
+        "id": 106,
+        "kernel": "MultiScaleVOUpSample_premin",
+        "kernel_index": 2,
+        "max_threads": 1024,
+        "path_id": 575,
+        "sha256": "3c83d4cab6179ba1e11a657230ca27aae017ebb45fe7879b95e2e6d778d0b00a",
+        "stride_fixes": 3,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVOUpsample",
+        "file": "sharedassets1.assets",
+        "id": 107,
+        "kernel": "MultiScaleVOUpSample_blendout",
+        "kernel_index": 3,
+        "max_threads": 1024,
+        "path_id": 575,
+        "sha256": "7e394d9a580bf0b1a7efd1bff8c53f28bd2a1d755325979331bac58c6e96a0cd",
+        "stride_fixes": 3,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVOUpsample",
+        "file": "sharedassets1.assets",
+        "id": 108,
+        "kernel": "MultiScaleVOUpSample_premin_blendout",
+        "kernel_index": 4,
+        "max_threads": 1024,
+        "path_id": 575,
+        "sha256": "fc406a58ee6a6615edb716719fceb6feda50f00f4659c2779f61c1de9d8ea205",
+        "stride_fixes": 3,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVOUpsample",
+        "file": "sharedassets1.assets",
+        "id": 109,
+        "kernel": "MultiScaleVOUpSample_MSAA",
+        "kernel_index": 5,
+        "max_threads": 1024,
+        "path_id": 575,
+        "sha256": "5a6bfa4a419f203c72106847fa14e5e23b3a78384e94ef9da3a8321f377b94a6",
+        "stride_fixes": 3,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVOUpsample",
+        "file": "sharedassets1.assets",
+        "id": 110,
+        "kernel": "MultiScaleVOUpSample_MSAA_invert",
+        "kernel_index": 6,
+        "max_threads": 1024,
+        "path_id": 575,
+        "sha256": "0178b882173cadcce7c6ac5bf7aa614294641308a629d24ed1c461e3acce8d40",
+        "stride_fixes": 3,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVOUpsample",
+        "file": "sharedassets1.assets",
+        "id": 111,
+        "kernel": "MultiScaleVOUpSample_MSAA_premin",
+        "kernel_index": 7,
+        "max_threads": 1024,
+        "path_id": 575,
+        "sha256": "867ffffcb73c0ab224de65bbfdb9a32be05d19932a5113646c40ddf3faeb95c4",
+        "stride_fixes": 3,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVOUpsample",
+        "file": "sharedassets1.assets",
+        "id": 112,
+        "kernel": "MultiScaleVOUpSample_MSAA_blendout",
+        "kernel_index": 8,
+        "max_threads": 1024,
+        "path_id": 575,
+        "sha256": "b390d7a47650cda5f4b89788b094d23449e0d01bc6c91b59c66d4ff899e39fb8",
+        "stride_fixes": 3,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVOUpsample",
+        "file": "sharedassets1.assets",
+        "id": 113,
+        "kernel": "MultiScaleVOUpSample_MSAA_premin_blendout",
+        "kernel_index": 9,
+        "max_threads": 1024,
+        "path_id": 575,
+        "sha256": "91a944e77a8ac2cfc4ff8403692d6f65e828df07e9cb05dbb29c1a87a9662130",
+        "stride_fixes": 3,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "GaussianDownsample",
+        "file": "sharedassets1.assets",
+        "id": 114,
+        "kernel": "KMain",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 576,
+        "sha256": "187301b5f7d87f43536a39fd9e8d7fe43b12b25f0811230ebd46b429b19c469c",
+        "stride_fixes": 4,
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "ExposureHistogram",
+        "file": "sharedassets1.assets",
+        "id": 115,
+        "kernel": "KEyeHistogram",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 577,
+        "sha256": "1a6d0f1ca83d2ca509a39b300c4a2f02ff1999dfe1f0441a5acbf06117e56d5e",
+        "stride_fixes": 1,
+        "thread_group": [
+          16,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "compile",
+        "final": "pass"
+      },
+      {
+        "asset": "ExposureHistogram",
+        "file": "sharedassets1.assets",
+        "id": 116,
+        "kernel": "KEyeHistogramClear",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 577,
+        "sha256": "ca3aa1ee441ca584a76d787faa5539a233fb27c0b7ac613f1b7637209b844ee3",
+        "thread_group": [
+          16,
+          1,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Waveform",
+        "file": "sharedassets1.assets",
+        "id": 117,
+        "kernel": "KWaveformGather",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 578,
+        "sha256": "2203be927f70463f1f9d0f3a5c210084afadbbe7cbbf7721758ea5b7069f2b82",
+        "thread_group": [
+          1,
+          256,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Waveform",
+        "file": "sharedassets1.assets",
+        "id": 118,
+        "kernel": "KWaveformClear",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 578,
+        "sha256": "7d576f3b542f2003bd2d713a6eb7cc178e35b1bdfd946269d6ab39d489be1611",
+        "thread_group": [
+          16,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Vectorscope",
+        "file": "sharedassets1.assets",
+        "id": 119,
+        "kernel": "KVectorscopeGather",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 579,
+        "sha256": "84a3cc4f669541d72a3771148d426acd27a5dff0ed30fa340b7ca1174c3c84fb",
+        "thread_group": [
+          16,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "Vectorscope",
+        "file": "sharedassets1.assets",
+        "id": 120,
+        "kernel": "KVectorscopeClear",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 579,
+        "sha256": "759283e5b16b021222a06ec774f5ec87b7c1ef67cdc1f401b85a752d5dd1d2b0",
+        "thread_group": [
+          16,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVODownsample2",
+        "file": "sharedassets1.assets",
+        "id": 121,
+        "kernel": "MultiScaleVODownsample2",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 580,
+        "sha256": "86506b81d1e98e3cc6bdf451a7597cb04c503a13e9384bcfdfe6b15f83528c04",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "MultiScaleVODownsample2",
+        "file": "sharedassets1.assets",
+        "id": 122,
+        "kernel": "MultiScaleVODownsample2_MSAA",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 580,
+        "sha256": "7b05b6ad6a5779a45d179276894250d7d4a418d3c908c7e38691513fdf22c41f",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "IslanderWind",
+        "file": "sharedassets4.assets",
+        "id": 123,
+        "kernel": "Compute",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 108,
+        "sha256": "249e5d4b5d89f1ef6566fc720d20fc45e7dd0d7226e2dd6d3e584182363c154f",
+        "thread_group": [
+          16,
+          16,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "RenderReflectionProbe",
+        "file": "sharedassets6.assets",
+        "id": 124,
+        "kernel": "RenderReflectionProbe",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 1165,
+        "sha256": "efeaa67698f75b5e1d368ff216e476751ce7b7ac4a23d81b0c15b0d17419ec57",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      },
+      {
+        "asset": "RenderReflectionProbe",
+        "file": "sharedassets6.assets",
+        "id": 125,
+        "kernel": "CalculateConvolution",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 1165,
+        "sha256": "80e5b4e5fed7395f1be96d05bf5ad4edf16e5866a55a66309f3caa3cf33cb0b4",
+        "thread_group": [
+          8,
+          8,
+          1
+        ],
+        "variant": 0,
+        "baseline": "pass",
+        "final": "pass"
+      }
+    ]
+  },
+  "graphics_sample": {
+    "functions_passed": 12,
+    "programs": [
+      {
+        "asset": "UI/Default",
+        "blob": 1,
+        "file": "Resources/unity_builtin_extra",
+        "id": 0,
+        "path_id": 10770,
+        "sha256": "bb6c244f507942e083b2328d0c3b4e2519d666d81805cc4f1eacb676f7cecb0c",
+        "stage": "Vertex"
+      },
+      {
+        "asset": "UI/Default",
+        "blob": 7,
+        "file": "Resources/unity_builtin_extra",
+        "id": 1,
+        "path_id": 10770,
+        "sha256": "c3f5aa2458cbf03ed2afacc862a26ba8af0cff47b8844409b688d6fb3835d5f0",
+        "stage": "Fragment"
+      },
+      {
+        "asset": "Nature/SpeedTree8",
+        "blob": 198,
+        "file": "resources.assets",
+        "id": 2,
+        "path_id": 8624,
+        "sha256": "8bb0f9cf31813b74aea6deed8e8b7a6c99ca635ff9186d9c246604fc7b0ff6fe",
+        "stage": "Vertex"
+      },
+      {
+        "asset": "Nature/SpeedTree8",
+        "blob": 868,
+        "file": "resources.assets",
+        "id": 3,
+        "path_id": 8624,
+        "sha256": "fe7da9f747ae41e79bf3ab11fcb3169434674e81f05969ef14afe6eaa3bdb378",
+        "stage": "Fragment"
+      },
+      {
+        "asset": "GPUInstancer/Islander/Vegetation V2",
+        "blob": 12,
+        "file": "resources.assets",
+        "id": 4,
+        "path_id": 8763,
+        "sha256": "a7c63454c7d16c6a18cde81c040b07a7b1d20e51143de2fdd8b74aaa535b798f",
+        "stage": "Vertex"
+      },
+      {
+        "asset": "GPUInstancer/Islander/Vegetation V2",
+        "blob": 188,
+        "file": "resources.assets",
+        "id": 5,
+        "path_id": 8763,
+        "sha256": "956ee3e32e9440c515b3553b2d3440b2207f98094b6ec9f0cbaaf12316981b8e",
+        "stage": "Fragment"
+      },
+      {
+        "asset": "Crest/Ocean",
+        "blob": 2,
+        "file": "sharedassets5.assets",
+        "id": 6,
+        "path_id": 637,
+        "sha256": "7cf2e37ae14327df8bf2fd614c532eb14f88dfdb0e74afbecf3218332a55b515",
+        "stage": "Vertex"
+      },
+      {
+        "asset": "Crest/Ocean",
+        "blob": 20,
+        "file": "sharedassets5.assets",
+        "id": 7,
+        "path_id": 637,
+        "sha256": "9ac6875fa4a4ada2de5693bd2f4c63c1d74b08f343179d7a7e8e41d2848e4b9f",
+        "stage": "Fragment"
+      },
+      {
+        "asset": "MegaSplat/Terrain",
+        "blob": 6,
+        "file": "sharedassets10.assets",
+        "id": 8,
+        "path_id": 741,
+        "sha256": "a1c5cb4e9b31044e14d39f1f35e813ac8f13a05106751209fc5196938bb69566",
+        "stage": "Vertex"
+      },
+      {
+        "asset": "MegaSplat/Terrain",
+        "blob": 18,
+        "file": "sharedassets10.assets",
+        "id": 9,
+        "path_id": 741,
+        "sha256": "05b45933da79d360b0919e85951e5d8c4d73e511a14cf76d7dd58671022f181f",
+        "stage": "Fragment"
+      },
+      {
+        "asset": "Standard (Specular setup)",
+        "blob": 24,
+        "file": "resources.assets",
+        "id": 10,
+        "path_id": 8600,
+        "sha256": "eeb3482478f7dc58966b0952eb50dd3b612620b141419751602d17cd0027906b",
+        "stage": "Vertex"
+      },
+      {
+        "asset": "Standard (Specular setup)",
+        "blob": 140,
+        "file": "resources.assets",
+        "id": 11,
+        "path_id": 8600,
+        "sha256": "72fc4cdc3ad9d1649e42f6930846c5fb599103c3272eb419cbb43ac9125cd720",
+        "stage": "Fragment"
+      }
+    ]
+  },
+  "scope": "Compilation and compute pipeline creation only. No dispatch, draw, Unity runtime or multiplayer test."
+}

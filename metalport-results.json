@@ -1,0 +1,201 @@
+{
+  "device": "Apple M5 Pro",
+  "language": "2.3",
+  "steam_build": "26728037",
+  "game_build": "Coop_1842",
+  "metalport_revision": "b1c006bd5b59985a47bb9a93dc695355236e9b2b",
+  "spirv_reflect_revision": "add6af02277f4dbe88319e90612cdc1721bf9815",
+  "reflection": {
+    "bindings": 624,
+    "thread_groups_matched": 126,
+    "counters": 10
+  },
+  "compute": {
+    "assets": 51,
+    "staged": 126,
+    "upstream_pipelines": 120,
+    "corrected_pipelines": 126,
+    "changed_records": [
+      {
+        "id": 43,
+        "asset": "CSInstancedBufferToTexture",
+        "counters": [
+          {
+            "buffer": 1,
+            "counter": 4,
+            "name": "gpuiTransformationMatrix"
+          }
+        ],
+        "entry": "computeMain",
+        "file": "resources.assets",
+        "kernel": "CSInstancedBufferToTextureKernel",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8831,
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0
+      },
+      {
+        "id": 47,
+        "asset": "CSInstancedRenderingVisibilityKernelVulkan",
+        "counters": [
+          {
+            "buffer": 2,
+            "counter": 4,
+            "name": "gpuiTransformationMatrix_LOD0"
+          }
+        ],
+        "entry": "computeMain",
+        "file": "resources.assets",
+        "kernel": "CSInstancedRenderingVisibilityKernelLOD0",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8833,
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0
+      },
+      {
+        "id": 48,
+        "asset": "CSInstancedRenderingVisibilityKernelVulkan",
+        "counters": [
+          {
+            "buffer": 2,
+            "counter": 5,
+            "name": "gpuiTransformationMatrix_LOD0"
+          },
+          {
+            "buffer": 3,
+            "counter": 6,
+            "name": "gpuiTransformationMatrix_LOD1"
+          }
+        ],
+        "entry": "computeMain",
+        "file": "resources.assets",
+        "kernel": "CSInstancedRenderingVisibilityKernelLOD1",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8833,
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0
+      },
+      {
+        "id": 81,
+        "asset": "CSInstancedRenderingVisibilityKernel",
+        "counters": [
+          {
+            "buffer": 1,
+            "counter": 3,
+            "name": "gpuiTransformationMatrix_LOD0"
+          }
+        ],
+        "entry": "computeMain",
+        "file": "resources.assets",
+        "kernel": "CSInstancedRenderingVisibilityKernelLOD0",
+        "kernel_index": 0,
+        "max_threads": 1024,
+        "path_id": 8847,
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0
+      },
+      {
+        "id": 82,
+        "asset": "CSInstancedRenderingVisibilityKernel",
+        "counters": [
+          {
+            "buffer": 1,
+            "counter": 4,
+            "name": "gpuiTransformationMatrix_LOD0"
+          },
+          {
+            "buffer": 2,
+            "counter": 5,
+            "name": "gpuiTransformationMatrix_LOD1"
+          }
+        ],
+        "entry": "computeMain",
+        "file": "resources.assets",
+        "kernel": "CSInstancedRenderingVisibilityKernelLOD1",
+        "kernel_index": 1,
+        "max_threads": 1024,
+        "path_id": 8847,
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0
+      },
+      {
+        "id": 83,
+        "asset": "CSInstancedRenderingVisibilityKernel",
+        "counters": [
+          {
+            "buffer": 1,
+            "counter": 5,
+            "name": "gpuiTransformationMatrix_LOD0"
+          },
+          {
+            "buffer": 2,
+            "counter": 6,
+            "name": "gpuiTransformationMatrix_LOD1"
+          },
+          {
+            "buffer": 3,
+            "counter": 7,
+            "name": "gpuiTransformationMatrix_LOD2"
+          }
+        ],
+        "entry": "computeMain",
+        "file": "resources.assets",
+        "kernel": "CSInstancedRenderingVisibilityKernelLOD2",
+        "kernel_index": 2,
+        "max_threads": 1024,
+        "path_id": 8847,
+        "thread_group": [
+          512,
+          1,
+          1
+        ],
+        "variant": 0
+      }
+    ]
+  },
+  "synthetic_visibility": {
+    "backends": [
+      "MetalPort with counter recovery",
+      "dxbc-spirv + SPIRV-Cross"
+    ],
+    "programs": [
+      81,
+      82,
+      83
+    ],
+    "input_count": 1031,
+    "threads_per_group": 512,
+    "groups": 3,
+    "checks": [
+      "counter values",
+      "sorted output indices",
+      "untouched output tail"
+    ],
+    "passed": 6,
+    "total": 6
+  },
+  "scope": "Standalone Metal. No Unity runtime, Windows reference, full graphics conversion or online session tested."
+}

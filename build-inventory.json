@@ -1,0 +1,6996 @@
+{
+  "build_name": "Coop_1842",
+  "compute": [
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSTreeInstantiationKernel"
+      ],
+      "name": "CSTreeInstantiationKernel",
+      "path_id": 8814,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          512,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "ConcavityMultiply",
+        "ConcavityGreaterThan",
+        "ConcavitySmallerThan",
+        "ConcavityAdd",
+        "ConcavitySubtract"
+      ],
+      "name": "GaiaConcavity",
+      "path_id": 8815,
+      "programs": {
+        "DXBC without RDEF": 5
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          1,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSInstancedRenderingGrassInstantiationKernel"
+      ],
+      "name": "CSInstancedRenderingGrassInstantiationKernel",
+      "path_id": 8816,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          16,
+          1,
+          16
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "UpdateFoam"
+      ],
+      "name": "UpdateFoam",
+      "path_id": 8817,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "FillMaskArtefacts"
+      ],
+      "name": "CrestFillMaskArtefacts",
+      "path_id": 8818,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "JumpFloodInit",
+        "JumpFloodPass"
+      ],
+      "name": "SelectionJumpFlood",
+      "path_id": 8819,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSInstancedCameraCalculationKernel",
+        "CSInstancedCameraCalculationKernelCrossFade"
+      ],
+      "name": "CSInstancedCameraCalculationKernelVR",
+      "path_id": 8820,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          512,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "SimulateWaterFlow",
+        "HydraulicErosion"
+      ],
+      "name": "Hydraulic",
+      "path_id": 8821,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "ShapeCombine",
+        "ShapeCombine_DISABLE_COMBINE",
+        "ShapeCombine_FLOW_ON",
+        "ShapeCombine_FLOW_ON_DISABLE_COMBINE",
+        "ShapeCombine_DYNAMIC_WAVE_SIM_ON",
+        "ShapeCombine_DYNAMIC_WAVE_SIM_ON_DISABLE_COMBINE",
+        "ShapeCombine_FLOW_ON_DYNAMIC_WAVE_SIM_ON",
+        "ShapeCombine_FLOW_ON_DYNAMIC_WAVE_SIM_ON_DISABLE_COMBINE"
+      ],
+      "name": "ShapeCombine",
+      "path_id": 8822,
+      "programs": {
+        "DXBC without RDEF": 8
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "SpectrumInitalize",
+        "SpectrumUpdate"
+      ],
+      "name": "FFTSpectrum",
+      "path_id": 8823,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "Advect"
+      ],
+      "name": "Advection",
+      "path_id": 8824,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          1,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "JumpFloodInit",
+        "JumpFloodPass"
+      ],
+      "name": "JumpFlood",
+      "path_id": 8825,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSInstancedTransformOffsetKernel",
+        "CSRemoveInsideBounds",
+        "CSRemoveInsideBox",
+        "CSRemoveInsideSphere",
+        "CSRemoveInsideCapsule",
+        "CSInstancedMatrixOffsetKernel"
+      ],
+      "name": "CSRuntimeModification",
+      "path_id": 8826,
+      "programs": {
+        "DXBC without RDEF": 6
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          512,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "RenderVolume",
+        "SolveScattering",
+        "Blur3D",
+        "ClearTexture"
+      ],
+      "name": "VolumetricLighting",
+      "path_id": 8827,
+      "programs": {
+        "DXBC without RDEF": 4
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          4,
+          4,
+          4
+        ],
+        [
+          8,
+          8,
+          1
+        ],
+        [
+          8,
+          8,
+          8
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSInstancedComputeBufferSetDataPartialKernel",
+        "CSInstancedComputeBufferSetDataSingleKernel"
+      ],
+      "name": "CSInstancedComputeBufferSetDataPartialKernel",
+      "path_id": 8828,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          1,
+          1,
+          1
+        ],
+        [
+          512,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSBillboardDilate"
+      ],
+      "name": "CSBillboard",
+      "path_id": 8829,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          16,
+          16,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "ClearToBlack"
+      ],
+      "name": "ClearToBlack",
+      "path_id": 8830,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSInstancedBufferToTextureKernel",
+        "CSBufferToTextureCrossFadeKernel"
+      ],
+      "name": "CSInstancedBufferToTexture",
+      "path_id": 8831,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          512,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "WindSedimentErode",
+        "ApplyHeightfieldDrag"
+      ],
+      "name": "Aeolian",
+      "path_id": 8832,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          1,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSInstancedRenderingVisibilityKernelLOD0",
+        "CSInstancedRenderingVisibilityKernelLOD1",
+        "CSInstancedRenderingVisibilityKernelLOD2"
+      ],
+      "name": "CSInstancedRenderingVisibilityKernelVulkan",
+      "path_id": 8833,
+      "programs": {
+        "DXBC without RDEF": 3
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          512,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSInstancedCameraCalculationKernel",
+        "CSInstancedCameraCalculationKernelCrossFade"
+      ],
+      "name": "CSInstancedCameraCalculationKernel",
+      "path_id": 8834,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          512,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "FFTBakeMultiRes"
+      ],
+      "name": "FFTBake",
+      "path_id": 8835,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "Render"
+      ],
+      "name": "VolumetricClouds",
+      "path_id": 8836,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "ThermalErosion"
+      ],
+      "name": "Thermal",
+      "path_id": 8837,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "Divergence",
+        "GradientSubtract"
+      ],
+      "name": "Projection",
+      "path_id": 8838,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          1,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSMain"
+      ],
+      "name": "QueryFlow",
+      "path_id": 8839,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          64,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "AddConstant",
+        "RemapValues"
+      ],
+      "name": "ImageUtility",
+      "path_id": 8840,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          1,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "ComputeFFT",
+        "ComputeFFT",
+        "ComputeFFT",
+        "ComputeFFT",
+        "ComputeFFT",
+        "ComputeFFT",
+        "ComputeFFT",
+        "ComputeFFT",
+        "ComputeFFT",
+        "ComputeFFT",
+        "ComputeFFT",
+        "ComputeFFT",
+        "ComputeFFT",
+        "ComputeFFT"
+      ],
+      "name": "FFTCompute",
+      "path_id": 8841,
+      "programs": {
+        "DXBC without RDEF": 14
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          1,
+          8,
+          1
+        ],
+        [
+          1,
+          16,
+          1
+        ],
+        [
+          1,
+          32,
+          1
+        ],
+        [
+          1,
+          64,
+          1
+        ],
+        [
+          1,
+          128,
+          1
+        ],
+        [
+          1,
+          256,
+          1
+        ],
+        [
+          1,
+          512,
+          1
+        ],
+        [
+          8,
+          1,
+          1
+        ],
+        [
+          16,
+          1,
+          1
+        ],
+        [
+          32,
+          1,
+          1
+        ],
+        [
+          64,
+          1,
+          1
+        ],
+        [
+          128,
+          1,
+          1
+        ],
+        [
+          256,
+          1,
+          1
+        ],
+        [
+          512,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "Gerstner"
+      ],
+      "name": "Gerstner",
+      "path_id": 8842,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "Diffuse"
+      ],
+      "name": "Diffusion",
+      "path_id": 8843,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "UpdateDynWaves"
+      ],
+      "name": "UpdateDynWaves",
+      "path_id": 8844,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSArgsBufferDoubleInstanceCount"
+      ],
+      "name": "CSArgsBuffer",
+      "path_id": 8845,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          512,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSCopyTexture",
+        "CSReduceTexture",
+        "CSCopyTextureArray"
+      ],
+      "name": "CSTextureUtils",
+      "path_id": 8846,
+      "programs": {
+        "DXBC without RDEF": 3
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          16,
+          16,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSInstancedRenderingVisibilityKernelLOD0",
+        "CSInstancedRenderingVisibilityKernelLOD1",
+        "CSInstancedRenderingVisibilityKernelLOD2"
+      ],
+      "name": "CSInstancedRenderingVisibilityKernel",
+      "path_id": 8847,
+      "programs": {
+        "DXBC without RDEF": 3
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          512,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "CSMain"
+      ],
+      "name": "QueryDisplacements",
+      "path_id": 8848,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          64,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "resources.assets",
+      "kernels": [
+        "Blur2D"
+      ],
+      "name": "WorldAmbientOcclusion",
+      "path_id": 8849,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "KHistogramGather",
+        "KHistogramClear"
+      ],
+      "name": "Histogram",
+      "path_id": 568,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          16,
+          1,
+          1
+        ],
+        [
+          16,
+          16,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "KTexture3DLerp",
+        "KTexture3DLerpToColor"
+      ],
+      "name": "Texture3DLerp",
+      "path_id": 569,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          4,
+          4,
+          4
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "KAutoExposureAvgLuminance_fixed",
+        "KAutoExposureAvgLuminance_progressive"
+      ],
+      "name": "AutoExposure",
+      "path_id": 570,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          16,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "MultiScaleVORender",
+        "MultiScaleVORender_interleaved",
+        "MultiScaleVORender_MSAA",
+        "MultiScaleVORender_MSAA_interleaved"
+      ],
+      "name": "MultiScaleVORender",
+      "path_id": 571,
+      "programs": {
+        "DXBC without RDEF": 4
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ],
+        [
+          16,
+          16,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "Disperse",
+        "InjectPoints"
+      ],
+      "name": "VolumetricBending",
+      "path_id": 572,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          8
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "KGenLut3D_NoTonemap",
+        "KGenLut3D_AcesTonemap",
+        "KGenLut3D_NeutralTonemap",
+        "KGenLut3D_CustomTonemap"
+      ],
+      "name": "Lut3DBaker",
+      "path_id": 573,
+      "programs": {
+        "DXBC without RDEF": 4
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          4,
+          4,
+          4
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "MultiScaleVODownsample1",
+        "MultiScaleVODownsample1_MSAA"
+      ],
+      "name": "MultiScaleVODownsample1",
+      "path_id": 574,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "MultiScaleVOUpSample",
+        "MultiScaleVOUpSample_invert",
+        "MultiScaleVOUpSample_premin",
+        "MultiScaleVOUpSample_blendout",
+        "MultiScaleVOUpSample_premin_blendout",
+        "MultiScaleVOUpSample_MSAA",
+        "MultiScaleVOUpSample_MSAA_invert",
+        "MultiScaleVOUpSample_MSAA_premin",
+        "MultiScaleVOUpSample_MSAA_blendout",
+        "MultiScaleVOUpSample_MSAA_premin_blendout"
+      ],
+      "name": "MultiScaleVOUpsample",
+      "path_id": 575,
+      "programs": {
+        "DXBC without RDEF": 10
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "KMain"
+      ],
+      "name": "GaussianDownsample",
+      "path_id": 576,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "KEyeHistogram",
+        "KEyeHistogramClear"
+      ],
+      "name": "ExposureHistogram",
+      "path_id": 577,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          16,
+          1,
+          1
+        ],
+        [
+          16,
+          16,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "KWaveformGather",
+        "KWaveformClear"
+      ],
+      "name": "Waveform",
+      "path_id": 578,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          1,
+          256,
+          1
+        ],
+        [
+          16,
+          16,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "KVectorscopeGather",
+        "KVectorscopeClear"
+      ],
+      "name": "Vectorscope",
+      "path_id": 579,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          16,
+          16,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets1.assets",
+      "kernels": [
+        "MultiScaleVODownsample2",
+        "MultiScaleVODownsample2_MSAA"
+      ],
+      "name": "MultiScaleVODownsample2",
+      "path_id": 580,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets4.assets",
+      "kernels": [
+        "Compute"
+      ],
+      "name": "IslanderWind",
+      "path_id": 108,
+      "programs": {
+        "DXBC without RDEF": 1
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          16,
+          16,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "sharedassets6.assets",
+      "kernels": [
+        "RenderReflectionProbe",
+        "CalculateConvolution"
+      ],
+      "name": "RenderReflectionProbe",
+      "path_id": 1165,
+      "programs": {
+        "DXBC without RDEF": 2
+      },
+      "renderers": [
+        2
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "Resources/unity default resources",
+      "kernels": [
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main"
+      ],
+      "name": "Internal-Skinning",
+      "path_id": 300,
+      "programs": {
+        "DXBC without RDEF": 32,
+        "other": 48
+      },
+      "renderers": [
+        2,
+        11,
+        17,
+        18,
+        21
+      ],
+      "thread_groups": [
+        [
+          64,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "Resources/unity default resources",
+      "kernels": [
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main",
+        "main"
+      ],
+      "name": "Internal-BlendShape",
+      "path_id": 301,
+      "programs": {
+        "DXBC without RDEF": 6,
+        "other": 9
+      },
+      "renderers": [
+        2,
+        11,
+        17,
+        18,
+        21
+      ],
+      "thread_groups": [
+        [
+          64,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "Resources/unity default resources",
+      "kernels": [
+        "ReplaceTranslationTable",
+        "ReplaceTranslationTable",
+        "ReplaceTranslationTable",
+        "ReplaceTranslationTable",
+        "ReplaceTranslationTable"
+      ],
+      "name": "Internal-VT-TranslationTableReplace",
+      "path_id": 400,
+      "programs": {
+        "DXBC without RDEF": 2,
+        "other": 3
+      },
+      "renderers": [
+        2,
+        11,
+        17,
+        18,
+        21
+      ],
+      "thread_groups": [
+        [
+          256,
+          1,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "Resources/unity default resources",
+      "kernels": [
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main",
+        "Main"
+      ],
+      "name": "Internal-VT-TranslationTableUpsample",
+      "path_id": 401,
+      "programs": {
+        "DXBC without RDEF": 32,
+        "other": 32
+      },
+      "renderers": [
+        2,
+        17,
+        18,
+        21
+      ],
+      "thread_groups": [
+        [
+          32,
+          32,
+          1
+        ]
+      ]
+    },
+    {
+      "file": "Resources/unity default resources",
+      "kernels": [
+        "CreateFoveatedShadingRateTexture"
+      ],
+      "name": "Internal-CreateFoveatedShadingRateTextureArray",
+      "path_id": 600,
+      "programs": {
+        "other": 1
+      },
+      "renderers": [
+        21
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          2
+        ]
+      ]
+    },
+    {
+      "file": "Resources/unity default resources",
+      "kernels": [
+        "CreateFoveatedShadingRateTexture",
+        "CreateFoveatedShadingRateTexture",
+        "CreateFoveatedShadingRateTexture"
+      ],
+      "name": "Internal-CreateFoveatedShadingRateTextureNoArray",
+      "path_id": 601,
+      "programs": {
+        "DXBC without RDEF": 2,
+        "other": 1
+      },
+      "renderers": [
+        2,
+        18,
+        21
+      ],
+      "thread_groups": [
+        [
+          8,
+          8,
+          1
+        ]
+      ]
+    }
+  ],
+  "custom_pipeline": {
+    "m_FileID": 0,
+    "m_PathID": 0
+  },
+  "files": {
+    "Resources/unity default resources": {
+      "objects": {
+        "ComputeShader": 6,
+        "Font": 1,
+        "Material": 2,
+        "Mesh": 13,
+        "MonoBehaviour": 1,
+        "MonoScript": 16,
+        "Shader": 6,
+        "Texture2D": 40
+      },
+      "target": 5,
+      "unity": "2022.3.6f1"
+    },
+    "Resources/unity_builtin_extra": {
+      "objects": {
+        "Shader": 45
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "globalgamemanagers": {
+      "objects": {
+        "AudioManager": 1,
+        "BuildSettings": 1,
+        "DelayedCallManager": 1,
+        "GraphicsSettings": 1,
+        "InputManager": 1,
+        "MonoManager": 1,
+        "NavMeshProjectSettings": 1,
+        "Physics2DSettings": 1,
+        "PhysicsManager": 1,
+        "PlayerSettings": 1,
+        "QualitySettings": 1,
+        "ResourceManager": 1,
+        "RuntimeInitializeOnLoadManager": 1,
+        "ScriptMapper": 1,
+        "StreamingManager": 1,
+        "TagManager": 1,
+        "TimeManager": 1,
+        "VFXManager": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "globalgamemanagers.assets": {
+      "objects": {
+        "Material": 1,
+        "MonoBehaviour": 1,
+        "MonoScript": 4810,
+        "PreloadData": 1,
+        "Shader": 24,
+        "Sprite": 1,
+        "Texture2D": 2
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level0": {
+      "objects": {
+        "Animator": 6,
+        "AudioListener": 1,
+        "AudioSource": 5,
+        "BoxCollider": 1,
+        "Camera": 1,
+        "Canvas": 4,
+        "CanvasGroup": 16,
+        "CanvasRenderer": 174,
+        "Cubemap": 1,
+        "GameObject": 241,
+        "LightingSettings": 1,
+        "LightmapSettings": 1,
+        "MonoBehaviour": 373,
+        "NavMeshSettings": 1,
+        "RectTransform": 220,
+        "RenderSettings": 1,
+        "Transform": 21
+      },
+      "selected_script_references": {
+        "PhotonNetworkManager": 1,
+        "SteamPlatform": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level1": {
+      "objects": {
+        "Animator": 3,
+        "AudioListener": 1,
+        "AudioSource": 3,
+        "BoxCollider": 416,
+        "Camera": 3,
+        "CapsuleCollider": 1,
+        "GameObject": 955,
+        "LODGroup": 1,
+        "Light": 2,
+        "LightmapSettings": 1,
+        "Mesh": 1,
+        "MeshCollider": 1,
+        "MeshFilter": 236,
+        "MeshRenderer": 236,
+        "MonoBehaviour": 641,
+        "NavMeshObstacle": 15,
+        "NavMeshSettings": 1,
+        "ParticleSystem": 1,
+        "ParticleSystemRenderer": 1,
+        "RenderSettings": 1,
+        "Rigidbody": 1,
+        "SkinnedMeshRenderer": 3,
+        "SphereCollider": 1,
+        "Transform": 955
+      },
+      "selected_script_references": {
+        "OceanWaterProbe": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level10": {
+      "objects": {
+        "Animator": 46,
+        "AudioSource": 7,
+        "BoxCollider": 7119,
+        "CapsuleCollider": 3824,
+        "Cloth": 5,
+        "Cubemap": 1,
+        "GameObject": 86007,
+        "LODGroup": 18247,
+        "Light": 144,
+        "LightmapSettings": 1,
+        "Mesh": 11,
+        "MeshCollider": 14896,
+        "MeshFilter": 36755,
+        "MeshRenderer": 36749,
+        "MonoBehaviour": 65816,
+        "NavMeshObstacle": 3268,
+        "NavMeshSettings": 1,
+        "OcclusionArea": 1,
+        "OcclusionCullingSettings": 1,
+        "ParticleSystem": 910,
+        "ParticleSystemRenderer": 910,
+        "ReflectionProbe": 1,
+        "RenderSettings": 1,
+        "Rigidbody": 1607,
+        "SkinnedMeshRenderer": 111,
+        "SphereCollider": 1724,
+        "SpriteRenderer": 2,
+        "Terrain": 9,
+        "TerrainCollider": 9,
+        "Transform": 86007,
+        "Tree": 635,
+        "WindZone": 1
+      },
+      "selected_script_references": {
+        "FloatingBody": 3,
+        "GPUInstancerDetailManager": 9,
+        "GPUInstancerDetailQuality": 1,
+        "GPUInstancerPrefab": 3793,
+        "GPUInstancerPrefabManager": 1,
+        "GPUInstancerTerrainProxy": 9,
+        "GPUInstancerTreeManager": 1,
+        "OceanRenderer": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level11": {
+      "objects": {
+        "AudioSource": 3,
+        "Cubemap": 1,
+        "GameObject": 277,
+        "LightmapSettings": 1,
+        "MonoBehaviour": 426,
+        "NavMeshSettings": 1,
+        "OcclusionCullingSettings": 1,
+        "RenderSettings": 1,
+        "Transform": 277
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level12": {
+      "objects": {
+        "Animation": 2,
+        "Animator": 42,
+        "AudioSource": 6,
+        "BoxCollider": 4247,
+        "Camera": 6,
+        "Canvas": 5,
+        "CanvasRenderer": 5,
+        "CapsuleCollider": 7893,
+        "Cloth": 4,
+        "Cubemap": 1,
+        "GameObject": 85510,
+        "LODGroup": 14723,
+        "Light": 49,
+        "LightmapSettings": 1,
+        "LineRenderer": 1,
+        "Mesh": 32,
+        "MeshCollider": 9213,
+        "MeshFilter": 31399,
+        "MeshRenderer": 31377,
+        "MonoBehaviour": 64895,
+        "NavMeshObstacle": 8433,
+        "NavMeshSettings": 1,
+        "OcclusionCullingSettings": 1,
+        "ParticleSystem": 636,
+        "ParticleSystemRenderer": 636,
+        "RectTransform": 18,
+        "ReflectionProbe": 5,
+        "RenderSettings": 1,
+        "RenderTexture": 4,
+        "Rigidbody": 1089,
+        "SkinnedMeshRenderer": 104,
+        "SphereCollider": 4967,
+        "Terrain": 9,
+        "TerrainCollider": 9,
+        "Transform": 85492,
+        "Tree": 4762,
+        "WindZone": 1
+      },
+      "selected_script_references": {
+        "ComplexFloatingBody": 1,
+        "GPUInstancerDetailManager": 9,
+        "GPUInstancerDetailQuality": 2,
+        "GPUInstancerPrefab": 3973,
+        "GPUInstancerPrefabManager": 1,
+        "GPUInstancerTerrainProxy": 9,
+        "OceanRenderer": 1,
+        "OceanWaterProbe": 18
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level13": {
+      "objects": {
+        "GameObject": 474,
+        "LightmapSettings": 1,
+        "MonoBehaviour": 983,
+        "NavMeshSettings": 1,
+        "RenderSettings": 1,
+        "Transform": 474
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level14": {
+      "objects": {
+        "Animation": 1,
+        "Animator": 44,
+        "AudioSource": 7,
+        "BoxCollider": 5609,
+        "Camera": 2,
+        "CapsuleCollider": 4262,
+        "Cloth": 1,
+        "GameObject": 51537,
+        "LODGroup": 9700,
+        "Light": 170,
+        "LightmapSettings": 1,
+        "Material": 1,
+        "Mesh": 8,
+        "MeshCollider": 4744,
+        "MeshFilter": 22867,
+        "MeshRenderer": 22858,
+        "MonoBehaviour": 35281,
+        "NavMeshObstacle": 4888,
+        "NavMeshSettings": 1,
+        "OcclusionArea": 1,
+        "OcclusionCullingSettings": 1,
+        "ParticleSystem": 1261,
+        "ParticleSystemRenderer": 1249,
+        "ReflectionProbe": 2,
+        "RenderSettings": 1,
+        "RenderTexture": 1,
+        "Rigidbody": 167,
+        "SkinnedMeshRenderer": 234,
+        "SphereCollider": 2965,
+        "SpriteRenderer": 3,
+        "Terrain": 9,
+        "TerrainCollider": 9,
+        "Transform": 51537,
+        "Tree": 610,
+        "WindZone": 1
+      },
+      "selected_script_references": {
+        "FloatingBody": 1,
+        "GPUInstancerDetailManager": 1,
+        "GPUInstancerDetailQuality": 1,
+        "GPUInstancerPrefab": 705,
+        "GPUInstancerPrefabManager": 1,
+        "GPUInstancerTerrainProxy": 1,
+        "GPUInstancerTreeManager": 1,
+        "OceanRenderer": 1,
+        "OceanWaterProbe": 11
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level15": {
+      "objects": {
+        "BoxCollider": 5,
+        "GameObject": 147,
+        "LightmapSettings": 1,
+        "MonoBehaviour": 232,
+        "NavMeshSettings": 1,
+        "RenderSettings": 1,
+        "Transform": 147
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level16": {
+      "objects": {
+        "AudioSource": 1,
+        "Camera": 1,
+        "Canvas": 1,
+        "CanvasGroup": 2,
+        "CanvasRenderer": 6,
+        "GameObject": 12,
+        "LightmapSettings": 1,
+        "MonoBehaviour": 16,
+        "NavMeshSettings": 1,
+        "RectTransform": 9,
+        "RenderSettings": 1,
+        "Transform": 3,
+        "VideoPlayer": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level2": {
+      "objects": {
+        "Camera": 1,
+        "GameObject": 28,
+        "LightmapSettings": 1,
+        "MeshFilter": 1,
+        "MeshRenderer": 1,
+        "MonoBehaviour": 31,
+        "NavMeshSettings": 1,
+        "RenderSettings": 1,
+        "SpriteRenderer": 2,
+        "Transform": 28
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level3": {
+      "objects": {
+        "AudioSource": 10,
+        "GameObject": 56,
+        "LightmapSettings": 1,
+        "MonoBehaviour": 62,
+        "NavMeshSettings": 1,
+        "RenderSettings": 1,
+        "Transform": 56
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level4": {
+      "objects": {
+        "Animator": 2,
+        "AudioListener": 1,
+        "AudioReverbFilter": 1,
+        "AudioSource": 1,
+        "BoxCollider": 2,
+        "Camera": 2,
+        "Canvas": 1,
+        "CanvasGroup": 71,
+        "CanvasRenderer": 1467,
+        "CapsuleCollider": 4,
+        "FlareLayer": 1,
+        "GameObject": 1963,
+        "LODGroup": 2,
+        "Light": 17,
+        "LightmapSettings": 1,
+        "MeshCollider": 6,
+        "MeshFilter": 111,
+        "MeshRenderer": 111,
+        "MonoBehaviour": 2691,
+        "NavMeshObstacle": 1,
+        "NavMeshSettings": 1,
+        "OcclusionCullingSettings": 1,
+        "ParticleSystem": 10,
+        "ParticleSystemRenderer": 10,
+        "PlayableDirector": 1,
+        "RectTransform": 1774,
+        "RenderSettings": 1,
+        "SkinnedMeshRenderer": 1,
+        "SphereCollider": 3,
+        "Terrain": 1,
+        "TerrainCollider": 1,
+        "Transform": 189,
+        "Tree": 31,
+        "WindZone": 1
+      },
+      "selected_script_references": {
+        "OceanWaterProbe": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level5": {
+      "objects": {
+        "Animation": 4,
+        "Animator": 32,
+        "AudioListener": 2,
+        "AudioSource": 13,
+        "BoxCollider": 457,
+        "Camera": 4,
+        "Canvas": 2,
+        "CanvasRenderer": 2,
+        "CapsuleCollider": 73,
+        "Cloth": 12,
+        "Cubemap": 1,
+        "GameObject": 2703,
+        "LODGroup": 768,
+        "Light": 18,
+        "LightmapSettings": 1,
+        "MeshCollider": 209,
+        "MeshFilter": 1420,
+        "MeshRenderer": 1409,
+        "MonoBehaviour": 739,
+        "NavMeshObstacle": 17,
+        "NavMeshSettings": 1,
+        "ParticleSystem": 131,
+        "ParticleSystemRenderer": 131,
+        "RectTransform": 4,
+        "ReflectionProbe": 1,
+        "RenderSettings": 1,
+        "Rigidbody": 1,
+        "SkinnedMeshRenderer": 80,
+        "SphereCollider": 3,
+        "Transform": 2699,
+        "WindZone": 1
+      },
+      "selected_script_references": {
+        "OceanRenderer": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level6": {
+      "objects": {
+        "Animator": 201,
+        "AudioListener": 1,
+        "AudioSource": 6,
+        "BoxCollider": 4147,
+        "Camera": 2,
+        "CapsuleCollider": 7247,
+        "Cloth": 1,
+        "GameObject": 137494,
+        "LODGroup": 27514,
+        "Light": 28,
+        "LightmapSettings": 1,
+        "Mesh": 316,
+        "MeshCollider": 23231,
+        "MeshFilter": 52264,
+        "MeshRenderer": 52232,
+        "MonoBehaviour": 103574,
+        "NavMeshObstacle": 8343,
+        "NavMeshSettings": 1,
+        "OcclusionArea": 1,
+        "OcclusionCullingSettings": 1,
+        "ParticleSystem": 684,
+        "ParticleSystemRenderer": 684,
+        "PhysicMaterial": 8,
+        "ReflectionProbe": 3,
+        "RenderSettings": 1,
+        "RenderTexture": 2,
+        "Rigidbody": 1277,
+        "SkinnedMeshRenderer": 62,
+        "SphereCollider": 6354,
+        "Terrain": 162,
+        "TerrainCollider": 162,
+        "TrailRenderer": 5,
+        "Transform": 137494,
+        "Tree": 8227,
+        "WindZone": 1
+      },
+      "selected_script_references": {
+        "ComplexFloatingBody": 1,
+        "FloatingBody": 18,
+        "GPUInstancerDetailManager": 162,
+        "GPUInstancerDetailQuality": 1,
+        "GPUInstancerPrefab": 7177,
+        "GPUInstancerPrefabManager": 1,
+        "GPUInstancerTerrainProxy": 162,
+        "GPUInstancerTreeManager": 1,
+        "OceanRenderer": 1,
+        "OceanWaterProbe": 35
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level7": {
+      "objects": {
+        "GameObject": 470,
+        "LightmapSettings": 1,
+        "MonoBehaviour": 1068,
+        "NavMeshObstacle": 9,
+        "NavMeshSettings": 1,
+        "RenderSettings": 1,
+        "Transform": 470
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level8": {
+      "objects": {
+        "Animation": 2,
+        "Animator": 23,
+        "AudioSource": 14,
+        "BoxCollider": 7075,
+        "Camera": 2,
+        "Canvas": 1,
+        "CanvasRenderer": 1,
+        "CapsuleCollider": 4546,
+        "Cloth": 12,
+        "GameObject": 100263,
+        "LODGroup": 21364,
+        "Light": 72,
+        "LightmapSettings": 1,
+        "Material": 1,
+        "Mesh": 78,
+        "MeshCollider": 14781,
+        "MeshFilter": 39020,
+        "MeshRenderer": 39002,
+        "MonoBehaviour": 79128,
+        "NavMeshObstacle": 4812,
+        "NavMeshSettings": 1,
+        "OcclusionArea": 1,
+        "OcclusionCullingSettings": 1,
+        "ParticleSystem": 825,
+        "ParticleSystemRenderer": 825,
+        "RectTransform": 2,
+        "ReflectionProbe": 3,
+        "RenderSettings": 1,
+        "RenderTexture": 2,
+        "Rigidbody": 1326,
+        "SkinnedMeshRenderer": 107,
+        "SphereCollider": 2827,
+        "SpriteRenderer": 7,
+        "Terrain": 6,
+        "TerrainCollider": 6,
+        "TrailRenderer": 6,
+        "Transform": 100261,
+        "Tree": 3213,
+        "WindZone": 7
+      },
+      "selected_script_references": {
+        "FloatingBody": 11,
+        "GPUInstancerDetailManager": 6,
+        "GPUInstancerDetailQuality": 1,
+        "GPUInstancerPrefab": 7436,
+        "GPUInstancerPrefabManager": 1,
+        "GPUInstancerTerrainProxy": 6,
+        "GPUInstancerTreeManager": 1,
+        "OceanRenderer": 1,
+        "OceanWaterProbe": 23
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "level9": {
+      "objects": {
+        "GameObject": 321,
+        "LightmapSettings": 1,
+        "MonoBehaviour": 667,
+        "NavMeshObstacle": 10,
+        "NavMeshSettings": 1,
+        "OcclusionCullingSettings": 1,
+        "RenderSettings": 1,
+        "Transform": 321
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "resources.assets": {
+      "objects": {
+        "Animation": 2,
+        "AnimationClip": 121,
+        "Animator": 57,
+        "AnimatorController": 35,
+        "AnimatorOverrideController": 1,
+        "AudioClip": 1,
+        "AudioSource": 1,
+        "Avatar": 7,
+        "BillboardAsset": 3,
+        "BillboardRenderer": 3,
+        "BoxCollider": 3308,
+        "Camera": 1,
+        "CapsuleCollider": 1015,
+        "CharacterJoint": 3,
+        "Cloth": 24,
+        "ComputeShader": 36,
+        "Font": 1,
+        "GameObject": 21844,
+        "LODGroup": 1009,
+        "Light": 69,
+        "LineRenderer": 2,
+        "Material": 1887,
+        "Mesh": 2402,
+        "MeshCollider": 287,
+        "MeshFilter": 6968,
+        "MeshRenderer": 6913,
+        "MonoBehaviour": 23903,
+        "MonoScript": 2,
+        "NavMeshObstacle": 589,
+        "ParticleSystem": 648,
+        "ParticleSystemRenderer": 648,
+        "PhysicMaterial": 4,
+        "Projector": 1,
+        "RectTransform": 8,
+        "Rigidbody": 734,
+        "Shader": 183,
+        "ShaderVariantCollection": 1,
+        "SkinnedMeshRenderer": 151,
+        "SpeedTreeWindAsset": 82,
+        "SphereCollider": 443,
+        "Sprite": 1581,
+        "SpriteRenderer": 2,
+        "Terrain": 16,
+        "TerrainCollider": 16,
+        "TerrainData": 16,
+        "TerrainLayer": 4,
+        "TextAsset": 31,
+        "Texture2D": 4310,
+        "Texture2DArray": 1,
+        "Texture3D": 1,
+        "TrailRenderer": 16,
+        "Transform": 21836,
+        "Tree": 202
+      },
+      "selected_script_references": {
+        "ComplexFloatingBody": 18,
+        "FloatingBody": 16,
+        "GPUInstancerBillboardAtlasBindings": 1,
+        "GPUInstancerSettings": 1,
+        "GPUInstancerShaderBindings": 1,
+        "OceanWaterProbe": 295
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets0.assets": {
+      "objects": {
+        "Animation": 1,
+        "AnimationClip": 101,
+        "Animator": 34,
+        "AnimatorController": 20,
+        "AudioClip": 102,
+        "AudioMixerController": 1,
+        "AudioMixerGroupController": 12,
+        "AudioMixerSnapshotController": 1,
+        "AudioSource": 1,
+        "Avatar": 1,
+        "BoxCollider": 45,
+        "Camera": 1,
+        "Canvas": 1,
+        "CanvasGroup": 223,
+        "CanvasRenderer": 4837,
+        "CapsuleCollider": 42,
+        "Cubemap": 1,
+        "Font": 13,
+        "GameObject": 6780,
+        "Light": 6,
+        "Material": 109,
+        "Mesh": 77,
+        "MeshCollider": 3,
+        "MeshFilter": 85,
+        "MeshRenderer": 85,
+        "MonoBehaviour": 9057,
+        "ParticleSystem": 32,
+        "ParticleSystemRenderer": 32,
+        "PhysicMaterial": 1,
+        "PreloadData": 1,
+        "RectTransform": 6134,
+        "ReflectionProbe": 1,
+        "RenderTexture": 1,
+        "Rigidbody": 2,
+        "Shader": 23,
+        "SkinnedMeshRenderer": 12,
+        "Skybox": 1,
+        "SphereCollider": 2,
+        "Sprite": 546,
+        "TextAsset": 23,
+        "Texture2D": 705,
+        "Transform": 646,
+        "VideoClip": 23
+      },
+      "selected_script_references": {
+        "FloatingBody": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets1.assets": {
+      "objects": {
+        "AnimationClip": 218,
+        "Animator": 50,
+        "AnimatorController": 21,
+        "AnimatorOverrideController": 24,
+        "AudioClip": 2,
+        "Avatar": 37,
+        "BoxCollider": 14,
+        "Camera": 4,
+        "CapsuleCollider": 334,
+        "ComputeShader": 13,
+        "GameObject": 4180,
+        "LODGroup": 22,
+        "Light": 1,
+        "LineRenderer": 1,
+        "Material": 51,
+        "Mesh": 60,
+        "MeshFilter": 59,
+        "MeshRenderer": 59,
+        "MonoBehaviour": 1259,
+        "NavMeshObstacle": 9,
+        "ParticleSystem": 41,
+        "ParticleSystemRenderer": 41,
+        "PreloadData": 1,
+        "Rigidbody": 39,
+        "Shader": 33,
+        "SkinnedMeshRenderer": 94,
+        "SphereCollider": 91,
+        "Sprite": 191,
+        "Texture2D": 422,
+        "TrailRenderer": 7,
+        "Transform": 4180
+      },
+      "selected_script_references": {
+        "OceanWaterProbe": 8
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets10.assets": {
+      "objects": {
+        "LightProbes": 1,
+        "LightingSettings": 1,
+        "Material": 156,
+        "Mesh": 349,
+        "MonoBehaviour": 81,
+        "NavMeshData": 1,
+        "OcclusionCullingData": 1,
+        "PreloadData": 1,
+        "Shader": 3,
+        "Sprite": 1,
+        "TerrainData": 9,
+        "Texture2D": 232
+      },
+      "selected_script_references": {
+        "GPUInstancerDetailPrototype": 49,
+        "GPUInstancerTerrainSettings": 9
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets11.assets": {
+      "objects": {
+        "LightingSettings": 1,
+        "PreloadData": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets12.assets": {
+      "objects": {
+        "AnimationClip": 20,
+        "AnimatorController": 7,
+        "AnimatorOverrideController": 1,
+        "AudioClip": 14,
+        "Cubemap": 16,
+        "GameObject": 6,
+        "LightingSettings": 1,
+        "Material": 100,
+        "Mesh": 153,
+        "MeshFilter": 6,
+        "MeshRenderer": 6,
+        "MonoBehaviour": 138,
+        "NavMeshData": 1,
+        "OcclusionCullingData": 1,
+        "PreloadData": 1,
+        "Shader": 1,
+        "SpeedTreeWindAsset": 3,
+        "Sprite": 2,
+        "TerrainData": 9,
+        "Texture2D": 158,
+        "Texture2DArray": 2,
+        "Transform": 6
+      },
+      "selected_script_references": {
+        "GPUInstancerDetailPrototype": 87,
+        "GPUInstancerTerrainSettings": 9
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets13.assets": {
+      "objects": {
+        "LightingSettings": 1,
+        "PreloadData": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets14.assets": {
+      "objects": {
+        "AnimationClip": 22,
+        "AnimatorController": 10,
+        "AnimatorOverrideController": 2,
+        "AudioClip": 1,
+        "Avatar": 1,
+        "BoxCollider": 1,
+        "Cubemap": 4,
+        "GameObject": 7,
+        "LightingSettings": 1,
+        "Material": 165,
+        "Mesh": 339,
+        "MeshFilter": 3,
+        "MeshRenderer": 3,
+        "MonoBehaviour": 16,
+        "NavMeshData": 1,
+        "OcclusionCullingData": 1,
+        "PreloadData": 1,
+        "Shader": 5,
+        "TerrainData": 9,
+        "Texture2D": 168,
+        "Texture2DArray": 2,
+        "Transform": 7
+      },
+      "selected_script_references": {
+        "GPUInstancerDetailPrototype": 9,
+        "GPUInstancerTerrainSettings": 1,
+        "GPUInstancerTreePrototype": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets15.assets": {
+      "objects": {
+        "LightingSettings": 1,
+        "PreloadData": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets16.assets": {
+      "objects": {
+        "LightProbes": 1,
+        "LightingSettings": 1,
+        "Material": 1,
+        "PreloadData": 1,
+        "Sprite": 1,
+        "Texture2D": 7
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets2.assets": {
+      "objects": {
+        "AnimationClip": 180,
+        "Animator": 8,
+        "AnimatorController": 4,
+        "AnimatorOverrideController": 8,
+        "AudioClip": 909,
+        "Avatar": 6,
+        "BoxCollider": 43,
+        "CapsuleCollider": 26,
+        "GameObject": 1331,
+        "LODGroup": 5,
+        "Light": 3,
+        "LineRenderer": 2,
+        "Material": 19,
+        "Mesh": 43,
+        "MeshCollider": 3,
+        "MeshFilter": 91,
+        "MeshRenderer": 90,
+        "MonoBehaviour": 637,
+        "ParticleSystem": 61,
+        "ParticleSystemRenderer": 61,
+        "PreloadData": 1,
+        "Rigidbody": 41,
+        "Shader": 8,
+        "SkinnedMeshRenderer": 24,
+        "SphereCollider": 2,
+        "Sprite": 1,
+        "SpriteRenderer": 2,
+        "Texture2D": 17,
+        "TrailRenderer": 37,
+        "Transform": 1331
+      },
+      "selected_script_references": {
+        "OceanWaterProbe": 18
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets3.assets": {
+      "objects": {
+        "AudioClip": 155,
+        "PreloadData": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets4.assets": {
+      "objects": {
+        "AnimationClip": 3,
+        "AnimatorController": 1,
+        "AudioClip": 1,
+        "ComputeShader": 1,
+        "GameObject": 11,
+        "LODGroup": 1,
+        "LightingSettings": 1,
+        "Material": 21,
+        "Mesh": 22,
+        "MeshFilter": 8,
+        "MeshRenderer": 8,
+        "MonoBehaviour": 34,
+        "OcclusionCullingData": 1,
+        "PreloadData": 1,
+        "Shader": 2,
+        "SpeedTreeWindAsset": 2,
+        "Sprite": 6,
+        "TerrainData": 1,
+        "Texture2D": 61,
+        "Texture2DArray": 2,
+        "Transform": 11
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets5.assets": {
+      "objects": {
+        "AnimationClip": 19,
+        "AnimatorController": 9,
+        "AnimatorOverrideController": 4,
+        "AudioClip": 23,
+        "AudioSource": 3,
+        "Avatar": 6,
+        "Cubemap": 1,
+        "GameObject": 4,
+        "Light": 3,
+        "Material": 139,
+        "Mesh": 319,
+        "MonoBehaviour": 53,
+        "NavMeshData": 1,
+        "ParticleSystem": 3,
+        "ParticleSystemRenderer": 3,
+        "PreloadData": 1,
+        "Shader": 3,
+        "Sprite": 1,
+        "Texture2D": 177,
+        "Texture3D": 1,
+        "Transform": 4
+      },
+      "selected_script_references": {
+        "SimSettingsAnimatedWaves": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets6.assets": {
+      "objects": {
+        "AnimationClip": 12,
+        "AnimatorController": 7,
+        "AnimatorOverrideController": 1,
+        "Avatar": 7,
+        "ComputeShader": 1,
+        "Cubemap": 8,
+        "GameObject": 26,
+        "LODGroup": 5,
+        "LightingSettings": 1,
+        "Material": 173,
+        "Mesh": 514,
+        "MeshCollider": 5,
+        "MeshFilter": 11,
+        "MeshRenderer": 11,
+        "MonoBehaviour": 430,
+        "NavMeshData": 1,
+        "OcclusionCullingData": 1,
+        "PreloadData": 1,
+        "Shader": 10,
+        "SpeedTreeWindAsset": 4,
+        "Sprite": 15,
+        "TerrainData": 162,
+        "TerrainLayer": 12,
+        "Texture2D": 466,
+        "Texture2DArray": 2,
+        "Transform": 26
+      },
+      "selected_script_references": {
+        "GPUInstancerDetailPrototype": 211,
+        "GPUInstancerPrefab": 5,
+        "GPUInstancerPrefabPrototype": 6,
+        "GPUInstancerTerrainSettings": 162,
+        "GPUInstancerTreePrototype": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets7.assets": {
+      "objects": {
+        "PreloadData": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets8.assets": {
+      "objects": {
+        "AnimationClip": 12,
+        "AnimatorController": 7,
+        "AnimatorOverrideController": 1,
+        "AudioClip": 7,
+        "Avatar": 3,
+        "Cubemap": 8,
+        "GameObject": 23,
+        "LODGroup": 1,
+        "Light": 1,
+        "LightingSettings": 1,
+        "Material": 183,
+        "Mesh": 333,
+        "MeshCollider": 1,
+        "MeshFilter": 9,
+        "MeshRenderer": 9,
+        "MonoBehaviour": 96,
+        "NavMeshData": 1,
+        "OcclusionCullingData": 1,
+        "ParticleSystem": 8,
+        "ParticleSystemRenderer": 8,
+        "PreloadData": 1,
+        "Shader": 4,
+        "SpeedTreeWindAsset": 4,
+        "SphereCollider": 3,
+        "Sprite": 4,
+        "TerrainData": 6,
+        "Texture2D": 209,
+        "Texture2DArray": 2,
+        "Transform": 23
+      },
+      "selected_script_references": {
+        "GPUInstancerDetailPrototype": 37,
+        "GPUInstancerTerrainSettings": 6,
+        "GPUInstancerTreePrototype": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    },
+    "sharedassets9.assets": {
+      "objects": {
+        "LightingSettings": 1,
+        "PreloadData": 1
+      },
+      "target": 19,
+      "unity": "2022.3.7f1"
+    }
+  },
+  "graphics_apis": [
+    2
+  ],
+  "managed": {
+    "Assembly-CSharp-firstpass.dll": {
+      "clr_flags": 1,
+      "native_imports": {},
+      "sha256": "f84043b1ad9c015c5d2eb897b6f0108ce40194bfef9cf07fdc0939393196906c"
+    },
+    "Assembly-CSharp.dll": {
+      "clr_flags": 1,
+      "native_imports": {
+        "EOSSDK-Win64-Shipping": 616
+      },
+      "sha256": "5b83e186f6621aab0fbd59e275c67920b33ccec56aad3ef9ab1b4d1afa0d31e1"
+    },
+    "GalaxyCSharp.dll": {
+      "clr_flags": 9,
+      "native_imports": {
+        "GalaxyCSharpGlue": 1227
+      },
+      "sha256": "3c18d2ddbbf18f43bc0d75cbb0522df424cdd8ec84afbbdf1f41d5c3f8172e0e"
+    },
+    "Photon.Chat.dll": {
+      "clr_flags": 1,
+      "native_imports": {},
+      "sha256": "40e1573a1b99c091ce21a79731999c5b32b705734c6f3874cc238d6e25ebf576"
+    },
+    "Photon.Realtime.dll": {
+      "clr_flags": 1,
+      "native_imports": {},
+      "sha256": "509c3ea90fe860090a6926088c5e1fd93412652d9e1453d24b15483bf95e71ec"
+    },
+    "PhotonClient.dll": {
+      "clr_flags": 1,
+      "native_imports": {},
+      "sha256": "b551b383869ea2108da9edb858c06faf016b7f2d9779f9257d4bb4f7d0d33810"
+    },
+    "Unity.Formats.Alembic.Runtime.dll": {
+      "clr_flags": 1,
+      "native_imports": {
+        "abci": 94
+      },
+      "sha256": "3834ffef204cac6c555d1e0ae41c0a14c110d4739f01f86a47f49cd5a2954c4d"
+    },
+    "ch.sycoforge.Unity.Runtime.dll": {
+      "clr_flags": 1,
+      "native_imports": {
+        "sycoforge_imaging": 4
+      },
+      "sha256": "cb52fd01511ca34fe3bf834302fe8b08ad4f227f6502ea4f57712a933b7fd903"
+    },
+    "com.rlabrecque.steamworks.net.dll": {
+      "clr_flags": 1,
+      "native_imports": {
+        "sdkencryptedappticket64": 11,
+        "steam_api64": 930
+      },
+      "sha256": "e1d416411f11d90f5c1102a8e619fbb50605f986b5524370f2734bd0ed008a37"
+    }
+  },
+  "plugins": [
+    "Plugins/x86_64/EOSSDK-Win64-Shipping.dll",
+    "Plugins/x86_64/Galaxy64.dll",
+    "Plugins/x86_64/GalaxyCSharpGlue.dll",
+    "Plugins/x86_64/abci.dll",
+    "Plugins/x86_64/lib_burst_generated.dll",
+    "Plugins/x86_64/steam_api64.dll",
+    "Plugins/x86_64/xaudio2_9redist.dll"
+  ],
+  "preloaded_plugins": [],
+  "scenes": [
+    "Assets/_Project/Scenes/Common/Loader.unity",
+    "Assets/_Project/Scenes/Common/PreGame.unity",
+    "Assets/_Project/Scenes/Common/ModelCore.unity",
+    "Assets/_Project/Scenes/Common/AmbientLayersCommon.unity",
+    "Assets/_Project/Scenes/Menu/StartScene/StartScene.unity",
+    "Assets/_Project/Scenes/Levels/PreIntro/PreIntro.unity",
+    "Assets/_Project/Scenes/Levels/Island_Of_Hope/Island_Of_Hope.unity",
+    "Assets/_Project/Scenes/Levels/Island_Of_Hope/Island_Of_Hope_animal.unity",
+    "Assets/_Project/Scenes/Levels/Island_Copper/Island_Copper.unity",
+    "Assets/_Project/Scenes/Levels/Island_Copper/Island_Copper_animal.unity",
+    "Assets/_Project/Scenes/Levels/Island_Iron/Island_Iron.unity",
+    "Assets/_Project/Scenes/Levels/Island_Iron/Island_Iron_animal.unity",
+    "Assets/_Project/Scenes/Levels/Sulfur_Island/Sulfur_Island.unity",
+    "Assets/_Project/Scenes/Levels/Sulfur_Island/Sulfur_Island_animal.unity",
+    "Assets/_Project/Scenes/Levels/Bimini/Bimini.unity",
+    "Assets/_Project/Scenes/Levels/Bimini/Bimini_animal.unity",
+    "Assets/_Project/Scenes/CutScenePlayer.unity"
+  ],
+  "shader_compilers": [
+    4
+  ],
+  "shaders": [
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Custom/FresnelHint",
+      "path_id": 5,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Dynamic Waves/Sphere-Water Interaction",
+      "path_id": 6,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Animated Waves/Set Water Height Using Geometry",
+      "path_id": 7,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Animated Waves/Push Water Under Convex Hull",
+      "path_id": 8,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "PIDI Shaders Collection/XFur System/Standard/High Quality/Twenty Four Samples",
+      "path_id": 9,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1300,
+        "Vertex": 1700
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Foam/Add From Vert Colours",
+      "path_id": 10,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Dynamic Waves/Object Interaction",
+      "path_id": 11,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "PIDI Shaders Collection/XFur System/Standard/High Quality/Eight Samples",
+      "path_id": 12,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 429,
+        "Vertex": 561
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "PIDI Shaders Collection/XFur System/Standard/High Quality/Sixteen Samples",
+      "path_id": 13,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1428,
+        "Vertex": 1972
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Flow/Fixed Direction",
+      "path_id": 14,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Animated Waves/Gerstner Batch Geometry",
+      "path_id": 15,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 8
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "PIDI Shaders Collection/XFur System/Standard/High Quality/Four Samples",
+      "path_id": 16,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 221,
+        "Vertex": 289
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Hidden/Islander/SolveDepth",
+      "path_id": 17,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Animated Waves/Wave Particle",
+      "path_id": 18,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Dynamic Waves/Add Bump",
+      "path_id": 19,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Hidden/Islander/BlitDepth",
+      "path_id": 20,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Hidden/Crest/Inputs/Animated Waves/Add Height From Geometry",
+      "path_id": 21,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {}
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Animated Waves/Add From Texture",
+      "path_id": 22,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Flow/Add Flow Map",
+      "path_id": 23,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 8
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Foam/Override Foam",
+      "path_id": 24,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "PIDI Shaders Collection/XFur System/Full Shadows/Base Pass",
+      "path_id": 25,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 13,
+        "Vertex": 17
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/All/Scale By Factor",
+      "path_id": 26,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 8
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "PIDI Shaders Collection/XFur System/Full Shadows/Fur Pass",
+      "path_id": 27,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 60,
+        "Vertex": 60
+      }
+    },
+    {
+      "file": "globalgamemanagers.assets",
+      "name": "Crest/Inputs/Foam/Add From Texture",
+      "path_id": 28,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Standard (Specular setup)",
+      "path_id": 8600,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 325,
+        "Vertex": 299
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Autodesk Interactive",
+      "path_id": 8601,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 86,
+        "Vertex": 90
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Legacy Shaders/Transparent/Cutout/VertexLit",
+      "path_id": 8602,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 8
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Legacy Shaders/Particles/Alpha Blended",
+      "path_id": 8603,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Legacy Shaders/Particles/Alpha Blended Premultiply",
+      "path_id": 8604,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Nature/Terrain/Utilities",
+      "path_id": 8605,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {}
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/Details/Vertexlit",
+      "path_id": 8606,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 25,
+        "Vertex": 33
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/Details/WavingDoublePass",
+      "path_id": 8607,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 29,
+        "Vertex": 37
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/Details/BillboardWavingDoublePass",
+      "path_id": 8608,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 25,
+        "Vertex": 33
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/Splatmap/Diffuse-AddPass",
+      "path_id": 8609,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 210,
+        "Vertex": 150
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/Splatmap/Diffuse-Base",
+      "path_id": 8610,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 92,
+        "Vertex": 54
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Nature/Terrain/Diffuse",
+      "path_id": 8611,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 230,
+        "Vertex": 162
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/Splatmap/Diffuse-BaseGen",
+      "path_id": 8612,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/BillboardTree",
+      "path_id": 8613,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Nature/Tree Soft Occlusion Bark Rendertex",
+      "path_id": 8614,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Nature/Tree Soft Occlusion Leaves Rendertex",
+      "path_id": 8615,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/CameraFacingBillboardTree",
+      "path_id": 8616,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Nature/Tree Creator Albedo Rendertex",
+      "path_id": 8617,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Nature/Tree Creator Normal Rendertex",
+      "path_id": 8618,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Mobile/Particles/Additive",
+      "path_id": 8619,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Mobile/Particles/Alpha Blended",
+      "path_id": 8620,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Unlit/Color",
+      "path_id": 8621,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Nature/SpeedTree",
+      "path_id": 8622,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 620,
+        "Vertex": 764
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Nature/SpeedTree Billboard",
+      "path_id": 8623,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 215,
+        "Vertex": 271
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Nature/SpeedTree8",
+      "path_id": 8624,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 860,
+        "Vertex": 1132
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/PaintHeight",
+      "path_id": 8625,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 6,
+        "Vertex": 6
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/HeightBlitCopy",
+      "path_id": 8626,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/GenerateNormalmap",
+      "path_id": 8627,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/TerrainLayerUtils",
+      "path_id": 8628,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/TerrainEngine/CrossBlendNeighbors",
+      "path_id": 8629,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Islander/Group1Pass",
+      "path_id": 8630,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Islander/Brightness",
+      "path_id": 8631,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "GPUInstancer/Islander/Vegetation Leafy Grass",
+      "path_id": 8632,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 184,
+        "Vertex": 216
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Decor_Skin_Shader",
+      "path_id": 8633,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 23,
+        "Vertex": 31
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/XFur Studio 2/Basic Shells 4",
+      "path_id": 8634,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 184,
+        "Vertex": 216
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Islander/OutlineCombine",
+      "path_id": 8635,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "MultiMat",
+      "path_id": 8636,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 99,
+        "Vertex": 123
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Colorize",
+      "path_id": 8637,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/XFur Studio 2/Basic Shells 8",
+      "path_id": 8638,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 368,
+        "Vertex": 432
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Glass",
+      "path_id": 8639,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 23,
+        "Vertex": 31
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Dynamic Waves/Dampen Circle",
+      "path_id": 8640,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "MultiMat",
+      "path_id": 8641,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 132,
+        "Vertex": 164
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "TextMeshPro/Bitmap",
+      "path_id": 8642,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/HunterVisionFullscreen",
+      "path_id": 8643,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Depth/Cached Depths",
+      "path_id": 8644,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/GPUInstancer/Nature/TreeProxy",
+      "path_id": 8645,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Dithering",
+      "path_id": 8646,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "TextMeshPro/Mobile/Bitmap",
+      "path_id": 8647,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 5,
+        "Vertex": 5
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Crest/Underwater/Underwater Effect",
+      "path_id": 8648,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 28,
+        "Vertex": 28
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Animated Waves/Set Base Water Height Using Geometry",
+      "path_id": 8649,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "GPUInstancer/Billboard/2DRendererStandard",
+      "path_id": 8650,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 88,
+        "Vertex": 104
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Sketch",
+      "path_id": 8651,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/CloudShadowMask",
+      "path_id": 8652,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Ripples",
+      "path_id": 8653,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Azure[Sky]/BuiltIn/Particles/Alpha Blended",
+      "path_id": 8654,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "WFX/Multiply Alpha8",
+      "path_id": 8655,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Flow/Whirlpool",
+      "path_id": 8656,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Tilt Shift",
+      "path_id": 8657,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Crest/Debug/TextureArray",
+      "path_id": 8658,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Islander/Item Base",
+      "path_id": 8659,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 264,
+        "Vertex": 328
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Islander/Group3Pass",
+      "path_id": 8660,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Crest/Inputs/Animated Waves/Gerstner Global",
+      "path_id": 8661,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/3D Hue Shift",
+      "path_id": 8662,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Sharpen",
+      "path_id": 8663,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Radial Blur",
+      "path_id": 8664,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/XFur Studio 2/DecalMixing",
+      "path_id": 8665,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Clip Surface/Include Area",
+      "path_id": 8666,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "TextMeshPro/Sprite SDF",
+      "path_id": 8667,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Light Streaks",
+      "path_id": 8668,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 5,
+        "Vertex": 5
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Islander/Textures2UV",
+      "path_id": 8669,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 23,
+        "Vertex": 31
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Cloud Shadows",
+      "path_id": 8670,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Crest/Water Volume Geometry",
+      "path_id": 8671,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "LitParticles",
+      "path_id": 8672,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 23,
+        "Vertex": 27
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "GPUInstancer/Islander/Vegetation V2 Billboard",
+      "path_id": 8673,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 184,
+        "Vertex": 216
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Islander/Textures2UV",
+      "path_id": 8674,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 19,
+        "Vertex": 23
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Posterize",
+      "path_id": 8675,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Islander/Rock",
+      "path_id": 8676,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 23,
+        "Vertex": 27
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Gradient",
+      "path_id": 8677,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Effects/Projector/Additive",
+      "path_id": 8678,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/BOXOPHOBIC/The Vegetation Engine/Fresnel",
+      "path_id": 8679,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/VolumetricLightingFullscreen",
+      "path_id": 8680,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "TextMeshPro/Bitmap Custom Atlas",
+      "path_id": 8681,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Islander/HeatDistortion",
+      "path_id": 8682,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Danger",
+      "path_id": 8683,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "TempleShader",
+      "path_id": 8684,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 132,
+        "Vertex": 164
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Crest/Underwater/Ocean Mask",
+      "path_id": 8685,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SWS/Blur",
+      "path_id": 8686,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Edge Detection",
+      "path_id": 8687,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Crest/Inputs/Clip Surface/Signed Distance",
+      "path_id": 8688,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "New Amplify Shader",
+      "path_id": 8689,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 33,
+        "Vertex": 41
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Copy Depth Buffer Into Cache",
+      "path_id": 8690,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/WorldAmbientOcclusion/DepthWrite",
+      "path_id": 8691,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/CopyShadowParams",
+      "path_id": 8692,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Crest/Simulation/Combine Animated Wave LODs",
+      "path_id": 8693,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 5,
+        "Vertex": 5
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Particles/Priority Additive",
+      "path_id": 8694,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/XFur Studio 2/Designer/Filler",
+      "path_id": 8695,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Islander/Vegetation V2",
+      "path_id": 8696,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 414,
+        "Vertex": 486
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Islander/SelectionIgnoreDepth",
+      "path_id": 8697,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Color Split",
+      "path_id": 8698,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Islander/Mountains",
+      "path_id": 8699,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 31,
+        "Vertex": 39
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Blur",
+      "path_id": 8700,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/XFur Studio 2/Physics/GPU Physics",
+      "path_id": 8701,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/XFur Studio 2/XF Shells",
+      "path_id": 8702,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 66,
+        "Vertex": 82
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Crest/Inputs/Animated Waves/Gerstner Batch Global",
+      "path_id": 8703,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Islander/Rock",
+      "path_id": 8704,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 31,
+        "Vertex": 39
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Custom/DitheringTransparency",
+      "path_id": 8705,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 33,
+        "Vertex": 41
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Ambient Occlusion 2D",
+      "path_id": 8706,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Animated Waves/Whirlpool",
+      "path_id": 8707,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Sea Floor Depth/Set Base Water Height Using Geometry",
+      "path_id": 8708,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "GPUInstancer/Islander/Mountains",
+      "path_id": 8709,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 46,
+        "Vertex": 54
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "CloudShadowTest",
+      "path_id": 8710,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Crest/Helpers/Utility",
+      "path_id": 8711,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Crest/Inputs/Foam/Spline Geometry",
+      "path_id": 8712,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Shadows/Override Shadows",
+      "path_id": 8713,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Black Bars",
+      "path_id": 8714,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "TextMeshPro/Mobile/Distance Field (Surface)",
+      "path_id": 8715,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 5
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Overlay",
+      "path_id": 8716,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "BOXOPHOBIC/The Vegetation Engine/Elements/Default/Colors Default",
+      "path_id": 8717,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "GPUInstancer/Foliage",
+      "path_id": 8718,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 92,
+        "Vertex": 108
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "BOXOPHOBIC/The Vegetation Engine/Elements/Default/Motion Interaction",
+      "path_id": 8719,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Animated Waves/Gerstner Geometry",
+      "path_id": 8720,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Unlit/Clouds Mesh",
+      "path_id": 8721,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Sun Shafts",
+      "path_id": 8722,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Crest/Simulation/Update Shadow",
+      "path_id": 8723,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/XFur Studio 2/VFX/VFXProgressive",
+      "path_id": 8724,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "New Amplify Shader",
+      "path_id": 8725,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 33,
+        "Vertex": 41
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "New Amplify Shader",
+      "path_id": 8726,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 33,
+        "Vertex": 41
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Tube Distortion",
+      "path_id": 8727,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/XFur Studio 2/Designer/Auto Unwrap",
+      "path_id": 8728,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "TextMeshPro/Mobile/Distance Field Overlay",
+      "path_id": 8729,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Mosaic",
+      "path_id": 8730,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Lensflares",
+      "path_id": 8731,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 5,
+        "Vertex": 5
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "ASESampleShaders/Water/WaterSample",
+      "path_id": 8732,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 21,
+        "Vertex": 29
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Kaleidoscope",
+      "path_id": 8733,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Islander/DistantBlur",
+      "path_id": 8734,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "GPUInstancer/Standard",
+      "path_id": 8735,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 172,
+        "Vertex": 204
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Islander/Group2Pass",
+      "path_id": 8736,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Islander/SelectionOutlineFullscreen",
+      "path_id": 8737,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Clip Surface/Convex Hull",
+      "path_id": 8738,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "TextMeshPro/Mobile/Distance Field - Masking",
+      "path_id": 8739,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Islander/Wood",
+      "path_id": 8740,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 25,
+        "Vertex": 33
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Pixelize",
+      "path_id": 8741,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Scanlines",
+      "path_id": 8742,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Invert",
+      "path_id": 8743,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Double Vision",
+      "path_id": 8744,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "TextMeshPro/Sprite",
+      "path_id": 8745,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "GPUInstancer/VertexLit",
+      "path_id": 8746,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 31,
+        "Vertex": 39
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Kuwahara",
+      "path_id": 8747,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Islander/Nature Underwater",
+      "path_id": 8748,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 112,
+        "Vertex": 136
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/GPUInstancer/ShadowsOnly",
+      "path_id": 8749,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Clip Surface/Remove Area Texture",
+      "path_id": 8750,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "TextMeshPro/Distance Field Overlay",
+      "path_id": 8751,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/CopyPointShadowMap",
+      "path_id": 8752,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Unlit/Transparent Colored",
+      "path_id": 8753,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Effects/AlphaBlended",
+      "path_id": 8754,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Lava",
+      "path_id": 8755,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 19,
+        "Vertex": 23
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Refraction",
+      "path_id": 8756,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Depth/Ocean Depth From Geometry",
+      "path_id": 8757,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/SpeedLines",
+      "path_id": 8758,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "GPUInstancer/Billboard/2DRendererTree",
+      "path_id": 8759,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 176,
+        "Vertex": 208
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "BOXOPHOBIC/The Vegetation Engine/Elements/Default/Colors Map",
+      "path_id": 8760,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Custom/WorldAODebug",
+      "path_id": 8761,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "New Amplify Shader",
+      "path_id": 8762,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 33,
+        "Vertex": 41
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "GPUInstancer/Islander/Vegetation V2",
+      "path_id": 8763,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 368,
+        "Vertex": 432
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Simple_Wood",
+      "path_id": 8764,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 33,
+        "Vertex": 41
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Unlit/LitParticles 1",
+      "path_id": 8765,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/LUT",
+      "path_id": 8766,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "GPUInstancer/Islander/Nature Underwater",
+      "path_id": 8767,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 92,
+        "Vertex": 108
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Islander/ClearBlueprintStencil",
+      "path_id": 8768,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Crest/Inputs/Flow/Spline Geometry",
+      "path_id": 8769,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "New Amplify Shader",
+      "path_id": 8770,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 33,
+        "Vertex": 41
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "TextMeshPro/Distance Field (Surface)",
+      "path_id": 8771,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 9,
+        "Vertex": 10
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "TempleEmissive",
+      "path_id": 8772,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 33,
+        "Vertex": 41
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Islander/Animal Base",
+      "path_id": 8773,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 66,
+        "Vertex": 82
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Azure[Sky]/BuiltIn/Particles/Additive",
+      "path_id": 8774,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Crest/Inputs/Clip Surface/Remove Area",
+      "path_id": 8775,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Islander/BlueprintShader",
+      "path_id": 8776,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/VolumetricCloudsFullscreen",
+      "path_id": 8777,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/XFur Studio 2/Designer/Painter",
+      "path_id": 8778,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/SC Post Effects/Fog",
+      "path_id": 8779,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 5,
+        "Vertex": 5
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Effects/Distortion/ParticlesCutOut",
+      "path_id": 8780,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Hidden/Islander/OutlineFullscreen",
+      "path_id": 8781,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "resources.assets",
+      "name": "Islander/Vegetation V2 Billboard",
+      "path_id": 8782,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 276,
+        "Vertex": 324
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Skybox/Cubemap",
+      "path_id": 893,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Legacy Shaders/Particles/Additive",
+      "path_id": 894,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Legacy Shaders/Particles/Additive (Soft)",
+      "path_id": 895,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Particles/Standard Surface",
+      "path_id": 896,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 236,
+        "Vertex": 155
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Particles/Standard Unlit",
+      "path_id": 897,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 96,
+        "Vertex": 60
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Decal_Shader",
+      "path_id": 898,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 9,
+        "Vertex": 13
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Islander/Multiply",
+      "path_id": 899,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Islander/Opaque Cutout",
+      "path_id": 900,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 124,
+        "Vertex": 156
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Islander/WeaponBase",
+      "path_id": 901,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 31,
+        "Vertex": 39
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Hair Shader",
+      "path_id": 902,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 12,
+        "Vertex": 14
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "UI/Brightness",
+      "path_id": 903,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Islander/Opaque",
+      "path_id": 904,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 248,
+        "Vertex": 312
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "TextMeshPro/Distance Field",
+      "path_id": 905,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "WFX/Additive Alpha8",
+      "path_id": 906,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Islander/UI/Overlay",
+      "path_id": 907,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Effects/ParticleAdd",
+      "path_id": 908,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Graphy/Graph Mobile",
+      "path_id": 909,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Azure[Sky]/Empty Sky",
+      "path_id": 910,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Islander/Particles/Alpha Blend",
+      "path_id": 911,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Graphy/Graph Standard",
+      "path_id": 912,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "Islander/Particles/Additive",
+      "path_id": 913,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 8
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "StandardDoubleSided",
+      "path_id": 914,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 507,
+        "Vertex": 635
+      }
+    },
+    {
+      "file": "sharedassets0.assets",
+      "name": "TextMeshPro/Mobile/Distance Field",
+      "path_id": 915,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 12,
+        "Vertex": 12
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Unlit/Texture",
+      "path_id": 535,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/CopyStdFromTexArray",
+      "path_id": 536,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "IMDraw/IMDraw Line Shader",
+      "path_id": 537,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/GrainBaker",
+      "path_id": 538,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/DepthOfField",
+      "path_id": 539,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 20,
+        "Vertex": 20
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/MotionBlur",
+      "path_id": 540,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 6,
+        "Vertex": 6
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/Debug/Waveform",
+      "path_id": 541,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/Texture2DLerp",
+      "path_id": 542,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/Uber",
+      "path_id": 543,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1728,
+        "Vertex": 1728
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/DeferredFog",
+      "path_id": 544,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/CopyStd",
+      "path_id": 545,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/TemporalAntialiasing",
+      "path_id": 546,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/DiscardAlpha",
+      "path_id": 547,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/MultiScaleVO",
+      "path_id": 548,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 5,
+        "Vertex": 5
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/Lut2DBaker",
+      "path_id": 549,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 6,
+        "Vertex": 6
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/HBAO",
+      "path_id": 550,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1728,
+        "Vertex": 1728
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/SubpixelMorphologicalAntialiasing",
+      "path_id": 551,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 7,
+        "Vertex": 7
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "IMDraw/IMDraw Text Mesh Shader",
+      "path_id": 552,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/Debug/Vectorscope",
+      "path_id": 553,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/Debug/LightMeter",
+      "path_id": 554,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Islander/Particles/Additive Underwater",
+      "path_id": 555,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/Debug/Overlays",
+      "path_id": 556,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 8
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/Bloom",
+      "path_id": 557,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 9,
+        "Vertex": 9
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/Copy",
+      "path_id": 558,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "IMDraw/IMDraw Mesh Shader",
+      "path_id": 559,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "CunScene_Character_SSS",
+      "path_id": 560,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 19,
+        "Vertex": 23
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "AQUAS/Camera Effects/Wet Lens",
+      "path_id": 561,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 11,
+        "Vertex": 15
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/ScalableAO",
+      "path_id": 562,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 10,
+        "Vertex": 10
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/CopyStdFromDoubleWide",
+      "path_id": 563,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "IMDraw/IMDraw Arc Shader",
+      "path_id": 564,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/FinalPass",
+      "path_id": 565,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 36,
+        "Vertex": 36
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/Debug/Histogram",
+      "path_id": 566,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets1.assets",
+      "name": "Hidden/PostProcessing/ScreenSpaceReflections",
+      "path_id": 567,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "sharedassets10.assets",
+      "name": "MK4/Rocks",
+      "path_id": 739,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 23,
+        "Vertex": 27
+      }
+    },
+    {
+      "file": "sharedassets10.assets",
+      "name": "ASE/ASE_StandartLava",
+      "path_id": 740,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 23,
+        "Vertex": 27
+      }
+    },
+    {
+      "file": "sharedassets10.assets",
+      "name": "MegaSplat/Terrain",
+      "path_id": 741,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 21,
+        "Vertex": 25
+      }
+    },
+    {
+      "file": "sharedassets12.assets",
+      "name": "MegaSplat/Terrain",
+      "path_id": 413,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 21,
+        "Vertex": 25
+      }
+    },
+    {
+      "file": "sharedassets14.assets",
+      "name": "Temple Emissive Cutout",
+      "path_id": 674,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 23,
+        "Vertex": 27
+      }
+    },
+    {
+      "file": "sharedassets14.assets",
+      "name": "MegaSplat/MegaSplat",
+      "path_id": 675,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 21,
+        "Vertex": 25
+      }
+    },
+    {
+      "file": "sharedassets14.assets",
+      "name": "caustic",
+      "path_id": 676,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets14.assets",
+      "name": "ASE/ASE_StandartMaskedDetails",
+      "path_id": 677,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 23,
+        "Vertex": 27
+      }
+    },
+    {
+      "file": "sharedassets14.assets",
+      "name": "ASESampleShaders/Fake Interiors FREE",
+      "path_id": 678,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 23,
+        "Vertex": 27
+      }
+    },
+    {
+      "file": "sharedassets2.assets",
+      "name": "Mobile/VertexLit",
+      "path_id": 81,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 6,
+        "Vertex": 6
+      }
+    },
+    {
+      "file": "sharedassets2.assets",
+      "name": "Mobile/Diffuse",
+      "path_id": 82,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 12
+      }
+    },
+    {
+      "file": "sharedassets2.assets",
+      "name": "Islander/Local Map Mask",
+      "path_id": 83,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets2.assets",
+      "name": "Islander/Blueprint",
+      "path_id": 84,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "sharedassets2.assets",
+      "name": "Islander/Particles/Alpha Blended Underwater",
+      "path_id": 85,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets2.assets",
+      "name": "Islander/Local Map Image",
+      "path_id": 86,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets2.assets",
+      "name": "WFX/Transparent Diffuse",
+      "path_id": 87,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "sharedassets2.assets",
+      "name": "Islander/Local Map Cleaner",
+      "path_id": 88,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets4.assets",
+      "name": "Skybox/6 Sided",
+      "path_id": 106,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 6,
+        "Vertex": 6
+      }
+    },
+    {
+      "file": "sharedassets4.assets",
+      "name": "MegaSplat/Terrain",
+      "path_id": 107,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 21,
+        "Vertex": 25
+      }
+    },
+    {
+      "file": "sharedassets5.assets",
+      "name": "Crest/Ocean",
+      "path_id": 637,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 12,
+        "Vertex": 12
+      }
+    },
+    {
+      "file": "sharedassets5.assets",
+      "name": "Skin/NotSoFastNotSoFakeSkin",
+      "path_id": 638,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 21,
+        "Vertex": 29
+      }
+    },
+    {
+      "file": "sharedassets5.assets",
+      "name": "Azure[Sky]/Fog Scattering",
+      "path_id": 639,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets6.assets",
+      "name": "Legacy Shaders/Transparent/Diffuse",
+      "path_id": 1155,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 9,
+        "Vertex": 11
+      }
+    },
+    {
+      "file": "sharedassets6.assets",
+      "name": "Legacy Shaders/Transparent/Bumped Diffuse",
+      "path_id": 1156,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 9,
+        "Vertex": 11
+      }
+    },
+    {
+      "file": "sharedassets6.assets",
+      "name": "Legacy Shaders/Transparent/VertexLit",
+      "path_id": 1157,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "sharedassets6.assets",
+      "name": "Legacy Shaders/Transparent/Parallax Diffuse",
+      "path_id": 1158,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 9,
+        "Vertex": 11
+      }
+    },
+    {
+      "file": "sharedassets6.assets",
+      "name": "ERB/Particles/Butterfly",
+      "path_id": 1159,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "sharedassets6.assets",
+      "name": "Easy Decal/ED Standard (Metallic, Vertex Alpha)",
+      "path_id": 1160,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 7,
+        "Vertex": 8
+      }
+    },
+    {
+      "file": "sharedassets6.assets",
+      "name": "SwampShader",
+      "path_id": 1161,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 9,
+        "Vertex": 13
+      }
+    },
+    {
+      "file": "sharedassets6.assets",
+      "name": "MegaSplat/Terrain",
+      "path_id": 1162,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 21,
+        "Vertex": 25
+      }
+    },
+    {
+      "file": "sharedassets6.assets",
+      "name": "Islander/Vegetation Leafy Grass",
+      "path_id": 1163,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 276,
+        "Vertex": 324
+      }
+    },
+    {
+      "file": "sharedassets6.assets",
+      "name": "Border",
+      "path_id": 1164,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "sharedassets8.assets",
+      "name": "Azure[Sky]/BuiltIn/Standard",
+      "path_id": 727,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 118,
+        "Vertex": 154
+      }
+    },
+    {
+      "file": "sharedassets8.assets",
+      "name": "MegaSplat/Terrain",
+      "path_id": 728,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 21,
+        "Vertex": 25
+      }
+    },
+    {
+      "file": "sharedassets8.assets",
+      "name": "MegaSplat/Terrain",
+      "path_id": 729,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 21,
+        "Vertex": 25
+      }
+    },
+    {
+      "file": "sharedassets8.assets",
+      "name": "WaterShader",
+      "path_id": 730,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 7,
+        "Vertex": 8
+      }
+    },
+    {
+      "file": "Resources/unity default resources",
+      "name": "Hidden/InternalErrorShader",
+      "path_id": 17,
+      "platforms": [
+        4,
+        5,
+        9,
+        14,
+        15,
+        18
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 22
+      }
+    },
+    {
+      "file": "Resources/unity default resources",
+      "name": "Hidden/InternalClear",
+      "path_id": 68,
+      "platforms": [
+        4,
+        5,
+        9,
+        14,
+        15,
+        18
+      ],
+      "stage_entries": {
+        "Fragment": 64,
+        "Vertex": 176
+      }
+    },
+    {
+      "file": "Resources/unity default resources",
+      "name": "Hidden/Internal-Colored",
+      "path_id": 69,
+      "platforms": [
+        4,
+        5,
+        9,
+        14,
+        15,
+        18
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 22
+      }
+    },
+    {
+      "file": "Resources/unity default resources",
+      "name": "Hidden/Internal-Loading",
+      "path_id": 70,
+      "platforms": [
+        4,
+        5,
+        9,
+        14,
+        15,
+        18
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 22
+      }
+    },
+    {
+      "file": "Resources/unity default resources",
+      "name": "GUI/Text Shader",
+      "path_id": 10101,
+      "platforms": [
+        4,
+        5,
+        9,
+        14,
+        15,
+        18
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 22
+      }
+    },
+    {
+      "file": "Resources/unity default resources",
+      "name": "Hidden/FrameDebuggerRenderTargetDisplay",
+      "path_id": 10755,
+      "platforms": [
+        4,
+        5,
+        9,
+        14,
+        15,
+        18
+      ],
+      "stage_entries": {
+        "Fragment": 24,
+        "Vertex": 50
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Legacy Shaders/VertexLit",
+      "path_id": 6,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 8
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Legacy Shaders/Diffuse",
+      "path_id": 7,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 21,
+        "Vertex": 29
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-StencilWrite",
+      "path_id": 19,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Standard",
+      "path_id": 46,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 18080,
+        "Vertex": 1552
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-DepthNormalsTexture",
+      "path_id": 62,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 10,
+        "Vertex": 10
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-ScreenSpaceShadows",
+      "path_id": 64,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 16,
+        "Vertex": 16
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-CombineDepthNormals",
+      "path_id": 65,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/BlitCopy",
+      "path_id": 66,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/BlitCopyDepth",
+      "path_id": 67,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/ConvertTexture",
+      "path_id": 68,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-DeferredShading",
+      "path_id": 69,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 27,
+        "Vertex": 27
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-DeferredReflections",
+      "path_id": 74,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-MotionVectors",
+      "path_id": 75,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-Flare",
+      "path_id": 102,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-Halo",
+      "path_id": 105,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/BlitCopyWithDepth",
+      "path_id": 107,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/BlitToDepth",
+      "path_id": 109,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/BlitToDepth_MSAA",
+      "path_id": 110,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/BlitCopyHDRTonemap",
+      "path_id": 111,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-DebugPattern",
+      "path_id": 113,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 3,
+        "Vertex": 3
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-GUITextureClip",
+      "path_id": 9000,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-GUITextureClipText",
+      "path_id": 9001,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-GUITexture",
+      "path_id": 9002,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-GUITextureBlit",
+      "path_id": 9003,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-GUIRoundedRect",
+      "path_id": 9004,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-GUIRoundedRectWithColorPerBorder",
+      "path_id": 9007,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-UIRDefault",
+      "path_id": 9100,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-UIRAtlasBlitCopy",
+      "path_id": 9101,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-UIRDefaultWorld",
+      "path_id": 9102,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Sprites/Default",
+      "path_id": 10753,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Sprites/Mask",
+      "path_id": 10757,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "UI/Default",
+      "path_id": 10770,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 4,
+        "Vertex": 4
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "UI/Default Font",
+      "path_id": 10782,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {}
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/CubeBlur",
+      "path_id": 15104,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/CubeCopy",
+      "path_id": 15105,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/CubeBlend",
+      "path_id": 15106,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/VR/BlitTexArraySlice",
+      "path_id": 15304,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-ODSWorldTexture",
+      "path_id": 15308,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 10,
+        "Vertex": 10
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Internal-CubemapToEquirect",
+      "path_id": 15309,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/VR/BlitFromTex2DToTexArraySlice",
+      "path_id": 15312,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 2,
+        "Geometry": 1,
+        "Vertex": 2
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/VideoComposite",
+      "path_id": 16000,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/VideoDecode",
+      "path_id": 16001,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 15,
+        "Vertex": 15
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/Compositing",
+      "path_id": 17000,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Hidden/TextCore/Distance Field SSD",
+      "path_id": 19011,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 1,
+        "Vertex": 1
+      }
+    },
+    {
+      "file": "Resources/unity_builtin_extra",
+      "name": "Crest/Inputs/All/Scale By Factor",
+      "path_id": 4800000,
+      "platforms": [
+        4
+      ],
+      "stage_entries": {
+        "Fragment": 8,
+        "Vertex": 8
+      }
+    }
+  ],
+  "steam": {
+    "appid": "1967630",
+    "buildid": "26728037",
+    "symbols": {
+      "mac_matches": 924,
+      "mac_sha256": "162b0c71e1e724582a884c95f2748cb20944a003e858c017dc6bdd10c18e1536",
+      "missing_on_mac": [],
+      "windows_matches": 924,
+      "wrapper_imports": 930
+    }
+  },
+  "summary": {
+    "game": {
+      "compute_assets": 51,
+      "compute_kernel_entries": 125,
+      "compute_programs": {
+        "DXBC without RDEF": 126
+      },
+      "compute_renderers": {
+        "[2]": 51
+      },
+      "shader_platforms": {
+        "[4]": 299
+      },
+      "shaders": 299,
+      "stage_entries": {
+        "Fragment": 16290,
+        "Vertex": 18850
+      }
+    },
+    "unity_resources": {
+      "compute_assets": 6,
+      "compute_kernel_entries": 168,
+      "compute_programs": {
+        "DXBC without RDEF": 74,
+        "other": 94
+      },
+      "compute_renderers": {
+        "[2, 11, 17, 18, 21]": 3,
+        "[2, 17, 18, 21]": 1,
+        "[2, 18, 21]": 1,
+        "[21]": 1
+      },
+      "shader_platforms": {
+        "[4, 5, 9, 14, 15, 18]": 6,
+        "[4]": 45
+      },
+      "shaders": 51,
+      "stage_entries": {
+        "Fragment": 18377,
+        "Geometry": 1,
+        "Vertex": 2051
+      }
+    }
+  }
+}
