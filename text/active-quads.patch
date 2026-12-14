@@ -1,0 +1,35 @@
+--- a/TMP_MeshInfo.cs
++++ b/TMP_MeshInfo.cs
+@@ -16 +16 @@
+-    public struct TMP_MeshInfo
++    public partial struct TMP_MeshInfo
+--- a/TMPro_Private.cs
++++ b/TMPro_Private.cs
+@@ -3453 +3453,3 @@
+-            int last_vert_index = m_materialReferences[m_Underline.materialIndex].referenceCount * 4;
++            int decorationMaterial = m_Underline.materialIndex;
++            int decorationStart = m_materialReferences[decorationMaterial].referenceCount * 4;
++            int last_vert_index = decorationStart;
+@@ -4303,0 +4306 @@
++                m_textInfo.meshInfo[0].UploadActiveTriangles(m_mesh, 0, decorationMaterial, decorationStart, last_vert_index);
+@@ -4316,3 +4318,0 @@
+-                    // Clear unused vertices
+-                    m_textInfo.meshInfo[i].ClearUnusedVertices();
+-
+@@ -4324,0 +4325 @@
++                    m_textInfo.meshInfo[i].UploadActiveTriangles(m_subTextObjects[i].mesh, i, decorationMaterial, decorationStart, last_vert_index);
+--- a/TMPro_UGUI_Private.cs
++++ b/TMPro_UGUI_Private.cs
+@@ -3561 +3561,3 @@
+-            int last_vert_index = m_materialReferences[m_Underline.materialIndex].referenceCount * 4;
++            int decorationMaterial = m_Underline.materialIndex;
++            int decorationStart = m_materialReferences[decorationMaterial].referenceCount * 4;
++            int last_vert_index = decorationStart;
+@@ -4433,0 +4436 @@
++                m_textInfo.meshInfo[0].UploadActiveTriangles(m_mesh, 0, decorationMaterial, decorationStart, last_vert_index);
+@@ -4453,3 +4455,0 @@
+-                    // Clear unused vertices
+-                    m_textInfo.meshInfo[i].ClearUnusedVertices();
+-
+@@ -4462,0 +4463 @@
++                    m_textInfo.meshInfo[i].UploadActiveTriangles(m_subTextObjects[i].mesh, i, decorationMaterial, decorationStart, last_vert_index);
