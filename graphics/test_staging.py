@@ -3,11 +3,15 @@ import json
 import math
 import re
 import unittest
+from collections import Counter
 
 from translate import BUILD, DATA, VR_BLIT
 import UnityPy
+import bindings
 import compute_support
 import inject
+from compute_shader.rdef import params_from_common, merge
+from compute_shader.unityblob import parse_params, parse_program
 
 
 def objects(root, path):
@@ -91,6 +95,47 @@ class StagingTest(unittest.TestCase):
         code = programs(tree, 14)[fragment["m_BlobIndex"]]
         self.assertIn(b"float4 SV_Target0 [[ color(", code)
         self.assertIn(b"output.SV_Target0.w = u_xlat0.w;", code)
+
+    def test_crest_constants(self):
+        moved = Counter()
+        targets = {"globalgamemanagers.assets": (6, 11), "resources.assets": (8648,),
+                   "sharedassets5.assets": (637,)}
+        for path, ids in targets.items():
+            assets = objects(BUILD / "staged", path)
+            for pid in ids:
+                tree = assets[pid].read_typetree()
+                old, new = programs(tree, 4), programs(tree, 14)
+                for render_pass, stage in bindings.pass_stages(tree):
+                    names = {i: n for n, i in render_pass["m_NameIndices"]}
+                    common = params_from_common(stage["m_CommonParameters"], names)
+                    entries = list(bindings.entries(stage))
+                    windows = [(e, t[i]) for e, t, i in entries if e["m_GpuProgramType"] in (15, 16, 17, 18)]
+                    metal = [(e, t[i]) for e, t, i in entries if e["m_GpuProgramType"] in (23, 24)]
+                    for (src, a), (dst, b) in zip(windows, metal, strict=True):
+                        self.assertEqual(src["m_BlobIndex"], dst["m_BlobIndex"])
+                        before = merge(common, parse_params(old[a]))
+                        after = merge(common, parse_params(new[b]))
+                        code = parse_program(new[dst["m_BlobIndex"]])["code"]
+                        for orig, group in zip(before["groups"], after["groups"], strict=True):
+                            name = group["name"]
+                            if name.startswith("Unity"):
+                                self.assertEqual(orig, group)
+                            if name not in bindings.CREST_BUFFERS:
+                                continue
+                            self.assertFalse(bindings.shared_collisions(group, {}))
+                            for p, q in zip(orig["params"], group["params"], strict=True):
+                                if p == q:
+                                    continue
+                                self.assertEqual(dict(p, index=q["index"]), q)
+                                self.assertEqual(q["index"] % 16, 0)
+                                self.assertLess(q["index"], group["size"])
+                                slot, = (r["index"] for r in after["bindings"]
+                                         if r["kind"] == 1 and r["name"] == name)
+                                read = f"cb{slot}.cb{slot}_data[{q['index'] // 16}].x".encode()
+                                self.assertIn(read, code)
+                                moved[q["name"]] += 1
+        self.assertEqual(moved, {"_CrestTime": 13, "_SubSurfaceBase": 13, "_Specular": 6,
+                                 "_RefractionStrength": 6, "_SimDeltaTime": 2})
 
 
 if __name__ == "__main__":

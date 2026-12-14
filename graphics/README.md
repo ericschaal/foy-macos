@@ -72,6 +72,14 @@ programs in `msl/`. Only the manifest identifies the current set.
   vector. For affected sky and foliage passes the converter includes shared
   fields in MetalPort's register allocation and limits rewrites to the verified
   `$Globals` buffer at `cb0`. It rejects unresolved overlaps.
+* **Crest constants.** The ocean, underwater and two wave interaction shaders
+  have 40 affected scalar entries in `CrestPerFrame`, `CrestInputsPerMaterial`
+  and `CrestPerOceanInput`. The conversion reserves the full upload footprint
+  across both stages, moves each affected scalar into a free register, and
+  retargets the corresponding Metal reads. Tests compare all Unity-owned
+  constant buffer layouts in these passes with their D3D layouts. A controlled
+  scene comparison confirmed that changing the ocean's specular intensity
+  affects reflections after this correction.
 * **Stripped shaders.** Three objects have no D3D programs. They retain their
   names, parsed passes and fallback data, with corresponding zero-entry Metal
   tables so Unity can load the platform. No shader code is invented.

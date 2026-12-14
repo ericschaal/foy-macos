@@ -1,5 +1,5 @@
 """Handle shared Unity 2022 pass bindings that need per-program Metal slots."""
-from collections import Counter
+from collections import Counter, defaultdict
 import re
 from unittest.mock import patch
 
@@ -9,7 +9,11 @@ import cbfix
 import inject
 import metalsub
 from compute_shader.rdef import params_from_common
-from compute_shader.unityblob import parse_params, parse_program, write_params
+from compute_shader.unityblob import parse_params, parse_program, write_params, write_program
+
+# These are application-defined graphics constants. Buffers such as
+# UnityPerCamera and UnityPerFrame have native layouts that must remain fixed.
+CREST_BUFFERS = {"CrestPerFrame", "CrestPerOceanInput", "CrestInputsPerMaterial"}
 
 
 def pass_stages(tree):
@@ -131,11 +135,13 @@ def expand_shared_resources(tree, stats):
         shared = stage["m_CommonParameters"]
         table = common_tables[id(stage)]
         moved = [b for b in table["bindings"] if b["kind"] in (0, 2)] if shared["m_BufferParams"] else []
-        globals_ = globals_group(table) if id(render_pass) in expand_globals else {}
-        if not moved and not globals_:
+        groups = [g for g in table["groups"]
+                  if (g["name"] == "$Globals" and id(render_pass) in expand_globals)
+                  or (g["name"] in CREST_BUFFERS and shared_collisions(g, {}))]
+        if not moved and not groups:
             continue
-        if globals_:
-            cb = next(c for c in shared["m_ConstantBuffers"] if names[c["m_NameIndex"]] == "$Globals")
+        for fields in groups:
+            cb = next(c for c in shared["m_ConstantBuffers"] if names[c["m_NameIndex"]] == fields["name"])
             if not cb["m_IsPartialCB"] or cb["m_StructParams"]:
                 raise ValueError("Unexpected shared constant buffer layout")
             cb["m_VectorParams"] = []
@@ -146,12 +152,10 @@ def expand_shared_resources(tree, stats):
                 raise ValueError("Unexpected shared shader target")
             pb = parse_params(blobs[params[i]])
             pb["bindings"].extend(moved)
-            if globals_:
-                group = globals_group(pb)
-                if not group:
-                    raise ValueError("Missing per-variant globals")
-                group["params"] = sorted(group["params"] + globals_["params"], key=lambda p: p["index"])
-                group["size"] = max(group["size"], globals_["size"])
+            for fields in groups:
+                group, = (g for g in pb["groups"] if g["name"] == fields["name"])
+                group["params"] = sorted(group["params"] + fields["params"], key=lambda p: p["index"])
+                group["size"] = max(group["size"], fields["size"])
             raw = write_params(pb)
             if raw not in added:
                 added[raw] = len(blobs)
@@ -181,6 +185,82 @@ def expand_shared_resources(tree, stats):
     return bool(expand_globals)
 
 
+def reads_from(slot):
+    return re.compile(rb"(cb(" + str(slot).encode() +
+                      rb"))\.cb\2_data\[([^\]]+)\](?:\.([xyzw]{1,4})(?![A-Za-z0-9_]))?")
+
+
+def patch_crest(tree, stats):
+    """Relocate scalars sharing a float3's final lane in Crest's named buffers."""
+    original, multi = inject.read_subs(tree, 1, bytes(tree["compressedBlob"]))
+    used = defaultdict(set)
+    work = []
+    for render_pass, stage in pass_stages(tree):
+        names = {idx: name for name, idx in render_pass["m_NameIndices"]}
+        common = params_from_common(stage["m_CommonParameters"], names)
+        for entry, indices, i in entries(stage):
+            if entry["m_GpuProgramType"] not in (23, 24):
+                continue
+            params = parse_params(original[indices[i]])
+            work.append((entry["m_BlobIndex"], indices[i], common, params))
+            # A register is free only if no stage or variant uses it.
+            for group in common["groups"] + params["groups"]:
+                if group["name"] in CREST_BUFFERS:
+                    if group["structs"]:
+                        raise ValueError("Unexpected structured Crest constants")
+                    # A float3 at byte 84 also touches byte 96 on upload.
+                    used[group["name"]].update(lane // 16 for lane in shared_float3s(group))
+                    for p in group["params"]:
+                        used[group["name"]].update(cbfix.regs(dict(
+                            off=p["index"], arr=p["arraySize"], rows=p["rows"], cols=p["cols"])))
+    allocated, replacements = {}, {}
+    for shader, index, common, params in work:
+        program = parse_program(original[shader])
+        code = program["code"][60:-1]
+        for group in params["groups"]:
+            name = group["name"]
+            if name not in CREST_BUFFERS:
+                continue
+            lanes = shared_float3s(group)
+            remap = {}
+            for p in group["params"]:
+                if p["index"] not in lanes or p["cols"] != 1 or p["rows"] != 1 or p["arraySize"]:
+                    continue
+                key = name, p["name"]
+                if key not in allocated:
+                    free = next(i for i in range(len(used[name]) + 1) if i not in used[name])
+                    used[name].add(free)
+                    allocated[key] = free
+                target = allocated[key]
+                remap[divmod(p["index"] // 4, 4)] = target
+                p["index"] = target * 16
+                group["size"] = max(group["size"], (target + 1) * 16)
+            if remap:
+                slot, = (b["index"] for b in common["bindings"] + params["bindings"]
+                         if b["name"] == name and b["kind"] == 1)
+                with patch.object(cbfix, "CBA", reads_from(slot)):
+                    updated = cbfix.patch_msl(code, remap, group["size"] // 16)
+                if not updated or updated == code:
+                    raise ValueError(f"Unable to relocate {name} scalar reads on {shader}")
+                stats["crest_scalar_entries"] += len(remap)
+                code = updated
+        if code != program["code"][60:-1]:
+            program["code"] = program["code"][:60] + code + b"\0"
+            for key, raw in ((index, write_params(params)), (shader, write_program(program))):
+                if replacements.setdefault(key, raw) != raw:
+                    raise ValueError("Incompatible Crest remaps for a shared program")
+    if not replacements:
+        return
+    if multi:
+        raise ValueError("Unexpected multi-chunk Crest program")
+    for key, raw in replacements.items():
+        original[key] = raw
+    tree["compressedBlob"] = bytes(tree["compressedBlob"])[:tree["offsets"][1][0]]
+    for field in ("platforms", "offsets", "compressedLengths", "decompressedLengths", "stageCounts"):
+        tree[field].pop()
+    append_table(tree, original)
+
+
 def patch_graphics(tree, stats):
     if tree["m_ParsedForm"]["m_Name"] == "Hidden/SC Post Effects/Light Streaks":
         # The luminance pass writes RGB to a temporary target in the camera's
@@ -202,14 +282,16 @@ def patch_graphics(tree, stats):
 
         with patch.object(inject, "cached_msl", camera_color):
             return inject.patch_shader(tree, stats)
-    if not expand_shared_resources(tree, stats):
-        return inject.patch_shader(tree, stats)
-    # In these materials $Globals is cb0. Numeric offsets alone also match
-    # reads in unrelated camera and light buffers. Restrict cbfix to cb0.
-    globals_reads = re.compile(rb"(cb(0))\.cb\2_data\[([^\]]+)\](?:\.([xyzw]{1,4})(?![A-Za-z0-9_]))?")
-    with patch.object(cbfix, "CBA", globals_reads):
+    if expand_shared_resources(tree, stats):
+        # In these materials $Globals is cb0. Numeric offsets alone also match
+        # reads in unrelated camera and light buffers. Restrict cbfix to cb0.
+        with patch.object(cbfix, "CBA", reads_from(0)):
+            ok = inject.patch_shader(tree, stats)
+        stats["shared_globals_assets"] += 1
+    else:
         ok = inject.patch_shader(tree, stats)
-    stats["shared_globals_assets"] += 1
+    if ok and "Crest/" in tree["m_ParsedForm"]["m_Name"]:
+        patch_crest(tree, stats)
     return ok
 
 
