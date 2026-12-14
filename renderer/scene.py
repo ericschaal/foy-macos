@@ -8,6 +8,11 @@ import sys
 import UnityPy
 
 ROOT = Path(__file__).resolve().parents[1]
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+from compatibility.managed import generator_for, managed_node
+from renderer.camera_fixture import POST, script_type
+
 NAME = "Survival Fountain of Youth"
 DATA = ROOT / "game" / (NAME + "_Data")
 LAB = ROOT / ".build/renderlab"
@@ -35,19 +40,49 @@ def filter_components(obj, remove):
     return True
 
 
-def assembly(obj, cache):
-    # The class-specific payload can be stripped. Unity still exposes a
-    # typed MonoBehaviour header and a PPtr to the script's declaring assembly.
-    ref = obj.parse_monobehaviour_head().m_Script
-    if not ref.m_PathID:
-        return None
-    key = (ref.m_FileID, ref.m_PathID)
-    if key not in cache:
-        script = ref.deref()
-        if script.type.name != "MonoScript":
-            raise ValueError("Unexpected MonoBehaviour script target")
-        cache[key] = script.read().m_AssemblyName.removesuffix(".dll")
-    return cache[key]
+def neutralize_controlled_volumes(file, removed, scripts, generator):
+    """Keep global effects driven by removed gameplay scripts at their idle weight.
+
+    The world boundary controller starts its global overlay at zero, even
+    though the asset is saved at full strength. Only follow direct typed
+    references. Local trigger volumes and standalone grading stay unchanged.
+    """
+    schemas = {}
+    targets = set()
+    for pid in removed:
+        obj = file.objects[pid]
+        if obj.type.name != "MonoBehaviour":
+            continue
+        assembly, name = script_type(obj, scripts)
+        if not assembly:
+            continue
+        key = assembly, name
+        if key not in schemas:
+            node = managed_node(obj, generator, assembly, name)
+            fields = [child.m_Name for child in node.m_Children
+                      if child.m_Type in ("PPtr<$PostProcessVolume>", "PPtr<PostProcessVolume>")]
+            schemas[key] = node, fields
+        node, fields = schemas[key]
+        if not fields:
+            continue
+        controller = obj.read_typetree(node)
+        for field in fields:
+            ptr = controller[field]
+            if not ptr["m_FileID"] and ptr["m_PathID"]:
+                targets.add(ptr["m_PathID"])
+    changed = set()
+    for pid in targets - removed:
+        obj = file.objects[pid]
+        assembly, name = script_type(obj, scripts)
+        if name != POST + "PostProcessVolume":
+            raise ValueError(f"Unexpected volume script {name}")
+        node = managed_node(obj, generator, assembly, name)
+        volume = obj.read_typetree(node)
+        if volume["isGlobal"] and volume["weight"]:
+            volume["weight"] = 0.0
+            obj.save_typetree(volume, node)
+            changed.add(pid)
+    return changed
 
 
 def extract(index):
@@ -56,7 +91,7 @@ def extract(index):
     lab = LAB / f"island-{index}"
     lab.mkdir(parents=True, exist_ok=True)
     source = DATA / f"level{index}"
-    assemblies = {}
+    scripts = {}
     env = UnityPy.load(str(source))
     file = env.file
     if file.unity_version != "2022.3.7f1" or file.header.version != 22:
@@ -65,7 +100,7 @@ def extract(index):
     effects = Counter()
     for obj in file.objects.values():
         if obj.type.name == "MonoBehaviour":
-            name = assembly(obj, assemblies)
+            name, _ = script_type(obj, scripts)
             if name in EFFECTS:
                 effects[name] += 1
             else:
@@ -74,6 +109,7 @@ def extract(index):
             remove.add(obj.path_id)
     if not effects["Crest"] or not effects["GPUInstancer"]:
         raise ValueError("This is not a representative island")
+    volumes = neutralize_controlled_volumes(file, remove, scripts, generator_for(DATA, file.unity_version))
     changes = 0
     for pid in remove:
         del file.objects[pid]
@@ -89,10 +125,11 @@ def extract(index):
     check = UnityPy.load(str(candidate))
     for obj in check.file.objects.values():
         if obj.type.name == "MonoBehaviour":
-            if assembly(obj, assemblies) not in EFFECTS:
+            if script_type(obj, scripts)[0] not in EFFECTS:
                 raise ValueError("Unexpected script retained")
     report = dict(source=source.name, effects=effects, modified_objects=changes,
-                  removed_components=len(remove), objects=len(check.file.objects))
+                  removed_components=len(remove), neutralized_volumes=len(volumes),
+                  objects=len(check.file.objects))
     candidate.replace(path)
     (lab / "scene.json").write_text(json.dumps(report, indent=2) + "\n")
     print(report)
