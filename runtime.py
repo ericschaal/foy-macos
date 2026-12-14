@@ -15,6 +15,14 @@ PAYLOAD = RUNTIME / "module/TargetSupport.pkg.tmp/Payload"
 PLAYER = PAYLOAD / "Variations/macos_arm64_player_nondevelopment_mono/UnityPlayer.app/Contents"
 PATCHED = RUNTIME / "patched/UnityPlayer.dylib"
 LIBS = RUNTIME / "monolibs"
+ROSLYN = RUNTIME / "roslyn"
+COMPILER_FILES = {
+    "csc.dll": "278abd7cc65665656604a8696f3bc6b9ccd5fc24b84851006420e8646571c5f9",
+    "csc.deps.json": "0c52966d0d522d9bc8d9b3e0a4c2d617ac9f4ae39eafab2617884ad6af3ab97a",
+    "csc.runtimeconfig.json": "a59da5af541e89cc30f1fbfb92c5bced23c3730de81a14365b0eb6a7af4726b5",
+    "Microsoft.CodeAnalysis.dll": "b95956665a36c289dc72bc096be900f35e9af74c0af689be12f9f9eb7c3ea93d",
+    "Microsoft.CodeAnalysis.CSharp.dll": "9952efddd2dbc5499c40f1ce39bda357bf6c849e49929485e73f776e789fa223",
+}
 BASE = "https://download.unity3d.com/download_unity/b16b3b16c7a0/"
 MODULE_URL = BASE + "MacEditorTargetInstaller/UnitySetup-Mac-Mono-Support-for-Editor-2022.3.7f1.pkg"
 EDITOR_URL = BASE + "MacEditorInstallerArm64/Unity-2022.3.7f1.pkg"
@@ -44,10 +52,17 @@ def fetch(path, url, expected):
         target.rename(path)
 
 
-def copy_mono_libraries(pkg):
+def check_compiler(directory=ROSLYN):
+    for name, expected in COMPILER_FILES.items():
+        path = directory / name
+        if not path.is_file() or path.is_symlink() or digest(path) != expected:
+            raise ValueError(f"Unexpected Unity compiler component {name}")
+
+
+def extract_editor_components(pkg):
     """Read the editor's gzip-compressed cpio payload inside the signed XAR.
 
-    Only copy regular class library files into the build cache. No package
+    Only copy regular class library and compiler files into the cache. No package
     scripts, installer plug-ins, symlinks or editor application are installed.
     """
     with pkg.open("rb") as src, tempfile.TemporaryDirectory(dir=RUNTIME) as temp:
@@ -59,6 +74,8 @@ def copy_mono_libraries(pkg):
         payload = next(f for f in toc.iter("file") if f.findtext("name") == "Payload")
         src.seek(header_size + toc_size + int(payload.findtext("data/offset")))
         dest = Path(temp) / "mono"
+        compiler = Path(temp) / "roslyn"
+        compiler.mkdir()
         with gzip.GzipFile(fileobj=src) as cpio:
             while True:
                 header = cpio.read(76)
@@ -70,7 +87,12 @@ def copy_mono_libraries(pkg):
                 if name == "TRAILER!!!":
                     break
                 relative = Path(name.partition("/lib/mono/")[2])
-                if (stat.S_ISREG(mode) and relative.parts and ".." not in relative.parts
+                tool = Path(name)
+                if (stat.S_ISREG(mode) and tool.name in COMPILER_FILES and
+                        tool.parent == Path("Unity/Unity.app/Contents/DotNetSdkRoslyn")):
+                    with (compiler / tool.name).open("xb") as target:
+                        target.write(cpio.read(size))
+                elif (stat.S_ISREG(mode) and relative.parts and ".." not in relative.parts
                         and relative.parts[0] in ("unityjit-macos", "unityjit-win32")
                         and relative.suffix == ".dll"):
                     out = dest / relative
@@ -81,7 +103,11 @@ def copy_mono_libraries(pkg):
         for variant in ["unityjit-macos", "unityjit-win32"]:
             if not (dest / variant / "mscorlib.dll").is_file():
                 raise ValueError(f"Missing {variant} libraries")
-        dest.rename(LIBS)
+        check_compiler(compiler)
+        if not LIBS.exists():
+            dest.rename(LIBS)
+        if not ROSLYN.exists():
+            compiler.rename(ROSLYN)
 
 
 def main():
@@ -92,11 +118,12 @@ def main():
     if digest(PLAYER / "Frameworks/UnityPlayer.dylib") != "97e1c382586b3052c86d7b83c800391548e7d6783004127d6779a2454a4cc802":
         raise ValueError("The support module has the wrong UnityPlayer build")
     fetch(PATCHED, PATCH_URL, PATCH_SHA)
-    if not LIBS.exists():
+    if not LIBS.exists() or not ROSLYN.exists():
         pkg = RUNTIME / "editor.pkg"
         fetch(pkg, EDITOR_URL, EDITOR_SHA)
-        copy_mono_libraries(pkg)
-    print("Unity 2022.3.7f1 ARM64 player, security update and Mono libraries ready")
+        extract_editor_components(pkg)
+    check_compiler()
+    print("Unity 2022.3.7f1 ARM64 player, security update, C# compiler and Mono libraries ready")
 
 
 if __name__ == "__main__":
