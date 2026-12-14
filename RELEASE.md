@@ -1,0 +1,84 @@
+# Local release checklist
+
+This converter targets one owned Windows installation of Survival: Fountain
+of Youth. The playable output is for local use. Keep the game, downloaded
+packages, generated assets, signatures, test captures and private logs out of
+source control. Keep the original Windows folder available for verification.
+
+## Evidence and open checks
+
+The reference machine on 14 December 2026 was an Apple M5 Pro with 48 GB
+of unified memory. Results below include instrumented builds from the
+same source. The launcher and game checks are independent.
+
+| Area | Evidence | Still to check |
+| --- | --- | --- |
+| Conversion | Build 26728037 passed the 228-file inventory. The signed player contains six native binaries with ARM64 support and macOS deployment targets at or below 11. | Repeat on an 8 GB M1. |
+| Metal | 25,522 distinct packed programs compiled. All 27,033 requested stage pairs linked. 126 game and 36 Unity compute records compiled. Dispatch, Crest and FFT checks passed. | Three particle fragments have no exact vertex match. Exercise mesh instancing in live scenes. [Details](graphics/README.md#pipeline-linking) |
+| Visual checks | Both normal and low-memory viewer tours passed all 14 views. The clear-water controls passed. | The strict ocean test failed with one exposed pixel in 108 live frames and ten in 16 extreme displacement frames. No aligned line was measured. Keep the zero-gap test. [Method](renderer/README.md#ocean-coverage) |
+| TAA | A private Mac host retained active temporal jitter, motion vectors and depth after applying Off, resizing from 1280 × 720 to 1600 × 900 and back, and restarting. The underlying AA field stayed Off. | Check more camera transitions, resolutions and fast pans on M1. [Procedure](diagnostics/README.md#verifying-the-persistent-taa-override) |
+| Launcher | Synthetic settings tests and [AppKit smoke test](launcher/README.md#developer-checks) covered custom size, Restore Defaults, Save, Play and real Launch Services arguments. | Compare the starting resolution with the game's own saved settings on a second display. |
+| Multiplayer | The offline comparison checked 148 managed assemblies, six byte-identical gameplay and networking assemblies, 17 scenes and five scene streams. One private Mac host connected, saved and reloaded. | Two licensed players must join one another in both directions. No Windows peer was available. [Test matrix](diagnostics/CROSSPLAY.md) |
+| Stability | Both AA runs completed and exited normally. Unity reported zero errors during play, 10 or 11 during loading and nine during shutdown. | Both strict diagnostics failed. Compare with stock Windows and investigate differences before declaring a clean run. [Error categories](diagnostics/README.md#interpreting-errors) |
+| Controller | A Bluetooth DualSense operated both sticks in the private world using the game's PlayStation path. | Verify remapping through Steam Input and test a physical Xbox controller. |
+
+## Repeatable checks
+
+From the repository on a Mac with a desktop session, set `FOY_GAME_DIR`
+to a supported Windows folder. Use a new output directory for a first-install
+check. Run the independent launcher smoke test only when the desktop is
+available. It opens a disposable app and exits automatically.
+
+```sh
+export FOY_GAME_DIR="/path/to/Windows install"
+./foy doctor --json
+./foy test
+./foy convert -o "out/Release Test" --launcher --aa taa --memory compact
+./foy verify -o "out/Release Test" --offline --gpu --json
+.build/venv/bin/python -B launcher/smoke.py
+```
+
+1. Inspect `foy-checks.json` in the output directory. Confirm the expected
+   Steam and Photon build, empty co-op failure list, successful compatibility
+   result, device name and requested pipeline count. The report describes
+   the build machine. Run `verify --gpu` again on the target Mac.
+2. On this disposable installation, change a launcher setting and reopen it.
+   Reconvert without new options. Confirm the previous preferences and
+   launcher remain. Use `--reset --memory game --no-launcher` on another
+   conversion to exercise the defaults. Run `rollback` with the same `-o`
+   and check that the previous choices return.
+3. In an isolated test profile, run the [viewer](renderer/README.md), the
+   [private host checks](diagnostics/README.md) and the [Windows join
+   matrix](diagnostics/CROSSPLAY.md). Preserve only sanitized outcomes
+   outside the development machine. Room codes, account identifiers, save
+   data and raw player logs are private.
+4. On an 8 GB M1, compare the game and compact memory budgets using the same
+   island, weather, camera path, resolution and frame cap. Record load time,
+   peak memory, swap growth and frame-time percentiles. Include a second
+   island, ocean travel and save/reload. Check the [M1 limits](compatibility/README.md)
+   separately from measured gameplay.
+5. Check `git diff --check` and the staged file list. Rebuild from a source
+   archive with the Windows input outside the checkout. The first run may
+   fetch pinned dependencies. For an offline rebuild, preserve the local
+   dependency cache. Preserve the previous working app until the new one
+   passes manual checks.
+
+## Supporting another build
+
+A mismatched file is a reason to check the original installation. Never
+accept a new version by changing the hash list alone. Reinspect the player
+version, scripting backend, shader and compute layouts, package identities,
+network version, scene inventory and Steam SDK. Reproduce the baseline
+package behavior from source, then verify every intentional difference.
+Review the [vendored sources](vendor/README.md) before updating them.
+
+## Optional work after validation
+
+* **Shadow transitions.** The original shader chooses a single cascade.
+  A blend would change the source rendering and may soften fine shadows.
+  Compare identical scenes and the extra texture samples on M1 before
+  considering an opt-in shader variant.
+* **Memory presets.** Keep compact selectable until hardware measurements
+  establish a suitable default for smaller Macs.
+* **Controller presets.** Verify Steam Input alongside native HID before
+  changing mappings. Preserve the direct DualSense path.

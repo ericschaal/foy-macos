@@ -52,6 +52,8 @@ xcuserdata/
 *.pem
 GraphicsSettings.json
 foy-fixes.json
+foy-checks.json
+manifest.json
 .foy-*/
 /.foy-*
 steam_appid.txt

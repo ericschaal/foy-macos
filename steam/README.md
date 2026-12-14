@@ -1,10 +1,10 @@
-# Steam support for the local Mac prototype
+# Steam support for the local Mac conversion
 
-Run `python3 steam/build.py` from the repository after preparing the Mac Mono support module. The build needs an ARM64 Python 3.9+ interpreter, the .NET SDK, Git and Apple's command-line developer tools. No Python packages are needed for this step. The first run downloads [Steamworks.NET 20.1.0](https://github.com/rlabrecque/Steamworks.NET/releases/tag/20.1.0) into the ignored build directory. Use `--payload` to point to a different extracted Unity module and `--data` for the supplied Windows data folder.
+Use [the converter](../README.md#convert) to build the Steam integration as part of the signed app. The first run downloads [Steamworks.NET 20.1.0](https://github.com/rlabrecque/Steamworks.NET/releases/tag/20.1.0) into the ignored build directory. The builder checks the source revision, Unity compiler, rebuilt wrapper and universal library. To reproduce this step alone, set `FOY_GAME_DIR` to the Windows installation, then run `python3.13 -m runtime` and `python3.13 -m steam.build` from the repository root. Set `FOY_OFFLINE=1` to use the cached dependencies only.
 
 The script compiles the original runtime sources for Unity macOS, selects the ARM64 slice of the SDK 1.53a library, signs the local bundle and runs offline checks. The native library declares macOS 11.0 and ARM64, which are compatible with M1. The M1 runtime and performance still need hardware testing.
 
-Merge `.build/steam/stage/Contents/` into the prototype app's `Contents/` **after copying the game assemblies and before signing the app**. The overlay supplies the following files.
+The [assembler](../assemble.py) verifies the files in `.build/steam/stage/Contents/` and includes them before signing. The overlay supplies the following files.
 
 * `Resources/Data/Managed/com.rlabrecque.steamworks.net.dll` replaces the Windows-specific managed wrapper.
 * `PlugIns/steam_api.bundle` supplies the matching native library for the wrapper's `steam_api` imports.

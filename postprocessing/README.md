@@ -6,18 +6,23 @@ in the port. The gameplay and Photon libraries remain unchanged.
 
 ## Launch settings
 
-Place `foy-fixes.json` beside the Mac app. The layer reads it once, the first
-time it sets up a render context. Restart the app to pick up a change.
+Use `./foy fixes --aa taa` or select **TAA** in [FOY Launcher](../launcher/README.md).
+The converter includes support for the preference in the playable app.
+On a new conversion, the default leaves the game in control. The layer reads
+`foy-fixes.json` beside the Mac app once when first setting up a render
+context. Restart the app to pick up a change. A complete launcher file looks
+like this.
 
 ```json
-{"version":1,"aa":"taa"}
+{"version":1,"aa":"taa","resolution":"game","window":"game"}
 ```
 
 The supported values are `game`, `taa`, `fxaa`, `smaa` and `off`. The default is
 `game`. An absent, unreadable, malformed or oversized file, unsupported version,
 duplicate AA key or unknown mode leaves the game in control. Other fields,
-including the launcher's resolution and window choices, are ignored here.
-Keep the file at or below 16 KiB with at most 16 nested value levels.
+including the launcher's resolution and window choices, are ignored by the
+renderer. Use the four fields shown above. The CLI and launcher require
+this flat schema and a regular UTF-8 file of at most 4 KiB.
 
 [LayerPolicy.cs](LayerPolicy.cs) uses the nearest enclosing app bundle of
 `Application.dataPath`. Only active fullscreen perspective game cameras
@@ -70,7 +75,9 @@ with Unity's Roslyn 4.1.0.
 [CPU fixtures](PolicyTests.cs) use synthetic camera and resource stand-ins
 to exercise the actual policy source. They cover configuration parsing,
 camera eligibility, fallback, history resets and preference preservation.
-They do not measure rendered image quality or hardware performance.
+They do not measure rendered image quality or hardware performance. See the
+[live resize and restart test](../diagnostics/README.md#verifying-the-persistent-taa-override)
+for the separate camera check.
 
 The builder publishes the verified DLL, `verification.json` and `LICENSE.md`
 under `.build/postprocessing/`. Keep the extracted sources, regenerated script

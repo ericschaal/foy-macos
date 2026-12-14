@@ -1,82 +1,175 @@
 # Survival: Fountain of Youth on Apple silicon
 
-This local prototype runs the supplied Steam build 26728037 with an ARM64
-Unity 2022.3.7f1 Mac player. The shader conversion runs ahead of time. Unity
-Mono compiles gameplay IL for ARM64 at runtime. The original gameplay and
-Photon assemblies stay intact. The game, viewer and generated assets stay
-under ignored directories.
+`foy` converts a local Windows Steam installation into a native ARM64 macOS
+app. The optional [Mac launcher](launcher/README.md) controls anti-aliasing,
+resolution and window mode. Finder and the CLI can start the game directly.
 
-## Play
+**Supported input** is Steam build `26728037`, Unity `2022.3.7f1`, Photon
+`Coop_1842`. The converter checks the original files and leaves them in place.
+This is a local release candidate. A physical M1 and two-way Windows co-op
+remain on the [release checklist](RELEASE.md).
 
-Sign in to the Mac Steam client with an account that owns the game. Open
-the app directly from Finder or run the command below from this folder.
+## Convert
 
-```sh
-open "out/Survival Fountain of Youth.app"
+Use an Apple silicon Mac with a working Metal device, Xcode and its macOS SDK,
+CMake, Git, ARM64 Python 3.13 and the .NET SDK. Use `DEVELOPER_DIR` if more
+than one Xcode is installed. Close the game and launcher before upgrading.
+
+Point the CLI at the **Windows installation folder**, the executable inside
+it or the matching `_Data` folder. The executable alone lacks the game data.
+Steam metadata and the rest of the Windows Steam library are unnecessary.
+
+```text
+Windows install/
+  Survival Fountain of Youth.exe
+  Survival Fountain of Youth_Data/
 ```
 
-Keep `out/steam_appid.txt` beside the app. Steam's Play button still uses
-the publisher's Windows launch configuration and reports “Invalid platform”
-on macOS. The local app opens a resizable Retina window. It requests
-1920 × 1080 initially and respects the game's own graphics preferences.
-For a smaller unified memory budget, try 1280 × 720, Low or Medium and a
-30 FPS limit. You can also launch a smaller window explicitly.
-
 ```sh
-open "out/Survival Fountain of Youth.app" --args -screen-fullscreen 0 -screen-width 1280 -screen-height 720
+./foy doctor "/path/to/Windows install"
+./foy convert "/path/to/Windows install/Survival Fountain of Youth.exe" --launcher
+./foy play --launcher
 ```
 
-### Temporal anti-aliasing
+The second command builds the game without starting it. Sign in to the Mac
+Steam client with an account that owns the game before using the third command.
+Use the local app or launcher. Steam's Play button tries the publisher's
+Windows launch configuration and reports “Invalid platform” on macOS.
 
-The game includes temporal anti-aliasing (TAA), but the original graphics
-menu offers only Off, FXAA and SMAA. With the game closed, use the local
-settings command from this folder to check or change the selection.
+* Omit `--launcher` on a new conversion for a game-only installation. Use
+  `./foy play` or open `out/Survival Fountain of Youth.app` in Finder.
+* With the input under `game/`, simply run `./foy convert`. Alternatively set
+  `FOY_GAME_DIR`. An explicit path takes precedence. `./build.sh` forwards
+  its arguments to `./foy convert`.
+* Use `-o "/path/to/Mac Games"` to choose another output directory. Supply the
+  same `-o` to commands that operate on it. Relative paths start at your shell's
+  working directory. The default is `out/` beside the CLI.
+* The first conversion downloads pinned Python and Unity packages, the Unity
+  player update and Steamworks.NET into `.build/`. It extracts the required
+  components locally. A warm cache supports `--offline`. The Windows input is
+  about 24.4 GB. APFS allows copy-on-write clones on the same volume. Other
+  layouts may need several full copies plus room for dependencies and rollback.
+
+## Optional settings
+
+A fresh conversion follows the game for all three launcher preferences.
+**Play** saves and starts the game. **Save** records changes for the next
+launch. **Restore Defaults** returns all three controls to the game.
+The CLI reads and writes the same per-installation `foy-fixes.json`.
 
 ```sh
-python3 mac_settings.py --status
-python3 mac_settings.py --aa taa
+./foy fixes
+./foy fixes --aa taa
+./foy fixes --resolution 1920x1080 --window windowed
+./foy fixes --reset
 ```
 
-Only the saved `Antialiasing` setting changes. Use `python3 mac_settings.py
---restore` to return to the original setting. While TAA is active the menu
-displays Off. Applying graphics changes there can reset TAA. If that
-happens, quit the game and run the TAA command again.
+| Option | Choices | Effect |
+| --- | --- | --- |
+| `--aa` | `game`, `taa`, `fxaa`, `smaa`, `off` | Applied to eligible game cameras on each render. Works when opening the game directly. |
+| `--resolution` | `game` or `WIDTHxHEIGHT` | Initial size requested by `foy play` or the launcher. The launcher retains custom CLI sizes. |
+| `--window` | `game`, `windowed`, `fullscreen` | Initial mode requested by `foy play` or the launcher. |
+| `convert --memory` | `game` or `compact` | Build-time texture streaming and upload budgets. Reconvert to switch. |
 
-On the M5 Pro, TAA reduced rapid brightness variation in a stationary
-foliage crop by 66% at 720p and 68% at 1080p compared with FXAA on Low.
-It left a small trail after a sudden camera turn. See the [measurements
-and limitations](diagnostics/README.md#measuring-foliage-shimmer).
+**For foliage shimmer**, try `./foy fixes --aa taa`. Changes take effect on the
+next launch. TAA stays active through in-game graphics changes, even when the
+menu shows Off. The [post-processing source](postprocessing/README.md) selects
+the effective mode without editing the saved game preference. Use `--aa game`
+to follow the current menu selection again. `--aa off` actively disables AA.
+The other two controls let you resize and change modes during play.
 
-### Controller input
+TAA reduced rapid brightness variation in a stationary foliage crop by 66% at
+720p and 68% at 1080p against FXAA on Low on the test M5 Pro. Sudden turns
+can leave a small trail. See [measurements](diagnostics/README.md#measuring-foliage-shimmer).
+The straight [shadow cascade boundary](diagnostics/README.md#sharp-shadow-boundaries)
+remains visible in some scenes.
 
-The port builds [Unity Input System 1.6.3 for macOS](input/README.md)
-with the Mac Xbox HID layouts and the game's existing controller paths.
-On a private Mac co-op host, a Bluetooth DualSense moved the character and
-turned the camera. The game used its PlayStation input path. Steam Input
-reported zero emulated gamepads at the initial check. Steam remapping and
-physical Xbox controllers still need live tests. See the [controller
-checks](diagnostics/README.md#testing-controller-input).
+**For an 8 GB Mac**, a starting point for testing is a smaller texture budget,
+a 720p window, Low or Medium and the game's 30 FPS limit. This profile still
+needs testing on a physical M1.
 
-### Online co-op
+```sh
+./foy convert "/path/to/Windows install" --launcher --memory compact --aa taa --resolution 1280x720 --window windowed
+```
 
-Use the in-game Multiplayer menu with the same region and game version on
-both computers. The matching Photon version is `Coop_1842`. A private Mac
-host has connected to the online service, entered the Island of Hope, saved
-and reloaded. Two-way co-op with a separate licensed Windows player still
-needs a live test. Host diagnostics recorded errors even when the game
-completed the save and reload. Back up important saves before using a
-prototype for ongoing play.
+The compact build sets a 1536 MiB texture streaming budget and a 64 MiB
+upload buffer. A fresh conversion uses the game's budgets. The ARM64 game
+and launcher target macOS 11. Playing online also requires a macOS release
+supported by your Steam client.
+
+## Verify, update and recover
+
+```sh
+./foy test --offline
+./foy verify "/path/to/Windows install" --offline --gpu --json
+./foy clean
+```
+
+`doctor` checks tools, input names and sizes. `convert` and `verify` hash all
+228 supported source files. Every conversion runs the compiler, links the
+matched render pipelines, signs a private candidate locally and checks
+ARM64 compatibility, Metal kernels and [co-op data](diagnostics/CROSSPLAY.md).
+`verify` repeats the installed bundle checks. Add `--gpu` to exercise the
+compute kernels. `test` runs isolated source tests without the game, Steam
+or GPU. Omit `--offline` to provision missing Python packages.
+
+Each command supports `--json`. Progress goes to stderr. Exit codes are 0
+for success, 1 for a failed check or operation and 2 for invalid arguments.
+Use `./foy COMMAND --help` for flags.
+
+Keep the game, optional `FOY Launcher.app`, `steam_appid.txt`, `manifest.json`,
+`foy-checks.json` and `foy-fixes.json` together in their own folder.
+Keep that folder writable for the launcher. The generated apps use local
+ad-hoc signatures. No game files, converted apps or user data belong in Git.
+
+* Rerun `convert` to update. The previous launcher choice, memory budget and
+  overrides carry forward unless specified. Use `--no-launcher` to remove the
+  launcher on the next conversion. `--reset` affects only the three preferences.
+* The installer preserves the previous build in a hidden `.foy-backup-*`
+  folder. `./foy rollback` swaps the last conversion and its settings back.
+  If publication was interrupted, run `./foy recover` before retrying.
+  Neither command restores or rewrites game saves.
+* `./foy clean` previews obsolete test copies. `--apply` removes the recognized
+  copies. `--captures` also selects eligible raw diagnostic frames. Keep those
+  frames if you plan to repeat visual comparisons. Rollbacks stay intact.
+* Existing Mac saves and preferences keep the original `local.foy.prototype`
+  identity. Back up important saves before testing. If you previously used
+  `mac_settings.py`, its `--restore` command remains available for that earlier
+  preference backup. The launcher does not need it.
+
+## Online play and controllers
+
+Use Multiplayer in the game. Match the Photon region and `Coop_1842` version
+on both machines. A private Mac host reached the Island of Hope, saved and
+reloaded. A second licensed Windows client is needed to test joining in
+both directions. The diagnostic host still logs errors during loading and
+shutdown. See the [private co-op checklist](diagnostics/CROSSPLAY.md).
+
+A Bluetooth DualSense moved the character and camera on the private host.
+The game used its PlayStation input path. Steam Input remapping and physical
+Xbox controllers still need [live tests](input/README.md#steam-input-and-live-verification).
+
+## How it works
+
+The ARM64 Unity player runs the original gameplay and networking assemblies
+through Mono. The converter translates Direct3D shader bytecode to Metal
+ahead of time. Mono compiles managed game code for ARM64 at runtime. There
+is no Windows player, Wine or Rosetta in the game process.
+
+| Area | Source and evidence |
+| --- | --- |
+| CLI and installation | [Commands](converter/cli.py), [pipeline](converter/pipeline.py), [publication](converter/publish.py), [release checks](RELEASE.md) |
+| Platform support | [Unity inputs](runtime.py), [CPU mesh access and M1 checks](compatibility/README.md), [Steamworks.NET](steam/README.md) |
+| Rendering | [MetalPort and HLSLcc forks](graphics/README.md), [TextMesh Pro](text/README.md), [post-processing](postprocessing/README.md) |
+| Input and diagnostics | [Input System](input/README.md), [isolated player](diagnostics/README.md), [renderer lab](renderer/README.md) |
+| Earlier research | [Feasibility](research/PORTING.md), [framework survey](research/FRAMEWORKS.md), [shader experiments](research/SHADERS.md) |
 
 ## Explore without Steam
 
-```sh
-open "out/FOY Island Viewer.app"
-```
-
-The viewer isolates graphics from gameplay and networking. It uses a fixed
-daylight environment and the game camera's post-processing. It omits
-gameplay-driven weather, volumetric scattering and some atmospheric effects.
-Use the playable app to assess gameplay fidelity.
+The optional island viewer is a separate graphics fixture. Build it after
+a default-output conversion using `.build/venv/bin/python renderer/build.py --viewer`.
+Set `FOY_GAME_DIR` first for an external Windows input. Open
+`out/FOY Island Viewer.app`. Weather and some gameplay-driven effects are absent.
 
 | Key | Action |
 | --- | --- |
@@ -86,52 +179,3 @@ Use the playable app to assess gameplay fidelity.
 | Drag or arrows | Look around |
 | T | Switch between temporal AA and the preset’s FXAA or SMAA |
 | H, Esc | Toggle help, quit |
-
-## Build from a local installation
-
-Use an Apple silicon Mac, a selected Xcode installation with the macOS SDK,
-CMake, Git, Python 3.13 and the .NET SDK. The local test machine uses Xcode
-26.6. A working Metal device is required. Online play also needs a version of
-macOS supported by the current Steam client. The ARM64 runtime targets macOS
-11 or later. Compatibility checks on an M5 Pro cannot establish performance
-or stability on an actual M1.
-
-1. Put the original Windows installation under `game/`. The executable and
-   `Survival Fountain of Youth_Data` should be directly inside that folder.
-2. Select the matching Xcode with `DEVELOPER_DIR` if needed. Run the build
-   below. The first run downloads pinned Unity packages, TextMesh Pro,
-   Steamworks.NET and Python dependencies. It extracts the required runtime
-   and C# compiler locally. The build never launches the game or signs in.
-3. Optionally build the standalone viewer after the game is assembled.
-
-```sh
-RUN_METAL_TESTS=1 sh build.sh
-.build/venv/bin/python renderer/build.py --viewer
-```
-
-For an existing environment with the packages in `requirements.txt`, set
-`PYTHON` to the absolute interpreter path and use that interpreter for
-follow-up commands. The build writes to `.build/` and `out/`. The apps are
-locally signed. APFS allows copy-on-write data clones. Other file systems
-may require several full copies of the game.
-
-## Verification
-
-* [Graphics](graphics/README.md) covers the source forks of MetalPort and
-  HLSLcc, shader binding checks and optional full pipeline linking.
-* [Compatibility](compatibility/README.md) covers mesh access, GPU Instancer,
-  M1 resource limits and hardware compute tests.
-* [Renderer](renderer/README.md) covers water seams, Metal validation,
-  memory profiles and the five-island tour.
-* [Steam](steam/README.md) describes the source-built Mac wrapper and
-  native callback layout checks.
-* [TextMesh Pro](text/README.md) covers the verified Unity package rebuild
-  and why it submits only active glyph and decoration triangles to Metal.
-* [Diagnostics](diagnostics/README.md) covers the optional signed test
-  player, login, private room, save and reload checks.
-  The [Windows co-op checklist](diagnostics/CROSSPLAY.md) separates the
-  evidence from a single host from the remaining two-player tests.
-
-[Initial feasibility study](research/PORTING.md), [framework survey](research/FRAMEWORKS.md)
-and [early shader experiments](research/SHADERS.md) describe the research phase. The
-current build and test commands above supersede the early prototypes.

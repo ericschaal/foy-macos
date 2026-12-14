@@ -1,7 +1,8 @@
 # Metal graphics and compute conversion
 
-This builds the shader overlay for the Unity 2022.3.7f1 Windows data in
-`game/Survival Fountain of Youth_Data`. It reads the local files, writes to
+The [converter](../README.md#convert) builds the shader overlay for the selected
+Unity 2022.3.7f1 Windows installation. For standalone checks, set `FOY_GAME_DIR`
+to that folder or use the default `game/`. It reads the local files, writes to
 `.build/graphics`, and leaves the original installation alone. The overlay contains
 game data and belongs on the local machine. The graphics build never starts the
 game or Steam. App assembly separately installs Unity's macOS default resources.
@@ -123,7 +124,10 @@ the name from an Apple validation report in `.build/graphics/symbols.json`
 to find the full compiled source digest and every shader sharing that code.
 This works even when the pipeline label is empty.
 
-## Optional pipeline linking
+## Pipeline linking
+
+`./foy convert` runs the full link check before installing the game.
+Developers running only the graphics stage can also sample a smaller set.
 
 After building the overlay, run `python graphics/links.py` with the graphics
 Python environment. It samples up to 32 pairs across each shader's variants

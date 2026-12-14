@@ -180,8 +180,9 @@ sample is visible in the report. See the [reported fields](../input/README.md#st
 
 ### Verifying the persistent TAA override
 
-Use the signed diagnostic build containing the optional post-processing package
-and an existing disposable Low co-op save. Both commands connect to the private
+Build with `python assemble.py --diagnostic --reuse-profile --fixes` to
+include the optional post-processing package in the signed diagnostic app.
+Use an existing disposable Low co-op save. Both commands connect to the private
 room. They require a window that can reach 1600 × 900. Do not combine them
 with other tests or captures.
 
@@ -211,6 +212,12 @@ Inspect `checks.taa_override` and `taa_override` in each `summary.json`.
 The overall result also includes the existing host, shutdown and error checks.
 With the diagnostic player closed, restore its backed-up preferences and
 previous policy before making ordinary AA or performance comparisons.
+
+On 14 December 2026 both runs passed every functional check. The saved AA
+value stayed Off during the resize, after applying changes and after restart.
+The game produced 11 loading errors on the first run and 10 on restart.
+Both runs reported nine exit errors, zero gameplay errors and exit code 0.
+The strict overall result remained a failure for both runs.
 
 ### Measuring foliage shimmer
 
