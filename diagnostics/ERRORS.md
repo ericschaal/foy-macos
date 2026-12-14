@@ -41,16 +41,33 @@ Compare a stationary guest, a guest walking while the initial scene
 synchronizes and the same route after synchronization. Repeat with host
 and guest exchanged. A useful lead is the initial sync queue, which can
 re-sort after the requesting character moves 30 metres. The code also
-transfers ownership as players move. The single-player host test cannot
-exercise those peer-dependent paths.
+transfers ownership as players move. The [single-player host test](README.md#walking-a-private-host)
+covered 856.7 metres without a stall. It cannot exercise those
+peer-dependent paths.
 
-The reporter was tested with an isolated title-screen pause of 13 seconds.
-One report contained 30 history entries and samples of 77 threads,
-including the deliberate main-thread sleep. The earlier full
-shader preparation produced no report. A separate disposable native test
-verified that a report can survive force-quitting its target. These tests
-validate evidence collection. The cause of the two gameplay hangs remains
-unknown.
+### Checking the recorder
+
+The disposable Unity player deliberately blocked its main thread for
+13 seconds at the sign-in screen. With eager symbol loading, the report
+registered the stall but its most frequent branch was normal Unity frame
+pacing. This illustrated the risk of collecting stacks after recovery.
+The recorder now lets the system collect stacks before resolving symbols.
+
+On the repeat, the detector fired after 8.029 seconds without a heartbeat.
+All 150 main-thread samples showed the planned Mono `Thread.Sleep` call.
+The report included 72 threads. CPU use during that pause averaged 2.96%
+of a core across the process, down from 81.83% over the preceding window.
+A separate synthetic process confirmed that the blocked function remained
+in the call graph after a forced exit. Full shader preparation did not
+produce a report.
+
+Run `./foy hangs` to [summarize the newest local sample](hangs.py).
+The command checks each native image's ARM64 identifier against the local
+Unity symbol files. It reports the most frequent sampled paths separately.
+An absent footer can mean that the player exited before recording the
+sampler's status. In that case the measurements and any available stacks
+can still help. No sample can recover a call stack from a past session
+that wasn't recorded.
 
 ## Measurements
 

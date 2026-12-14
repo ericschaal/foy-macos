@@ -108,6 +108,12 @@ static void CheckFolder(const char *home) {
     assert(ReportsDirectory(home) < 0);
 }
 
+// Give the synthetic stall a unique native frame. A report that catches
+// only normal event processing after the pause is not a successful test.
+static __attribute__((noinline, disable_tail_calls)) void FOYIntentionalStall(void) {
+    sleep(14);
+}
+
 int main(int argc, char **argv) {
     if (argc == 2) {
         CheckHeartbeat();
@@ -119,7 +125,7 @@ int main(int argc, char **argv) {
     if (argc != 3 || strcmp(argv[2], "--stall")) return 2;
     FOYStartHangReports(argv[1]);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        sleep(14);
+        FOYIntentionalStall();
         FOYStopHangReports();
         exit(0);
     });

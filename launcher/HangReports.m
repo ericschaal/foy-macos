@@ -148,7 +148,9 @@ static void Rotate(int dir, const char *current) {
 static int SelfSample(int fd) {
     char pid[32];
     snprintf(pid, sizeof pid, "%d", getpid());
-    char *args[] = {"/usr/bin/sample", pid, "2", "10", "-mayDie", "-file", "/dev/fd/1", NULL};
+    // Resolve symbols after taking the sample. Eager symbol loading for
+    // Unity can postpone the first sample until after the game has recovered.
+    char *args[] = {"/usr/bin/sample", pid, "2", "10", "-file", "/dev/fd/1", NULL};
     char *env[] = {"PATH=/usr/bin:/bin", NULL};
     posix_spawn_file_actions_t files;
     posix_spawnattr_t attr;

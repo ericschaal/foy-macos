@@ -47,6 +47,9 @@ def check(path, force):
         if time.monotonic() > deadline:
             raise RuntimeError(f"Missing thread sample ({len(contents)} bytes)")
         time.sleep(.1)
+    stack = contents.partition(b"Call graph:")[2].partition(b"Total number in stack")[0]
+    if b"FOYIntentionalStall" not in stack:
+        raise RuntimeError("The sampler missed the intentional stall")
     if (report.stat().st_mode & 0o777 != 0o600 or b"CheckHangReports" not in contents
             or f"game PID {app.pid},".encode() not in contents
             or not contents.startswith(b"FOY local hang report v1") or
