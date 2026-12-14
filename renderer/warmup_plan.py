@@ -58,22 +58,25 @@ def first_frames(path, expected, enabled, *, offscreen=False):
     if not route or len(lines) != len(route):
         raise ValueError("Incomplete warmup tour")
     loads, cuts, first_frames = [], [], []
-    previous = 0
+    previous = previous_variants = 0
     for (i, j), line in zip(route, lines, strict=True):
         parts = line.split()
-        if len(parts) != 11 or tuple(map(int, parts[:2])) != (i, j):
+        if len(parts) not in (11, 12) or tuple(map(int, parts[:2])) != (i, j):
             raise ValueError("Unexpected warmup tour position")
         initial, transition = map(float, parts[2:4])
         startup, calls, failures, limited = map(int, parts[4:8])
         time = float(parts[8])
-        us = list(map(int, parts[10].split(",")))
+        variants = int(parts[10]) if len(parts) == 12 else calls
+        us = list(map(int, parts[-1].split(",")))
         if (len(us) != (1 if offscreen else 60) or min(us) <= 0 or int(parts[9]) or failures or limited < 0
                 or not all(math.isfinite(x) and x >= 0 for x in (initial, transition, time))
-                or not 0 <= startup <= calls or calls < previous
+                or not 0 <= startup <= calls <= variants <= 8 * calls or calls < previous
+                or not 0 <= variants - previous_variants <= 8 * (calls - previous)
                 or (enabled and not startup) or (not enabled and (calls or limited or time))):
             raise ValueError("Invalid warmup counters, frames or Unity errors")
         if j == 0:
             loads.append(dict(index=i, load_ms=transition if i else initial, calls=calls - previous,
+                              variants=variants - previous_variants,
                               first_ms=us[0] / 1000, worst_ms=max(us) / 1000))
         else:
             if transition or calls != previous:
@@ -81,9 +84,12 @@ def first_frames(path, expected, enabled, *, offscreen=False):
             cuts.extend(us)
             first_frames.append(us[0] / 1000)
         previous = calls
-    result = dict(enabled=enabled, startup=startup, calls=calls, limited=limited, total_ms=time, views=len(route))
+        previous_variants = variants
+    result = dict(enabled=enabled, startup=startup, calls=calls, variants=variants,
+                  limited=limited, total_ms=time, views=len(route))
     if offscreen:
-        return dict(result, smoke_only=True, calls_by_island=[r["calls"] for r in loads])
+        return dict(result, smoke_only=True, calls_by_island=[r["calls"] for r in loads],
+                    variants_by_island=[r["variants"] for r in loads])
     return dict(result,
                 islands=loads, cut_first_ms=first_frames,
                 cut_worst_ms=max(cuts, default=0) / 1000,

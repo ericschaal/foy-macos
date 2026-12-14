@@ -25,6 +25,7 @@ namespace FoyDiagnostics
                 int rows = (Read("s_WarmRows") as Array)?.Length ?? 0;
                 Emit("shader_warmup", $"\"stage\":\"{stage}\",\"enabled\":{Bool(enabled)},\"rows\":{rows}," +
                     $"\"startup\":{Read("s_WarmStartup")},\"calls\":{Read("s_WarmCalls")}," +
+                    $"\"variants\":{Read("s_WarmVariants") ?? Read("s_WarmCalls")}," +
                     $"\"failed\":{Read("s_WarmFailed")},\"limited\":{Read("s_WarmLimited")}," +
                     $"\"total_ms\":{Number((double)Read("s_WarmTime") * 1000)}," +
                     $"\"longest_ms\":{Number((double)Read("s_WarmMax") * 1000)}");

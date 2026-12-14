@@ -22,7 +22,7 @@ HELPERS = {
 }
 FIELDS = {LAYER: {"m_HasLocalAA", "m_LocalAA"},
           UTIL: {"s_LocalAA", "s_Prewarm", "s_WarmRows", "s_WarmMasks", "s_WarmLayouts",
-                 "s_WarmIds", "s_WarmCalls", "s_WarmStartup",
+                 "s_WarmIds", "s_WarmGroups", "s_WarmCalls", "s_WarmVariants", "s_WarmStartup",
                  "s_WarmFailed", "s_WarmLimited", "s_WarmTime", "s_WarmMax"}}
 
 

@@ -62,6 +62,8 @@ class LabPlanTests(unittest.TestCase):
         result = first_frames(path, [1], True, offscreen=True)
         self.assertEqual(result["calls_by_island"], [22])
         self.assertTrue(result["smoke_only"])
+        path.read_text.return_value = "0 0 310 0 22 22 0 0 4 0 81 89000\n"
+        self.assertEqual(first_frames(path, [1], True, offscreen=True)["variants_by_island"], [81])
         self.assertNotIn("cut_worst_ms", result)
         with self.assertRaises(ValueError):
             first_frames(path, [1], True)

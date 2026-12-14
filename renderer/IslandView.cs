@@ -261,10 +261,11 @@ namespace Renderer
                     var type = typeof(UnityEngine.Rendering.PostProcessing.RuntimeUtilities);
                     object Counter(string key) => type.GetField(key, System.Reflection.BindingFlags.NonPublic |
                         System.Reflection.BindingFlags.Static)?.GetValue(null);
-                    output.AppendFormat(Inv, "{0} {1} {2:F3} {3:F3} {4} {5} {6} {7} {8:F3} {9} {10}\n",
+                    output.AppendFormat(Inv, "{0} {1} {2:F3} {3:F3} {4} {5} {6} {7} {8:F3} {9} {10} {11}\n",
                         island, i, entry * 1000, i == 0 ? transition * 1000 : 0, Counter("s_WarmStartup"),
                         Counter("s_WarmCalls"), Counter("s_WarmFailed"), Counter("s_WarmLimited"),
-                        (double)Counter("s_WarmTime") * 1000, errors, string.Join(",", us));
+                        (double)Counter("s_WarmTime") * 1000, errors,
+                        Counter("s_WarmVariants") ?? Counter("s_WarmCalls"), string.Join(",", us));
                 }
             }
             File.WriteAllText(Path.Combine(directory, "first-frames.txt"), output.ToString());

@@ -29,8 +29,16 @@ namespace UnityEngine
             public ShaderVariant(Shader s, Rendering.PassType p, string[] k) { shader = s; pass = p; keywords = k; }
         }
         public ShaderVariant current;
-        public void Clear() { current = default; }
-        public bool Add(ShaderVariant entry) { current = entry; return true; }
+        public int variantCount;
+        public void Clear() { current = default; variantCount = 0; }
+        public bool Add(ShaderVariant entry)
+        {
+            if (Array.IndexOf(entry.keywords, "REJECT") >= 0) return false;
+            if (Array.IndexOf(entry.keywords, "INVALID") >= 0) throw new ArgumentException();
+            current = entry;
+            ++variantCount;
+            return true;
+        }
     }
     static class SystemInfo
     {
@@ -77,7 +85,7 @@ namespace UnityEngine.Experimental.Rendering
     struct ShaderWarmupSetup { public UnityEngine.Rendering.VertexAttributeDescriptor[] vdecl; }
     static class ShaderWarmup
     {
-        internal static int calls;
+        internal static int calls, entries;
         internal static double cost;
         internal static ShaderWarmupSetup last;
         internal static ShaderVariantCollection.ShaderVariant variant;
@@ -87,6 +95,7 @@ namespace UnityEngine.Experimental.Rendering
             if (collection.current.shader != shader) throw new Exception();
             variant = collection.current;
             last = setup;
+            entries += collection.variantCount;
             ++calls;
             Time.realtimeSinceStartupAsDouble += cost;
         }
@@ -109,7 +118,7 @@ namespace UnityEngine.Rendering.PostProcessing
             string Start(string value)
             {
                 RuntimeUtilities.Restart();
-                ShaderWarmup.calls = 0;
+                ShaderWarmup.calls = ShaderWarmup.entries = 0;
                 Object.destroyed = 0;
                 File.WriteAllText(file, value);
                 return RuntimeUtilities.LocalAntialiasing();
@@ -163,6 +172,33 @@ namespace UnityEngine.Rendering.PostProcessing
             first.isSupported = false;
             Check(Start(enabled) == "taa" && ShaderWarmup.calls == 1, "skip unsupported shader");
             first.isSupported = true;
+            string shared = "";
+            for (int i = 0; i < 10; ++i)
+                shared += $"4\t4\tFirst\t00000300\tK{i}\n";
+            File.WriteAllText(path, shared + plan);
+            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 4 && ShaderWarmup.entries == 12,
+                  "batch only variants for the same shader and declaration");
+            SceneManager.Load(2);
+            Check(ShaderWarmup.entries == 12, "one submission per warmed row");
+            global::UnityEngine.Resources.resident = new[] { second };
+            shared += "16\t8\tFirst\t00000300\t\n";
+            File.WriteAllText(path, shared + plan);
+            Start(enabled);
+            global::UnityEngine.Resources.resident = new[] { first, second };
+            SceneManager.Load(2);
+            Check(ShaderWarmup.entries == 12, "ignore unrelated scene members of a batch");
+            SceneManager.Load(4);
+            Check(ShaderWarmup.entries == 13, "later scene still gets its own batch member");
+            File.WriteAllText(path, "4\t4\tFirst\t00000300\tREJECT\n4\t4\tFirst\t00000300\tINVALID\n" + shared);
+            Check(Start(enabled) == "taa" && ShaderWarmup.entries == 11, "rejected variant cannot block its batch");
+            SceneManager.Load(2);
+            Check(ShaderWarmup.entries == 11, "rejected variant cannot force repeat submissions");
+            string ranked = "4\t4\tFirst\t00000300\tCOMMON\n";
+            for (int i = 0; i < 127; ++i)
+                ranked += $"4\t4\tUnloaded\t00000300\tK{i}\n";
+            File.WriteAllText(path, ranked + "4\t4\tFirst\t00000300\tRARE\n");
+            Check(Start(enabled) == "taa" && ShaderWarmup.entries == 2 && ShaderWarmup.calls == 2,
+                  "do not promote rare variants into a highly ranked batch");
             foreach (string invalid in new[] { "", "bad", plan + "1\t4\tWrong\t00000000\t\n",
                      plan.Replace("00000300", "00000304"), plan.Replace("00000300", "000c0300"),
                      plan.Replace("00000300", "00010300") })

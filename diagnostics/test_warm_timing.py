@@ -90,14 +90,14 @@ class WarmTimingTests(unittest.TestCase):
 class TimingOptions(unittest.TestCase):
     def test_warmup_submission_is_distinct_from_warmup_requests(self):
         events = [dict(event="shader_warmup", stage=stage, enabled=True, rows=100, startup=20, calls=calls,
-                       failed=0, limited=0, total_ms=calls / 2, longest_ms=10)
+                       variants=calls * 2, failed=0, limited=0, total_ms=calls / 2, longest_ms=10)
                   for stage, calls in (("title", 20), ("control", 43), ("playable", 43))]
         self.assertTrue(warmup_report(events, enabled=True)["ok"])
         self.assertFalse(warmup_report(events, enabled=False)["ok"])
-        for field in (dict(failed=1), dict(calls=0), dict(calls=44), dict(rows=0)):
+        for field in (dict(failed=1), dict(calls=0), dict(calls=44), dict(rows=0), dict(variants=86 * 10)):
             self.assertFalse(warmup_report(events[:-1]+[dict(events[-1], **field)], enabled=True)["ok"])
         self.assertFalse(warmup_report(events[1:], enabled=True)["ok"])
-        off = [dict(row, enabled=False, calls=0, startup=0, rows=0, total_ms=0, longest_ms=0)
+        off = [dict(row, enabled=False, calls=0, variants=0, startup=0, rows=0, total_ms=0, longest_ms=0)
                for row in events]
         self.assertTrue(warmup_report(off, enabled=False)["ok"])
         self.assertFalse(warmup_report(off, enabled=True)["ok"])

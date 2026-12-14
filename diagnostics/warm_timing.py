@@ -23,14 +23,16 @@ def warmup_report(events, *, enabled):
         rows = [r for r in events if r.get("event") == "shader_warmup"]
         _check([r.get("stage") for r in rows] == ["title", "control", "playable"])
         last = rows[-1]
-        fields = ("rows", "startup", "calls", "failed", "limited")
+        fields = ("rows", "startup", "calls", "variants", "failed", "limited")
         for r in rows:
             _check(all(type(r[k]) is int and r[k] >= 0 for k in fields))
             _check(all(type(r[k]) in (float, int) and math.isfinite(r[k]) for k in ("total_ms", "longest_ms")))
             _check(0 <= r["longest_ms"] <= r["total_ms"] and r["startup"] <= r["calls"])
+            _check(r["calls"] <= r["variants"] <= 8 * r["calls"])
         timing = {k: last[k] for k in (*fields, "total_ms", "longest_ms")}
         ok = (all(r["enabled"] is enabled and r["failed"] == 0 for r in rows)
-              and rows[0]["calls"] <= rows[1]["calls"] == last["calls"])
+              and rows[0]["calls"] <= rows[1]["calls"] == last["calls"]
+              and rows[0]["variants"] <= rows[1]["variants"] == last["variants"])
         if enabled:
             ok &= (last["rows"] > 0 and last["calls"] > 0 and rows[0]["startup"] > 0)
         else:
