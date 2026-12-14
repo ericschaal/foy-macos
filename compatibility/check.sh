@@ -16,7 +16,7 @@ if [ -z "${PYTHON:-}" ]; then
     PYTHON="$root/.build/graphics/venv/bin/python"
     if [ ! -x "$PYTHON" ]; then PYTHON=python3; fi
 fi
-for target in metal_audit crest fft; do
+for target in metal_audit dispatch crest fft; do
     clang++ -std=c++17 -arch arm64 -mcpu=apple-m1 -mmacosx-version-min=11.0 \
         -fobjc-arc -framework Metal -framework Foundation \
         "$root/compatibility/$target.mm" -o "$run/$target"
@@ -24,6 +24,7 @@ done
 "$PYTHON" -B "$root/compatibility/audit.py" --app "$app" --extract "$run/compute" > "$run/app.json"
 "$run/metal_audit" "$run/compute" > "$run/pipelines.json"
 "$run/metal_audit" "$run/compute/engine" > "$run/engine.json"
+"$run/dispatch" "$run/compute" > "$run/dispatch.json"
 "$run/crest" "$run/compute" > "$run/crest.json"
 "$run/fft" "$run/compute" > "$run/fft.json"
 "$PYTHON" -B - "$run" <<'PY'
@@ -40,6 +41,8 @@ print(f"{len(app['bundle']['native'])} native binaries include ARM64")
 for kind, report in [("converted", gpu), ("stock Unity", engine)]:
     print(f"{report['device']} compiled {report['passed']}/{report['total']} {kind} compute pipelines under MSL 2.3")
     print("Maximum resources", report["observedMaxima"])
+instancer = app["assets"]["gpuInstancer"]
+print(f"GPU Instancer uses {instancer['metal_threads']} threads and passed {len(load('dispatch')['passed'])} dispatch tests")
 for kind, report in [("Water queries", crest), ("FFT", fft)]:
     rows = report["passed"]
     err = max(row["maxAbsError"] for row in rows)
