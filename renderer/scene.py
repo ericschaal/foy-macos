@@ -3,7 +3,6 @@ from collections import Counter
 import gc
 import json
 from pathlib import Path
-import struct
 import sys
 
 import UnityPy
@@ -17,29 +16,38 @@ EFFECTS = {"GPUInstancer", "Crest", "Boxophobic.TheVegetationEngine.Runtime",
 ISLANDS = (6, 8, 10, 12, 14)
 
 
-def filter_components(raw, remove):
-    """Unity 2022 Player GameObject starts with a vector of local component pointers."""
-    count, = struct.unpack_from("<I", raw)
-    if not 1 <= count <= (len(raw) - 4) // 12:
-        raise ValueError("Unexpected GameObject layout")
-    head = 4 + 12 * count
+def filter_components(obj, remove):
+    """Keep local scene components and their original order, including the Transform."""
+    game_object = obj.read()
     kept = []
-    for offset in range(4, head, 12):
-        file_id, pid = struct.unpack_from("<iq", raw, offset)
-        if file_id != 0:
+    for pair in game_object.m_Component:
+        ref = pair.component
+        if ref.m_FileID:
             raise ValueError("Unexpected external component")
-        if pid not in remove:
-            kept.append(raw[offset:offset+12])
-    if not kept:
+        if ref.m_PathID not in remove:
+            kept.append(pair)
+    if not kept or kept[0].component.deref().type.name not in {"Transform", "RectTransform"}:
         raise ValueError("A GameObject must retain its Transform")
-    if len(kept) != count:
-        return struct.pack("<I", len(kept)) + b"".join(kept) + raw[head:]
+    if len(kept) == len(game_object.m_Component):
+        return False
+    game_object.m_Component = kept
+    obj.save_typetree(game_object)
+    return True
 
 
-def scripts():
-    assets = UnityPy.load(str(DATA / "globalgamemanagers.assets"))
-    return {o.path_id: o.read_typetree()["m_AssemblyName"].removesuffix(".dll")
-            for o in assets.objects if o.type.name == "MonoScript"}
+def assembly(obj, cache):
+    # The class-specific payload can be stripped. Unity still exposes a
+    # typed MonoBehaviour header and a PPtr to the script's declaring assembly.
+    ref = obj.parse_monobehaviour_head().m_Script
+    if not ref.m_PathID:
+        return None
+    key = (ref.m_FileID, ref.m_PathID)
+    if key not in cache:
+        script = ref.deref()
+        if script.type.name != "MonoScript":
+            raise ValueError("Unexpected MonoBehaviour script target")
+        cache[key] = script.read().m_AssemblyName.removesuffix(".dll")
+    return cache[key]
 
 
 def extract(index):
@@ -48,19 +56,18 @@ def extract(index):
     lab = LAB / f"island-{index}"
     lab.mkdir(parents=True, exist_ok=True)
     source = DATA / f"level{index}"
-    assemblies = scripts()
+    assemblies = {}
     env = UnityPy.load(str(source))
     file = env.file
-    if (file.unity_version != "2022.3.7f1" or file.header.version != 22 or
-            file.externals[0].name != "globalgamemanagers.assets"):
+    if file.unity_version != "2022.3.7f1" or file.header.version != 22:
         raise ValueError("Unsupported scene format")
     remove = set()
     effects = Counter()
     for obj in file.objects.values():
         if obj.type.name == "MonoBehaviour":
-            fid, script = struct.unpack_from("<iq", obj.get_raw_data(), 16)
-            if fid == 1 and assemblies[script] in EFFECTS:
-                effects[assemblies[script]] += 1
+            name = assembly(obj, assemblies)
+            if name in EFFECTS:
+                effects[name] += 1
             else:
                 remove.add(obj.path_id)
         if obj.type.name in {"Camera", "AudioSource", "AudioListener", "VideoPlayer"}:
@@ -71,24 +78,22 @@ def extract(index):
     for pid in remove:
         del file.objects[pid]
     for obj in file.objects.values():
-        if obj.type.name == "GameObject":
-            changed = filter_components(obj.get_raw_data(), remove)
-            if changed:
-                obj.set_raw_data(changed)
-                changes += 1
+        if obj.type.name == "GameObject" and filter_components(obj, remove):
+            changes += 1
     print(f"Writing level{index} rendering fixture with {len(file.objects)} objects", flush=True)
     path = lab / "level0"
-    path.write_bytes(file.save())
+    candidate = lab / "level0.pending"
+    candidate.write_bytes(file.save())
     del file, env, obj
     gc.collect()
-    check = UnityPy.load(str(path))
-    for obj in check.objects:
+    check = UnityPy.load(str(candidate))
+    for obj in check.file.objects.values():
         if obj.type.name == "MonoBehaviour":
-            fid, script = struct.unpack_from("<iq", obj.get_raw_data(), 16)
-            if fid != 1 or assemblies[script] not in EFFECTS:
+            if assembly(obj, assemblies) not in EFFECTS:
                 raise ValueError("Unexpected script retained")
     report = dict(source=source.name, effects=effects, modified_objects=changes,
                   removed_components=len(remove), objects=len(check.file.objects))
+    candidate.replace(path)
     (lab / "scene.json").write_text(json.dumps(report, indent=2) + "\n")
     print(report)
     return path

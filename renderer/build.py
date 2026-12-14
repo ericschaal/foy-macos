@@ -1,11 +1,13 @@
 """Build a scene-only ARM64 graphics test without game or platform initialization."""
 import argparse
 import json
+from pathlib import Path
 import plistlib
 import shutil
 import sys
 import tempfile
 
+from mesh_fixture import register_mesh_checks
 from scene import DATA, EFFECTS, ISLANDS, LAB, ROOT, extract
 
 sys.path.insert(0, str(ROOT))
@@ -14,8 +16,9 @@ from diagnostics.install import compile_library
 import UnityPy
 
 HERE = ROOT / "renderer"
-TITLE = "FOY Render Test"
-BUNDLE = LAB / (TITLE + ".app")
+TITLE = "FOY Island Viewer"
+BUNDLE = LAB / "FOY Render Test.app"
+VIEWER = APP.parent / (TITLE + ".app")
 IDENTIFIER = "local.foy.render-test"
 LIBS = EFFECTS | {"Global", "Boxophobic.Utils.Scripts", "Unity.Jobs", "Unity.Burst",
                   "Unity.Burst.Unsafe", "Unity.InputSystem", "Unity.Mathematics",
@@ -24,6 +27,8 @@ LIBS = EFFECTS | {"Global", "Boxophobic.Utils.Scripts", "Unity.Jobs", "Unity.Bur
 REFERENCES = ("mscorlib", "System", "System.Core", "netstandard", "UnityEngine.CoreModule",
               "UnityEngine.ScreenCaptureModule", "UnityEngine.ImageConversionModule",
               "UnityEngine.TerrainModule", "UnityEngine.PhysicsModule", "Unity.InputSystem",
+              "UnityEngine.ClothModule", "UnityEngine.ParticleSystemModule",
+              "UnityEngine.IMGUIModule", "UnityEngine.TextRenderingModule",
               "Crest", "GPUInstancer", "Global", "Unity.Collections", "Unity.Mathematics")
 
 
@@ -33,7 +38,8 @@ def managed(source, data):
     for path in (source / "Managed").glob("*.dll"):
         if path.stem in LIBS or path.stem.startswith(("UnityEngine", "Mono.", "Microsoft.", "System")):
             clone(path, dest / path.name)
-    compile_library(dest, dest / "IslandView.dll", HERE / "IslandView.cs", REFERENCES)
+    compile_library(dest, dest / "IslandView.dll", HERE / "IslandView.cs", REFERENCES,
+                    HERE / "Navigation.cs", HERE / "MeshChecks.cs")
     catalog = json.loads((source / "ScriptingAssemblies.json").read_bytes())
     entries = [(name, tag) for name, tag in zip(catalog["names"], catalog["types"], strict=True)
                if (dest / name).is_file()] + [("IslandView.dll", 16)]
@@ -49,15 +55,40 @@ def managed(source, data):
     clone(source / "Managed/GalaxyCSharp.dll", dest / "GalaxyCSharp.dll")
 
 
-def settings(source, data, index):
+def skybox(source, externals):
+    """Find a standalone cubemap sky, independent of gameplay weather scripts."""
+    for file_id, external in enumerate(externals, 1):
+        if not external.name.endswith(".assets"):
+            continue
+        assets = UnityPy.load(str(source / external.name)).file
+        for obj in assets.objects.values():
+            if obj.type.name != "Material":
+                continue
+            material = obj.read()
+            textures = material.m_SavedProperties.m_TexEnvs
+            if not any(k == "_Tex" and v.m_Texture.m_PathID and
+                       v.m_Texture.deref().type.name == "Cubemap" for k, v in textures):
+                continue
+            if material.m_Shader.m_PathID:
+                shader = material.m_Shader.deref()
+                if shader.type.name == "Shader" and shader.read().m_ParsedForm.m_Name == "Skybox/Cubemap":
+                    return dict(m_FileID=file_id, m_PathID=obj.path_id)
+    raise ValueError("No accessible Skybox/Cubemap material with a Cubemap in _Tex")
+
+
+def settings(source, data, islands):
     env = UnityPy.load(str(source / "globalgamemanagers"))
+    register_mesh_checks(env.file, data)
+    sky = skybox(source, env.file.externals)
     for obj in env.objects:
         if obj.type.name == "PlayerSettings":
             tree = obj.read_typetree()
             tree.update(companyName="FOY-test", productName=TITLE)
+            if sky not in tree["preloadedAssets"]:
+                tree["preloadedAssets"].append(sky)
         elif obj.type.name == "BuildSettings":
             tree = obj.read_typetree()
-            tree["scenes"] = [tree["scenes"][index]]
+            tree["scenes"] = [tree["scenes"][i] for i in islands]
         elif obj.type.name == "AudioManager":
             tree = obj.read_typetree()
             tree.update(m_DisableAudio=True, m_Volume=0.0)
@@ -68,7 +99,7 @@ def settings(source, data, index):
     (data / "app.info").write_text("FOY-test\n" + TITLE)
 
 
-def build(bundle, scene, index, baseline):
+def build(bundle, scenes):
     src = APP / "Contents"
     require((src / "Resources/unity default resources").is_file(), "Build the Mac app first")
     root = bundle / "Contents"
@@ -81,18 +112,19 @@ def build(bundle, scene, index, baseline):
         shutil.copytree(src / directory, root / directory)
     for file in ("PlayerIcon.icns", "unity default resources", "Data/boot.config"):
         clone(src / "Resources" / file, resources / file)
-    # Link only large read-only asset files into this disposable test, including
-    # the fixture. The playable application contains no such external links.
+    # Copy-on-write on APFS. The lab and viewer survive a rebuild of either
+    # the playable app or the extracted scenes without sharing writable files.
     for pattern in ("*.assets", "*.assets.resS", "*.assets.resource"):
         for path in source.glob(pattern):
-            if baseline and path.name == "resources.assets":
-                path = ROOT / ".build/graphics/overlay" / path.name
-            (data / path.name).symlink_to(path)
-    (data / "level0").symlink_to(scene)
-    stream = DATA / f"level{index}.resS"
-    if stream.exists():
-        (data / "level0.resS").symlink_to(stream)
-    settings(source, data, index)
+            clone(path, data / path.name)
+    for level, (index, scene) in enumerate(scenes.items()):
+        clone(scene, data / f"level{level}")
+        # Streamed resources are referenced by their original serialized
+        # filename even when the scene's build index changes in this fixture.
+        stream = source / f"level{index}.resS"
+        if stream.exists():
+            clone(stream, data / stream.name)
+    settings(source, data, scenes)
     managed(source, data)
     info = plistlib.loads((src / "Info.plist").read_bytes())
     info.update(CFBundleName=TITLE, CFBundleDisplayName=TITLE, CFBundleIdentifier=IDENTIFIER,
@@ -100,6 +132,7 @@ def build(bundle, scene, index, baseline):
     (root / "MacOS" / EXE).rename(root / "MacOS/IslandView")
     (root / "Info.plist").write_bytes(plistlib.dumps(info))
     require(not (root / "PlugIns").exists(), "Unexpected native plugins")
+    require(not any(p.is_symlink() for p in root.rglob("*")), "Unexpected viewer symlink")
     for name in ("Assembly-CSharp", "Photon.Realtime", "PhotonClient", "com.rlabrecque.steamworks.net"):
         require(not (data / "Managed" / (name + ".dll")).exists(), "Unexpected assembly")
     run("codesign", "--force", "--timestamp=none", "-s", "-", bundle)
@@ -108,24 +141,35 @@ def build(bundle, scene, index, baseline):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--island", type=int, choices=ISLANDS, default=6)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--island", type=int, choices=ISLANDS, help="Build just one test island")
+    mode.add_argument("--viewer", action="store_true", help="Install all five islands beside the game in out")
     parser.add_argument("--refresh", action="store_true", help="Regenerate the island fixture")
-    parser.add_argument("--baseline", action="store_true", help="Use the original GPUI settings for comparison")
     args = parser.parse_args()
-    scene = LAB / f"island-{args.island}/level0"
-    if (args.refresh or not (scene.parent / "scene.json").exists() or not scene.exists() or
-            scene.stat().st_mtime < max(f.stat().st_mtime for f in
-                                       (HERE / "scene.py", DATA / f"level{args.island}"))):
-        extract(args.island)
+    scenes = {}
+    for i in ((args.island,) if args.island else ISLANDS):
+        scene = LAB / f"island-{i}/level0"
+        if (args.refresh or not (scene.parent / "scene.json").exists() or not scene.exists() or
+                scene.stat().st_mtime < max(f.stat().st_mtime for f in
+                                           (HERE / "scene.py", DATA / f"level{i}"))):
+            extract(i)
+        scenes[i] = scene
+    target = VIEWER if args.viewer else BUNDLE
     with tempfile.TemporaryDirectory(dir=LAB) as tmp:
-        bundle = LAB / tmp / BUNDLE.name
-        build(bundle, scene, args.island, args.baseline)
-        if BUNDLE.exists():
-            old = plistlib.loads((BUNDLE / "Contents/Info.plist").read_bytes())
+        bundle = Path(tmp) / target.name
+        build(bundle, scenes)
+        previous = bundle.parent / "old.app"
+        if target.exists():
+            old = plistlib.loads((target / "Contents/Info.plist").read_bytes())
             require(old.get("CFBundleIdentifier") == IDENTIFIER, "Unexpected existing app")
-            BUNDLE.rename(bundle.parent / "old.app")
-        bundle.rename(BUNDLE)
-    print(BUNDLE)
+            target.rename(previous)
+        try:
+            bundle.rename(target)
+        except OSError:
+            if previous.exists():
+                previous.rename(target)
+            raise
+    print(target)
 
 
 if __name__ == "__main__":

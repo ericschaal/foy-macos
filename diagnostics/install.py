@@ -18,7 +18,7 @@ REFS = ("mscorlib", "System", "System.Core", "netstandard", "UnityEngine.CoreMod
         "Assembly-CSharp", "Photon.Realtime", "PhotonClient", "com.rlabrecque.steamworks.net")
 
 
-def compile_library(managed, output, source, references):
+def compile_library(managed, output, source, references, *extras):
     sdk = subprocess.check_output(["dotnet", "--version"], text=True).strip()
     versions = subprocess.check_output(["dotnet", "--list-sdks"], text=True)
     home = next(row.split("[", 1)[1][:-1] for row in versions.splitlines() if row.startswith(sdk + " ["))
@@ -26,7 +26,7 @@ def compile_library(managed, output, source, references):
     output.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["dotnet", csc, "-nologo", "-noconfig", "-nostdlib+", "-langversion:9.0",
                     "-target:library", "-optimize+", "-deterministic+", "-out:" + str(output),
-                    *[f"-r:{managed / (name + '.dll')}" for name in references], source], check=True)
+                    *[f"-r:{managed / (name + '.dll')}" for name in references], source, *extras], check=True)
 
 
 def build(managed):

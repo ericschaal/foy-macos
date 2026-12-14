@@ -7,24 +7,23 @@ using Crest;
 using GPUInstancer;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace Renderer
 {
-    public sealed class IslandView : MonoBehaviour
+    public sealed partial class IslandView : MonoBehaviour
     {
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
-        static readonly (string name, Vector3 pos, Vector3 rot)[] Views = {
-            ("beach", new Vector3(-932,62,-1595), new Vector3(12.6f,39.9f,0)),
-            ("shore", new Vector3(-907.66f,46.8f,-1556.54f), new Vector3(3,21.5f,0)),
-            ("water", new Vector3(-832,57,-1524), new Vector3(20.3f,299,0)),
-            ("palms", new Vector3(76,52.64f,-692), new Vector3(7,90,0)),
-            ("forest", new Vector3(-380,84.95f,-518), new Vector3(3,210,0)),
-        };
         string directory;
         Camera eye;
-        readonly SampleHeightHelper sampler = new SampleHeightHelper();
-        int samples, failed, errors, warnings;
-        float low, high;
+        Material daylight;
+        Texture3D clear;
+        bool automated, loading;
+        // Match the island's 512-probe batch and request all three results.
+        readonly Vector3[] grid = new Vector3[512], normals = new Vector3[512], speeds = new Vector3[512];
+        readonly float[] heights = new float[512];
+        int samples, failed, invalid, errors, warnings;
+        float low, high, maxSpeed;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         public static void Boot()
@@ -37,19 +36,20 @@ namespace Renderer
         void Awake()
         {
             directory = Environment.GetEnvironmentVariable("FOY_RENDER_DIR");
-            if (string.IsNullOrEmpty(directory) || !Path.IsPathRooted(directory))
+            automated = !string.IsNullOrEmpty(directory) && Path.IsPathRooted(directory);
+            if (automated)
             {
-                Application.Quit(2);
-                return;
+                Directory.CreateDirectory(directory);
+                Application.SetStackTraceLogType(LogType.Error, StackTraceLogType.Full);
             }
-            Directory.CreateDirectory(directory);
             Application.logMessageReceived += Count;
-            Application.runInBackground = true;
+            Application.runInBackground = automated;
             Physics.simulationMode = SimulationMode.Script;
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = 60;
             var lens = new GameObject("Island test camera");
             lens.tag = "MainCamera";
+            lens.transform.SetParent(transform);
             eye = lens.AddComponent<Camera>();
             eye.nearClipPlane = 0.1f;
             eye.farClipPlane = 2500f;
@@ -58,7 +58,15 @@ namespace Renderer
             eye.clearFlags = CameraClearFlags.SolidColor;
             eye.backgroundColor = new Color(.42f, .72f, .92f);
             eye.useOcclusionCulling = false;
-            SetView(0);
+            SceneManager.sceneLoaded += Loaded;
+            SelectIsland(0);
+            Emit($"device={SystemInfo.graphicsDeviceType} size={Screen.width}x{Screen.height} ram_mb={SystemInfo.systemMemorySize} graphics_mb={SystemInfo.graphicsMemorySize} probes={grid.Length}");
+        }
+
+        void Loaded(Scene scene, LoadSceneMode mode)
+        {
+            if (scene.buildIndex < 0) return;
+            SelectIsland(scene.buildIndex);
             var sun = RenderSettings.sun;
             if (!sun) sun = new GameObject("Daylight").AddComponent<Light>();
             sun.type = LightType.Directional;
@@ -70,16 +78,47 @@ namespace Renderer
             RenderSettings.ambientMode = AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(.62f, .67f, .73f);
             RenderSettings.fog = false;
-            Emit($"device={SystemInfo.graphicsDeviceType} size={Screen.width}x{Screen.height}");
+            NeutralVolume();
+            if (!daylight)
+                foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
+                    if (m.shader && m.shader.name == "Skybox/Cubemap" &&
+                        m.HasProperty("_Tex") && m.GetTexture("_Tex") is Cubemap)
+                    {
+                        daylight = m;
+                        break;
+                    }
+            if (daylight && daylight.GetTexture("_Tex") is Cubemap sky)
+            {
+                RenderSettings.skybox = daylight;
+                eye.clearFlags = CameraClearFlags.Skybox;
+                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+                RenderSettings.customReflectionTexture = sky;
+                RenderSettings.reflectionIntensity = .9f;
+            }
+            else Debug.LogError("Missing cubemap environment");
+            Emit($"scene={scene.name} sky={eye.clearFlags} index={scene.buildIndex}");
+        }
+
+        void OnDestroy()
+        {
+            SceneManager.sceneLoaded -= Loaded;
+            if (clear) Destroy(clear);
+            Application.logMessageReceived -= Count;
         }
 
         void SetView(int index)
         {
-            var v = Views[index];
+            viewIndex = index;
+            var v = views[index];
+            pitch = v.rot.x;
+            yaw = v.rot.y;
             eye.transform.SetPositionAndRotation(v.pos, Quaternion.Euler(v.rot));
-            samples = failed = 0;
+            samples = failed = invalid = 0;
+            for (int k = 0; k < grid.Length; k++)
+                grid[k] = v.pos + new Vector3((k % 32 - 16) * 2f, 0, (k / 32 - 8) * 2f);
             low = float.MaxValue;
             high = float.MinValue;
+            maxSpeed = 0;
         }
 
         void Count(string message, string stack, LogType type)
@@ -88,35 +127,106 @@ namespace Renderer
             else if (type != LogType.Log) ++errors;
         }
 
-        void Emit(FormattableString line) => File.AppendAllText(
-            Path.Combine(directory, "measurements.txt"), line.ToString(Inv) + "\n");
+        void NeutralVolume()
+        {
+            if (!clear)
+            {
+                clear = new Texture3D(2, 2, 2, TextureFormat.RGBAHalf, false);
+                var pixels = new Color[8];
+                for (int i = 0; i < pixels.Length; ++i) pixels[i] = new Color(0,0,0,1);
+                clear.SetPixels(pixels);
+                clear.Apply(false, true);
+            }
+            Shader.SetGlobalTexture("_VolumetricScatteringTex", clear);
+            float near = eye.nearClipPlane, far = 500f;
+            Shader.SetGlobalVector("_ZPlanes", new Vector4(near, far, 1/far, 1/(far-near)));
+        }
+
+        void Capture(string name)
+        {
+            var frame = ScreenCapture.CaptureScreenshotAsTexture();
+            File.WriteAllBytes(Path.Combine(directory, name + ".png"), ImageConversion.EncodeToPNG(frame));
+            Destroy(frame);
+        }
+
+        void Emit(FormattableString line)
+        {
+            if (automated) File.AppendAllText(Path.Combine(directory, "measurements.txt"), line.ToString(Inv) + "\n");
+        }
 
         void Update()
         {
-            if (!eye || !OceanRenderer.Instance) return;
-            var p = eye.transform.position;
-            sampler.Init(new Vector3(p.x, OceanRenderer.Instance.SeaLevel, p.z));
-            if (!sampler.Sample(out float y, out Vector3 n) || float.IsNaN(y) || float.IsInfinity(y)
-                || !(n.y > 0) || Mathf.Abs(n.magnitude - 1f) > .05f)
+            if (!eye || loading) return;
+            if (!automated)
+            {
+                Navigate();
+                return;
+            }
+            if (!OceanRenderer.Instance) return;
+            var provider = OceanRenderer.Instance.CollisionProvider;
+            if (provider == null || !provider.RetrieveSucceeded(
+                provider.Query(GetInstanceID(), 8f, grid, heights, normals, speeds)))
             {
                 ++failed;
                 return;
             }
             ++samples;
-            low = Mathf.Min(low, y);
-            high = Mathf.Max(high, y);
+            // The first frames after a camera cut can return the preceding view.
+            if (samples < 6) return;
+            for (int i = 0; i < heights.Length; ++i)
+            {
+                float y = heights[i], speed = speeds[i].magnitude;
+                if (!(Mathf.Abs(y - OceanRenderer.Instance.SeaLevel) < 100f) ||
+                    !(Mathf.Abs(normals[i].magnitude - 1f) < .05f) || !(speed < 1000f))
+                {
+                    ++invalid;
+                    continue;
+                }
+                low = Mathf.Min(low, y);
+                high = Mathf.Max(high, y);
+                maxSpeed = Mathf.Max(maxSpeed, speed);
+            }
         }
 
         IEnumerator Start()
         {
-            if (!eye) yield break;
+            if (!automated) yield break;
             yield return null;
             var p = GPUInstancerUtility.DeterminePlatform();
             var s = GPUInstancerConstants.gpuiSettings;
             Emit($"platform={p} custom={s.hasCustomRenderingSettings} mode={s.GetMatrixHandlingType(p)} threads={s.GetComputeThreadCount(p)} dispatch={GPUInstancerConstants.COMPUTE_SHADER_THREAD_COUNT} side={GPUInstancerConstants.COMPUTE_SHADER_THREAD_COUNT_2D}");
+            if (automated && Environment.GetEnvironmentVariable("FOY_MESH_TEST") == "1") yield return CheckMeshes();
+            int count = SceneManager.sceneCountInBuildSettings;
+            for (int i = 0; i < count; ++i)
+            {
+                if (i > 0) yield return LoadIsland(i);
+                yield return MeasureIsland();
+            }
+            Emit($"finished=true errors={errors} warnings={warnings}");
+            Application.Quit(errors > 0 ? 1 : 0);
+        }
+
+        IEnumerator MeasureIsland()
+        {
             var ocean = OceanRenderer.Instance;
             Emit($"terrain={Terrain.activeTerrains.Length} ocean={ocean != null} provider={ocean?.CollisionProvider?.GetType().Name}");
-            for (int i = 0; i < Views.Length; ++i)
+            if (ocean)
+            {
+                float initial = ocean._globalWindSpeed;
+                if (float.TryParse(Environment.GetEnvironmentVariable("FOY_WIND"), NumberStyles.Float, Inv, out float wind)
+                    && wind >= 0f && wind <= 60f) ocean._globalWindSpeed = wind;
+                Emit($"initial_wind={initial} wind={ocean._globalWindSpeed} level={ocean.SeaLevel} time={ocean.CurrentTime:F3} material={ocean.OceanMaterial?.shader.name}");
+                foreach (var fft in FindObjectsByType<ShapeFFT>(FindObjectsSortMode.None))
+                    Emit($"fft_wind={fft.WindSpeedForFFT:F3} weight={fft._weight:F2} enabled={fft.enabled}");
+            }
+            foreach (var cloth in FindObjectsByType<Cloth>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                var mesh = cloth.GetComponent<SkinnedMeshRenderer>()?.sharedMesh;
+                bool active = cloth.enabled && cloth.gameObject.activeInHierarchy;
+                int particles = active ? cloth.vertices.Length : 0;
+                Debug.Log($"Cloth audit mesh={mesh?.name} readable={mesh?.isReadable} active={active} particles={particles}");
+            }
+            for (int i = 0; i < views.Length; ++i)
             {
                 if (i > 0) SetView(i);
                 yield return new WaitForSecondsRealtime(i == 0 ? 5 : 2);
@@ -128,14 +238,11 @@ namespace Renderer
                 int active = 0;
                 var managers = FindObjectsByType<GPUInstancerManager>(FindObjectsSortMode.None);
                 foreach (var m in managers) if (m.isInitialized) ++active;
-                var name = Views[i].name;
-                Emit($"view={name} fps={fps:F1} managers={managers.Length} initialized={active} water={samples} missed={failed} min={(samples > 0 ? low : 0):F5} max={(samples > 0 ? high : 0):F5} errors={errors} warnings={warnings}");
-                var frame = ScreenCapture.CaptureScreenshotAsTexture();
-                File.WriteAllBytes(Path.Combine(directory, name + ".png"), ImageConversion.EncodeToPNG(frame));
-                Destroy(frame);
+                var name = views[i].name;
+                Emit($"textures={Texture.currentTextureMemory} target={Texture.targetTextureMemory} fixed={Texture.nonStreamingTextureMemory} desired={Texture.desiredTextureMemory} budget_mb={QualitySettings.streamingMipmapsMemoryBudget}");
+                Emit($"view={name} fps={fps:F1} managers={managers.Length} initialized={active} water={samples} missed={failed} invalid={invalid} min={(samples > 5 ? low : 0):F5} max={(samples > 5 ? high : 0):F5} speed={maxSpeed:F5} errors={errors} warnings={warnings}");
+                Capture(name);
             }
-            Emit($"finished=true errors={errors} warnings={warnings}");
-            Application.Quit(errors > 0 ? 1 : 0);
         }
     }
 }
