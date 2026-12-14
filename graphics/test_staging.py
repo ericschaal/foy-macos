@@ -94,7 +94,7 @@ class StagingTest(unittest.TestCase):
                      for p in g if p["m_GpuProgramType"] == 24)
         code = programs(tree, 14)[fragment["m_BlobIndex"]]
         self.assertIn(b"float4 SV_Target0 [[ color(", code)
-        self.assertIn(b"output.SV_Target0.w = u_xlat0.w;", code)
+        self.assertIn(b"output.SV_Target0.w = 1;", code)
 
     def test_crest_constants(self):
         moved = Counter()

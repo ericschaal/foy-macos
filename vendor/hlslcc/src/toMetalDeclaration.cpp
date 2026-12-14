@@ -348,7 +348,7 @@ void ToMetal::DeclareBuiltinOutput(const Declaration *psDecl)
     switch (psDecl->asOperands[0].eSpecialName)
     {
         case NAME_POSITION:
-            m_StructDefinitions[out].m_Members.push_back(std::make_pair("mtl_Position", "float4 mtl_Position [[ position, invariant ]]"));
+            m_StructDefinitions[out].m_Members.push_back(std::make_pair("mtl_Position", "float4 mtl_Position [[ position ]]"));
             break;
         case NAME_RENDER_TARGET_ARRAY_INDEX:
             m_StructDefinitions[out].m_Members.push_back(std::make_pair("mtl_Layer", "uint mtl_Layer [[ render_target_array_index ]]"));
@@ -402,7 +402,7 @@ void ToMetal::DeclareBuiltinOutput(const Declaration *psDecl)
             ASSERT(sig != NULL);
             if (sig->eSystemValueType == NAME_POSITION && sig->ui32SemanticIndex == 0)
             {
-                m_StructDefinitions[out].m_Members.push_back(std::make_pair("mtl_Position", "float4 mtl_Position [[ position, invariant ]]"));
+                m_StructDefinitions[out].m_Members.push_back(std::make_pair("mtl_Position", "float4 mtl_Position [[ position ]]"));
                 break;
             }
 
@@ -2416,8 +2416,18 @@ void ToMetal::DeclareOutput(const Declaration *psDecl)
         }
     }
 
-    std::string type = HLSLcc::GetConstructorForTypeMetal(cType, iNumComponents);
     std::string name = psContext->GetDeclaredOutputName(&psDecl->asOperands[0], nullptr, nullptr, nullptr, 1);
+    // Metal requires an alpha lane when an RGB shader is bound to an RGBA
+    // attachment. Widen only the Metal field, keeping DXBC masks and writes
+    // intact. The shader supplies no alpha, so default to opaque on every exit.
+    const uint32_t rgb = OPERAND_4_COMPONENT_MASK_R | OPERAND_4_COMPONENT_MASK_G | OPERAND_4_COMPONENT_MASK_B;
+    if (psShader->eShaderType == PIXEL_SHADER && psOperand->eType == OPERAND_TYPE_OUTPUT &&
+        psSignature->ui32Mask == rgb)
+    {
+        iNumComponents = 4;
+        bformata(GetEarlyMain(psContext), "output.%s.w = 1;\n", name.c_str());
+    }
+    std::string type = HLSLcc::GetConstructorForTypeMetal(cType, iNumComponents);
 
     switch (psShader->eShaderType)
     {
