@@ -3,6 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
+using UnityEngine.Rendering.PostProcessing;
+using AA = UnityEngine.Rendering.PostProcessing.PostProcessLayer.Antialiasing;
+using Preferences = Game.GraphicsSettings;
 
 namespace FoyDiagnostics
 {
@@ -21,6 +24,13 @@ namespace FoyDiagnostics
         FrameTiming[] latest;
         List<double> observed;
         List<FrameTiming> timings;
+        Camera perfCamera;
+        PostProcessLayer perfLayer;
+        AA originalAA, wantedAA;
+        Vector3 referencePosition;
+        Quaternion referenceRotation;
+        float referenceFov, maxTravel, maxAngle, maxFov;
+        bool referenceReady;
 
         static string PerformanceDisplay() =>
             $"\"width\":{Screen.width},\"height\":{Screen.height},\"mode\":{(int)Screen.fullScreenMode}," +
@@ -29,7 +39,7 @@ namespace FoyDiagnostics
 
         bool CheckPerformance()
         {
-            if (performanceMode != "1" && performanceMode != "compare") return true;
+            if (performanceMode != "1" && performanceMode != "compare" && performanceMode != "matrix") return true;
             if (perf != PerfPhase.Idle) return perf == PerfPhase.Complete;
             originalWidth = Screen.width;
             originalHeight = Screen.height;
@@ -38,10 +48,18 @@ namespace FoyDiagnostics
             originalCap = Application.targetFrameRate;
             originalQuality = QualitySettings.GetQualityLevel();
             originalMip = QualitySettings.globalTextureMipmapLimit;
+            perfCamera = Game.PlayerController.Instance.MainCamera;
+            perfLayer = perfCamera.GetComponent<PostProcessLayer>();
+            originalAA = Preferences.Antialiasing;
+            if (!perfLayer || !perfLayer.isActiveAndEnabled || perfLayer.antialiasingMode != originalAA)
+            {
+                StopHost("performance_camera");
+                return false;
+            }
             observed = new List<double>(8192);
             timings = new List<FrameTiming>(8192);
             latest = new FrameTiming[1];
-            Emit("performance_begin", PerformanceDisplay());
+            Emit("performance_begin", PerformanceDisplay() + $",\"aa\":{(int)originalAA}");
             WarmPerformance(originalWidth, originalHeight);
             return false;
         }
@@ -56,7 +74,12 @@ namespace FoyDiagnostics
             observed.Clear();
             timings.Clear();
             focusedFrames = 0;
-            if (sampleIndex > 0)
+            // A matrix changes only one setting at each transition.
+            wantedAA = performanceMode == "matrix"
+                ? (sampleIndex == 1 || sampleIndex == 2 ? AA.FastApproximateAntialiasing : AA.None)
+                : originalAA;
+            if (performanceMode == "matrix") Preferences.Antialiasing = wantedAA;
+            if (width != Screen.width || height != Screen.height)
             {
                 resized = true;
                 Screen.SetResolution(width, height, originalMode);
@@ -70,6 +93,7 @@ namespace FoyDiagnostics
         {
             QualitySettings.vSyncCount = originalVsync;
             Application.targetFrameRate = originalCap;
+            if (performanceMode == "matrix") Preferences.Antialiasing = originalAA;
             // Supersede even a pending resize that has yet to reach the end of the frame.
             if (resized || Screen.width != originalWidth || Screen.height != originalHeight ||
                 Screen.fullScreenMode != originalMode)
@@ -93,23 +117,37 @@ namespace FoyDiagnostics
                 return;
             }
             double now = Now;
+            if (!perfCamera || !perfLayer || !perfLayer.isActiveAndEnabled)
+            {
+                StopHost("performance_camera");
+                return;
+            }
             bool quality = originalQuality == QualitySettings.GetQualityLevel() &&
                            originalMip == QualitySettings.globalTextureMipmapLimit;
             if (perf == PerfPhase.Restoring)
             {
-                bool restored = quality && Screen.width == originalWidth && Screen.height == originalHeight &&
+                bool restored = quality && perfLayer.antialiasingMode == originalAA &&
+                    Screen.width == originalWidth && Screen.height == originalHeight &&
                     Screen.fullScreenMode == originalMode && QualitySettings.vSyncCount == originalVsync &&
                     Application.targetFrameRate == originalCap;
                 restoredFrames = restored ? restoredFrames + 1 : 0;
                 if (restoredFrames >= 2)
                 {
                     perf = PerfPhase.Complete;
-                    Emit("performance_restored", PerformanceDisplay());
+                    Emit("performance_restored", PerformanceDisplay() + $",\"aa\":{(int)perfLayer.antialiasingMode}");
                 }
                 else if (now - requestedAt > 5) StopHost("performance_restore");
                 return;
             }
-            bool settled = quality && Screen.width == wantedWidth && Screen.height == wantedHeight &&
+            if (referenceReady)
+            {
+                var lens = perfCamera.transform;
+                maxTravel = Mathf.Max(maxTravel, Vector3.Distance(referencePosition, lens.position));
+                maxAngle = Mathf.Max(maxAngle, Quaternion.Angle(referenceRotation, lens.rotation));
+                maxFov = Mathf.Max(maxFov, Mathf.Abs(referenceFov - perfCamera.fieldOfView));
+            }
+            bool settled = quality && perfLayer.antialiasingMode == wantedAA &&
+                Screen.width == wantedWidth && Screen.height == wantedHeight &&
                 Screen.fullScreenMode == originalMode && QualitySettings.vSyncCount == 0 &&
                 Application.targetFrameRate == -1;
             if (!settled)
@@ -129,6 +167,13 @@ namespace FoyDiagnostics
             {
                 if (stableSince < 0) stableSince = now;
                 if (now - stableSince < 5) return;
+                if (!referenceReady)
+                {
+                    referencePosition = perfCamera.transform.position;
+                    referenceRotation = perfCamera.transform.rotation;
+                    referenceFov = perfCamera.fieldOfView;
+                    referenceReady = true;
+                }
                 sampleStart = sampleEnd = now;
                 sampleFrame = Time.frameCount;
                 perf = PerfPhase.Sampling;
@@ -159,7 +204,14 @@ namespace FoyDiagnostics
             }
             if (perf != PerfPhase.Draining || timingEnabled && measured < observed.Count - 1) return;
             EmitPerformance();
-            if (sampleIndex == 0 && performanceMode == "compare")
+            if (performanceMode == "matrix" && (sampleIndex == 0 || sampleIndex == 2))
+            {
+                ++sampleIndex;
+                WarmPerformance(wantedWidth, wantedHeight);
+                return;
+            }
+            if ((sampleIndex == 0 && performanceMode == "compare") ||
+                (sampleIndex == 1 && performanceMode == "matrix"))
             {
                 ++sampleIndex;
                 bool larger = originalWidth <= 1280 && originalHeight <= 720;
@@ -180,6 +232,8 @@ namespace FoyDiagnostics
             // process timestamps, camera transforms, user names or identifiers.
             var data = new StringBuilder(PerformanceDisplay());
             data.Append($",\"index\":{sampleIndex},\"timing_enabled\":{Bool(timingEnabled)}," +
+                        $"\"aa\":{(int)perfLayer.antialiasingMode},\"travel\":{TimingNumber(maxTravel)}," +
+                        $"\"turn\":{TimingNumber(maxAngle)},\"fov_delta\":{TimingNumber(maxFov)}," +
                         $"\"warmup_seconds\":{Number(sampleStart - stableSince)},\"start\":{Number(sampleStart)}," +
                         $"\"end\":{Number(sampleEnd)},\"focused_frames\":{focusedFrames},\"observed_ms\":[");
             for (int i = 0; i < observed.Count; ++i)

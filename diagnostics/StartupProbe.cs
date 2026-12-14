@@ -167,7 +167,11 @@ namespace FoyDiagnostics
             previousStatus = fields;
             if (hostTest && opened && ready && joined && app && loggedOn && valid)
                 HostStep(state, version);
-            else if (hostTest && walking) StopHost("lost_identity");
+            else if (hostTest && opened)
+            {
+                CancelPerformance();
+                if (walking) StopHost("lost_identity");
+            }
             if (lobbyTest && !opened && Now > menuAfter)
             {
                 if (!submitted && ready && !joined && FindFirstObjectByType<JoinWindow>() is JoinWindow join
@@ -193,6 +197,8 @@ namespace FoyDiagnostics
         void Update()
         {
             if (stopping) return;
+            try { TickPerformance(); }
+            catch (Exception) { CancelPerformance(); StopHost("performance_exception"); }
             double t = Now;
             ++frames;
             if (t >= nextStatus)
@@ -217,6 +223,8 @@ namespace FoyDiagnostics
             if (timeout > 0 && t >= timeout && !(hostTest && IsWritingSave()))
             {
                 stopping = true;
+                CancelPerformance();
+                RestoreAntialiasing();
                 ReleaseMovement();
                 Emit("quit_requested", "\"reason\":\"timeout\"");
                 if (lobbyTest && LoadManager.Instance != null)
@@ -265,12 +273,15 @@ namespace FoyDiagnostics
         void OnApplicationQuit()
         {
             stopping = true;
+            CancelPerformance();
+            RestoreAntialiasing();
             ReleaseMovement();
             Emit("quitting", $"\"errors\":{errors},\"warnings\":{warnings}");
         }
 
         void OnDestroy()
         {
+            CancelPerformance();
             Application.logMessageReceived -= OnLog;
             SceneManager.sceneLoaded -= Loaded;
             SceneManager.sceneUnloaded -= Unloaded;

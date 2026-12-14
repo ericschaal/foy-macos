@@ -123,6 +123,40 @@ may differ. Separately, an uninstrumented `--look` attempt failed on its
 third turn. The observer now records each turn's measured angle, focus
 state and deviation to help distinguish unexpected camera input.
 
+For uncapped frame timing, run `python diagnostics/host.py --reload
+--low-memory --performance matrix --seconds 360` on the saved Low profile.
+The test temporarily removes the frame cap and disables VSync. It records
+30 seconds after five seconds of warmup for each combination of two
+resolutions and anti-aliasing off or FXAA. The first pair uses the original
+window. The second pair requests 1080p from 720p, with a fallback to 540p
+if the display cannot accommodate it. A changed camera invalidates the
+comparison. The observer checks that the original settings are restored.
+Use `--performance single` to retain one resolution and AA setting or
+`--performance compare` to vary only resolution.
+
+The [timing report](performance.py) separates observed frame intervals
+from the [Unity frame timing counters](https://docs.unity3d.com/2022.3/Documentation/Manual/frame-timing-manager.html).
+On Metal, the CPU and GPU can be busy on different frames at the same time.
+Do not add their durations. Check focus, sync interval, the number of GPU
+samples and the 95th and 99th percentiles alongside the average frame rate.
+
+### Measuring foliage shimmer
+
+Use `python diagnostics/host.py --reload --low-memory --flicker --seconds 360`
+on the saved Low profile. This records 90 consecutive gameplay frames for
+each anti-aliasing choice exposed by the original graphics menu. The
+observer uses the game's own graphics setting and checks the active camera
+layer at capture time. It restores the setting in memory without saving
+preferences. Metal readback writes uncompressed RGBA frames under the
+private run directory. Keep them local. A run needs about 950 MiB.
+
+Run `python diagnostics/flicker.py DIR/aa-0 --region X Y W H` with integer
+pixel coordinates measured from the top left. Repeat with `aa-1` for FXAA
+and `aa-2` for SMAA. The checker uses real timestamps and detects a missing
+or duplicated frame. It distinguishes large flashes from smaller changes
+on thin moving edges. A reduction in large changes does not guarantee
+stability at lower contrast.
+
 ### Interpreting errors
 
 The summary counts reported errors separately during loading, controllable

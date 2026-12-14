@@ -31,19 +31,24 @@ def _display(row):
     return result
 
 
-def _window(row, index, original, previous):
+def _window(row, index, original, previous, matrix):
     display = _display(row)
     if (row["index"] != index or display["vsync"] != 0 or display["target_fps"] != -1
             or any(display[k] != original[k] for k in ("quality", "mode", "mip_limit"))):
         raise ValueError("settings")
     width, height = original["width"], original["height"]
     allowed = {(width, height)}
-    if index:
+    if index >= (2 if matrix else 1):
         allowed = {(width * 3 // 4, height * 3 // 4)}
         if width <= 1280 and height <= 720:
             allowed.add((width * 3 // 2, height * 3 // 2))
     if (display["width"], display["height"]) not in allowed:
         raise ValueError("resolution")
+    camera = {key: row.get(key) for key in ("travel", "turn", "fov_delta")}
+    if not all(_number(v) and v >= 0 for v in camera.values()):
+        raise ValueError("camera observation")
+    if type(row.get("aa")) is not int or row["aa"] != ([0, 1, 1, 0][index] if matrix else original["aa"]):
+        raise ValueError("anti-aliasing mode")
     start, end, warmup = row["start"], row["end"], row["warmup_seconds"]
     if (not all(_number(v) for v in (start, end, warmup, previous, row["t"]))
             or warmup < 5 or start < previous + warmup - .002 or end - start < 29.999
@@ -63,7 +68,7 @@ def _window(row, index, original, previous):
             or not 0 <= row["focused_frames"] <= frames
             or any(not isinstance(t, list) or len(t) != len(TIMINGS) for t in timings)):
         raise ValueError("timing counts")
-    result = dict(display, frames=frames, seconds=round(total / 1000, 3),
+    result = dict(display, **camera, aa=row["aa"], frames=frames, seconds=round(total / 1000, 3),
                   warmup_seconds=warmup, fps=round(1000 * frames / total, 2),
                   observed_ms=_distribution(observed), over_50_ms=sum(t > 50 for t in observed),
                   focused_frames=row["focused_frames"], timing_enabled=row["timing_enabled"],
@@ -89,24 +94,36 @@ def _comparison(windows):
     return result
 
 
-def performance_report(events, *, compare=False):
+def performance_report(events, *, compare=False, matrix=False):
     """Validate the phase sequence, display restoration and independently reported timing coverage."""
     rows = [e for e in events if e["event"].startswith("performance_")]
-    expected = ["performance_begin"] + ["performance_window"] * (2 if compare else 1) + ["performance_restored"]
+    count = 4 if matrix else 2 if compare else 1
+    expected = ["performance_begin"] + ["performance_window"] * count + ["performance_restored"]
     result = dict(ok=False, restored=False, timings_available=False, windows=[])
     if [r["event"] for r in rows] != expected:
         return dict(result, reason="interrupted" if any(r["event"] == "performance_cancelled" for r in rows)
                     else "missing or repeated phase")
     try:
-        original = _display(rows[0])
+        original = dict(_display(rows[0]), aa=rows[0]["aa"])
+        if type(original["aa"]) is not int:
+            raise ValueError("original anti-aliasing mode")
         result["original"] = original
-        result["restored"] = _display(rows[-1]) == original
+        result["restored"] = dict(_display(rows[-1]), aa=rows[-1]["aa"]) == original
         if not result["restored"] or rows[-1]["t"] < rows[-2]["t"]:
             return dict(result, reason="restoration")
         for i, row in enumerate(rows[1:-1]):
-            result["windows"].append(_window(row, i, original, rows[i]["t"]))
+            result["windows"].append(_window(row, i, original, rows[i]["t"], matrix))
         result["timings_available"] = all(w["timings_available"] for w in result["windows"])
-        if compare:
+        result["static_view"] = all(w["travel"] < .05 and w["turn"] < .1 and w["fov_delta"] < .1
+                                    for w in result["windows"])
+        if not result["static_view"]:
+            return dict(result, reason="camera moved")
+        if matrix:
+            a, b, c, d = result["windows"]
+            if (c["width"], c["height"]) != (d["width"], d["height"]):
+                raise ValueError("resolution changed")
+            result["comparison"] = dict(off=_comparison([a, d]), fxaa=_comparison([b, c]))
+        elif compare:
             result["comparison"] = _comparison(result["windows"])
     except (KeyError, TypeError, ValueError, OverflowError):
         return dict(result, reason="invalid performance data")

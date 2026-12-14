@@ -142,7 +142,15 @@ def evaluate(events, version, reload, *, validate=False, look=False):
     return checks
 
 
-def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12):
+def check_flicker(events):
+    rows = [r for r in events if r["event"] == "flicker"]
+    return ([r["aa"] for r in rows] == [0, 1, 2]
+            and all((r["width"], r["height"], r["count"], r["mip_limit"]) == (1280, 720, 90, 2)
+                    and r["travel"] < .05 and r["turn"] < .1 for r in rows))
+
+
+def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12, flicker=False,
+        performance=None):
     exe, version, identifier = check_bundle(host=True)
     root = Path.home() / "Library/Application Support" / identifier
     verify_profile(root, reload)
@@ -155,6 +163,8 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
     env = dict(os.environ, FOY_PROBE_DIR=str(directory), FOY_PROBE_SECONDS=str(seconds),
                FOY_PROBE_MENU="private-reload" if reload else "private-host",
                FOY_PROBE_LOOK="1" if look else "0",
+               FOY_PROBE_FLICKER="1" if flicker else "0",
+               FOY_PROBE_PERFORMANCE=("1" if performance == "single" else performance or ""),
                FOY_PROBE_PLAY_SECONDS=str(play_seconds),
                FOY_PROBE_SCREENSHOTS="1" if capture else "0")
     if validate:
@@ -178,6 +188,8 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
     if low_memory:
         requested = dict(width=width, height=height, preset=1, mip_limit=2, vsync=0, target_fps=30)
         tests["low_memory"] = len(display) == 1 and requested.items() <= display[0].items()
+    if flicker:
+        tests["flicker"] = check_flicker(events)
     kinds = Counter(e["category"] for e in events if e["event"] == "unity_log" and e["severity"] != "Warning")
     errors = max([int(r.get("errors", 0)) for r in events] + [sum(kinds.values())])
     report = dict(checks=tests, version=version, reload=reload, return_code=result.returncode,
@@ -188,6 +200,12 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                   ok=all(tests.values()) and result.returncode == 0 and not errors)
     if stats.is_file():
         report.update(memory_report(stats.read_text()))
+    if performance:
+        from diagnostics.performance import performance_report
+        comparison = performance_report(events, compare=performance == "compare", matrix=performance == "matrix")
+        report["performance"] = comparison
+        tests["performance"] = comparison["ok"]
+        report["ok"] &= comparison["ok"]
     if validate:
         report["metal_validation"] = Validation.report(directory)
         report["ok"] &= report["metal_validation"]["ok"]
@@ -206,12 +224,18 @@ if __name__ == "__main__":
     parser.add_argument("--look", action="store_true", help="Verify four camera turns in a reloaded test world")
     parser.add_argument("--low-memory", action="store_true", help="Use a dedicated Low world at 720p and 30 FPS")
     parser.add_argument("--play-seconds", type=int, default=12, help="Require 12 to 180 seconds of control")
+    parser.add_argument("--flicker", action="store_true", help="Record 90 private game frames at each AA mode")
+    parser.add_argument("--performance", choices=("single", "compare", "matrix"), help="Time uncapped private gameplay")
     args = parser.parse_args()
     if not 60 <= args.seconds <= 600:
         parser.error("Use a timeout from 60 through 600 seconds")
     if args.look and not args.reload:
         parser.error("--look requires --reload")
+    if args.flicker and (not args.reload or not args.low_memory or args.look or args.capture):
+        parser.error("--flicker uses --reload --low-memory without --look or --capture")
+    if args.performance and (not args.reload or args.validate or args.flicker or args.look or args.capture):
+        parser.error("--performance measures a reloaded world without validation, view changes or captures")
     if not 12 <= args.play_seconds <= 180 or args.play_seconds >= args.seconds:
         parser.error("Use 12 to 180 seconds of play and leave time for loading and exit")
     raise SystemExit(run(args.seconds, args.reload, args.capture, args.validate, args.look,
-                         args.low_memory, args.play_seconds))
+                         args.low_memory, args.play_seconds, args.flicker, args.performance))

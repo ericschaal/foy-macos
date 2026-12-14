@@ -63,6 +63,8 @@ namespace FoyDiagnostics
         {
             if (hostStep == "stop") return;
             pendingLook = false;
+            CancelPerformance();
+            RestoreAntialiasing();
             ReleaseMovement();
             Emit("host_stop", $"\"reason\":\"{reason}\"");
             hostStep = "stop";
@@ -216,14 +218,15 @@ namespace FoyDiagnostics
             if (hostStep == "stop" || Now < nextStep) return;
             if (hostStep == "world")
             {
-                if (!ReadyForPlay()) { ReleaseMovement(); readySince = 0; return; }
+                if (!ReadyForPlay()) { CancelPerformance(); ReleaseMovement(); readySince = 0; return; }
                 if (readySince == 0)
                 {
                     readySince = Now;
                     captureAfter = Now + 4;
                 }
                 CheckMovement();
-                if (!movementTested || !CheckView() || Now - readySince < playSeconds) return;
+                if (!movementTested || !CheckFlicker() || !CheckView() || Now - readySince < playSeconds ||
+                    !CheckPerformance()) return;
                 ReadDirectionalShadows();
                 Emit("display", $"\"width\":{Screen.width},\"height\":{Screen.height}," +
                     $"\"preset\":{Game.GraphicsSettings.CurrentPresetIndex},\"mip_limit\":{QualitySettings.globalTextureMipmapLimit}," +

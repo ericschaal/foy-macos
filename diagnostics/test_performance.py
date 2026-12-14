@@ -6,7 +6,7 @@ from .performance import performance_report
 
 
 def trace(compare=False):
-    display = dict(width=1280, height=720, mode=3, quality=1, mip_limit=2, vsync=1, target_fps=30)
+    display = dict(width=1280, height=720, mode=3, quality=1, mip_limit=2, vsync=1, target_fps=30, aa=0)
     rows = [dict(display, event="performance_begin", t=10)]
     for i in range(2 if compare else 1):
         scale = 1.5 if i else 1
@@ -16,6 +16,7 @@ def trace(compare=False):
         rows.append(dict(display, event="performance_window", t=start + 30.1, index=i,
                          width=int(1280 * scale), height=int(720 * scale), vsync=0, target_fps=-1,
                          start=start, end=start + 30, warmup_seconds=5, focused_frames=frames,
+                         travel=0, turn=0, fov_delta=0,
                          timing_enabled=True, sync_frames=0, observed_ms=[ms] * frames,
                          timings_ms=[[ms, 8, 0, 5, ms - 1] for _ in range(frames)]))
     rows.append(dict(display, event="performance_restored", t=rows[-1]["t"] + .2))
@@ -48,6 +49,33 @@ class PerformanceTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["comparison"]["lower"], [960, 540])
         self.assertEqual(result["comparison"]["higher"], [1280, 720])
+
+    def test_comparison_rejects_camera_movement_even_when_fps_is_available(self):
+        for key in ("travel", "turn", "fov_delta"):
+            rows = trace(True)
+            rows[2][key] = .25
+            result = performance_report(rows, compare=True)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["reason"], "camera moved")
+            self.assertNotIn("comparison", result)
+            self.assertEqual(len(result["windows"]), 2)
+
+    def test_matrix_checks_mode_resolution_order_and_restoration(self):
+        first, low, high, last = trace(True)
+        rows = [first, low]
+        for i, template in enumerate((low, high, high), 1):
+            start = rows[-1]["t"] + 6
+            rows.append(dict(template, index=i, aa=1 if i < 3 else 0, start=start,
+                             end=start + 30, t=start + 30.1))
+        rows.append(dict(last, t=rows[-1]["t"] + .2))
+        report = performance_report(rows, matrix=True)
+        self.assertTrue(report["ok"], report.get("reason"))
+        self.assertEqual(report["comparison"]["fxaa"]["lower_fps"], 100)
+        for index, fields in ((2, dict(aa=0)), (3, dict(width=1280, height=720)),
+                              (4, dict(width=960, height=540)), (5, dict(aa=1))):
+            bad = list(rows)
+            bad[index] = dict(rows[index], **fields)
+            self.assertFalse(performance_report(bad, matrix=True)["ok"])
 
     def test_elapsed_fps_and_slow_frames(self):
         rows = trace()

@@ -79,7 +79,7 @@ def settings(dest, diagnostic=False):
             update = dict(defaultScreenWidth=1920, defaultScreenHeight=1080, fullscreenMode=3,
                           defaultIsNativeResolution=False, resizableWindow=True, macRetinaSupport=True)
             if diagnostic:
-                update.update(companyName="FOY Diagnostics", productName="FOY Network Test")
+                update.update(companyName="FOY Diagnostics", productName="FOY Network Test", enableFrameTimingStats=True)
         else:
             require(len(tree["m_QualitySettings"]) == 1, "Unexpected quality settings")
             fields = tree["m_QualitySettings"][0]

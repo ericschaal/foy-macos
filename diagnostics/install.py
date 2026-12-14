@@ -15,7 +15,7 @@ ENTRY = dict(assemblyName=ASSEMBLY, nameSpace=ASSEMBLY, className="StartupProbe"
              methodName="Boot", loadTypes=1, isUnityClass=False)
 REFS = ("mscorlib", "System", "System.Core", "netstandard", "UnityEngine.CoreModule",
         "UnityEngine.ScreenCaptureModule", "UnityEngine.ImageConversionModule", "UnityEngine.UI",
-        "UnityEngine.PhysicsModule", "UnityEngine.VideoModule", "Unity.Mathematics",
+        "UnityEngine.PhysicsModule", "UnityEngine.VideoModule", "Unity.Mathematics", "Unity.Postprocessing.Runtime",
         "Assembly-CSharp", "Photon.Realtime", "PhotonClient", "com.rlabrecque.steamworks.net")
 
 
@@ -32,7 +32,8 @@ def compile_library(managed, output, source, references, *extras):
 
 def build(managed):
     compile_library(managed, BUILD / DLL, ROOT / "diagnostics/StartupProbe.cs", REFS,
-                    ROOT / "diagnostics/PrivateHost.cs", ROOT / "diagnostics/ShadowChecks.cs")
+                    ROOT / "diagnostics/PrivateHost.cs", ROOT / "diagnostics/ShadowChecks.cs",
+                    ROOT / "diagnostics/FlickerCapture.cs", ROOT / "diagnostics/FramePerformance.cs")
     return (BUILD / DLL).read_bytes()
 
 

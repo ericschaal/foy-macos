@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from .host import (LOW_SETTINGS, evaluate, gameplay_metrics, memory_report,
+from .host import (LOW_SETTINGS, check_flicker, evaluate, gameplay_metrics, memory_report,
                    phase_counts, prepare_low_memory, verify_profile)
 from compatibility.metal_log import Validation
 
@@ -63,6 +63,14 @@ class PrivateProfileTests(unittest.TestCase):
                                                        min_fps=20, median_fps=30, max_fps=32))
         events[-1]["seconds"] = 4
         self.assertEqual(gameplay_metrics(events), dict(play_seconds=4, full_windows=0))
+
+    def test_comparison_requires_a_stable_view_across_three_aa_modes(self):
+        rows = [dict(event="flicker", aa=i, count=90, travel=0.01, turn=0, width=1280, height=720,
+                     mip_limit=2) for i in range(3)]
+        self.assertTrue(check_flicker(rows))
+        self.assertFalse(check_flicker(rows[1:]))
+        for change in (dict(aa=0), dict(travel=.6), dict(turn=1), dict(count=30), dict(mip_limit=0)):
+            self.assertFalse(check_flicker([*rows[:-1], dict(rows[-1], **change)]))
 
     def test_memory_report_tracks_only_measured_bytes(self):
         self.assertEqual(memory_report("  1234  maximum resident set size\n"
