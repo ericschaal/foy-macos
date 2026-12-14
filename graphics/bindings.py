@@ -90,6 +90,8 @@ def validate_stage_bindings(tree, programs):
                                  for prefix, _, space, target in inject.METAL_SLOT.findall(code)}
             if params not in param_slots:
                 table = merge(common, parse_params(programs[params]))
+                if any(b["kind"] == 4 for b in table["bindings"]):
+                    raise ValueError("Metal cannot bind a standalone Unity inline sampler")
                 for group in table["groups"]:
                     if layout._custom(group["name"]) and layout._scalars(group["params"]):
                         raise ValueError(f"{group['name']} still has scalar/float3 overlap")

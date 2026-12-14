@@ -26,7 +26,8 @@ class Program:
 def converter_identity():
     """The executable includes the exact HLSLcc backend used for this run."""
     h = hashlib.sha256(FLAGS.encode())
-    for file in (H2M, Path(__file__), Path(__file__).with_name('dxbc_rdef.py')):
+    tools = Path(__file__).parent
+    for file in (H2M, Path(__file__), tools / 'dxbc_rdef.py', tools / 'compute_shader/rdef.py'):
         h.update(file.read_bytes())
     return h.digest()
 
@@ -58,11 +59,13 @@ def unpack(data):
     return Program(source, bindings, reflection['point_size'])
 
 
-def compile_program(sub, relocations=()):
+def compile_program(sub, relocations=(), inline_samplers=()):
     dx = bytecode(sub)
     moves = sorted(relocations)
+    samplers = sorted(inline_samplers)
     args = [':'.join(map(str, move)) for move in moves]
-    key = hashlib.sha256(converter_identity() + ' '.join(args).encode() + b'\0' + dx).hexdigest()
+    options = json.dumps([moves, samplers], separators=(',', ':')).encode()
+    key = hashlib.sha256(converter_identity() + options + b'\0' + dx).hexdigest()
     path = CACHE / key[:2] / key
     if path.is_file():
         record = path.read_bytes()
@@ -71,11 +74,14 @@ def compile_program(sub, relocations=()):
     minimum = {}
     for slot, old_reg, lane, new_reg in moves:
         minimum[slot] = max(minimum.get(slot, 0), new_reg + 1)
-    result = subprocess.run([H2M, '-', FLAGS, '--bindings', *args], input=add_rdef(dx, minimum),
+    reflected = add_rdef(dx, minimum, inline_samplers=samplers)
+    result = subprocess.run([H2M, '-', FLAGS, '--bindings', *args], input=reflected,
                             capture_output=True, timeout=60)
     if result.returncode:
         reason = result.stderr.decode(errors='replace')[:1000]
         raise ValueError(f'HLSLcc failed for {key} with layout {moves}: {reason}')
     program = unpack(result.stdout)
+    if any((4, slot) in program.bindings for slot, _ in samplers):
+        raise ValueError('HLSLcc emitted a runtime binding for an inline sampler')
     atomic_write(path, hashlib.sha256(result.stdout).digest() + result.stdout)
     return program

@@ -71,8 +71,34 @@ def remap_metal_params(data, slots):
     return write_params(params) if changed else data
 
 
+def sampler_variants(subs, users):
+    """Specialize reused vertex or fragment bytecode for each inline sampler layout."""
+    jobs, variants, uses = {}, {}, {}
+    next_index = len(subs)
+    for q, programs in users.items():
+        bindings = parse_params(subs[q])["bindings"]
+        dynamic = {b["extra"] for b in bindings if b["kind"] == 0 and b["extra"] >= 0}
+        inline = tuple(sorted((b["index"], b["extra"]) for b in bindings if b["kind"] == 4))
+        if any(slot in dynamic for slot, _ in inline):
+            raise ValueError(f"Inline and texture-bound samplers overlap in table {q}")
+        for program in programs:
+            # The first layout keeps the original index. Additional layouts
+            # exist only in the Metal table, leaving D3D references untouched.
+            key = program, inline
+            if key not in jobs:
+                target = program
+                if program in variants:
+                    target = next_index
+                    next_index += 1
+                jobs[key] = target
+                variants[target] = key
+                uses.setdefault(program, {})
+            uses[program][q] = jobs[key]
+    return variants, uses
+
+
 def patch_shader(tt, stats, *, validate=None, map_programs=map):
-    """Translate a complete shader with one layout per original program."""
+    """Translate a shader using each program's constant layout and sampler variants."""
     plats = tt["platforms"]
     if plats != [4]:
         raise ValueError("Expected a single Direct3D renderer")
@@ -84,17 +110,10 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map):
     if any(tname(t).startswith(BAD) and i not in selected.skipped_programs for i, t in enumerate(types)):
         raise ValueError("Unhandled shader stage")
 
-    def translate(i):
-        return i, compile_program(subs[i], plans.get(i, ()))
-
     ids = [i for i, t in enumerate(types) if t in VS_TYPES | PS_TYPES and i not in selected.skipped_programs]
     if not ids or not plans.keys() <= set(ids):
         raise ValueError("Missing or invalid graphics programs")
-    compiled = dict(map_programs(translate, ids))
-    for index in selected.layer_programs:
-        if b"render_target_array_index" not in compiled[index].source:
-            raise ValueError(f"Vertex program {index} lost its array layer output")
-    (validate or require_valid)(p.source for p in compiled.values())
+    allowed = set(ids)
     users = collections.defaultdict(list)
     for sub in tt["m_ParsedForm"]["m_SubShaders"]:
         for render_pass in sub["m_Passes"]:
@@ -105,17 +124,32 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map):
                 for group, indices in zip(stage["m_PlayerSubPrograms"], stage["m_ParameterBlobIndices"], strict=True):
                     for entry, pidx in zip(group, indices, strict=True):
                         program = entry["m_BlobIndex"]
-                        if program not in compiled or not 0 <= pidx < len(subs):
+                        if program not in allowed or not 0 <= pidx < len(subs):
                             raise ValueError("Bad shader or parameter reference")
                         if program not in users[pidx]:
                             users[pidx].append(program)
-    new = [build_metal_sub(s, compiled[i].source, point_size=compiled[i].point_size)
-           if i in compiled else params.get(i, s)
-           for i, s in enumerate(subs)]
+    variants, uses = sampler_variants(subs, users)
+    for i in ids:
+        variants.setdefault(i, (i, ()))
+
+    def translate(i):
+        source, samplers = variants[i]
+        result = compile_program(subs[source], plans.get(source, ()), samplers)
+        if source in selected.layer_programs and b"render_target_array_index" not in result.source:
+            raise ValueError(f"Vertex program {source} lost its array layer output")
+        return i, result
+
+    compiled = dict(map_programs(translate, variants))
+    (validate or require_valid)(p.source for p in compiled.values())
+    new = [params.get(i, s) for i, s in enumerate(subs)]
+    new.extend([None] * (len(variants) - len(ids)))
+    for i, result in compiled.items():
+        source, _ = variants[i]
+        new[i] = build_metal_sub(subs[source], result.source, point_size=result.point_size)
     metal_params = {}
     for pidx, programs in users.items():
         for program in programs:
-            data = remap_metal_params(new[pidx], compiled[program].bindings)
+            data = remap_metal_params(new[pidx], compiled[uses[program][pidx]].bindings)
             if data != new[pidx]:
                 metal_params[pidx, program] = len(new)
                 new.append(data)
@@ -133,11 +167,12 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map):
             for name, kind in (("progVertex", METAL["VS"]), ("progFragment", METAL["PS"])):
                 stage = render_pass[name]
                 for entries, indices in zip(stage["m_PlayerSubPrograms"], stage["m_ParameterBlobIndices"], strict=True):
+                    targets = [uses[e["m_BlobIndex"]][q] for e, q in zip(entries, indices, strict=True)]
                     new_indices = [metal_index[metal_params.get((q, e["m_BlobIndex"]), q)]
                                    for e, q in zip(entries, indices, strict=True)]
                     indices.extend(new_indices)
-                    entries.extend([dict(e, m_GpuProgramType=kind, m_BlobIndex=metal_index[e["m_BlobIndex"]])
-                                    for e in entries])
+                    entries.extend([dict(e, m_GpuProgramType=kind, m_BlobIndex=metal_index[target])
+                                    for e, target in zip(entries, targets, strict=True)])
                     stats["entries_added"] += len(new_indices)
     raws = pack_chunks([new[i] for i in retained], multi)
     mode = "default" if selected.omit else "high_compression"

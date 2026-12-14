@@ -1,4 +1,4 @@
-// Link synthetic triangle pipelines with real packaged MSL. No draw commands.
+// Link synthetic point and triangle pipelines with real packaged MSL. No draw commands.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -39,7 +39,8 @@ static NSString *linkPair(id<MTLDevice> device, MTLCompileOptions *options, NSAr
         vertex.layouts[30].stride = stride;
         pipeline.vertexDescriptor = vertex;
     }
-    pipeline.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
+    pipeline.inputPrimitiveTopology = [request[5] boolValue] ? MTLPrimitiveTopologyClassPoint
+                                                            : MTLPrimitiveTopologyClassTriangle;
     pipeline.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
     for (NSArray *output in request[4]) {
         NSUInteger i = [output[1] unsignedIntegerValue];

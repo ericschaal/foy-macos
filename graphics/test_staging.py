@@ -2,7 +2,6 @@
 import json
 import math
 import re
-import struct
 import unittest
 from collections import Counter
 
@@ -12,8 +11,10 @@ import bindings
 import capabilities
 import compute_support
 import inject
+import links
 from compute_shader.rdef import params_from_common, merge
 from compute_shader.unityblob import parse_params, parse_program
+from dxbc_rdef import sampler_name
 
 
 def objects(root, path):
@@ -134,13 +135,47 @@ class StagingTest(unittest.TestCase):
                         implicit = (len(outputs) == 1 and next(iter(outputs))[2] == 1
                                     and not capabilities.signature(original, b"ISGN"))
                         code = parse_program(new[dst["m_BlobIndex"]])["code"]
-                        flags, = struct.unpack_from("<I", code, 36)
-                        self.assertEqual(not (flags & 1), explicit or implicit)
+                        self.assertEqual(links.writes_point_size(code), explicit or implicit)
                         self.assertEqual(code.count(b"[[ point_size ]]"), int(explicit or implicit))
                         if implicit:
                             self.assertIn(b"output.mtl_PointSize = 1.0;", code)
                             defaults += 1
         self.assertGreater(defaults, 0)
+
+    def test_inline_samplers_are_compiled_and_dynamic_slots_follow_reflection(self):
+        found = Counter()
+        for path, meta in json.loads((BUILD / "staging.json").read_text()).items():
+            assets = objects(BUILD / "staged", path)
+            for pid in meta["modified"]:
+                obj = assets[int(pid)]
+                if obj.type.name != "Shader":
+                    continue
+                tree = obj.read_typetree()
+                old, new = programs(tree, 4), programs(tree, 14)
+                selected = capabilities.select(tree, old)
+                for render_pass, stage in bindings.pass_stages(tree):
+                    names = {i: n for n, i in render_pass["m_NameIndices"]}
+                    common = params_from_common(stage["m_CommonParameters"], names)
+                    for _, a, dst, b in bindings.pairs(render_pass, stage, selected.omit):
+                        before = merge(common, parse_params(old[a]))["bindings"]
+                        after = merge(common, parse_params(new[b]))["bindings"]
+                        self.assertFalse(any(t["kind"] == 4 for t in after))
+                        inline = [(t["index"], t["extra"]) for t in before if t["kind"] == 4]
+                        if not inline:
+                            continue
+                        code = parse_program(new[dst["m_BlobIndex"]])["code"]
+                        slots = {int(reg): int(slot) for kind, reg, _, slot in inject.METAL_SLOT.findall(code)
+                                 if kind == b"sampler_s"}
+                        for reg, state in inline:
+                            name = sampler_name(reg, state)
+                            self.assertEqual(code.count(f"constexpr sampler {name}(".encode()), 1)
+                            self.assertNotIn(reg, slots)
+                            found[state] += 1
+                        active = {t["name"]: t["extra"] for t in after if t["kind"] == 0}
+                        for t in before:
+                            if t["kind"] == 0:
+                                self.assertEqual(active[t["name"]], slots.get(t["extra"], t["extra"]))
+        self.assertTrue(found)
 
     def test_named_constants(self):
         moved = Counter()

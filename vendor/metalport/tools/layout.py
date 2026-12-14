@@ -148,8 +148,14 @@ def prepare(tree, stats, *, omit=()):
     assigned, additions, replacements, plans = {}, {}, {}, {}
     mutations = []
     for render_pass, names, shared, common, entries in stages:
-        moved = ([b for b in common["bindings"] if b["kind"] in (0, 2)]
-                 if shared["m_BufferParams"] else [])
+        # A constexpr sampler consumes no Metal argument slot. Move shared
+        # texture bindings into each variant before its remaining dynamic
+        # samplers receive their compacted Metal slots. Keep D3D's sampler
+        # states in the expanded D3D table for use during compilation.
+        has_inline = shared["m_Samplers"] or any(
+            b["kind"] == 4 for _, _, _, q in entries for b in parsed[q]["bindings"])
+        moved = ([b for b in common["bindings"] if b["kind"] in (0, 2, 4)]
+                 if shared["m_BufferParams"] or has_inline else [])
         groups = [g for g in common["groups"] if g["name"] in expand[id(render_pass)]]
         for group in groups:
             cb, = (c for c in shared["m_ConstantBuffers"] if names[c["m_NameIndex"]] == group["name"])
@@ -157,8 +163,12 @@ def prepare(tree, stats, *, omit=()):
                 raise ValueError(f"Unsupported shared layout for {group['name']}")
             mutations.extend([(cb, "m_VectorParams", []), (cb, "m_MatrixParams", [])])
         if moved:
-            mutations.extend([(shared, "m_BufferParams", []), (shared, "m_TextureParams", [])])
-            counts["shared_resource_entries"] += len(entries)
+            mutations.extend([(shared, "m_BufferParams", []), (shared, "m_TextureParams", []),
+                              (shared, "m_Samplers", [])])
+            if shared["m_BufferParams"]:
+                counts["shared_resource_entries"] += len(entries)
+            if shared["m_Samplers"]:
+                counts["shared_sampler_entries"] += len(entries)
         for shader, indices, i, q in entries:
             table = parsed[q]
             if moved or groups:
@@ -171,6 +181,10 @@ def prepare(tree, stats, *, omit=()):
                 mutations.append((indices, i, q))
             remap = []
             updated = None
+            if any(b["kind"] == 4 for b in table["bindings"]):
+                updated = deepcopy(table)
+                updated["bindings"] = [b for b in updated["bindings"] if b["kind"] != 4]
+                counts["inline_sampler_entries"] += len(table["bindings"]) - len(updated["bindings"])
             for name, group in _groups(table).items():
                 victims = _scalars(group["params"])
                 if not victims:
@@ -209,6 +223,12 @@ def prepare(tree, stats, *, omit=()):
                 raw = write_params(updated)
                 if replacements.setdefault(q, raw) != raw:
                     raise ValueError(f"Incompatible constant layouts for table {q}")
+    # Expanded tables leave their original slots in the Metal table for
+    # index stability. Remove stale sampler descriptors there as well.
+    for q, table in parsed.items():
+        if q not in replacements and any(b["kind"] == 4 for b in table["bindings"]):
+            bindings = [b for b in table["bindings"] if b["kind"] != 4]
+            replacements[q] = write_params(dict(table, bindings=bindings))
     if additions:
         chunks = pack_chunks(blobs, multi)
         offsets, lengths, packed = [], [], bytearray()

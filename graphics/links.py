@@ -5,6 +5,7 @@ from collections import defaultdict
 import hashlib
 import json
 import re
+import struct
 import subprocess
 
 from translate import BUILD, ROOT
@@ -20,6 +21,12 @@ ATTRIBUTE = re.compile(rb"(\w+)\s+\w+\s*\[\[\s*attribute\((\d+)\)")
 COLOR = re.compile(rb"(\w+)\s+\w+\s*\[\[\s*color\(xlt_remap_o\[(\d+)\]")
 
 
+def writes_point_size(program):
+    # Unity 2022 uses an inverted point-size flag in Metal header word 9.
+    flags, = struct.unpack_from("<I", program, 36)
+    return not (flags & 1)
+
+
 def variants(stage, programs, cache):
     rows, keywords = [], set()
     for tier, group in enumerate(stage["m_PlayerSubPrograms"]):
@@ -28,11 +35,12 @@ def variants(stage, programs, cache):
                 continue
             index = item["m_BlobIndex"]
             if index not in cache:
-                code = parse_program(programs[index])["code"][60:-1]
+                program = parse_program(programs[index])["code"]
+                code = program[60:-1]
                 fields = frozenset(VARYING.findall(code))
                 if len(fields) != code.count(b"[[ user("):
                     raise ValueError(f"Unrecognized varying at program {index}")
-                cache[index] = (fields, hashlib.sha256(code).hexdigest())
+                cache[index] = (fields, hashlib.sha256(code).hexdigest(), writes_point_size(program))
             keys = frozenset(item["m_KeywordIndices"])
             keywords.update(keys)
             rows.append((tier, keys, *cache[index]))
@@ -64,16 +72,16 @@ def inventory():
                 # Stage-specific keywords need not occur on the opposite stage.
                 shared = vk & fk
                 by_key = defaultdict(dict)
-                for tier, keys, outputs, digest in vertex:
-                    by_key[tier, keys & shared][outputs] = digest
-                for tier, keys, inputs, pixel in fragment:
+                for tier, keys, outputs, digest, point in vertex:
+                    by_key[tier, keys & shared][outputs, point] = digest
+                for tier, keys, inputs, pixel, _ in fragment:
                     candidates = by_key[tier, keys & shared]
                     if not candidates:
                         unmatched[name] += 1
-                    for outputs, geometry in candidates.items():
+                    for (outputs, point), geometry in candidates.items():
                         if not inputs <= outputs:
                             raise ValueError(f"{name} has incompatible varyings on {geometry} and {pixel}")
-                        pairs[name][geometry, pixel] = None
+                        pairs[name][geometry, pixel] = point
     print("Fragment entries without an exact keyword match", dict(unmatched))
     return pairs, widened
 
@@ -93,16 +101,16 @@ def requests(all_pairs):
     for name, candidates in pairs.items():
         # Sample across each shader's variant set. Always test widened outputs.
         stride = 1 if all_pairs else (len(candidates) + 31) // 32
-        for i, (vertex, fragment) in enumerate(candidates):
+        for i, ((vertex, fragment), point) in enumerate(candidates.items()):
             if i % stride and fragment not in widened:
                 continue
             attributes = slots(vertex, ATTRIBUTE, b"[[ attribute(")
             colors = slots(fragment, COLOR, b"[[ color(")
-            yield [name, vertex, fragment, attributes, colors]
+            yield [name, vertex, fragment, attributes, colors, point]
             if fragment in widened:
                 for fmt in ("rgb11", "rgba8", "bgra8"):
                     outputs = [[fmt if slot in widened[fragment] else kind, slot] for kind, slot in colors]
-                    yield [name, vertex, fragment, attributes, outputs]
+                    yield [name, vertex, fragment, attributes, outputs, point]
 
 
 def main():

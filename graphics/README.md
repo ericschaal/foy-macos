@@ -58,7 +58,7 @@ each resource's D3D register and actual Metal slot through reflection callbacks.
 [inject.py](../vendor/metalport/tools/inject.py) writes these bindings to the
 Unity parameter tables. This keeps register allocation in the compiler and
 avoids editing generated MSL. The graphics cache key includes the compiler
-identity, bytecode and relocation plan.
+identity, bytecode, relocation plan and sorted inline sampler states.
 
 ## Choosing Metal passes
 
@@ -121,11 +121,21 @@ access, pass `--prepare-only` and run `./check-links > link-report.ndjson`
 from `.build/graphics`.
 
 The test pairs stages within each pass by hardware tier and shared keywords,
-selecting one vertex program per matching output interface. Three fragment
-entries in the original `Particles/Standard Surface` data have no exact shared
-keyword match. The test reports and skips these pairs. It does compile those
-fragments individually during the regular build. This test exercises linking
-with synthetic attribute layouts and target formats. It does not submit draws.
+selecting one vertex program per matching output interface. It reads the packed
+vertex header to select a point pipeline for point-size outputs and a triangle
+pipeline otherwise. The test uses synthetic attribute layouts and target
+formats. It does not submit draws.
+
+Three forward fragment entries in the original `Particles/Standard Surface`
+data have no exact vertex match for procedural instancing, a normal map and
+directional lighting together. The test reports and skips those pairs. The
+regular build compiles their individual shaders. A separate Metal check found
+13 compatible vertex variants per fragment. The existing normal-mapped
+billboard variants link, but lack per-instance transforms. The procedural
+variants without a normal map lack the required varyings. All 73 serialized
+particle renderer references to normal-mapped materials on this shader use
+billboards. Runtime changes to mesh instancing remain unverified. The
+conversion preserves the original keyword sets.
 
 ## Results on this build
 
@@ -138,6 +148,22 @@ with synthetic attribute layouts and target formats. It does not submit draws.
   different slot spaces. The planner expands 55 shared resource entries,
   including Crest ocean rendering. `bindings.py` verifies the packed slots
   against shared and per-variant bindings after serialization.
+* **Inline samplers.** The inspected Unity Metal player does no work in
+  `GfxDevice::SetSamplers`. MetalPort now passes the filter, address modes
+  and comparison state from Unity's shared and per-variant records into
+  DXBC reflection. HLSLcc emits Metal `constexpr sampler` declarations.
+  The packer retains the D3D descriptors, removes the corresponding Metal
+  records and remaps samplers associated with textures to their actual
+  Metal slots. A shared D3D program can have several compiled Metal versions
+  if its variants require different sampler states. Unsupported anisotropy
+  and mirror-once modes fail conversion explicitly.
+
+  The inspected graphics data has 250 inline sampler bindings across 248
+  stage entries in 18 shaders, including ocean displacement and terrain.
+  These comprise 247 bilinear clamp, two bilinear repeat and one point
+  clamp binding. An offscreen test using a two-by-two texture verified
+  nearest, bilinear and trilinear filtering and clamp and repeat addressing
+  on the M5 Pro without runtime sampler objects.
 * **Shared constants.** A D3D scalar can occupy the fourth lane of a three-float
   vector. On Metal the vector upload can overwrite that scalar. The planner
   moves 1,621 scalar entries in `$Globals`, including sky and foliage variants.
@@ -178,13 +204,14 @@ three stripped shader tables and 51 compute shaders. The build produced
 158,409 unchanged objects byte for byte.
 
 On the same Mac, all 27,033 synthetic render pipelines linked successfully
-across 328 shader names. All 53 MetalPort tests passed with
+across 328 shader names, including one point pipeline and 27,032 triangle
+pipelines. All 58 MetalPort tests passed with
 `RUN_METAL_TESTS=1`, including a synthetic pixel shader that reads one moved
 scalar twice through a mixed swizzle. The test verifies both neighboring
 registers and a separate buffer at the same offset retain their original reads.
-The six staged-asset tests also passed. They check point-size declarations
-and header flags against each original vertex program's input and output
-signatures.
+The seven staged-asset tests also check point-size declarations and header
+flags against vertex signatures, validate inline sampler declarations and
+confirm that texture-bound sampler indices match the compiled Metal slots.
 
 The M1 belongs to [Apple GPU family 7](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf).
 The checks cover the family limits for vertex attributes, buffer, texture and

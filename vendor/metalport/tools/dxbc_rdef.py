@@ -1,6 +1,8 @@
 """Rebuild Unity's stripped DXBC reflection from SHDR/SHEX declarations and counter use."""
 import struct
 
+from compute_shader.rdef import inline_sampler_name
+
 DIM_MAP = {1: 1, 2: 2, 3: 4, 4: 6, 5: 8, 6: 9, 7: 3, 8: 5, 9: 7, 10: 10}   # SHDR resource dim -> RDEF SRV dim (2DMS != 2D array)
 
 def chunks(dx):
@@ -128,7 +130,21 @@ def parse_decls(shdr):
         buffers[index] = (row[0], RWSTRUCTURED_WITH_COUNTER, *row[2:])
     return major, minor, cbs, texs, samps, buffers
 
-def build_rdef(major, minor, cbs, texs, samps, buffers):
+def sampler_name(register, state):
+    """Recover a unique Unity inline sampler name for HLSLcc's Metal emitter."""
+    if type(register) is not int or not 0 <= register < 16:
+        raise ValueError(f'Invalid sampler register {register}')
+    # Unity's packed InlineSamplerType has two bits each for filter and
+    # U/V/W addressing, then comparison and anisotropic filtering. Reject
+    # modes the Metal constexpr emitter cannot reproduce exactly.
+    if type(state) is not int or not 0 <= state < 512 or state & 3 == 3:
+        raise ValueError(f'Unsupported inline sampler state {state}')
+    if any((state >> shift) & 3 == 3 for shift in (2, 4, 6)):
+        raise ValueError('MirrorOnce has no equivalent Metal constexpr address mode')
+    return f'{inline_sampler_name(state)}_s{register}'
+
+
+def build_rdef(major, minor, cbs, texs, samps, buffers, *, inline_samplers=()):
     strs = bytearray(); soff = {}
     def S(s):
         if s not in soff:
@@ -138,7 +154,15 @@ def build_rdef(major, minor, cbs, texs, samps, buffers):
     ress = []   # (name, type, ret, dim, samples, bind, count, flags)
     for r, n in sorted(cbs.items()):   ress.append((f'cb{r}', 0, 0, 0, 0, r, 1, 0))
     for r, (d, ret) in sorted(texs.items()):  ress.append((f'tex{r}', 2, ret, DIM_MAP.get(d, 4), 0xffffffff, r, 1, 0x0c))
-    for r, m in sorted(samps.items()): ress.append((f'sampler_s{r}', 3, 0, 0, 0, r, 1, 0))
+    names = {}
+    for r, state in inline_samplers:
+        if r not in samps or r in names:
+            raise ValueError(f'Missing or duplicate inline sampler s{r}')
+        names[r] = sampler_name(r, state)
+        if bool(state & 256) != (samps[r] == 1):
+            raise ValueError(f'Inconsistent comparison sampler s{r}')
+    for r in sorted(samps):
+        ress.append((names.get(r, f'sampler_s{r}'), 3, 0, 0, 0, r, 1, 0))
     ress.extend(buffers)
     nvar = 10 if sm5 else 6
     hdr = 28
@@ -171,13 +195,13 @@ def build_rdef(major, minor, cbs, texs, samps, buffers):
     data += bytes(strs); data += b'\0' * (-len(data) % 4)
     return data
 
-def add_rdef(dx, min_registers=None):
-    """Rebuild reflection, optionally expanding cbN_data for remapped scalar reads."""
+def add_rdef(dx, min_registers=None, *, inline_samplers=()):
+    """Rebuild reflection with register relocations and Unity inline sampler states."""
     if min_registers is not None and not isinstance(min_registers, dict):
         raise ValueError('min_registers must map constant-buffer slots to register counts')
     ch = chunks(dx)
     if any(f == b'RDEF' for f, _ in ch):
-        if min_registers:
+        if min_registers or inline_samplers:
             raise ValueError('Cannot expand an existing RDEF chunk')
         return dx
     shdr = next(d for f, d in ch if f in (b'SHDR', b'SHEX'))
@@ -189,7 +213,7 @@ def add_rdef(dx, min_registers=None):
         if type(minimum) is not int or not 0 <= minimum <= 4096 or cbs[slot] > 4096:
             raise ValueError(f'Invalid cb{slot} size, expected at most 4096 registers')
         cbs[slot] = max(minimum, cbs[slot])
-    rdef = (b'RDEF', build_rdef(*decls))
+    rdef = (b'RDEF', build_rdef(*decls, inline_samplers=inline_samplers))
     new = [rdef] + [(f, d) for f, d in ch]
     n = len(new); off = 32 + 4 * n; body = b''; offs = []
     for f, d in new:
