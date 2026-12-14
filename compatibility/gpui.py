@@ -212,8 +212,9 @@ def require_private(data):
     if resolved.is_relative_to(out):
         parts = resolved.relative_to(out).parts
         # assemble.py builds under <stage>/<temporary directory>/<app> before signing.
-        require(len(parts) == 6 and parts[0].startswith(".foy-stage-") and parts[1].startswith("tmp")
-                and parts[2:] == (APP_NAME, "Contents", "Resources", "Data"),
+        require(len(parts) >= 6 and parts[-6].startswith(".foy-stage-") and parts[-5].startswith("tmp")
+                and not any(p.lower().endswith(".app") or p.startswith(".foy-") for p in parts[:-6])
+                and parts[-4:] == (APP_NAME, "Contents", "Resources", "Data"),
                 "expected a private assembly copy")
 
 

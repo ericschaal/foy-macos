@@ -1,6 +1,7 @@
 """Verify viewer preload ordering and serialized references without launching Unity."""
 from itertools import permutations
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -14,7 +15,7 @@ from renderer.scene import NAME, ROOT
 
 
 SCRATCH = ROOT / ".build/camera-review"
-DATA = ROOT / "out" / f"{NAME}.app/Contents/Resources/Data"
+DATA = Path(os.environ.get("FOY_CANDIDATE_DIR", ROOT / "out")) / f"{NAME}.app/Contents/Resources/Data"
 
 
 class Fixture(unittest.TestCase):

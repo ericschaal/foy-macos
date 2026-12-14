@@ -9,7 +9,10 @@ import lz4.block
 import UnityPy
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT.parents[1] / "game" / "Survival Fountain of Youth_Data"
+sys.path.insert(0, str(ROOT.parents[1]))
+from paths import DATA_NAME, get_game
+
+DATA = get_game() / DATA_NAME
 sys.path.insert(0, str(ROOT / "tools"))
 import inject
 import layout

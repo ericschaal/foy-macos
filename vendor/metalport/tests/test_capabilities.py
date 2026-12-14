@@ -10,6 +10,10 @@ import lz4.block
 import UnityPy
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+from paths import DATA_NAME, get_game
+
+BUILTIN = get_game() / DATA_NAME / "Resources/unity_builtin_extra"
 sys.path.insert(0, str(ROOT / "vendor/metalport/tools"))
 import capabilities
 import inject
@@ -89,9 +93,9 @@ class CapabilityTests(unittest.TestCase):
             with self.subTest(reason=reason), self.assertRaises(ValueError):
                 capabilities.select(tree, blobs)
 
-    @unittest.skipUnless((ROOT / "game").is_dir() and H2M.is_file(), "Local data and compiler required")
+    @unittest.skipUnless(BUILTIN.is_file() and H2M.is_file(), "Local data and compiler required")
     def test_renamed_real_shader_preserves_fallback_and_converts_unrelated_pass(self):
-        path, = (ROOT / "game").glob("*_Data/Resources/unity_builtin_extra")
+        path = BUILTIN
         trees = (obj.read_typetree() for obj in UnityPy.load(str(path)).file.objects.values()
                  if obj.type.name == "Shader")
         tree = next(t for t in trees if capabilities.select(t).alternatives)

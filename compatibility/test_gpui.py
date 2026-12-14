@@ -23,7 +23,9 @@ class DispatchPlanning(unittest.TestCase):
         out = gpui.ROOT / "out"
         data = Path(APP_NAME) / "Contents/Resources/Data"
         gpui.require_private(out / ".foy-stage-example/tmp123" / data)
-        for root in (out, out / ".foy-backup-example", out / ".foy-stage-example", SOURCE, OVERLAY):
+        gpui.require_private(out / "Custom output/.foy-stage-example/tmp123" / data)
+        for root in (out, out / ".foy-backup-example", out / ".foy-stage-example", SOURCE, OVERLAY,
+                     out / APP_NAME / ".foy-stage-example/tmp123"):
             with self.subTest(root=root), self.assertRaisesRegex(ValueError, "private assembly"):
                 gpui.require_private(root / data)
 
