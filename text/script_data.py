@@ -45,6 +45,13 @@ def emit(pe, package, sources, output):
             total += 1
     if i != len(files) or j != len(types):
         raise ValueError("Incomplete MonoScript tables")
+    write_manifest(output, files, types, len(order), total)
+    # AssemblyInfo and editor-only files have no player script entries.
+    return order + sorted(set(sources) - set(order)), {"files": len(order), "types": total}
+
+
+def write_manifest(output, files, types, count, total):
+    """Write Unity's generated MonoScript metadata for a player assembly."""
 
     def array(data):
         return "new byte[] { " + ",".join(map(str, data)) + " }"
@@ -68,11 +75,9 @@ internal class UnitySourceGeneratedAssemblyMonoScriptTypes_v1
     private static MonoScriptData Get() => new MonoScriptData {{
         FilePathsData = {array(files)},
         TypesData = {array(types)},
-        TotalFiles = {len(order)},
+        TotalFiles = {count},
         TotalTypes = {total},
         IsEditorOnly = false
     }};
 }}
 """)
-    # AssemblyInfo and editor-only files have no player script entries.
-    return order + sorted(set(sources) - set(order)), {"files": len(order), "types": total}

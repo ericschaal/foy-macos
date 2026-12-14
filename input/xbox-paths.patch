@@ -1,0 +1,12 @@
+--- a/Plugins/XInput/XInputSupport.cs
++++ b/Plugins/XInput/XInputSupport.cs
+@@ -27,7 +27,9 @@
+ #if UNITY_STANDALONE_OSX || UNITY_EDITOR_OSX
+             InputSystem.RegisterLayout<XboxGamepadMacOS>(
++                name: nameof(XboxGamepadMacOS) + "::XInputControllerWindows",
+                 matches: new InputDeviceMatcher().WithInterface("HID")
+                     .WithProduct("Xbox.*Wired Controller"));
+             InputSystem.RegisterLayout<XboxOneGampadMacOSWireless>(
++                name: nameof(XboxOneGampadMacOSWireless) + "::XInputControllerWindows",
+                 matches: new InputDeviceMatcher().WithInterface("HID")
+                     .WithProduct("Xbox.*Wireless Controller"));

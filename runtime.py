@@ -16,6 +16,9 @@ PLAYER = PAYLOAD / "Variations/macos_arm64_player_nondevelopment_mono/UnityPlaye
 PATCHED = RUNTIME / "patched/UnityPlayer.dylib"
 LIBS = RUNTIME / "monolibs"
 ROSLYN = RUNTIME / "roslyn"
+REFERENCE = RUNTIME / "unity-4.8-api/mscorlib.dll"
+REFERENCE_SHA = "800371597a06660e3f20251785d44cdab5edc681b9aa4b09120ad4a7ab2f9478"
+REFERENCE_MEMBER = Path("Unity/Unity.app/Contents/UnityReferenceAssemblies/unity-4.8-api/mscorlib.dll")
 COMPILER_FILES = {
     "csc.dll": "278abd7cc65665656604a8696f3bc6b9ccd5fc24b84851006420e8646571c5f9",
     "csc.deps.json": "0c52966d0d522d9bc8d9b3e0a4c2d617ac9f4ae39eafab2617884ad6af3ab97a",
@@ -75,6 +78,7 @@ def extract_editor_components(pkg):
         src.seek(header_size + toc_size + int(payload.findtext("data/offset")))
         dest = Path(temp) / "mono"
         compiler = Path(temp) / "roslyn"
+        reference = Path(temp) / "reference"
         compiler.mkdir()
         with gzip.GzipFile(fileobj=src) as cpio:
             while True:
@@ -88,7 +92,10 @@ def extract_editor_components(pkg):
                     break
                 relative = Path(name.partition("/lib/mono/")[2])
                 tool = Path(name)
-                if (stat.S_ISREG(mode) and tool.name in COMPILER_FILES and
+                if stat.S_ISREG(mode) and tool == REFERENCE_MEMBER:
+                    with reference.open("xb") as target:
+                        target.write(cpio.read(size))
+                elif (stat.S_ISREG(mode) and tool.name in COMPILER_FILES and
                         tool.parent == Path("Unity/Unity.app/Contents/DotNetSdkRoslyn")):
                     with (compiler / tool.name).open("xb") as target:
                         target.write(cpio.read(size))
@@ -104,10 +111,29 @@ def extract_editor_components(pkg):
             if not (dest / variant / "mscorlib.dll").is_file():
                 raise ValueError(f"Missing {variant} libraries")
         check_compiler(compiler)
+        if not reference.is_file() or digest(reference) != REFERENCE_SHA:
+            raise ValueError("Missing or unexpected editor reference assembly")
+        if REFERENCE.is_symlink() or REFERENCE.parent.is_symlink():
+            raise ValueError("Linked editor references are not supported")
+        if not REFERENCE.exists():
+            REFERENCE.parent.mkdir(exist_ok=True)
+            reference.rename(REFERENCE)
         if not LIBS.exists():
             dest.rename(LIBS)
         if not ROSLYN.exists():
             compiler.rename(ROSLYN)
+
+
+def editor_reference():
+    """Compile against the editor API. The Mac player still uses its own Mono library."""
+    if not REFERENCE.exists() and not REFERENCE.is_symlink():
+        pkg = RUNTIME / "editor.pkg"
+        fetch(pkg, EDITOR_URL, EDITOR_SHA)
+        extract_editor_components(pkg)
+    if (REFERENCE.is_symlink() or REFERENCE.parent.is_symlink() or not REFERENCE.is_file()
+            or digest(REFERENCE) != REFERENCE_SHA):
+        raise ValueError("Unexpected editor mscorlib reference")
+    return REFERENCE
 
 
 def main():

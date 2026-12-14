@@ -17,6 +17,7 @@ import UnityPy
 
 from runtime import ROOT, PLAYER, PAYLOAD, LIBS, PATCH_SHA, PATCHED, COMPILER_FILES, digest
 from compatibility import gpui, meshes
+from input import build as input_package
 
 NAME = "Survival Fountain of Youth"
 BUILD = ROOT / ".build"
@@ -155,6 +156,7 @@ def managed(dest):
     engine = index(PAYLOAD / "Variations/mono/Managed")
     win, mac = (index(LIBS / v) for v in ("unityjit-win32", "unityjit-macos"))
     wrapper = STEAM / "stage/Contents/Resources/Data/Managed"
+    controller = input_package.verify_stage()
     sources = {}
     inventory = read_json(ROOT / "build-inventory.json")["managed"]
     for orig in sorted((DATA / "Managed").glob("*.dll")):
@@ -163,6 +165,8 @@ def managed(dest):
             require(digest(orig) == inventory[name]["sha256"], f"Wrong assembly build: {name}")
         if name == TEXT_DLL:
             path, label = TEXT / TEXT_DLL, "TextMesh Pro 3.0.6 source build"
+        elif name == controller.name:
+            path, label = controller, "Unity Input System 1.6.3 macOS"
         elif (wrapper / name).is_file():
             path, label = wrapper / name, "Steamworks.NET macOS"
         elif name in engine:
@@ -190,7 +194,10 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
                   player="2022.3.7f1", arch="arm64", graphics=read_json(GRAPHICS / "coverage.json"),
                   steam=read_json(STEAM / "verification.json"))
     report["text"] = text_package()
+    report["input"] = read_json(input_package.BUILD / "verification.json")
     report["managed"] = managed(data / "Managed")
+    require(report["managed"][input_package.DLL]["sha256"] == report["input"]["sha256"],
+            "The input library changed during assembly")
     require(report["managed"][TEXT_DLL]["sha256"] == report["text"]["sha256"],
             "The text library changed during assembly")
     report["settings"] = settings(data / "globalgamemanagers", diagnostic, shadow32=shadow32)
@@ -250,6 +257,7 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
     for subdir in ["PlugIns", "Resources/Notices"]:
         shutil.copytree(STEAM / "stage/Contents" / subdir, contents / subdir)
     clone(TEXT / "LICENSE.md", resources / "Notices/TextMeshPro.md")
+    clone(input_package.BUILD / "LICENSE.md", resources / "Notices/InputSystem.md")
     shutil.copytree(TEMPLATE / "Resources/MainMenu.nib", resources / "MainMenu.nib")
     icon(resources / "PlayerIcon.icns", work)
     info = plistlib.loads((TEMPLATE / "Info.plist").read_bytes())
