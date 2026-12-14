@@ -1,0 +1,205 @@
+// Opt-in timing of an already playable, isolated diagnostic world.
+using System;
+using System.Collections.Generic;
+using System.Text;
+using UnityEngine;
+
+namespace FoyDiagnostics
+{
+    public sealed partial class StartupProbe
+    {
+        enum PerfPhase { Idle, Warming, Sampling, Draining, Restoring, Complete, Cancelled }
+
+        readonly string performanceMode = Environment.GetEnvironmentVariable("FOY_PROBE_PERFORMANCE");
+        PerfPhase perf;
+        int originalWidth, originalHeight, originalVsync, originalCap, originalQuality, originalMip;
+        FullScreenMode originalMode;
+        bool resized, timingEnabled;
+        int sampleIndex, wantedWidth, wantedHeight, sampleFrame, focusedFrames, restoredFrames;
+        double requestedAt, stableSince, sampleStart, sampleEnd;
+        ulong latestStamp;
+        FrameTiming[] latest;
+        List<double> observed;
+        List<FrameTiming> timings;
+
+        static string PerformanceDisplay() =>
+            $"\"width\":{Screen.width},\"height\":{Screen.height},\"mode\":{(int)Screen.fullScreenMode}," +
+            $"\"quality\":{QualitySettings.GetQualityLevel()},\"mip_limit\":{QualitySettings.globalTextureMipmapLimit}," +
+            $"\"vsync\":{QualitySettings.vSyncCount},\"target_fps\":{Application.targetFrameRate}";
+
+        bool CheckPerformance()
+        {
+            if (performanceMode != "1" && performanceMode != "compare") return true;
+            if (perf != PerfPhase.Idle) return perf == PerfPhase.Complete;
+            originalWidth = Screen.width;
+            originalHeight = Screen.height;
+            originalMode = Screen.fullScreenMode;
+            originalVsync = QualitySettings.vSyncCount;
+            originalCap = Application.targetFrameRate;
+            originalQuality = QualitySettings.GetQualityLevel();
+            originalMip = QualitySettings.globalTextureMipmapLimit;
+            observed = new List<double>(8192);
+            timings = new List<FrameTiming>(8192);
+            latest = new FrameTiming[1];
+            Emit("performance_begin", PerformanceDisplay());
+            WarmPerformance(originalWidth, originalHeight);
+            return false;
+        }
+
+        void WarmPerformance(int width, int height)
+        {
+            perf = PerfPhase.Warming;
+            requestedAt = Now;
+            stableSince = -1;
+            wantedWidth = width;
+            wantedHeight = height;
+            observed.Clear();
+            timings.Clear();
+            focusedFrames = 0;
+            if (sampleIndex > 0)
+            {
+                resized = true;
+                Screen.SetResolution(width, height, originalMode);
+            }
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+            timingEnabled = FrameTimingManager.IsFeatureEnabled();
+        }
+
+        void RestorePerformance()
+        {
+            QualitySettings.vSyncCount = originalVsync;
+            Application.targetFrameRate = originalCap;
+            // Supersede even a pending resize that has yet to reach the end of the frame.
+            if (resized || Screen.width != originalWidth || Screen.height != originalHeight ||
+                Screen.fullScreenMode != originalMode)
+                Screen.SetResolution(originalWidth, originalHeight, originalMode);
+        }
+
+        void CancelPerformance()
+        {
+            if (perf == PerfPhase.Idle || perf == PerfPhase.Complete || perf == PerfPhase.Cancelled) return;
+            perf = PerfPhase.Cancelled;
+            RestorePerformance();
+            Emit("performance_cancelled", $"\"index\":{sampleIndex}");
+        }
+
+        void TickPerformance()
+        {
+            if (perf == PerfPhase.Idle || perf == PerfPhase.Complete) return;
+            if (perf == PerfPhase.Cancelled)
+            {
+                StopHost("performance_interrupted");
+                return;
+            }
+            double now = Now;
+            bool quality = originalQuality == QualitySettings.GetQualityLevel() &&
+                           originalMip == QualitySettings.globalTextureMipmapLimit;
+            if (perf == PerfPhase.Restoring)
+            {
+                bool restored = quality && Screen.width == originalWidth && Screen.height == originalHeight &&
+                    Screen.fullScreenMode == originalMode && QualitySettings.vSyncCount == originalVsync &&
+                    Application.targetFrameRate == originalCap;
+                restoredFrames = restored ? restoredFrames + 1 : 0;
+                if (restoredFrames >= 2)
+                {
+                    perf = PerfPhase.Complete;
+                    Emit("performance_restored", PerformanceDisplay());
+                }
+                else if (now - requestedAt > 5) StopHost("performance_restore");
+                return;
+            }
+            bool settled = quality && Screen.width == wantedWidth && Screen.height == wantedHeight &&
+                Screen.fullScreenMode == originalMode && QualitySettings.vSyncCount == 0 &&
+                Application.targetFrameRate == -1;
+            if (!settled)
+            {
+                if (perf != PerfPhase.Warming) { StopHost("performance_changed"); return; }
+                stableSince = -1;
+                if (now - requestedAt > 3)
+                {
+                    if (sampleIndex > 0 && wantedWidth > originalWidth)
+                        WarmPerformance(originalWidth * 3 / 4, originalHeight * 3 / 4);
+                    else StopHost("performance_display");
+                }
+                return;
+            }
+            if (timingEnabled) FrameTimingManager.CaptureFrameTimings();
+            if (perf == PerfPhase.Warming)
+            {
+                if (stableSince < 0) stableSince = now;
+                if (now - stableSince < 5) return;
+                sampleStart = sampleEnd = now;
+                sampleFrame = Time.frameCount;
+                perf = PerfPhase.Sampling;
+                return;
+            }
+            int elapsedFrames = Time.frameCount - sampleFrame;
+            if (perf == PerfPhase.Sampling)
+            {
+                if (elapsedFrames != observed.Count + 1 || now <= sampleEnd)
+                {
+                    StopHost("performance_gap");
+                    return;
+                }
+                observed.Add((now - sampleEnd) * 1000);
+                if (Application.isFocused) ++focusedFrames;
+                sampleEnd = now;
+                if (sampleEnd - sampleStart >= 30) perf = PerfPhase.Draining;
+            }
+            // Unity 2022.3 returns a frame four frames later. Keep the display
+            // fixed until the last measured frame's result could have arrived.
+            const int delay = 4;
+            int measured = elapsedFrames - delay;
+            if (timingEnabled && measured >= 0 && measured < observed.Count &&
+                FrameTimingManager.GetLatestTimings(1, latest) == 1 && latest[0].frameStartTimestamp > latestStamp)
+            {
+                latestStamp = latest[0].frameStartTimestamp;
+                timings.Add(latest[0]);
+            }
+            if (perf != PerfPhase.Draining || timingEnabled && measured < observed.Count - 1) return;
+            EmitPerformance();
+            if (sampleIndex == 0 && performanceMode == "compare")
+            {
+                ++sampleIndex;
+                bool larger = originalWidth <= 1280 && originalHeight <= 720;
+                int divisor = larger ? 2 : 4;
+                WarmPerformance(originalWidth * 3 / divisor, originalHeight * 3 / divisor);
+                return;
+            }
+            perf = PerfPhase.Restoring;
+            requestedAt = Now;
+            RestorePerformance();
+        }
+
+        static string TimingNumber(double n) => double.IsNaN(n) || double.IsInfinity(n) ? "null" : Number(n);
+
+        void EmitPerformance()
+        {
+            // Format only after the timed interval. No per-frame log writes,
+            // process timestamps, camera transforms, user names or identifiers.
+            var data = new StringBuilder(PerformanceDisplay());
+            data.Append($",\"index\":{sampleIndex},\"timing_enabled\":{Bool(timingEnabled)}," +
+                        $"\"warmup_seconds\":{Number(sampleStart - stableSince)},\"start\":{Number(sampleStart)}," +
+                        $"\"end\":{Number(sampleEnd)},\"focused_frames\":{focusedFrames},\"observed_ms\":[");
+            for (int i = 0; i < observed.Count; ++i)
+            {
+                if (i != 0) data.Append(',');
+                data.Append(Number(observed[i]));
+            }
+            data.Append("],\"timings_ms\":[");
+            int synced = 0;
+            for (int i = 0; i < timings.Count; ++i)
+            {
+                FrameTiming t = timings[i];
+                if (t.syncInterval > 0) ++synced;
+                if (i != 0) data.Append(',');
+                data.Append($"[{TimingNumber(t.cpuFrameTime)},{TimingNumber(t.cpuMainThreadFrameTime)}," +
+                            $"{TimingNumber(t.cpuMainThreadPresentWaitTime)},{TimingNumber(t.cpuRenderThreadFrameTime)}," +
+                            $"{TimingNumber(t.gpuFrameTime)}]");
+            }
+            data.Append($"],\"sync_frames\":{synced}");
+            Emit("performance_window", data.ToString());
+        }
+    }
+}
