@@ -81,7 +81,8 @@ menu shows Off. The [post-processing source](postprocessing/README.md) selects
 the effective mode without editing the saved game preference. Use `--aa game`
 to follow the current menu selection again. `--aa off` actively disables AA.
 The override leaves texture detail, shadows, foliage, ambient occlusion
-and all other preset choices to the game.
+and all other preset choices to the game. [Two live preset tests](diagnostics/README.md#changing-presets-with-and-without-taa)
+compared the saved choices and active camera on Low, High and Ultra.
 
 TAA reduced rapid brightness variation in a stationary foliage crop by 66% at
 720p and 68% at 1080p against FXAA on Low on the test M5 Pro. Sudden turns

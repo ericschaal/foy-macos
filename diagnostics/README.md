@@ -266,6 +266,15 @@ jitter advances. Under game control the context must follow the table
 (0, 2, 2, 1, 0), with temporal processing inactive and no jitter advances
 over the same interval. These checks do not measure image quality.
 
+On 14 December 2026 both private host runs passed all five steps with the
+game's original memory budgets. Unity's reported quality index stayed at 0.
+The live settings and saved preset fields matched the table on both runs.
+Under game control the camera used Off, SMAA, SMAA, FXAA and Off. With the
+override it used TAA for all five steps, with 16 sampling advances per step.
+Both players exited normally. Each strict run failed with ten Unity errors
+while loading and nine during shutdown. Neither run logged an error during
+gameplay.
+
 ### Measuring foliage shimmer
 
 Use `python diagnostics/host.py --reload --low-memory --flicker --seconds 360`
