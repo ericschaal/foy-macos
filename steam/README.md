@@ -1,0 +1,27 @@
+# Steam support for the local Mac prototype
+
+Run `python3 steam/build.py` from the repository after preparing the Mac Mono support module. The build needs an ARM64 Python 3.9+ interpreter, the .NET SDK, Git and Apple's command-line developer tools. No Python packages are needed for this step. The first run downloads [Steamworks.NET 20.1.0](https://github.com/rlabrecque/Steamworks.NET/releases/tag/20.1.0) into the ignored build directory. Use `--payload` to point to a different extracted Unity module and `--data` for the supplied Windows data folder.
+
+The script compiles the original runtime sources for Unity macOS, selects the ARM64 slice of the SDK 1.53a library, signs the local bundle and runs offline checks. The native library declares macOS 11.0 and ARM64, which are compatible with M1. The M1 runtime and performance still need hardware testing.
+
+Merge `.build/steam/stage/Contents/` into the prototype app's `Contents/` **after copying the game assemblies and before signing the app**. The overlay supplies the following files.
+
+* `Resources/Data/Managed/com.rlabrecque.steamworks.net.dll` replaces the Windows-specific managed wrapper.
+* `PlugIns/steam_api.bundle` supplies the matching native library for the wrapper's `steam_api` imports.
+* `Resources/Notices/Steamworks.NET.txt` carries the wrapper license.
+
+The wrapper uses the upstream exception logger, `UnityEngine.Debug.LogException`. The shipped Windows wrapper forwards exceptions to the game's `D.LogException` helper. The Mac build has the same public signatures and uses the upstream 4-byte callback packing. The original gameplay and Photon assemblies stay unchanged.
+
+## What the checks prove
+
+The builder starts two isolated instances of Unity's Mac Mono VM to compare the original and rebuilt wrapper's assembly identity, exported types, public member signatures and native imports. [CheckLayout.cs](CheckLayout.cs) tests the new wrapper's pack-size sentinel, manual callback structure and the three stats callbacks used by `Platforms.SteamPlatform`. It never calls `SteamAPI.Init`.
+
+For Steam build 26728037, all 924 wrapper imports exported by the supplied Windows DLL were also exported on ARM64. Six additional wrapper declarations are missing on both platforms. Those names appear in `.build/steam/verification.json`. The separate encrypted-ticket SDK isn't shipped with this game and its optional imports are excluded from that count. The official wrapper's `DllCheck.Test()` is a no-op in this build, so the script verifies hashes, symbols and code signatures independently.
+
+## Live checks
+
+Use the signed-in Mac Steam client and a license for app 1967630. For a direct local development launch follow [Valve's app-ID instructions](https://partner.steamgames.com/doc/sdk/api) with `steam_appid.txt` containing `1967630` in the executable directory and that directory as the process working directory. Keep the helper file local to the development launch. The builder leaves Steam, the original game and saves untouched.
+
+* If the app exits before the menu, check the Unity log for a missing `steam_api` library or invalid code signature. `SteamPlatform.Awake` also exits when Steam requests a relaunch or initialization fails.
+* If native initialization succeeds but the wrapper reports failure, [Steamworks.NET initializes a client interface table](https://github.com/rlabrecque/Steamworks.NET/blob/53d17180582752d7d8c9a757742da3a52dfc33d4/com.rlabrecque.steamworks.net/Runtime/Steam.cs#L304-L409). A missing interface can fail this second stage. Confirm the matching bundle is loaded.
+* Confirm Steam identity, callback delivery and owned DLC before testing rooms. Use two different licensed accounts, the same game build and the same Photon region. For this build the matchmaking version is `Coop_1842`. Test joining a stock Windows host and a Windows player joining a Mac host. Follow the [co-op checklist](../PORTING.md) to check scene transitions, synchronisation and save/rejoin.
