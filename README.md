@@ -57,6 +57,8 @@ A fresh conversion follows the game. Use its graphics menu to pick Low,
 High, Ultra or another preset, change the resolution and switch window
 mode. Neither the CLI nor the launcher sends screen or quality arguments.
 With **Use game setting**, the selected preset also controls AA.
+The playable app keeps the original native-resolution and fullscreen
+defaults. You can resize the Mac window in windowed mode.
 
 The launcher's **Play** button saves and starts the game. **Save** records
 the choice for the next launch. **Restore Defaults** gives AA back to the

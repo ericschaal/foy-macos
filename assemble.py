@@ -86,10 +86,13 @@ def settings(dest, diagnostic=False, *, shadow32=False, compact=False):
                     changes[key] = {"prefer32BitShadowMaps": [False, True]}
         elif kind == "PlayerSettings":
             fields = tree
-            update = dict(defaultScreenWidth=1920, defaultScreenHeight=1080, fullscreenMode=3,
-                          defaultIsNativeResolution=False, resizableWindow=True, macRetinaSupport=True)
+            # Keep the game's native-resolution and full-screen defaults. A Mac
+            # window remains resizable when the player chooses windowed mode.
+            update = dict(resizableWindow=True)
             if diagnostic:
-                update.update(companyName="FOY Diagnostics", productName="FOY Network Test", enableFrameTimingStats=True)
+                update.update(companyName="FOY Diagnostics", productName="FOY Network Test", enableFrameTimingStats=True,
+                              defaultScreenWidth=1920, defaultScreenHeight=1080, fullscreenMode=3,
+                              defaultIsNativeResolution=False)
         else:
             require(len(tree["m_QualitySettings"]) == 1, "Unexpected quality settings")
             fields = tree["m_QualitySettings"][0]

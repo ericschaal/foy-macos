@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # The package tests require compiled assemblies. Other mixed suites have
 # fixture-only classes alongside checks of a supplied game or converted app.
 SUBSETS = {
+    "test_assembly": (),
     "input.test_build": (),
     "text.test_build": (),
     "postprocessing.test_build": (),

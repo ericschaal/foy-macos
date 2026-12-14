@@ -15,7 +15,7 @@ from . import environment, publish, settings
 
 BUILD = environment.BUILD
 TESTS = (
-    "test_runtime", "test_source_check", "test_mac_settings", "test_maintenance",
+    "test_runtime", "test_source_check", "test_mac_settings", "test_maintenance", "test_assembly",
     "converter.test_settings", "converter.test_publish", "converter.test_cli",
     "compatibility.test_audit", "compatibility.test_mesh_access", "compatibility.test_managed_mesh",
     "compatibility.test_gpui", "diagnostics.test_lobby", "diagnostics.test_host",
