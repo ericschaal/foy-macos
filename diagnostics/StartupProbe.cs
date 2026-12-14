@@ -89,6 +89,7 @@ namespace FoyDiagnostics
             }
             screenshots = Environment.GetEnvironmentVariable("FOY_PROBE_SCREENSHOTS") != "0"
                           && !Application.isBatchMode;
+            traceErrors = isolated && hostTest && Environment.GetEnvironmentVariable("FOY_PROBE_TRACE_ERRORS") == "1";
             double.TryParse(Environment.GetEnvironmentVariable("FOY_PROBE_SECONDS"),
                             NumberStyles.AllowDecimalPoint, Inv, out timeout);
             Application.SetStackTraceLogType(LogType.Error, StackTraceLogType.ScriptOnly);
@@ -137,6 +138,7 @@ namespace FoyDiagnostics
                 }
             if (type != LogType.Warning || reported.Add(type + category))
                 Emit("unity_log", $"\"severity\":\"{type}\",\"category\":\"{category}\"");
+            if (traceErrors && type != LogType.Warning) TraceError(category, message);
         }
 
         void Status()

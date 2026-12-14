@@ -77,6 +77,7 @@ namespace FoyDiagnostics
         // Queue one input for the next update, then observe the real camera.
         void LateUpdate()
         {
+            if (traceErrors) ObserveCrestLate();
             if (overridePhase != null && overridePhase != "done" && !stopping && hostStep != "stop")
             {
                 try { TickOverride(); }
@@ -278,6 +279,7 @@ namespace FoyDiagnostics
                     $"\"vsync\":{QualitySettings.vSyncCount},\"target_fps\":{Application.targetFrameRate}," +
                     $"\"shadows_m\":{Number(QualitySettings.shadowDistance)},\"textures\":{Texture.currentTextureMemory}");
                 Emit("playable", $"\"restored\":{Bool(restored)},\"seconds\":{Number(Now - readySince)}");
+                TracePlayer();
                 if (!reload) sceneName = LoadManager.Instance.GetLastLoadedSceneName();
                 Menu.Instance.ShowGameMenu();
                 Advance(reload ? "quit_menu" : "save_menu");

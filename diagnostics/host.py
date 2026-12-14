@@ -433,7 +433,7 @@ def pad_report(events):
 
 def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12, flicker=False,
         performance=None, temporal=False, lighting=False, shadow_study=False, controllers=False, pad_test=False,
-        shadow_trace=False, check_taa=None):
+        shadow_trace=False, check_taa=None, trace_errors=False):
     if not valid_override_mode(**locals()):
         raise ValueError("--check-taa requires --reload --low-memory without other tests or captures")
     exe, version, identifier = check_bundle(host=True)
@@ -453,6 +453,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                FOY_PROBE_MENU="private-reload" if reload else "private-host",
                FOY_PROBE_LOOK="1" if look else "0",
                FOY_PROBE_CHECK_TAA=check_taa or "",
+               FOY_PROBE_TRACE_ERRORS="1" if trace_errors else "0",
                FOY_PROBE_FLICKER="1" if flicker else "0",
                FOY_PROBE_TEMPORAL="1" if temporal else "0",
                FOY_PROBE_LIGHTING="trace" if shadow_trace else "shadows" if shadow_study else "1" if lighting else "0",
@@ -548,6 +549,8 @@ def parse_args(argv=None):
     parser.add_argument("--reload", action="store_true", help="Reload this test profile's quicksave")
     parser.add_argument("--seconds", type=int, default=190, help="In-game timeout in seconds")
     parser.add_argument("--capture", action="store_true", help="Keep local game frames in the private logs directory")
+    parser.add_argument("--trace-errors", action="store_true",
+                        help="Observe managed error callers, ocean readiness and controller lifetime")
     parser.add_argument("--validate", action="store_true", help="Require Apple Metal API and shader validation")
     parser.add_argument("--look", action="store_true", help="Verify four camera turns in a reloaded test world")
     parser.add_argument("--low-memory", action="store_true", help="Use a dedicated Low world at 720p and 30 FPS")

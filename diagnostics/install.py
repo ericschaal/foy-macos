@@ -18,7 +18,7 @@ REFS = ("mscorlib", "System", "System.Core", "netstandard", "UnityEngine.CoreMod
         "UnityEngine.ScreenCaptureModule", "UnityEngine.ImageConversionModule", "UnityEngine.UI",
         "UnityEngine.IMGUIModule", "UnityEngine.TextRenderingModule",
         "UnityEngine.PhysicsModule", "UnityEngine.VideoModule", "Unity.Mathematics", "Unity.Postprocessing.Runtime",
-        "Assembly-CSharp", "Newtonsoft.Json", "HBAO_Trial", "Unity.InputSystem", "Photon.Realtime", "PhotonClient",
+        "Assembly-CSharp", "Crest", "Newtonsoft.Json", "HBAO_Trial", "Unity.InputSystem", "Photon.Realtime", "PhotonClient",
         "com.rlabrecque.steamworks.net")
 
 
@@ -38,7 +38,8 @@ def build(managed):
                     ROOT / "diagnostics/PrivateHost.cs", ROOT / "diagnostics/ShadowChecks.cs",
                     ROOT / "diagnostics/ControllerChecks.cs", ROOT / "diagnostics/ShadowTrace.cs",
                     ROOT / "diagnostics/FlickerCapture.cs", ROOT / "diagnostics/LightingCapture.cs",
-                    ROOT / "diagnostics/FramePerformance.cs", ROOT / "diagnostics/OverrideChecks.cs")
+                    ROOT / "diagnostics/FramePerformance.cs", ROOT / "diagnostics/OverrideChecks.cs",
+                    ROOT / "diagnostics/ErrorTrace.cs", ROOT / "diagnostics/CrestObservation.cs")
     return (BUILD / DLL).read_bytes()
 
 
