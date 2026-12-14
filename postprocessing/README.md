@@ -27,8 +27,9 @@ Use `./foy fixes --prewarm` or `./foy fixes --no-prewarm` to change it
 without changing AA. All keys can appear in any order, at most once.
 The file must be UTF-8 without a byte order mark and at most 4096 bytes.
 Unknown fields, including legacy display settings, invalidate the file.
-If it is missing, unreadable or invalid, AA follows the game and warmup
-stays off.
+If it is missing, unreadable or invalid, AA follows the game and persistent
+warmup stays off. An explicit `play --prepare-shaders` applies for one
+launch independently of this file.
 
 [LayerPolicy.cs](LayerPolicy.cs) uses the nearest enclosing app bundle of
 `Application.dataPath`. Only active fullscreen perspective game cameras
@@ -53,8 +54,10 @@ The [converter](../graphics/warmup.py) writes a per-build list to
 game's passes, keywords, mesh layouts and scene membership. Keep it with
 the app. It is generated from local game data and does not belong in Git.
 
-With warmup enabled, [Warmup.cs](Warmup.cs) first considers entries from
-all scenes for shaders already resident in the player. It revisits relevant
+With warmup enabled, [Warmup.cs](Warmup.cs) requests the shader assets
+from the converter's [resource catalog](../graphics/warmup.py) using
+[`Resources.LoadAll<Shader>`](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Resources.LoadAll.html).
+It includes shader definitions across all scenes. It revisits relevant
 entries when Unity loads a scene. It never requests a level load, instantiates
 materials, changes camera settings or forces a graphics preset. It retains
 only the plan and the combinations already requested for each live shader
@@ -73,8 +76,10 @@ entries in the ranked plan can share
 a batch. This keeps frequently referenced passes near the front even when
 less common variants use the same shader. If Unity rejects one entry,
 other valid entries can still proceed. On the first post-processing
-context the player stops starting new batches after two seconds or 128
-requests. Later scene callbacks use 250 ms or 24 requests each. A call
+context the player stops starting new batches after two seconds or 2,048
+requests. The one-time `play --prepare-shaders` option lifts those two
+startup limits. Later scene callbacks always use 250 ms or 24 requests
+each. A call
 in progress can run past its time limit and the driver can finish work
 later. There is no per-frame warmup loop.
 

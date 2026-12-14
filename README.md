@@ -76,6 +76,7 @@ game and disables shader warmup. The CLI uses the same `foy-fixes.json`.
 | --- | --- | --- |
 | `--aa` | `game`, `taa`, `fxaa`, `smaa`, `off` | Applied to eligible game cameras on each render. Works when opening the game directly. |
 | Shader warmup | `--prewarm`, `--no-prewarm` | Optional. Tries to move work to startup and scene loads. Disabled by default. |
+| `play --prepare-shaders` | One launch | Start the game and submit the full shader list. Allow several minutes the first time. |
 | `convert --memory` | `game` or `compact` | Build-time texture streaming and upload budgets. Reconvert to switch. |
 
 **For foliage shimmer**, try `./foy fixes --aa taa`. Changes take effect on the
@@ -93,12 +94,25 @@ can leave a small trail. See [measurements](diagnostics/README.md#measuring-foli
 The straight [shadow cascade boundary](diagnostics/README.md#sharp-shadow-boundaries)
 remains visible in some scenes.
 
-**For first-use stalls**, try `./foy fixes --prewarm` or select **Warm up shaders**.
+**For first-use stalls**, choose how long you want to wait.
+
+* **Prepare the full list once.** Run `./foy play --prepare-shaders`.
+  This launches the game directly. The first launch can pause for several
+  minutes, so do this before joining a co-op session. It leaves the saved
+  warmup and AA settings alone.
+* **Limit startup work on normal launches.** Run `./foy fixes --prewarm`
+  or select **Warm up shaders**. The player tries the same list and stops
+  starting new batches after two seconds. A batch in progress can finish
+  later. Each scene load gets a smaller budget. Use `./foy fixes --no-prewarm`
+  to disable this independently of AA.
+
 The [warmup plan](graphics/README.md#optional-startup-and-scene-warmup)
-uses data from every scene. Unity submits eligible variants for resident
-shaders at startup and when scenes load. This can lengthen loading and
-cannot cover every pipeline created at runtime. Metal manages the compiled
-shader cache. Use `--no-prewarm` to stop warmup without affecting AA.
+uses data from all 17 scenes. Metal manages the on-disk compiler cache.
+The game can still create additional pipelines as weather, cameras,
+lighting, effects or render targets change.
+In an [offscreen test on an M5 Pro](renderer/README.md#measurements-with-the-complete-list),
+the full list took 104.5 seconds in warmup calls on the first run and
+0.28 seconds on the second. These timings exclude the rest of loading.
 
 **For an 8 GB Mac**, a starting point for testing is a smaller texture budget,
 a 720p window, Low or Medium and the game's 30 FPS limit. This profile still

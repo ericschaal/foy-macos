@@ -14,6 +14,10 @@ active, the menu can still show the game's saved value.
 **Warm up shaders** is off by default. Enabling it may reduce stutter
 and increase loading time. You can try it with any anti-aliasing choice.
 If the checkbox is unavailable, update the game with the converter.
+For a one-time full pass, quit the game and run
+`./foy play --prepare-shaders` from the converter directory. This opens
+the game directly and may delay startup by several minutes. It does
+not change the checkbox.
 
 **Play** saves both settings and opens the local game through Launch
 Services. **Save** records them without starting the game.

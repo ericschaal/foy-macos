@@ -28,6 +28,9 @@ evidence to skip preparation after a driver, hardware or content change.
 
 Enable **Warm up shaders** in the launcher or run `./foy fixes --prewarm`.
 Disable with `./foy fixes --no-prewarm`. The setting applies at next launch.
+To give the full list as long as it needs once, use
+`./foy play --prepare-shaders` with the game closed. It opens the game.
+Plan for a long initial wait on a new Mac or driver.
 The [source-built renderer](../postprocessing/README.md#shader-warmup)
 uses Unity's [ShaderWarmup API](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Experimental.Rendering.ShaderWarmup.html).
 It includes vertex layouts, which the synthetic link checks cannot predict.
@@ -39,15 +42,19 @@ the first compatible Metal subshader and same-tier vertex and fragment
 programs against material keywords, shadow settings, scene lights and
 serialized mesh channels. Duplicate shader names
 require an exact common pass, keyword set and vertex input mapping.
-Rows are ordered by the number of references. A scene mask allows the
-player to retry relevant rows when an island makes more shaders available.
+Rows are ordered by the number of references. The converter adds 58
+references to the original shader objects under a dedicated resource
+path. It preserves all 9,780 existing keys and the player's preload list.
+Unity can load just these shaders for warmup without opening levels or
+creating materials. A scene mask allows the player to retry relevant
+rows when an island loads.
 
 For Steam build 26728037 two independent builds produced the same
-157,180-byte file. It has 1,496 rows across 50 shader names, with 43 rows
-common to duplicate shader names. It covers 178,373 of the
+158,042-byte file. It has 1,505 rows across 51 shader names, with 45 rows
+common to duplicate shader names. It covers 192,085 of the
 201,227 material slots on 183,975 serialized mesh renderers. Each covered
 slot has at least one candidate. A slot can have many passes and a draw
-can use different keywords. **88.64% describes stored slots only.**
+can use different keywords. **95.46% describes stored slots only.**
 
 Inspect `warmup` in the output manifest for the plan digest, per-scene
 counts, exclusions and pass breakdown. Run the
@@ -57,12 +64,20 @@ for actual menu and gameplay measurements.
 
 | Excluded mesh material slots | Count |
 | --- | ---: |
-| Compressed mesh with no reliable packed vertex declaration | 13,712 |
 | Disabled renderer | 7,030 |
 | Ambiguous shader definitions | 1,340 |
 | Unassigned material or mesh | 758 |
 | Additional vertex stream with an unsupported stride | 12 |
 | Missing shader | 2 |
+
+**Compressed meshes.** The supported layout is a static triangle mesh
+with positions, normals, tangents and one or two two-component UV sets.
+The converter checks the compressed vectors and UV flags before inferring
+the layout. Two isolated tests, one using Metal and one without graphics,
+compared the predicted channels, formats, offsets, vertex count and stride
+with Unity's mesh APIs. All 44 matched. There were 27 meshes with a
+48-byte stride and 17 with a 56-byte stride. They account for 13,712
+slots. This analysis leaves every original mesh and shader intact.
 
 **Why use parallel PSO creation?** The first offscreen validation generated two
 nonfinite `TEXCOORD5` reports from instanced warmup draws. Repeating with

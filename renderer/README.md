@@ -48,15 +48,16 @@ index and fresh capture.
 
 Build the temporary lab from a conversion with shader warmup support.
 The [remapper](warmup_plan.py) checks the source plan and maps the original
-game scene indices to the chosen lab order. It retains all 1,496 startup
-entries, including 149 with no island trigger. The five islands reference
-1,347 distinct entries. Trigger counts are 621, 696, 675, 719 and 608 in
+game scene indices to the chosen lab order. It retains all 1,505 startup
+entries, including 151 with no island trigger. The five islands reference
+1,354 distinct entries. Trigger counts are 621, 696, 684, 719 and 608 in
 the default order. Some combinations occur on multiple islands.
 
 ```sh
 python renderer/build.py --warmup-lab --linked-test
 python -m renderer.run --warmup-tour off --low-memory
 python -m renderer.run --warmup-tour on --low-memory
+python -m renderer.run --warmup-tour prepare --offscreen --low-memory
 ```
 
 These runs use only the lab's own settings file and restore the previous
@@ -70,6 +71,9 @@ order. Metal may already have cached programs on this device.
 Use `--validate` separately to check Apple diagnostics. `--offscreen`
 requests one manual camera render per view in batch mode. This only tests
 execution and cannot establish interactive frame rates or visual parity.
+The **prepare** mode uses exactly the CLI's one-launch arguments with the
+lab's persistent option turned off. In batch mode it requires a submission
+for every row.
 
 ```sh
 python -m renderer.run --warmup-tour sweep --low-memory --validate
@@ -84,6 +88,37 @@ rows whose shaders were unavailable. Each run also records the time
 spent submitting requests, wall time and process memory peaks. The
 converter's plan is an inventory of candidates. A submission cannot
 establish that a real draw used the same Metal pipeline.
+
+#### Measurements with the complete list
+
+On 14 December 2026 the signed ARM64 viewer ran the following sequence
+on an M5 Pro with 48 GB of memory. Each row is a new process using the
+same bundle, low-memory settings, five islands, 14 offscreen camera
+draws and Metal validation disabled. The one-time option used the same
+arguments as `foy play --prepare-shaders`. The two **On** runs used the
+saved setting with no job arguments supplied by the test. The native
+entry selected parallel compilation.
+
+| Launch order | Unique rows submitted | Unity warmup time | Entire route | Peak footprint |
+| --- | ---: | ---: | ---: | ---: |
+| Prepare | 1,505 | 104.524 s | 180.08 s | 6.19 GiB |
+| Prepare again | 1,505 | 0.278 s | 34.79 s | 6.24 GiB |
+| On | 1,505 | 0.312 s | 35.90 s | 6.25 GiB |
+| Off | 0 | 0 s | 35.47 s | 6.22 GiB |
+| On again | 1,505 | 0.304 s | 36.97 s | 6.22 GiB |
+
+Each enabled run submitted 1,568 variants in 371 batches during startup.
+The extra 63 came from distinct live instances of the same shader names.
+There were no rejected batches or additional submissions on the later
+islands. All five runs completed all views.
+
+Unity warmup time includes plan parsing, shader asset loading, calls into
+the renderer and later scene scans. Driver work can continue afterward.
+The large drop on repeat launches is consistent with cache reuse. We
+did not clear system caches or count driver hits. Other work on the Mac
+could affect timing. Off ran after preparation. These data cannot show
+a cold comparison against Off, a gameplay frame-rate improvement, or
+memory headroom on an 8 GB M1.
 
 ```sh
 python renderer/build.py --linked-test --island 8 10
