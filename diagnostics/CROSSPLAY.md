@@ -6,9 +6,36 @@ appeared in the inspected join path. A second licensed Windows player is
 still needed to verify both directions.
 
 The [single-client checks](README.md) reached the EU lobby, hosted a private
-room on the Island of Hope, saved and reloaded on Mac. The host runs also
-reported Unity errors. Those milestones establish partial functionality.
-They do not establish a clean run, guest synchronization or recovery.
+room on the Island of Hope, saved and reloaded on Mac. After the
+[text package rebuild](../text/README.md), both Metal validation layers
+reported zero errors. Unity still reported errors during loading and exit.
+
+## Repeat the offline comparison
+
+After assembling the [playable app](../README.md), run these commands from
+the repository root with the build's Python environment.
+
+```sh
+python -m diagnostics.crossplay
+python -m unittest diagnostics.test_crossplay
+```
+
+The first command reads the Windows files, the Mac app and the build
+inventories. It prints a JSON report and exits with status 1 if a required
+check fails. It launches no app, contacts no services and reads no saves.
+The second command checks the verifier against synthetic files, including
+changed assemblies, reordered scenes, an injected probe and stale metadata.
+
+The report compares the six assemblies below, startup manifests, `app.info`,
+ordered scenes and scene streams. It resolves the Photon version through
+Unity's resource table on each side. It also checks the playable bundle's
+identity, the adjacent `steam_appid.txt`, the Mac wrapper digest and the
+presence of the native Steam library. If the copied installation includes
+its Steam manifest, the report checks its public app and build numbers.
+Otherwise `source_steam_manifest` is false and the tracked inventory supplies
+the expected numbers. The [native compatibility checks](../compatibility/README.md)
+cover ARM64 slices separately. A passing report still leaves the two-player
+tests below open.
 
 ## What matched in the playable bundle
 
@@ -19,11 +46,13 @@ files below. These prefixes identify the compared revisions.
 | Managed file | SHA-256 prefix on both platforms |
 | --- | --- |
 | `Assembly-CSharp.dll` | `5b83e186f6621aab` |
+| `Assembly-CSharp-firstpass.dll` | `f84043b1ad9c015c` |
 | `Photon.Realtime.dll` | `509c3ea90fe86009` |
 | `PhotonClient.dll` | `b551b383869ea210` |
+| `Photon.Chat.dll` | `40e1573a1b99c091` |
 | `Newtonsoft.Json.dll` | `a56146202232958f` |
 
-- [x] All 17 serialized level files match byte for byte. Build scene order,
+- [x] All 17 level files and five scene streams match byte for byte. Scene order,
   the scripting assembly list and startup callback registrations match too.
   The playable app contains no diagnostic assembly.
 - [x] The executable, Unity player, Mono runtime and native Steam library
