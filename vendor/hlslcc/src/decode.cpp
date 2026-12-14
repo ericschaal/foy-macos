@@ -748,10 +748,10 @@ const uint32_t* DecodeDeclaration(Shader* psShader, const uint32_t* pui32Token, 
             DecodeOperand(pui32Token + ui32OperandOffset, &psDecl->asOperands[0]);
 
             psShader->sInfo.GetResourceFromBindingPoint(RGROUP_UAV, psDecl->asOperands[0].ui32RegisterNumber, &psBinding);
-            psShader->sInfo.GetConstantBufferFromBindingPoint(RGROUP_UAV, psBinding->ui32BindPoint, &psBuffer);
-            psDecl->ui32BufferStride = psBuffer->ui32TotalSizeInBytes;
+            // The structure stride is the instruction's last token; RDEF can be stripped (Unity player builds).
+            psDecl->ui32BufferStride = pui32Token[ui32TokenLength - 1];
 
-            switch (psBinding->eType)
+            switch (psBinding ? psBinding->eType : RTYPE_UAV_RWSTRUCTURED)
             {
                 case RTYPE_UAV_RWSTRUCTURED_WITH_COUNTER:
                 case RTYPE_UAV_APPEND_STRUCTURED:
@@ -770,9 +770,8 @@ const uint32_t* DecodeDeclaration(Shader* psShader, const uint32_t* pui32Token, 
             psDecl->ui32NumOperands = 1;
             DecodeOperand(pui32Token + ui32OperandOffset, &psDecl->asOperands[0]);
 
-            psShader->sInfo.GetResourceFromBindingPoint(RGROUP_TEXTURE, psDecl->asOperands[0].ui32RegisterNumber, &psBinding);
-            psShader->sInfo.GetConstantBufferFromBindingPoint(RGROUP_TEXTURE, psBinding->ui32BindPoint, &psBuffer);
-            psDecl->ui32BufferStride = psBuffer->ui32TotalSizeInBytes;
+            // The structure stride is the instruction's last token; RDEF can be stripped (Unity player builds).
+            psDecl->ui32BufferStride = pui32Token[ui32TokenLength - 1];
             break;
         }
         case OPCODE_DCL_RESOURCE_RAW:

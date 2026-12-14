@@ -217,10 +217,15 @@ void ToMetal::AddMOVBinaryOp(const Operand *pDest, Operand *pSrc, uint32_t preci
     int srcSwizzleCount = pSrc->GetNumSwizzleElements();
     uint32_t writeMask = pDest->GetAccessMask();
 
-    const SHADER_VARIABLE_TYPE eSrcType = pSrc->GetDataType(psContext, pDest->GetDataType(psContext));
+    const SHADER_VARIABLE_TYPE eDestType = pDest->GetDataType(psContext);
+    const SHADER_VARIABLE_TYPE eSrcType = pSrc->GetDataType(psContext, eDestType);
     uint32_t flags = SVTTypeToFlag(eSrcType);
 
-    AddAssignToDest(pDest, eSrcType, srcSwizzleCount, precise, numParenthesis);
+    // Operand flags promote narrow integers to int/uint. Match the assignment
+    // to the emitted expression when moving between equally narrow registers.
+    const bool narrowIntegerMove = eSrcType == eDestType && (eSrcType == SVT_INT16 || eSrcType == SVT_UINT16);
+    const SHADER_VARIABLE_TYPE eExpressionType = narrowIntegerMove ? TypeFlagsToSVTType(flags) : eSrcType;
+    AddAssignToDest(pDest, eExpressionType, srcSwizzleCount, precise, numParenthesis);
     glsl << TranslateOperand(pSrc, flags, writeMask);
 
     AddAssignPrologue(numParenthesis);
@@ -705,8 +710,12 @@ void ToMetal::TranslateTexelFetch(
         }
         case REFLECT_RESOURCE_DIMENSION_TEXTURE2DMSARRAY:
         {
-            psContext->m_Reflection.OnDiagnostics("Multisampled texture arrays not supported in Metal (in texel fetch)", 0, true);
-            return;
+            glsl << TranslateOperand(&psInst->asOperands[1], TO_FLAG_UNSIGNED_INTEGER | TO_AUTO_EXPAND_TO_VEC2, 3 /* .xy */);
+            bcatcstr(glsl, ", ");
+            glsl << TranslateOperand(&psInst->asOperands[1], TO_FLAG_UNSIGNED_INTEGER, OPERAND_4_COMPONENT_MASK_Z); // Array index
+            bcatcstr(glsl, ", ");
+            glsl << TranslateOperand(&psInst->asOperands[3], TO_FLAG_UNSIGNED_INTEGER, OPERAND_4_COMPONENT_MASK_X); // Sample index
+            break;
         }
         case REFLECT_RESOURCE_DIMENSION_TEXTURECUBE:
         case REFLECT_RESOURCE_DIMENSION_TEXTURECUBEARRAY:
@@ -745,8 +754,12 @@ void ToMetal::TranslateTexelFetchOffset(
         }
         case REFLECT_RESOURCE_DIMENSION_TEXTURE2DMSARRAY:
         {
-            psContext->m_Reflection.OnDiagnostics("Multisampled texture arrays not supported in Metal (in texel fetch)", 0, true);
-            return;
+            glsl << TranslateOperand(&psInst->asOperands[1], TO_FLAG_UNSIGNED_INTEGER | TO_AUTO_EXPAND_TO_VEC2, 3 /* .xy */);
+            bformata(glsl, " + uint2(%d, %d), ", psInst->iUAddrOffset, psInst->iVAddrOffset);
+            glsl << TranslateOperand(&psInst->asOperands[1], TO_FLAG_UNSIGNED_INTEGER, OPERAND_4_COMPONENT_MASK_Z); // Array index
+            bcatcstr(glsl, ", ");
+            glsl << TranslateOperand(&psInst->asOperands[3], TO_FLAG_UNSIGNED_INTEGER, OPERAND_4_COMPONENT_MASK_X); // Sample index
+            break;
         }
         case REFLECT_RESOURCE_DIMENSION_TEXTURE1D:
         {
