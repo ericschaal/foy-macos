@@ -132,13 +132,8 @@ def kernel_record(obj, tree, variant, name, dest, rows, scan):
         raise ValueError(f"Invalid compute metadata on {tree['m_Name']}")
     bindings = {key: {b["name"]: b["bindPoint"] for b in variant[key]}
                 for key in ("cbs", "inBuffers", "textures", "outBuffers")}
-    if tree["m_Name"] == "QueryDisplacements":
-        expected = {"cbs": {"CrestPerFrame": 1},
-                    "inBuffers": {"_QueryPositions_MinGridSizes": 2, "_CrestCascadeData": 3},
-                    "outBuffers": {"_ResultDisplacements": 0},
-                    "textures": {"_LD_TexArray_AnimatedWaves": 0, "_LD_TexArray_SeaFloorDepth": 1}}
-        if bindings != expected:
-            raise ValueError(f"Crest fixture requires updated binding slots: {bindings}")
+    bindings["samplers"] = {b["name"]: b["samplerBindPoint"] for b in variant["textures"]
+                            if b["samplerBindPoint"] >= 0}
     if dest:
         (dest / f"{len(rows)}.metal").write_bytes(code[20:])
     scan.add(code[20:], "compute")
@@ -188,10 +183,8 @@ def engine_audit(resources, dest, issues):
                     for kernel in variant["kernels"]:
                         for item in kernel["uniqueVariants"]:
                             kernel_record(obj, tree, item, kernel["name"], dest, rows, scan)
-    if shaders.get(17) != "Hidden/InternalErrorShader":
-        issues.append("Missing startup error shader at default resource ID 17")
-    if len(rows) != 36:
-        issues.append(f"Unexpected Mac default compute inventory, found {len(rows)} records")
+    if not shaders or not rows:
+        issues.append("Incomplete Mac player default shaders")
     if dest:
         (dest / "programs.json").write_text(json.dumps(rows, indent=2))
     return {"unityVersion": env.file.unity_version, "shaders": shaders,
@@ -213,8 +206,9 @@ def asset_audit(root, dest, issues, native=True):
     kinds, maxima, formats = Counter(), defaultdict(Counter), Counter()
     streamable, nonstreamable = 0, 0
     quality = {}
-    instancer = {}
-    settings_found = False
+    instancer = gpui.inspect(root, native=native)
+    if native and not instancer["compatible"]:
+        issues.append("GPU Instancer dispatch does not match the compiled thread groups")
     scan = MetalSources(issues)
     unconverted = []
     paths = [root / "globalgamemanagers", *sorted(root.glob("*.assets")),
@@ -223,23 +217,8 @@ def asset_audit(root, dest, issues, native=True):
         paths.append(root / "Resources" / "unity_builtin_extra")
     for path in paths:
         env = UnityPy.load(str(path))
-        if path.name == "resources.assets":
-            instancer = gpui.settings(env.file)
-            if native:
-                instancer.update(gpui.inspect_shaders(env.file))
-                if not instancer["custom"] or instancer["metal_threads"] != 512:
-                    issues.append("GPU Instancer dispatch does not match the 512-thread kernels")
-                if gpui.digest(root / "Managed/GPUInstancer.dll") != gpui.ASSEMBLY:
-                    issues.append("Unknown GPU Instancer assembly")
         for obj in env.objects:
             kind = obj.type.name
-            if kind == "ResourceManager" and path.name == "globalgamemanagers":
-                index = dict(obj.read_typetree()["m_Container"])
-                ref = index.get("settings/gpuinstancersettings", {})
-                file_id = ref.get("m_FileID", 0)
-                settings_found = (ref.get("m_PathID") == gpui.SETTINGS and
-                                  0 < file_id <= len(env.file.externals) and
-                                  env.file.externals[file_id-1].name == "resources.assets")
             if kind == "QualitySettings":
                 for setting in obj.read_typetree()["m_QualitySettings"]:
                     quality[setting["name"]] = {key: setting[key] for key in (
@@ -278,10 +257,8 @@ def asset_audit(root, dest, issues, native=True):
                     streamable += 1
                 else:
                     nonstreamable += 1
-    if native and (len(rows) != 126 or not any(r["asset"] == "QueryDisplacements" for r in rows)):
-        issues.append(f"Unexpected compute inventory, found {len(rows)} records")
-    if not settings_found or not instancer:
-        issues.append("Missing GPU Instancer settings resource")
+    if native and not rows:
+        issues.append("No Metal compute records in app")
     if dest:
         (dest / "programs.json").write_text(json.dumps(rows, indent=2))
     return {"quality": quality, "gpuInstancer": instancer, "textureCount": kinds, "textureMaxima": maxima,

@@ -1,25 +1,25 @@
-"""Use GPU Instancer's serialized custom dispatch settings in a private Mac copy."""
+"""Align GPU Instancer's managed dispatch divisors with its compiled compute kernels."""
 from collections import Counter
-from hashlib import file_digest, sha256
+from copy import deepcopy
+from dataclasses import dataclass
+from hashlib import file_digest
+from itertools import pairwise
 from pathlib import Path
 import struct
+import tempfile
 
+import dnfile
+from dncil.cil.body.reader import read_method_body_from_bytes
 import UnityPy
-from UnityPy.helpers import TypeTreeHelper
-from UnityPy.streams import EndianBinaryWriter
+
+if __package__:
+    from .managed import generator_for, managed_node
+else:
+    from managed import generator_for, managed_node
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SETTINGS = 77514
-ORIGINAL = "1684207e593295e198ebfb80dd60784f7db39c4991f9aa0d9fe02d9575c77352"
-PATCHED = "769a7b399cd5f229585e6b9a403a78295bcbe2787ea2809161e2c352c46e4318"
-SHADERS = "49e58e7b376f16e0bfd6b9990bf9ce7cd465c2c719d0cdf871ffbf073dc9c17d"
-ASSEMBLY = "c3476639aace7d1896ced78cbb549731f071cef914fa460477641bb50fb536ab"
-# Unity serializes the bool with 4-byte alignment, followed by three enum fields.
-# hasCustomRenderingSettings, platform Metal, default matrix mode, x512
-OVERRIDE = struct.pack("<4i", 1, 2, 0, 3)
-OFFSET = 0x110
-GPUI_IDS = (8814, 8816, 8820, 8826, 8828, 8829, 8831, 8833, 8834, 8845, 8846, 8847)
+D3D11, METAL = 2, 16  # Unity GraphicsDeviceType
 
 
 def require(ok, message):
@@ -27,100 +27,206 @@ def require(ok, message):
         raise ValueError(f"GPU Instancer: {message}")
 
 
-def digest(path):
-    with path.open("rb") as stream:
-        return file_digest(stream, "sha256").hexdigest()
+@dataclass(frozen=True)
+class Contract:
+    settings_path: str
+    compute_paths: frozenset[str]
+    metal_preset: dict
+    divisors: dict[int, tuple[int, int]]
 
 
-def group_size(pid, name, threads):
-    """Mirror SetPlatformDependentVariables and the dispatch axes used by the DLL."""
-    side = {256: 16, 512: 16}[threads]
-    if name == "CSInstancedComputeBufferSetDataSingleKernel":
-        return (1, 1, 1)
-    if pid in (8829, 8846):  # Billboard and texture utilities
-        return (side, side, 1)
-    if pid == 8816:  # Grass dispatches along X and Z
-        return (side, 1, side)
-    return (threads, 1, 1)
+def contract(assembly):
+    """Read the plug-in's resource paths, Metal preset and dispatch table without executing it."""
+    pe = dnfile.dnPE(str(assembly))
+    try:
+        table = pe.net.mdtables
+        types = {str(t.TypeName): t for t in table.TypeDef if str(t.TypeNamespace) == "GPUInstancer"}
+
+        def instructions(cls, name):
+            method, = (m.row for m in types[cls].MethodList if str(m.row.Name) == name)
+            return read_method_body_from_bytes(pe.get_data(method.Rva)).instructions
+
+        def field(store):
+            return str(table.Field.rows[store.operand.rid - 1].Name)
+
+        constants = {field(store): pe.net.user_strings.get(load.operand.rid).value
+                     for load, store in pairwise(instructions("GPUInstancerConstants", ".cctor"))
+                     if load.opcode.name == "ldstr" and store.opcode.name == "stsfld"}
+        resource = constants["SETTINGS_PATH"] + constants["GPUI_SETTINGS_DEFAULT_NAME"]
+        # These fields in the managed API declare the paths passed to Resources.Load.
+        paths = frozenset(value.casefold() for key, value in constants.items()
+                          if "RESOURCE_PATH" in key or ("COMPUTE" in key and "PATH" in key))
+        require(paths, "no compute resource declarations")
+
+        enum = {f.row for f in types["GPUIPlatform"].FieldList}
+        metal, = (int.from_bytes(c.Value.value, "little") for c in table.Constant
+                  if c.Parent.row in enum and str(c.Parent.row.Name) == "Metal")
+        # Manager.Awake recreates the presets even when the asset contains a list.
+        presets = []
+        for load, store in pairwise(instructions("GPUInstancerSettings", "SetDefultBindings")):
+            if store.opcode.name != "stfld" or not load.is_ldc():
+                continue
+            key = field(store)
+            if key == "platform":
+                presets.append({})
+            if key in ("platform", "matrixHandlingType", "computeThreadCount"):
+                presets[-1][key] = load.get_ldc()
+        preset, = (p for p in presets if p["platform"] == metal)
+
+        # Each switch case assigns both dispatch divisors for one enum value.
+        code = instructions("GPUInstancerUtility", "SetPlatformDependentVariables")
+        targets, = (op.operand for op in code if op.opcode.name == "switch")
+        offsets = {op.offset: i for i, op in enumerate(code)}
+        divisors = {}
+        for choice, target in enumerate(targets):
+            values = {}
+            for load, store in pairwise(code[offsets[target]:]):
+                if store.opcode.name == "ret":
+                    break
+                if store.opcode.name == "stsfld" and load.is_ldc():
+                    value = load.get_ldc()
+                    require(value == int(value) and value > 0, "invalid dispatch divisor")
+                    values[field(store)] = int(value)
+            divisors[choice] = (values["COMPUTE_SHADER_THREAD_COUNT"], values["COMPUTE_SHADER_THREAD_COUNT_2D"])
+        return Contract(resource.casefold(), paths, preset, divisors)
+    finally:
+        pe.close()
 
 
-def inspect_shaders(file):
-    """Reconstruct the original DXBC-only objects and verify every converted group."""
-    original = sha256()
-    sizes = Counter()
-    mismatches = 0
-    for pid in GPUI_IDS:
-        obj = file.objects[pid]
-        require(obj.type.name == "ComputeShader", f"missing compute object {pid}")
-        tree = obj.read_typetree()
-        require([v["targetRenderer"] for v in tree["variants"]] == [2, 16],
-                f"expected D3D11 and Metal variants on {pid}")
-        windows, mac = tree["variants"]
-        writer = EndianBinaryWriter(endian=obj.reader.endian)
-        TypeTreeHelper.write_typetree({**tree, "variants": [windows]},
-                                      obj._get_typetree_node(), writer, file)
-        original.update(struct.pack("<II", pid, len(writer.bytes)))
-        original.update(writer.bytes)
-        for src, dst in zip(windows["kernels"], mac["kernels"], strict=True):
-            name = src["name"]
-            require(dst["name"] == name, f"changed kernel on {pid}")
-            expected = group_size(pid, name, 512)
-            for dx, msl in zip(src["uniqueVariants"], dst["uniqueVariants"], strict=True):
-                header = struct.unpack_from("<3I4H", bytes(msl["code"]))
-                require(header[:3] == (0xDEADCAFE, 1, 20) and header[3:6] == expected
-                        and tuple(dx["threadGroupSize"]) == tuple(msl["threadGroupSize"]) == expected,
-                        f"wrong group size for {pid} {name}")
-                sizes["x".join(map(str, expected))] += 1
-                mismatches += group_size(pid, name, 256) != expected
-    require(original.hexdigest() == SHADERS, "original shader hash mismatch")
-    return {"original_shader_sha256": original.hexdigest(), "groups": dict(sizes),
-            "stock_metal_mismatches": mismatches}
+def resource_objects(data, keys):
+    """Resolve the actual ResourceManager PPtrs, including their external file indices."""
+    catalog = UnityPy.load(str(data / "globalgamemanagers")).file
+    loaded = {"globalgamemanagers": catalog}
+    found = {}
+    for manager in catalog.objects.values():
+        if manager.type.name != "ResourceManager":
+            continue
+        for path, ref in manager.read_typetree()["m_Container"]:
+            key = path.casefold()
+            if key not in keys:
+                continue
+            require(key not in found, f"ambiguous resource path {path}")
+            index = ref["m_FileID"]
+            require(0 <= index <= len(catalog.externals), f"invalid file reference for {path}")
+            name = catalog.externals[index-1].name if index else "globalgamemanagers"
+            require(Path(name).name == name, f"invalid resource file {name}")
+            if name not in loaded:
+                loaded[name] = UnityPy.load(str(data / name)).file
+            obj = loaded[name].objects.get(ref["m_PathID"])
+            require(obj is not None, f"missing object for {path}")
+            found[key] = (name, obj)
+    require(keys == found.keys(), f"missing resources {sorted(keys - found.keys())}")
+    return found
 
 
-def settings(file):
-    obj = file.objects[SETTINGS]
-    raw = obj.get_raw_data()
-    require(obj.type.name == "MonoBehaviour" and len(raw) == OFFSET + 16,
-            "unexpected settings layout")
-    digest = sha256(raw).hexdigest()
-    require(digest in (ORIGINAL, PATCHED), "settings object hash mismatch")
-    require(struct.unpack_from("<iq", raw, 16) == (1, 2150)
-            and file.externals[0].name == "globalgamemanagers.assets", "wrong settings script")
-    # Awake calls SetDefultBindings(), recreating the preset list. Only the
-    # separate custom override survives and takes priority in both getters.
-    require(struct.unpack_from("<3i", raw, 0xbc + 2 * 12) == (2, 0, 2), "unexpected Metal preset")
-    enabled, platform, mode, count = struct.unpack_from("<4i", raw, OFFSET)
-    return {"settings_id": SETTINGS, "settings_sha256": digest, "custom": bool(enabled),
-            "metal_threads": (64 << count) if enabled else 256,
-            "matrix_mode": mode, "platform": platform if enabled else 2}
+def group_sizes(tree, native):
+    """Check all declared variants, including the dimensions packed into the Metal header."""
+    variants = tree["variants"]
+    sources = [v for v in variants if v["targetRenderer"] == D3D11]
+    targets = [v for v in variants if v["targetRenderer"] == METAL] if native else sources
+    require(sources and len(sources) == len(targets), "missing shader variants")
+    for source, target in zip(sources, targets, strict=True):
+        for a, b in zip(source["kernels"], target["kernels"], strict=True):
+            require(a["name"] == b["name"], "mismatched kernel order")
+            for dx, compiled in zip(a["uniqueVariants"], b["uniqueVariants"], strict=True):
+                dims = tuple(dx["threadGroupSize"])
+                require(len(dims) == 3 and min(dims) > 0 and dims == tuple(compiled["threadGroupSize"]),
+                        "mismatched thread group sizes")
+                if native:
+                    payload = bytes(compiled["code"])
+                    require(len(payload) > 20 and struct.unpack_from("<3I3H", payload) ==
+                            (0xDEADCAFE, 1, 20, *dims), "mismatched Metal thread group header")
+                yield dims
 
 
-def patch(path):
-    """Patch one private resources.assets clone after all shader conversion."""
-    path = Path(path)
-    require(not path.is_symlink() and path.is_file() and path.stat().st_nlink == 1,
-            "expected a private, regular file")
+def compatible(shape, divisors):
+    """Single operations need no divisor. Linear, XY and XZ dispatches share a preset."""
+    x, y, z = shape
+    threads, side = divisors
+    return (x, y, z) in ((1, 1, 1), (threads, 1, 1), (side, side, 1), (side, 1, side))
+
+
+def plan(settings, api, groups):
+    """Leave a compatible setting intact and reject ambiguous or inconsistent shader layouts."""
+    shapes = sorted(set(groups))
+    require(shapes, "no compute kernels")
+    custom = settings["hasCustomRenderingSettings"]
+    effective = settings["customRenderingSettings"] if custom else api.metal_preset
+    current = effective["computeThreadCount"]
+    require(current in api.divisors, "unknown compute preset")
+    choices = [choice for choice, pair in api.divisors.items()
+               if all(compatible(shape, pair) for shape in shapes)]
+    result = deepcopy(settings)
+    if current not in choices:
+        require(len(choices) == 1, f"cannot infer one dispatch preset for {shapes}")
+        override = result["customRenderingSettings"]
+        if not custom:
+            override.update(api.metal_preset)
+        override["computeThreadCount"] = choices[0]
+        result["hasCustomRenderingSettings"] = True
+    return result
+
+
+def _inspect(data, native):
+    api = contract(data / "Managed/GPUInstancer.dll")
+    objects = resource_objects(data, api.compute_paths | {api.settings_path})
+    name, obj = objects.pop(api.settings_path)
+    require(obj.type.name == "MonoBehaviour", "settings resource is not a MonoBehaviour")
+    header = obj.parse_monobehaviour_head()
+    script = header.m_Script.deref_parse_as_object()
+    fullname = f"{script.m_Namespace}.{script.m_ClassName}"
+    require(fullname == "GPUInstancer.GPUInstancerSettings", f"unexpected settings type {fullname}")
+    generator = generator_for(data, obj.assets_file.unity_version)
+    node = managed_node(obj, generator, script.m_AssemblyName, fullname)
+    settings = obj.read_typetree(node)
+    require(settings["m_Script"] == {"m_FileID": header.m_Script.m_FileID, "m_PathID": header.m_Script.m_PathID},
+            "script reference changed while reading managed fields")
+    groups = Counter()
+    for path, (_, shader) in objects.items():
+        require(shader.type.name == "ComputeShader", f"expected compute shader at {path}")
+        groups.update(group_sizes(shader.read_typetree(), native))
+    updated = plan(settings, api, groups)
+    custom = bool(settings["hasCustomRenderingSettings"])
+    effective = settings["customRenderingSettings"] if custom else api.metal_preset
+    threads, side = api.divisors[effective["computeThreadCount"]]
+    stock = api.divisors[api.metal_preset["computeThreadCount"]]
+    report = dict(file=name, settings_id=obj.path_id, custom=custom,
+                  matrix_mode=effective["matrixHandlingType"], platform=api.metal_preset["platform"],
+                  metal_threads=threads, side=side, compatible=updated == settings,
+                  groups={"x".join(map(str, key)): value for key, value in sorted(groups.items())},
+                  stock_metal_mismatches=sum(n for shape, n in groups.items() if not compatible(shape, stock)))
+    return report, obj, node, settings, updated
+
+
+def inspect(data, native=True):
+    return _inspect(Path(data), native)[0]
+
+
+def patch(data):
+    """Convert the settings in a private assembled Data directory. Compatible inputs are a no-op."""
+    data = Path(data)
     for protected in (ROOT / "game", ROOT / ".build/graphics", ROOT / "out"):
-        require(not path.resolve().is_relative_to(protected.resolve()), "expected a private assembly copy")
-    assembly = path.parent / "Managed/GPUInstancer.dll"
-    if assembly.exists():
-        require(digest(assembly) == ASSEMBLY, "unexpected managed assembly")
-    file = UnityPy.load(str(path)).file
-    before = settings(file)
-    require(not before["custom"], "settings already patched")
-    report = inspect_shaders(file)
-    obj = file.objects[SETTINGS]
-    original = obj.get_raw_data()
-    edited = original[:OFFSET] + OVERRIDE
-    require(sha256(edited).hexdigest() == PATCHED, "unexpected edited object")
-    with path.open("r+b") as stream:
-        stream.seek(obj.byte_start)
-        require(stream.read(obj.byte_size) == original, "object changed before update")
-        stream.seek(obj.byte_start + OFFSET)
-        stream.write(OVERRIDE)
-        stream.seek(obj.byte_start)
-        require(stream.read(obj.byte_size) == edited, "settings readback failed")
-    after = settings(UnityPy.load(str(path)).file)
-    require(after["custom"] and after["metal_threads"] == 512, "custom dispatch inactive")
-    return {**report, **after, "original_settings_sha256": before["settings_sha256"],
-            "sha256": digest(path)}
+        require(not data.resolve().is_relative_to(protected.resolve()), "expected a private assembly copy")
+    report, obj, node, settings, updated = _inspect(data, native=True)
+    path = data / report["file"]
+    require(not path.is_symlink() and path.is_file() and path.stat().st_nlink == 1, "expected a private file")
+    changed = settings != updated
+    if changed:
+        original = obj.get_raw_data()
+        require(obj.save_typetree(settings, node) == original, "settings do not round-trip")
+        obj.save_typetree(updated, node)
+        with tempfile.TemporaryDirectory(dir=data) as tmp:
+            candidate = Path(tmp) / path.name
+            candidate.write_bytes(obj.assets_file.save())
+            check = UnityPy.load(str(candidate)).file
+            require(check.objects.keys() == obj.assets_file.objects.keys(), "changed object table")
+            require(check.objects[obj.path_id].read_typetree(node) == updated, "settings readback failed")
+            for pid, other in obj.assets_file.objects.items():
+                if pid != obj.path_id:
+                    require(check.objects[pid].get_raw_data() == other.get_raw_data(),
+                            f"unexpected change to object {pid}")
+            candidate.replace(path)
+        report = inspect(data)
+        require(report["compatible"], "converted settings do not match compute kernels")
+    with path.open("rb") as stream:
+        return {**report, "changed": changed, "sha256": file_digest(stream, "sha256").hexdigest()}

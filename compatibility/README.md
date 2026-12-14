@@ -8,7 +8,8 @@ Use an Apple Silicon Mac with a visible Metal device, a selected macOS SDK and
 the graphics build's Python environment. Set `DEVELOPER_DIR` to the Xcode
 developer directory if needed. The script uses `.build/graphics/venv/bin/python`
 when available, then falls back to `python3`. Set `PYTHON` to select another
-interpreter with UnityPy 1.25.4 and lz4 4.4.5. The tested Python version is 3.13.
+interpreter. The tested environment uses Python 3.13 with UnityPy 1.25.4,
+lz4 4.4.5, TypeTreeGeneratorAPI 0.0.10, dnfile 0.18.0 and dncil 1.0.2.
 
 The check never starts Unity or Steam, joins a room, or modifies the app.
 It creates a private directory under `.build/compatibility/` for the
@@ -17,9 +18,9 @@ local. A failing check returns a nonzero exit status.
 
 | Report | What it checks |
 | --- | --- |
-| `app.json` | ARM64 slices, deployment targets, absolute library paths, texture dimensions, packed Metal slot spans and kernel maps. The Mac player also needs its default resource file directly in `Contents/Resources`, with startup shader ID 17. |
-| `pipelines.json` | All 126 converted game compute records compiled as Metal 2.3. Measures reflected binding spans, static threadgroup memory and thread limits on the current GPU. |
-| `engine.json` | The same test for 36 stock compute records in the Mac Unity player. |
+| `app.json` | ARM64 slices, deployment targets, absolute library paths, texture dimensions, packed Metal slot spans, kernel maps and GPU Instancer dispatch settings. The Mac player also needs its default resource file directly in `Contents/Resources`. |
+| `pipelines.json` | Compiles each converted game compute record as Metal 2.3. Measures reflected binding spans, static threadgroup memory and thread limits on the current GPU. |
+| `engine.json` | The same test for stock compute records in the Mac Unity player. |
 | `dispatch.json` | GPU Instancer visibility for 1,031 inputs, an offset 29×17 texture copy and one grass transform per cell on a 21×21 grid. The tests exercise partially filled groups on X, XY and XZ, checking output values and guard regions. |
 | `crest.json` | 256 displacement queries on flat, constant, layered and sloped water. Compares every XYZ component to a CPU calculation with an absolute tolerance of 0.002. |
 | `fft.json` | Horizontal and vertical ocean FFT passes for seven sizes from 8 to 512. Compares 5,592,064 XYZ vectors across all 16 cascades to an analytic single-frequency reference with an absolute tolerance of 0.001. Distinct amplitudes check the layer addressing. |
@@ -35,29 +36,37 @@ on Metal and preserves the D3D-only geometry fallback.
 
 ## GPU Instancer
 
-The original Mac preset divides 1D workloads by 256. The 21 converted 1D
-kernels use 512 threads. For 1,031 inputs that preset requests five groups
-where three suffice. The player recreates its preset list during manager
-startup. The assembler therefore enables the existing custom settings in
-`resources.assets` object 77514 on a private copy. This selects 512 threads
-while preserving the default matrix mode and the 16-wide 2D divisor.
-The isolated Unity scene test on the M5 Pro reported a change from 256 to 512
-and an unchanged 2D divisor of 16.
+`gpui.py` reads resource paths, the Metal preset and the supported dispatch
+divisors from the shipped managed library without executing it. It follows
+Unity's resource map to the settings and compute shaders, then verifies each
+thread group against its Metal header. Linear workloads constrain the 1D
+divisor. XY and XZ workloads constrain the 2D divisor. Single-thread operations
+do not constrain either value.
 
-`gpui.py` checks the settings hash, reconstructs the original 12 Windows
-compute objects for hashing and compares all 27 kernel records to their
-Metal headers. The preflight verifies the resource registration and the
-managed library's hash. Run `python3 -m unittest -v compatibility.test_gpui`
-from the repository root with the original game and graphics overlay present.
-The tests compare every byte of the patched clone to the expected result and
-exercise rejection of changed inputs, shared files and repeated patches.
+The manager rebuilds its presets at startup. When the current settings clash
+with the shaders, the assembler enables the plug-in's custom settings only if
+one supported preset matches every group. It preserves the matrix mode.
+Compatible assets stay untouched. An ambiguous or inconsistent layout stops
+the conversion. The converter reads the script fields using a type tree built
+from the local assemblies and saves the private asset through UnityPy.
+It verifies every unrelated object byte for byte before replacing the copy.
+
+On the inspected build the Metal preset requests five groups for 1,031 inputs.
+The shaders use 512 threads per group, so three suffice. The isolated Unity
+scene test confirmed the switch from 256 to 512 and an unchanged 2D divisor
+of 16. The native tests find operations by parameter signature and bind
+buffers, samplers and textures using the extracted slots.
+
+Run `python3 -m unittest -v compatibility.test_gpui` from the repository root
+with the original game and graphics overlay present. Tests cover relocated
+object IDs, renamed assets and kernels, changed serialized field positions,
+alternative dispatch sizes, shared files and repeated conversions.
 
 ## Additional checks
 
-The inventories are pinned to this game and player build. Review any change
-before updating the counts. To inspect just the original Windows texture and
-quality settings or the converted shader source manifest, run one of these
-commands in the graphics Python environment.
+To inspect the original Windows texture, quality and dispatch settings or the
+converted shader source manifest, run one of these commands in the build
+Python environment.
 
 ```sh
 python3 compatibility/audit.py --windows 'game/Survival Fountain of Youth_Data'

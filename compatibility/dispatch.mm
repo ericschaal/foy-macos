@@ -20,11 +20,20 @@ struct Test {
     NSMutableArray *results;
 
     template<class Bind>
-    bool run(unsigned pid, NSString *name, MTLSize extent, Bind bind) {
-        NSUInteger i=[rows indexOfObjectPassingTest:^BOOL(NSDictionary *r, NSUInteger, BOOL *) {
-            return [r[@"path_id"] unsignedIntValue]==pid && [r[@"kernel"] isEqual:name];
+    bool run(NSArray *buffers, NSArray *textures, NSArray *samplers, MTLSize extent, Bind bind) {
+        // Select the operation by its parameter signature. Read all Metal slots
+        // from the extracted descriptor, including the hidden append counter.
+        auto matches=[rows indexesOfObjectsPassingTest:^BOOL(NSDictionary *r, NSUInteger, BOOL *) {
+            NSDictionary *b=r[@"bindings"];
+            return [b[@"cbs"] count]==1 && ![b[@"inBuffers"] count]
+                && [[NSSet setWithArray:[b[@"outBuffers"] allKeys]] isEqual:[NSSet setWithArray:buffers]]
+                && [[NSSet setWithArray:[b[@"textures"] allKeys]] isEqual:[NSSet setWithArray:textures]]
+                && [[NSSet setWithArray:[b[@"samplers"] allKeys]] isEqual:[NSSet setWithArray:samplers]];
         }];
-        if (i==NSNotFound) return false;
+        if (matches.count!=1) return false;
+        NSUInteger i=matches.firstIndex;
+        NSString *name=rows[i][@"kernel"];
+        NSDictionary *bindings=rows[i][@"bindings"];
         NSArray *size=rows[i][@"thread_group"];
         auto threads=MTLSizeMake([size[0] unsignedIntValue],[size[1] unsignedIntValue],[size[2] unsignedIntValue]);
         if (!threads.width || !threads.height || !threads.depth) return false;
@@ -47,7 +56,10 @@ struct Test {
             return false;
         }
         [enc setComputePipelineState:pso];
-        bind(enc);
+        if (!bind(enc,bindings,[[bindings[@"cbs"] allValues].firstObject unsignedIntValue])) {
+            [enc endEncoding];
+            return false;
+        }
         [enc dispatchThreadgroups:groups threadsPerThreadgroup:threads];
         [enc endEncoding];
         [command commit];
@@ -74,7 +86,7 @@ struct Test {
     }
 
     bool visibility() {
-        constexpr unsigned n=1031, capacity=1536, lane=1, shift=2;
+        constexpr unsigned n=1031, capacity=n+1024, lane=1, shift=2;
         unsigned args[]={n,shift,lane,0};
         std::vector<unsigned> input(capacity*4);
         std::vector<unsigned> expected;
@@ -88,11 +100,15 @@ struct Test {
         if (!src || !dst || !counter) return false;
         memset(dst.contents,0xff,dst.length);
         memset(counter.contents,0,4);
-        bool ok=run(8847,@"CSInstancedRenderingVisibilityKernelLOD0",MTLSizeMake(n,1,1),[&](auto enc){
-            [enc setBuffer:src offset:0 atIndex:0];
-            [enc setBuffer:dst offset:0 atIndex:1];
-            [enc setBytes:args length:sizeof(args) atIndex:2];
-            [enc setBuffer:counter offset:0 atIndex:3];
+        bool ok=run(@[@"gpuiInstanceLODData",@"gpuiTransformationMatrix_LOD0"],@[],@[],
+                    MTLSizeMake(n,1,1),[&](auto enc, NSDictionary *b, unsigned cb){
+            unsigned append=[b[@"outBuffers"][@"gpuiTransformationMatrix_LOD0"] unsignedIntValue];
+            if (!(append >> 16)) return false;
+            [enc setBuffer:src offset:0 atIndex:[b[@"outBuffers"][@"gpuiInstanceLODData"] unsignedIntValue]];
+            [enc setBuffer:dst offset:0 atIndex:append & 0xffff];
+            [enc setBytes:args length:sizeof(args) atIndex:cb];
+            [enc setBuffer:counter offset:0 atIndex:(append >> 16)-1];
+            return true;
         });
         if (!ok || *static_cast<unsigned *>(counter.contents)!=expected.size()) return false;
         auto data=static_cast<unsigned *>(dst.contents);
@@ -109,10 +125,12 @@ struct Test {
             expected[(i/w)*width+i%w+offset]=input[i]={float(i),float(i%w),float(i/w),1};
         auto src=texture(w,h,input.data()), dst=texture(width,h,output.data());
         if (!src || !dst) return false;
-        bool ok=run(8846,@"CSCopyTexture",MTLSizeMake(w,h,1),[&](auto enc){
-            [enc setTexture:dst atIndex:0];
-            [enc setTexture:src atIndex:1];
-            [enc setBytes:args length:sizeof(args) atIndex:0];
+        bool ok=run(@[@"destination"],@[@"source"],@[],MTLSizeMake(w,h,1),
+                    [&](auto enc, NSDictionary *b, unsigned cb){
+            [enc setTexture:dst atIndex:[b[@"outBuffers"][@"destination"] unsignedIntValue]];
+            [enc setTexture:src atIndex:[b[@"textures"][@"source"] unsignedIntValue]];
+            [enc setBytes:args length:sizeof(args) atIndex:cb];
+            return true;
         });
         if (!ok) return false;
         [dst getBytes:output.data() bytesPerRow:width*sizeof(Pixel)
@@ -138,14 +156,17 @@ struct Test {
         memset(counter.contents,0,4);
         std::vector<unsigned> detail(n*n,1);
         std::vector<float> heights(height*height,0.25f);
-        bool ok=run(8816,@"CSInstancedRenderingGrassInstantiationKernel",MTLSizeMake(n,1,n),[&](auto enc){
-            [enc setTexture:noise atIndex:0];
-            [enc setSamplerState:sampler atIndex:0];
-            [enc setBuffer:matrices offset:0 atIndex:0];
-            [enc setBytes:detail.data() length:detail.size()*4 atIndex:1];
-            [enc setBytes:heights.data() length:heights.size()*4 atIndex:2];
-            [enc setBuffer:counter offset:0 atIndex:3];
-            [enc setBytes:&args length:sizeof(args) atIndex:4];
+        bool ok=run(@[@"gpuiInstanceData",@"detailMapData",@"heightMapData",@"counterBuffer"],
+                    @[@"healthyDryNoiseTexture"],@[@"healthyDryNoiseTexture"],MTLSizeMake(n,1,n),
+                    [&](auto enc, NSDictionary *b, unsigned cb){
+            [enc setTexture:noise atIndex:[b[@"textures"][@"healthyDryNoiseTexture"] unsignedIntValue]];
+            [enc setSamplerState:sampler atIndex:[b[@"samplers"][@"healthyDryNoiseTexture"] unsignedIntValue]];
+            [enc setBuffer:matrices offset:0 atIndex:[b[@"outBuffers"][@"gpuiInstanceData"] unsignedIntValue]];
+            [enc setBytes:detail.data() length:detail.size()*4 atIndex:[b[@"outBuffers"][@"detailMapData"] unsignedIntValue]];
+            [enc setBytes:heights.data() length:heights.size()*4 atIndex:[b[@"outBuffers"][@"heightMapData"] unsignedIntValue]];
+            [enc setBuffer:counter offset:0 atIndex:[b[@"outBuffers"][@"counterBuffer"] unsignedIntValue]];
+            [enc setBytes:&args length:sizeof(args) atIndex:cb];
+            return true;
         });
         if (!ok || *static_cast<unsigned *>(counter.contents)!=n*n) return false;
         auto data=static_cast<const Matrix *>(matrices.contents);
