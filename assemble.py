@@ -56,7 +56,7 @@ def clone(source, destination):
     shutil.copyfile(source, destination)
 
 
-def settings(dest, diagnostic=False, *, shadow32=False, compact=False):
+def settings(dest, diagnostic=False, *, shadow32=False, compact=False, shader_resources=()):
     """Configure the player through its serialized Unity settings."""
     src = DATA / "globalgamemanagers"
     env = UnityPy.load(str(src))
@@ -103,6 +103,10 @@ def settings(dest, diagnostic=False, *, shadow32=False, compact=False):
         obj.save_typetree(tree)
     require({"BuildSettings", "GraphicsSettings", "PlayerSettings", "QualitySettings"} <= changes.keys(),
             "Missing player settings")
+    if shader_resources:
+        from graphics import warmup
+        warmup.register(env.file, shader_resources)
+        changes["ResourceManager"] = {"shader_references": len(shader_resources)}
     with dest.open("xb") as f:
         f.write(env.file.save())
     check = UnityPy.load(str(dest)).file
@@ -231,7 +235,7 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
     report = dict(game=NAME, steam_build=STEAM_BUILD, photon_version="Coop_1842", diagnostic=diagnostic,
                   player="2022.3.7f1", arch="arm64", graphics=read_json(GRAPHICS / "coverage.json"),
                   steam=verified_steam(), windows=source, memory="compact" if compact else "game",
-                  fixes=dict(version=1, aa=fixes, controls=["aa", "prewarm"] if fixes else []))
+                  fixes=dict(version=1, aa=fixes, controls=["aa", "prewarm", "prepare-shaders"] if fixes else []))
     report["text"] = text_package()
     report["input"] = read_json(input_package.BUILD / "verification.json")
     package = None
@@ -247,7 +251,6 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
             "The input library changed during assembly")
     require(report["managed"][TEXT_DLL]["sha256"] == report["text"]["sha256"],
             "The text library changed during assembly")
-    report["settings"] = settings(data / "globalgamemanagers", diagnostic, shadow32=shadow32, compact=compact)
     report["toolchain"] = {name: version(name) for name in
                            ("UnityPy", "TypeTreeGeneratorAPI", "dnfile", "dncil", "pefile", "lz4")}
     print("Resolving native and managed mesh consumers", flush=True)
@@ -288,11 +291,13 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
         else:
             clone(source, data / rel)
     require(not pending, "Missing assets with planned mesh conversions")
-    report["gpu_instancer"] = gpui.patch(data)
     if fixes:
         from graphics import warmup
         print("Indexing Metal warmup variants across all scenes", flush=True)
-        report["warmup"] = warmup.build(data, resources / "FOYWarmup.tsv")
+        report["warmup"] = warmup.build(data, resources / "FOYWarmup.tsv", managers=DATA / "globalgamemanagers")
+    report["settings"] = settings(data / "globalgamemanagers", diagnostic, shadow32=shadow32, compact=compact,
+                                  shader_resources=report.get("warmup", {}).get("shader_resources", ()))
+    report["gpu_instancer"] = gpui.patch(data)
     for rel in patched:
         require((data / rel).is_file(), f"Missing {rel}")
     changed = set(converted) | {report["gpu_instancer"]["file"], "globalgamemanagers",

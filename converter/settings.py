@@ -14,6 +14,7 @@ from .files import move_exclusive
 FILE = "foy-fixes.json"
 DEFAULTS = {"version": 1, "aa": "game"}
 AA = ("game", "taa", "fxaa", "smaa", "off")
+PREPARE_ARGS = ("-foy-prepare-shaders", "-max-async-pso-job-count", "1")
 
 
 @contextmanager

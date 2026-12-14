@@ -62,6 +62,7 @@ namespace UnityEngine.Rendering.PostProcessing
         {
             s_LocalAA = null;
             s_Prewarm = false;
+            s_WarmFull = false;
             s_WarmRows = null;
             s_WarmGroups = null;
             s_WarmVariants = 0;

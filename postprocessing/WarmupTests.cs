@@ -48,6 +48,13 @@ namespace UnityEngine
     static class Resources
     {
         public static Shader[] resident;
+        public static int loads;
+        public static T[] LoadAll<T>(string path)
+        {
+            if (typeof(T) != typeof(Shader) || path != "foyshaderwarmup") throw new Exception();
+            ++loads;
+            return (T[])(object)resident;
+        }
         public static T[] FindObjectsOfTypeAll<T>() => (T[])(object)resident;
     }
 }
@@ -104,6 +111,12 @@ namespace UnityEngine.Experimental.Rendering
 
 namespace UnityEngine.Rendering.PostProcessing
 {
+    static class Environment
+    {
+        internal static string[] command;
+        public static string[] GetCommandLineArgs() => command ?? System.Environment.GetCommandLineArgs();
+    }
+
     public sealed partial class PostProcessLayer
     {
         static void WarmupChecks(string file, string app)
@@ -145,7 +158,8 @@ namespace UnityEngine.Rendering.PostProcessing
                 "{\"version\":true,\"aa\":\"taa\",\"prewarm\":true}",
                 "{\"version\":1,\"aa\":\"taa\",\"prewarm\":true,}"
             }) Check(Start(value) == "game" && ShaderWarmup.calls == 0, "reject malformed combined setting");
-            Check(Start(Config("taa")) == "taa" && ShaderWarmup.calls == 0, "old sidecar keeps prewarm off");
+            Check(Start(Config("taa")) == "taa" && ShaderWarmup.calls == 0 &&
+                  global::UnityEngine.Resources.loads == 0, "no shader load when disabled or invalid");
             Check(Start("{\"prewarm\":false,\"aa\":\"taa\",\"version\":1}") == "taa" &&
                   ShaderWarmup.calls == 0, "explicit off keeps AA");
             Check(Start("{\"prew\\u0061rm\":true,\"aa\":\"game\",\"version\":1}") == "game" &&
@@ -211,14 +225,29 @@ namespace UnityEngine.Rendering.PostProcessing
             Check(Start(enabled) == "taa" && ShaderWarmup.entries == 2 && ShaderWarmup.calls == 2,
                   "do not promote rare variants into a highly ranked batch");
             string many = "";
-            for (int i = 0; i < 180; ++i) many += $"4\t4\tFirst\t00000300\tK{i}\n";
+            for (int i = 0; i < 2100; ++i) many += $"4\t4\tFirst\t00000300\tK{i}\n";
             File.WriteAllText(path, plan + many);
-            Check(Start(enabled) == "taa" && ShaderWarmup.entries == 128, "cap queued startup requests");
+            Check(Start(enabled) == "taa" && ShaderWarmup.entries == 2048, "cap queued startup requests");
             SceneManager.Load(2);
-            Check(ShaderWarmup.entries == 152, "cap queued scene requests");
+            Check(ShaderWarmup.entries == 2072, "cap queued scene requests");
             SceneManager.Load(2);
             SceneManager.Load(2);
-            Check(ShaderWarmup.entries == 182, "resume batches on the next eligible load");
+            Check(ShaderWarmup.entries == 2102, "resume batches on the next eligible load");
+            const string once = "-foy-prepare-shaders";
+            Environment.command = new[] { "app", once, jobs, "0" };
+            int loads = global::UnityEngine.Resources.loads;
+            Check(Start(enabled) == "taa" && ShaderWarmup.entries == 0 &&
+                  global::UnityEngine.Resources.loads == loads, "no forced fallback to dummy geometry");
+            Environment.command = new[] { "app", once, jobs, "1" };
+            ShaderWarmup.cost = 2.5;
+            Check(Start(Config("fxaa")) == "fxaa" && ShaderWarmup.entries == 2102,
+                  "one-time preparation can finish the full list despite startup limits");
+            first.id += 100;
+            SceneManager.Load(2);
+            Check(ShaderWarmup.entries == 2103, "one-time preparation keeps the scene time limit");
+            ShaderWarmup.cost = 0;
+            Environment.command = null;
+            Check(Start(Config("fxaa")) == "fxaa" && ShaderWarmup.entries == 0, "one launch only");
             foreach (string invalid in new[] { "", "bad", plan + "1\t4\tWrong\t00000000\t\n",
                      plan.Replace("01010400", "01010401"),
                      plan.Replace("00000300", "00000304"), plan.Replace("00000300", "000c0300"),

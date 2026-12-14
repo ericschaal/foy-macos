@@ -99,7 +99,7 @@ class CommandTests(unittest.TestCase):
         for args in (["fixes", "--aa", "unknown"], ["convert", "--resolution", "1920x1080"],
                      ["fixes", "--window", "windowed"], ["fixes", "--reset", "--aa", "taa"],
                      ["fixes", "--reset", "--no-prewarm"], ["convert", "--prewarm", "--reset"],
-                     ["unsupported"]):
+                     ["play", "--prepare-shaders", "--launcher"], ["unsupported"]):
             output = StringIO()
             with redirect_stdout(output):
                 self.assertEqual(cli.main([*args, "--json"]), 2)
@@ -182,6 +182,25 @@ class CommandTests(unittest.TestCase):
             self.invoke("play", *self.args, "--launcher")
             run.assert_called_once()
 
+    def test_one_launch_preparation_is_explicit_and_never_rewrites_the_sidecar(self):
+        fixture(self.out, launcher=True)
+        manifest = self.out / publish.MANIFEST
+        meta = json.loads(manifest.read_bytes())
+        settings.write(self.out, dict(settings.DEFAULTS, aa="taa"))
+        raw = (self.out / settings.FILE).read_bytes()
+        with patch.object(cli.subprocess, "run") as run:
+            self.invoke("play", *self.args, "--prepare-shaders", success=False)
+            run.assert_not_called()
+            meta["fixes"] = dict(version=1, aa=True, controls=["aa", "prewarm", "prepare-shaders"])
+            manifest.write_text(json.dumps(meta))
+            result = self.invoke("play", *self.args, "--prepare-shaders")
+            self.assertTrue(result["prepare_shaders"])
+            run.assert_called_once_with(["/usr/bin/open", self.out / APP_NAME, "--args",
+                                         "-foy-prepare-shaders", "-max-async-pso-job-count", "1"], check=True)
+            self.assertEqual((self.out / settings.FILE).read_bytes(), raw)
+            self.assertFalse(self.invoke("play", *self.args)["prepare_shaders"])
+            run.assert_called_with(["/usr/bin/open", self.out / APP_NAME], check=True)
+
     def test_update_carries_only_aa_and_keeps_old_display_choices_in_backup(self):
         fixture(self.out, launcher=True)
         manifest = self.out / publish.MANIFEST
@@ -244,6 +263,14 @@ class CommandTests(unittest.TestCase):
             pipeline._warmup(self.out, current, scenes=2)
         path.write_bytes(payload)
         self.assertEqual(pipeline._warmup(self.out, current, scenes=2)["rows"], 1)
+        indexed = dict(current, fixes=dict(controls=["aa", "prewarm", "prepare-shaders"]),
+                       settings=dict(ResourceManager=dict(shader_references=1)),
+                       warmup=dict(meta, shader_names=1, shader_resources=[dict(m_FileID=1, m_PathID=10)]))
+        self.assertEqual(pipeline._warmup(self.out, indexed, scenes=2)["shader_names"], 1)
+        for bad in (dict(indexed, settings={}), dict(indexed, warmup=meta),
+                    dict(indexed, warmup=dict(indexed["warmup"], shader_names=2))):
+            with self.assertRaisesRegex(ValueError, "catalog"):
+                pipeline._warmup(self.out, bad, scenes=2)
         for manifest in (old, dict(current, warmup=dict(meta, rows=2)), dict(current, warmup=dict(meta, scenes=1)),
                          dict(current, entry=None), dict(current, entry=dict(entry, value="0")),
                          dict(current, entry=dict(entry, sha256="stale")),

@@ -75,7 +75,7 @@ namespace UnityEngine.Rendering.PostProcessing
             {
                 s_LocalAA = Application.platform == RuntimePlatform.OSXPlayer
                     ? ReadLocalAntialiasing(Application.dataPath) : "game";
-                if (s_Prewarm) BeginWarmup(Application.dataPath);
+                if (Application.platform == RuntimePlatform.OSXPlayer) BeginWarmup(Application.dataPath);
             }
             return s_LocalAA;
         }

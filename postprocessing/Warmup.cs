@@ -1,5 +1,5 @@
-// Optional Metal prewarming. Never load a scene, renderer, material or shader
-// just for warmup. The signed local plan holds only matched shader passes.
+// Optional Metal prewarming. Load only matched shader assets on demand.
+// Never load a scene, renderer or material to prepare a pipeline.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -19,6 +19,7 @@ namespace UnityEngine.Rendering.PostProcessing
         static Dictionary<string, VertexAttributeDescriptor[]> s_WarmLayouts;
         // Passive counters are read only by the separate diagnostic host.
         static int s_WarmCalls, s_WarmVariants, s_WarmStartup, s_WarmFailed, s_WarmLimited;
+        static bool s_WarmFull;
         static double s_WarmTime, s_WarmMax;
 
         // Without positive parallel PSO jobs this player can run the actual
@@ -41,11 +42,13 @@ namespace UnityEngine.Rendering.PostProcessing
 
         static void BeginWarmup(string dataPath)
         {
-            if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal) return;
-            double start = Time.realtimeSinceStartupAsDouble;
             try
             {
-                if (!HasParallelWarmup(Environment.GetCommandLineArgs())) return;
+                string[] args = Environment.GetCommandLineArgs();
+                s_WarmFull = Array.IndexOf(args, "-foy-prepare-shaders") > 0;
+                if (!s_Prewarm && !s_WarmFull) return;
+                if (!HasParallelWarmup(args) || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal) return;
+                double start = Time.realtimeSinceStartupAsDouble;
                 var bundle = GameBundle(dataPath);
                 if (bundle == null) return;
                 var file = new FileInfo(Path.Combine(bundle.FullName, "Contents/Resources/FOYWarmup.tsv"));
@@ -84,14 +87,18 @@ namespace UnityEngine.Rendering.PostProcessing
                     }
                     batch.Add(i);
                 }
+                // The resource keys refer to the shaders already in the
+                // signed game data, including shaders from unvisited scenes.
+                var assets = global::UnityEngine.Resources.LoadAll<Shader>("foyshaderwarmup");
+                if (assets.Length == 0) { ++s_WarmFailed; return; }
                 s_WarmRows = rows;
                 s_WarmGroups = batches;
                 s_WarmMasks = masks;
                 s_WarmLayouts = layouts;
                 s_WarmIds = new HashSet<long>();
                 SceneManager.sceneLoaded += WarmScene;
-                // Include candidates from *all* scenes whose shaders are resident.
                 WarmResident(-1, start);
+                GC.KeepAlive(assets);
                 s_WarmStartup = s_WarmCalls;
             }
             catch (Exception)
@@ -174,11 +181,14 @@ namespace UnityEngine.Rendering.PostProcessing
         static void WarmResident(long mask, double start)
         {
             // No renderer traversal, no material clones, no graphics state changes.
-            double deadline = start + (mask == -1 ? 2.0 : 0.25);
+            // Only an explicit, one-launch preparation can wait through
+            // the entire cold list. Scene callbacks always stay bounded.
+            bool full = mask == -1 && s_WarmFull;
+            double deadline = full ? double.PositiveInfinity : start + (mask == -1 ? 2.0 : 0.25);
             int batchSize = mask == -1 ? 8 : 2;
             // A fast submitter can enqueue more work than the driver can
             // finish before play. Bound both elapsed time and queued work.
-            int limit = s_WarmVariants + (mask == -1 ? 128 : 24);
+            int limit = full ? int.MaxValue : s_WarmVariants + (mask == -1 ? 2048 : 24);
             ShaderVariantCollection collection = null;
             try
             {

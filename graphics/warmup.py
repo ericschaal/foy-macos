@@ -318,10 +318,43 @@ def _serialize(weights, masks):
     return payload
 
 
-def build(data: Path, destination: Path):
+def _resources(settings, shaders, names):
+    """Resolve existing serialized shaders without loading their scenes or materials."""
+    external = defaultdict(list)
+    for i, asset in enumerate(settings.externals, 1):
+        external[asset.path.casefold()].append(i)
+    resources = []
+    for (path, pid), (label, _) in shaders.items():
+        if label not in names:
+            continue
+        indices = external[path.casefold()]
+        if len(indices) != 1 or not pid:
+            raise ValueError("Warmup shader has no unique reference in the player settings")
+        resources.append((indices[0], pid))
+    if not resources or len(set(resources)) != len(resources):
+        raise ValueError("Missing or repeated shader resource")
+    return [dict(m_FileID=i, m_PathID=pid) for i, pid in sorted(resources)]
+
+
+def register(file, resources):
+    """Add only resource keys. Preserve preloaded assets and existing references."""
+    manager, = (o for o in file.objects.values() if o.type.name == "ResourceManager")
+    tree = manager.read_typetree()
+    if manager.save_typetree(tree) != manager.get_raw_data():
+        raise ValueError("Opaque data in Unity's resource manager")
+    entries = tree["m_Container"]
+    prefix = "foyshaderwarmup"
+    if any(key.casefold().partition("/")[0] == prefix for key, _ in entries):
+        raise ValueError("Warmup resource path already exists")
+    entries.extend((f"{prefix}/{i:04d}", ref) for i, ref in enumerate(resources))
+    entries.sort(key=lambda t: t[0])
+    manager.save_typetree(tree)
+
+
+def build(data: Path, destination: Path, *, managers=None):
     """Write the headerless local TSV and return counts suitable for a build receipt."""
     data = Path(data)
-    settings = UnityPy.load(str(data / "globalgamemanagers")).file
+    settings = UnityPy.load(str(managers or data / "globalgamemanagers")).file
     build_settings, = [o.read_typetree() for o in settings.objects.values() if o.type.name == "BuildSettings"]
     count = len(build_settings["scenes"])
     if not 0 < count <= 63:
@@ -365,11 +398,14 @@ def build(data: Path, destination: Path):
                 weights[key] += n
                 masks[key] |= 1 << index
     payload = _serialize(weights, masks)
+    names = {row[1] for row in weights}
+    resources = _resources(settings, shaders, names)
     with temporary_output(Path(destination)) as temp:
         temp.write_bytes(payload)
     return dict(stats, rows=len(weights), bytes=len(payload), sha256=sha256(payload).hexdigest(),
                 scenes=count, scene_rows=[sum(bool(m & (1 << i)) for m in masks.values()) for i in range(count)],
                 material_combinations=len(combinations), shared_name_rows=len(common),
+                shader_names=len(names), shader_resources=resources,
                 compressed_meshes=len(compressed),
                 skipped=dict(skipped), backend="metal-async",
                 other_renderers=dict(other), pass_rows=dict(sorted(Counter(str(row[0]) for row in weights).items())))

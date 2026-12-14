@@ -210,9 +210,34 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(report["references"], 4)
         self.assertEqual(report["covered_references"], 3)
         self.assertEqual(report["material_combinations"], 2)
+        self.assertEqual(report["shader_names"], 2)
+        self.assertEqual(report["shader_resources"], [ref(12, 1), ref(13, 1), ref(42, 1)])
         self.assertEqual(report["skipped"], {"unassigned": 1})
         self.assertEqual(report["scene_rows"], [2, 0, 1])
         self.assertEqual(self.plan(), report)
+
+    def test_shader_catalog_uses_verified_file_indices_and_skips_unselected_shaders(self):
+        manager = SimpleNamespace(externals=[SimpleNamespace(path="a.assets"), SimpleNamespace(path="B.assets")])
+        shaders = {("b.assets", 99): ("Wanted", []), ("a.assets", 1): ("Other", [])}
+        self.assertEqual(w._resources(manager, shaders, {"Wanted"}), [ref(99, 2)])
+        manager.externals.append(SimpleNamespace(path="b.assets"))
+        with self.assertRaisesRegex(ValueError, "unique reference"):
+            w._resources(manager, shaders, {"Wanted"})
+        manager.externals.clear()
+        with self.assertRaisesRegex(ValueError, "unique reference"):
+            w._resources(manager, shaders, {"Wanted"})
+
+    def test_shader_catalog_preserves_existing_keys_and_rejects_case_collisions(self):
+        tree = {"m_Container": [("alpha", ref(2)), ("z", ref(4)), ("z", ref(3))]}
+        manager = obj("ResourceManager", tree)
+        manager.save_typetree = lambda t: manager.get_raw_data()
+        file = SimpleNamespace(objects={1: manager})
+        w.register(file, [ref(7, 2)])
+        self.assertEqual(tree["m_Container"], [("alpha", ref(2)), ("foyshaderwarmup/0000", ref(7, 2)),
+                                               ("z", ref(4)), ("z", ref(3))])
+        tree["m_Container"][1] = ("FOYShaderWarmup/already", ref(99))
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            w.register(file, [ref(5)])
 
     def test_conflicting_names_skip_all_references(self):
         self.assets[42] = obj("Shader", shader("Z surface", "", [[["DIFFERENT"]]], [[[]]]))

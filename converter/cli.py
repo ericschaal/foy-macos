@@ -68,7 +68,10 @@ def parse(argv=None):
         if action == "verify":
             cmd.add_argument("--gpu", action="store_true", help="Also compile and exercise Metal kernels")
         if action == "play":
-            cmd.add_argument("--launcher", action="store_true", help="Show the launcher instead of starting the game")
+            play = cmd.add_mutually_exclusive_group()
+            play.add_argument("--launcher", action="store_true", help="Show the launcher instead of starting the game")
+            play.add_argument("--prepare-shaders", action="store_true",
+                              help="During this game launch, prepare the full shader list. Can take several minutes")
         if action == "clean":
             cmd.add_argument("--apply", action="store_true", help="Remove only the recognized artifacts in the preview")
             cmd.add_argument("--captures", action="store_true", help="Include completed raw test frames and shadow planes")
@@ -105,14 +108,20 @@ def direct(args):
             if result != initial:
                 settings.write(out, result, legacy=legacy)
             return dict(fixes=result, changed=result != initial)
+        if args.prepare_shaders and not (isinstance(controls, list) and "prepare-shaders" in controls):
+            raise ValueError("This app predates full shader preparation. Run 'foy convert' to update it first.")
         app = out / (publish.LAUNCHER if args.launcher else APP_NAME)
         if not app.is_dir():
             raise ValueError("Use 'foy convert --launcher' to include the optional launcher")
         publish.ensure_idle("FOYLauncher" if args.launcher else "FountainOfYouth")
     # The launcher takes this same lock while reading the preferences. Let it
     # acquire the lock immediately, even when Launch Services starts it fast.
-    subprocess.run(["/usr/bin/open", app], check=True)
-    return dict(opened=str(app), fixes=initial)
+    command = ["/usr/bin/open", app]
+    if args.prepare_shaders:
+        pipeline.progress("Preparing shaders during this launch. The game may pause for several minutes.")
+        command.extend(["--args", *settings.PREPARE_ARGS])
+    subprocess.run(command, check=True)
+    return dict(opened=str(app), fixes=initial, prepare_shaders=args.prepare_shaders)
 
 
 def dispatch(args):

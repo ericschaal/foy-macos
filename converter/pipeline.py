@@ -93,6 +93,7 @@ def _warmup(directory, manifest, *, scenes):
         raise ValueError("Metal warmup plan differs from its build manifest")
     # Check the actual requests, independently of the builder's exclusion counts.
     actual = [0] * scenes
+    names = set()
     for row in rows:
         mask, kind, name, layout, keys = row.split(b"\t")
         if (not mask.isdigit() or not 0 < int(mask) < 1 << scenes or kind not in (b"0", b"4", b"5", b"8")
@@ -105,11 +106,19 @@ def _warmup(directory, manifest, *, scenes):
                 or any(bytes.fromhex(layout.decode("ascii"))[3::4])):
             raise ValueError("Unsupported vertex stream in the Metal warmup plan")
         bits = int(mask)
+        names.add(name)
         for i in range(scenes):
             actual[i] += (bits >> i) & 1
     if actual != counts:
         raise ValueError("Metal warmup plan has inconsistent scene coverage")
-    return dict(backend=meta["backend"], rows=len(rows), scenes=scenes, covered_references=covered, references=total)
+    if "prepare-shaders" in controls:
+        refs = meta.get("shader_resources")
+        if (not isinstance(refs, list) or not len(names) <= len(refs) <= 8192
+                or meta.get("shader_names") != len(names)
+                or manifest.get("settings", {}).get("ResourceManager", {}).get("shader_references") != len(refs)):
+            raise ValueError("Metal warmup shader catalog differs from the plan")
+    return dict(backend=meta["backend"], rows=len(rows), scenes=scenes, shader_names=len(names),
+                covered_references=covered, references=total)
 
 
 class Pipeline:
