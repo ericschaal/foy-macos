@@ -12,20 +12,25 @@ GEOMETRY_TYPES = {19, 20}
 LAYER = 4  # D3D_NAME_RENDER_TARGET_ARRAY_INDEX
 
 
-def signature(blob, tag):
-    """Return D3D stage semantics, including the component type and declaration mask."""
+def signature_fields(blob, tag):
+    """Keep register order and read/write masks for instruction-level checks."""
     data = dict(chunks(bytecode(blob)))[tag]
     count, start = struct.unpack_from("<II", data)
     if start < 8 or start + count * 24 > len(data):
         raise ValueError("Malformed D3D shader signature")
-    fields = set()
+    fields = []
     for i in range(count):
-        offset, index, system, kind, _, mask = struct.unpack_from("<5IB", data, start + i * 24)
+        offset, index, system, kind, register, mask, used = struct.unpack_from("<5I2B", data, start + i * 24)
         name, sep, _ = data[offset:].partition(b"\0")
         if not name or not sep or not 0 < mask <= 15:
             raise ValueError("Invalid D3D signature field")
-        fields.add((name.upper(), index, system, kind, mask))
-    return frozenset(fields)
+        fields.append((name.upper(), index, system, kind, mask, register, used))
+    return tuple(fields)
+
+
+def signature(blob, tag):
+    """Return D3D stage semantics, including the component type and declaration mask."""
+    return frozenset(field[:5] for field in signature_fields(blob, tag))
 
 
 def rgb_targets(blob):

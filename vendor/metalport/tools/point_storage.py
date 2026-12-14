@@ -63,7 +63,8 @@ def compiler_input(original, version, rows):
     program = struct.pack(f"<{2 + len(words)}I", version, 2 + len(words), *words)
     # Keep signatures and rebuild the instruction section. The D3D checksum,
     # reflection, feature and statistics chunks do not describe the new IR.
-    sections = [(tag, original[tag]) for tag in (b"ISGN", b"OSGN")] + [(b"SHEX", program)]
+    tag = b"SHDR" if b"SHDR" in original else b"SHEX"
+    sections = [(name, original[name]) for name in (b"ISGN", b"OSGN")] + [(tag, program)]
     offsets, body = [], bytearray()
     start = 32 + 4 * len(sections)
     for tag, data in sections:

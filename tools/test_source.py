@@ -44,6 +44,7 @@ METALPORT = (
     "test_layout.LayoutTests.test_duplicate_slot_is_rejected",
     "test_point_storage.StorageTests.test_move_only_the_store_and_its_inputs",
     "test_point_storage.StorageTests.test_reject_ambiguous_or_nonrepeatable_operations",
+    "test_volume_blit.VolumeBlitTests",
 )
 
 

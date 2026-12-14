@@ -9,6 +9,7 @@ from UnityPy.enums import ShaderGpuProgramType as T
 import layout
 import capabilities
 import point_storage
+import volume_blit
 from compute_shader.unityblob import VERSION, parse_params, write_params
 from metal_check import require_valid
 from metalsub import METAL, PS_TYPES, VS_TYPES, build_metal_sub, named_source
@@ -135,13 +136,16 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map, symbols=False):
     points = point_storage.plan(tt, subs, params, selected.omit)
     if points:
         stats["point_storage_fragments"] += sum(p.constants is not None for p in points.values())
+    blits = volume_blit.plan(tt, subs)
+    if blits:
+        stats["preserved_blit_fragments"] += len(blits)
     for i in ids:
         variants.setdefault(i, (i, ()))
 
     def translate(i):
         source, samplers = variants[i]
         stage = points.get(source)
-        dx = stage.program if stage else subs[source]
+        dx = stage.program if stage else blits.get(source, subs[source])
         moves = plans.get(stage.constants if stage else source, ())
         result = compile_program(dx, moves, samplers)
         for (kind, reg), slot in result.bindings.items():
