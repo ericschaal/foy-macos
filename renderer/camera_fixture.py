@@ -1,7 +1,9 @@
 """Transfer the gameplay camera's serialized settings into the isolated viewer."""
 import json
+import math
 from pathlib import Path
 
+import dnfile
 import UnityPy
 
 from compatibility.managed import generator_for, managed_node
@@ -73,7 +75,46 @@ def _mask(bits):
     return int.from_bytes(bits.to_bytes(4, "little"), "little", signed=True)
 
 
-def _profile(camera, layer, preset):
+def _foliage_fields(assembly):
+    """Resolve the serialized foliage enum without loading any gameplay code."""
+    pe = dnfile.dnPE(str(assembly), clr_lazy_load=True)
+    try:
+        table = pe.net.mdtables
+        enum = _one((t for t in table.TypeDef if str(t.TypeNamespace) == "Game"
+                     and str(t.TypeName) == "FoliageQuality"), "foliage quality enum")
+        fields = {f.row_index: str(f.row.Name) for f in enum.FieldList}
+        return {int.from_bytes(c.Value.value, "little", signed=True): "_foliage" + fields[c.Parent.row_index]
+                for c in table.Constant if c.Parent.table.name == "Field" and c.Parent.row_index in fields}
+    finally:
+        pe.close()
+
+
+def _quality_presets(settings, foliage_fields):
+    """Use the highest authored tier and the first tier with an explicit RAM requirement."""
+    presets = sorted(settings["_presets"], key=lambda p: p["Index"])
+    if not presets or len({p["Index"] for p in presets}) != len(presets):
+        raise ValueError("Empty or ambiguous graphics presets")
+    # The zero-threshold fallback is for machines below the minimum tier.
+    low = next((p for p in presets if p["SystemMemoryGB"] > 0), None)
+    if low is None:
+        raise ValueError("No graphics preset with a system memory requirement")
+    result = []
+    for reduced, preset in ((False, presets[-1]), (True, low)):
+        foliage = settings.get(foliage_fields.get(preset["FoliageQuality"]))
+        if not foliage or not math.isfinite(foliage["DetailDistance"]) or foliage["DetailDistance"] < 0:
+            raise ValueError("Invalid foliage quality preset")
+        if (preset["TextureQuality"] < 0 or not math.isfinite(preset["ShadowDistance"])
+                or preset["ShadowDistance"] < 0):
+            raise ValueError("Invalid texture or shadow quality")
+        result.append(dict(lowMemory=reduced, name=preset["Name"],
+                           mipLimit=preset["TextureQuality"], anisotropy=preset["AnisotropicFiltering"],
+                           shadowDistance=preset["ShadowDistance"], shadowResolution=preset["ShadowResolution"],
+                           detailDistanceScale=foliage["DetailDistance"], detailShadows=bool(foliage["DetailShadows"]),
+                           antialiasingMode=preset["AntiAliasing"]))
+    return result
+
+
+def _profile(camera, layer, quality_presets):
     near, far, fov = (camera[k] for k in ("near clip plane", "far clip plane", "field of view"))
     if not (0 < near < far and 0 < fov < 180):
         raise ValueError("Invalid gameplay camera frustum")
@@ -86,7 +127,7 @@ def _profile(camera, layer, preset):
                 volumeLayer=_mask(layer["volumeLayer"]["m_Bits"]),
                 stopNaNPropagation=bool(layer["stopNaNPropagation"]),
                 finalBlitToCameraTarget=bool(layer["finalBlitToCameraTarget"]),
-                antialiasingMode=preset["AntiAliasing"],
+                qualityPresets=quality_presets,
                 smaaQuality=layer["subpixelMorphologicalAntialiasing"]["quality"],
                 fxaaFastMode=bool(fxaa["fastMode"]), fxaaKeepAlpha=bool(fxaa["keepAlpha"]),
                 fogEnabled=bool(layer["fog"]["enabled"]), fogExcludeSkybox=bool(layer["fog"]["excludeSkybox"]))
@@ -105,13 +146,15 @@ def discover_camera(file, source, generator):
     if path not in levels:
         raise ValueError("Missing pre-game scene in build settings")
     settings = _one(_components(startup, {"Game.GraphicsSettings"}), "graphics settings")
-    presets = _read_script(settings, generator, "Game.GraphicsSettings")["_presets"]
+    graphics = _read_script(settings, generator, "Game.GraphicsSettings")
+    assembly, _ = script_type(settings, {})
+    foliage_fields = _foliage_fields(source / "Managed" / (assembly + ".dll"))
     # PostEffectsQualityController replaces the serialized AA mode at runtime.
-    preset = max(presets, key=lambda p: p["Index"])
+    presets = _quality_presets(graphics, foliage_fields)
     scene = UnityPy.load(str(levels[path])).file
     camera, layer_obj = _camera_pair(scene)
     layer = _read_script(layer_obj, generator, POST + "PostProcessLayer")
-    profile = _profile(camera, layer, preset)
+    profile = _profile(camera, layer, presets)
     ptr = layer["m_Resources"]
     if not 0 < ptr["m_FileID"] <= len(scene.externals) or not ptr["m_PathID"]:
         raise ValueError("Camera requires an external PostProcessResources asset")

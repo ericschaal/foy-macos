@@ -31,15 +31,48 @@ class ProfileTests(unittest.TestCase):
                      antialiasingMode=0, subpixelMorphologicalAntialiasing={"quality": 1},
                      fastApproximateAntialiasing={"fastMode": 1, "keepAlpha": 0},
                      fog={"enabled": 1, "excludeSkybox": 0})
-        profile = fixture._profile(camera, layer, {"AntiAliasing": 3})
-        self.assertEqual(profile["antialiasingMode"], 3)
+        presets = [dict(lowMemory=False, antialiasingMode=3)]
+        profile = fixture._profile(camera, layer, presets)
+        self.assertEqual(profile["qualityPresets"], presets)
         self.assertEqual(profile["volumeLayer"], 4)
         self.assertEqual(profile["cullingMask"], -(1 << 31))
         self.assertIs(profile["allowHDR"], False)
         self.assertIs(profile["fxaaFastMode"], True)
         camera["near clip plane"] = 901
         with self.assertRaisesRegex(ValueError, "frustum"):
-            fixture._profile(camera, layer, {"AntiAliasing": 3})
+            fixture._profile(camera, layer, presets)
+
+    def test_quality_follows_authored_tiers_and_enum_values(self):
+        # Deliberately move indices, reorder records and use unfamiliar names.
+        high = dict(Name="A", Index=41, SystemMemoryGB=24, FoliageQuality=5,
+                    TextureQuality=1, ShadowDistance=625, ShadowResolution=3,
+                    AnisotropicFiltering=2, AntiAliasing=2)
+        low = dict(high, Name="B", Index=12, SystemMemoryGB=6, FoliageQuality=74,
+                   TextureQuality=3, ShadowDistance=365, ShadowResolution=1,
+                   AnisotropicFiltering=0, AntiAliasing=0)
+        settings = dict(_presets=[high, dict(low, Index=3, SystemMemoryGB=0, Name="fallback"),
+                                  dict(high, Index=16, SystemMemoryGB=12), low],
+                        _foliageFine=dict(DetailDistance=.9, DetailShadows=1),
+                        _foliageCoarse=dict(DetailDistance=.4, DetailShadows=0))
+        normal, reduced = fixture._quality_presets(settings, {74: "_foliageCoarse", 5: "_foliageFine"})
+        self.assertEqual(normal, dict(lowMemory=False, name="A", mipLimit=1, anisotropy=2,
+                                      shadowDistance=625, shadowResolution=3, detailDistanceScale=.9,
+                                      detailShadows=True, antialiasingMode=2))
+        self.assertEqual(reduced, dict(lowMemory=True, name="B", mipLimit=3, anisotropy=0,
+                                       shadowDistance=365, shadowResolution=1, detailDistanceScale=.4,
+                                       detailShadows=False, antialiasingMode=0))
+
+    def test_rejects_missing_or_ambiguous_quality_data(self):
+        tier = dict(Index=1, SystemMemoryGB=5, FoliageQuality=42, ShadowDistance=110, TextureQuality=1)
+        for presets, error in (([], "graphics presets"), ([tier, tier], "graphics presets"),
+                               ([dict(tier, SystemMemoryGB=0)], "memory"),
+                               ([tier], "foliage")):
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                fixture._quality_presets(dict(_presets=presets), {})
+        for key, value in (("ShadowDistance", float("nan")), ("TextureQuality", -1)):
+            settings = dict(_presets=[dict(tier, **{key: value})], _foliageA=dict(DetailDistance=1))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "texture or shadow"):
+                fixture._quality_presets(settings, {42: "_foliageA"})
 
 
 @unittest.skipUnless((DATA / "globalgamemanagers").exists(), "Requires local Unity assets")
@@ -68,6 +101,14 @@ class LocalCameraTests(unittest.TestCase):
         self.assertGreater(profile["farClipPlane"], profile["nearClipPlane"])
         self.assertNotEqual(profile["volumeLayer"], 0)
         self.assertIn("directionalLightColor", profile["daylight"])
+        normal, reduced = profile["qualityPresets"]
+        self.assertFalse(normal["lowMemory"])
+        self.assertTrue(reduced["lowMemory"])
+        self.assertGreater(reduced["mipLimit"], normal["mipLimit"])
+        self.assertLess(reduced["shadowDistance"], normal["shadowDistance"])
+        self.assertLess(reduced["detailDistanceScale"], normal["detailDistanceScale"])
+        self.assertTrue(normal["detailShadows"])
+        self.assertFalse(reduced["detailShadows"])
         with self.assertRaisesRegex(ValueError, "already in use"):
             fixture._register_resource(edited, profile["resourcesKey"].upper(), ptr)
 
