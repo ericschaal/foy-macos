@@ -169,11 +169,39 @@ def temporal_support(events):
             and info["shader"] and info["passes"] >= 2)
 
 
-def valid_dive_mode(underwater, reload, **options):
+def valid_route(underwater, walk, reload, play_seconds, **options):
     incompatible = ("look", "capture", "flicker", "temporal", "lighting", "shadow_study",
                     "shadow_trace", "performance", "controllers", "pad_test", "trace_errors",
                     "check_taa", "warm_timing", "prepare_shaders")
-    return not underwater or (reload and not any(options.get(k) for k in incompatible))
+    return (not underwater and not walk or (reload and underwater != walk and
+            (not walk or play_seconds >= 45) and not any(options.get(k) for k in incompatible)))
+
+
+def walk_report(events, seconds):
+    """Check actual travel and regular samples from one uninterrupted private reload."""
+    try:
+        rows = [r for r in events if r.get("event") == "walk"]
+        if not rows or rows[-1]["complete"] is not True or any(r["complete"] is not False for r in rows[:-1]):
+            raise ValueError
+        last = rows[-1]
+        counters = ("turns", "dispatches", "sends", "bytes_in", "bytes_out", "resent")
+        measures = ("seconds", "metres", "furthest", "max_gap")
+        if (any(type(r[k]) is not int or r[k] < 0 for r in rows for k in (*counters, "in_flight"))
+                or any(type(r[k]) not in (int, float) or not math.isfinite(r[k]) or r[k] < 0
+                       for r in rows for k in measures)
+                or any(r["furthest"] > r["metres"] + .01 for r in rows)
+                or any(b[k] < a[k] for a, b in zip(rows, rows[1:]) for k in (*counters, *measures))):
+            raise ValueError
+        ok = (seconds >= 45 and rows[0]["seconds"] < 6 and last["seconds"] >= seconds
+              and last["turns"] >= 1 and last["metres"] >= seconds and last["furthest"] >= 3
+              and last["max_gap"] < 8 and
+              all(0 < b["seconds"] - a["seconds"] < 8 for a, b in zip(rows, rows[1:]))
+              and all(last[k] > rows[0][k] for k in ("dispatches", "sends", "bytes_in", "bytes_out")))
+        return dict(ok=ok, observations=len(rows), max_in_flight=max(r["in_flight"] for r in rows),
+                    **{k: last[k] for k in measures}, turns=last["turns"],
+                    delta={k: last[k] - rows[0][k] for k in counters if k != "turns"})
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return dict(ok=False)
 
 
 def valid_override_mode(check_taa, reload, low_memory, **options):
@@ -441,9 +469,9 @@ def pad_report(events):
 def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12, flicker=False,
         performance=None, temporal=False, lighting=False, shadow_study=False, controllers=False, pad_test=False,
         shadow_trace=False, check_taa=None, trace_errors=False, warm_timing=False, prepare_shaders=False,
-        underwater=False):
-    if not valid_dive_mode(**locals()):
-        raise ValueError("--underwater requires --reload without another study")
+        underwater=False, walk=False):
+    if not valid_route(**locals()):
+        raise ValueError("Use --underwater or --walk with --reload alone. Walking requires at least 45 seconds of play.")
     if not valid_override_mode(**locals()):
         raise ValueError("--check-taa requires --reload --low-memory without other tests or captures")
     exe, version, identifier = check_bundle(host=True)
@@ -463,6 +491,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                FOY_PROBE_MENU="private-reload" if reload else "private-host",
                FOY_PROBE_LOOK="1" if look else "0",
                FOY_PROBE_UNDERWATER="1" if underwater else "0",
+               FOY_PROBE_WALK="1" if walk else "0",
                FOY_PROBE_CHECK_TAA=check_taa or "",
                FOY_PROBE_TRACE_ERRORS="1" if trace_errors else "0",
                FOY_PROBE_WARM_TIMING="1" if warm_timing else "0",
@@ -544,6 +573,10 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
         report["controllers"] = devices
     if pad_test:
         report["controller_play"] = pad
+    if walk:
+        report["walk"] = walk_report(events, play_seconds)
+        tests["walk"] = report["walk"]["ok"]
+        report["ok"] &= tests["walk"]
     if underwater:
         from diagnostics.underwater import underwater_report
         report["underwater"] = underwater_report(events, directory)
@@ -583,6 +616,8 @@ def parse_args(argv=None):
     parser.add_argument("--capture", action="store_true", help="Keep local game frames in the private logs directory")
     parser.add_argument("--trace-errors", action="store_true",
                         help="Observe managed error callers, ocean readiness and controller lifetime")
+    parser.add_argument("--walk", action="store_true",
+                        help="Walk a dry route in an isolated private reload for --play-seconds (45–180)")
     parser.add_argument("--underwater", action="store_true",
                         help="Check air, surface and submerged camera colors in a reloaded private world")
     parser.add_argument("--warm-timing", action="store_true",
@@ -604,8 +639,8 @@ def parse_args(argv=None):
     parser.add_argument("--performance", choices=("single", "compare", "matrix", "temporal"),
                         help="Time uncapped private gameplay")
     args = parser.parse_args(argv)
-    if not valid_dive_mode(**vars(args)):
-        parser.error("--underwater requires --reload without another study")
+    if not valid_route(**vars(args)):
+        parser.error("Use --underwater or --walk with --reload alone. Walking requires at least 45 seconds of play.")
     if args.prepare_shaders and not args.warm_timing:
         parser.error("--prepare-shaders requires --warm-timing")
     if args.warm_timing and any((args.capture, args.validate, args.trace_errors, args.performance, args.check_taa,

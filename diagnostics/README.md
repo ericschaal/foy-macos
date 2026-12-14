@@ -106,6 +106,38 @@ interval with character control. Captures, validation and concurrent GPU
 jobs can affect the measurements. The low preset does not restrict system
 memory or emulate an M1 GPU.
 
+### Walking a private host
+
+Use a reloaded private world with no guest. The standard test checks one
+short forward movement. The longer route uses the existing HUD bindings to
+walk a dry stretch of ground in both directions. It measures actual player
+travel and never assigns a player transform.
+
+```sh
+python -m diagnostics.host --reload --walk --play-seconds 180 --seconds 420
+```
+
+The [walker](Walking.cs) chooses a direction from the starting camera and
+a ground survey. It releases the previous input before changing direction.
+Blocked paths, leaving the expected lane, loss of player control or a guest
+joining end the test. Choose an open location. This is a private reload,
+with no save requested on exit.
+
+The `walk` section of the summary reports total horizontal distance, furthest
+outward progress, direction changes and the longest interval between host
+observer ticks. It checks increasing Photon send, dispatch and byte counters
+and records reliable retransmissions. The properties are passive. The test
+does not poll queue lengths, which can take transport locks. It cannot
+exercise guest ownership transfers or streaming to a joining client.
+
+A 1080p Ultra run on the M5 Pro with TAA and hang reporting enabled
+covered 856.7 m in 180.4 seconds, reversing 19 times on a 43.6 m stretch.
+The longest gap between observer ticks was 0.616 seconds. Both Photon
+send and dispatch counters advanced by 2,770. No report was created.
+The game closed normally with no errors during control. The ten startup
+and nine shutdown errors still failed the strict run. One host on its
+own cannot reproduce the network load of the reported two-player freezes.
+
 ### Underwater camera
 
 Use the signed diagnostic player with its own quicksave. On a saved Low

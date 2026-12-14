@@ -7,7 +7,7 @@ import unittest
 
 from .host import (LOW_SETTINGS, check_flicker, check_lighting, check_shadow_study, check_temporal,
                    controller_report, evaluate, gameplay_metrics, memory_report, pad_report, phase_counts,
-                   parse_args, prepare_low_memory, verify_profile)
+                   parse_args, prepare_low_memory, verify_profile, walk_report)
 from compatibility.metal_log import Validation
 
 
@@ -29,6 +29,31 @@ class PrivateProfileTests(unittest.TestCase):
                      ["--reload", "--low-memory", "--check-taa", "apply"]):
             with self.subTest(args=args), contextlib.redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 parse_args(["--underwater", *args])
+
+    def test_walking_rejects_another_test_and_short_or_new_worlds(self):
+        import contextlib
+        from io import StringIO
+        baseline = ["--reload", "--walk", "--play-seconds", "45"]
+        self.assertTrue(parse_args(baseline).walk)
+        for args in (["--walk"], ["--walk", "--reload"], baseline + ["--underwater"],
+                     baseline + ["--look"], baseline + ["--check-taa", "apply"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                parse_args(args)
+
+    def test_walk_summary_requires_sustained_movement_and_transport_activity(self):
+        good = [dict(event="walk", seconds=t, metres=t*2, turns=t//20, furthest=min(t, 12),
+                     max_gap=.55, dispatches=30*t, sends=t*10, bytes_in=100*t, bytes_out=50*t,
+                     in_flight=2, resent=0, complete=t==48) for t in range(3, 49, 5)]
+        r = walk_report(good, 45)
+        self.assertTrue(r["ok"])
+        self.assertEqual((r["turns"], r["metres"], r["delta"]["bytes_in"]), (2, 96, 4500))
+        for key, value in (("complete", False), ("metres", 0), ("metres", float("nan")),
+                           ("max_gap", 8), ("in_flight", -1), ("turns", True), ("sends", 1),
+                           ("dispatches", 0), ("seconds", 44)):
+            with self.subTest(key=key):
+                self.assertFalse(walk_report(good[:-1] + [dict(good[-1], **{key: value})], 45)["ok"])
+        for bad in ([], good[:4] + good[5:], good[1:], good[::-1], good[:-1], [dict(event="walk")]):
+            self.assertFalse(walk_report(bad, 45)["ok"])
 
     def test_create_requires_empty_profile_and_reload_requires_saved_world(self):
         verify_profile(self.root, False)
