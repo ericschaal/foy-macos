@@ -106,6 +106,38 @@ interval with character control. Captures, validation and concurrent GPU
 jobs can affect the measurements. The low preset does not restrict system
 memory or emulate an M1 GPU.
 
+### Measuring shader warmup
+
+Start with a saved Low profile. Rebuild the isolated player with
+`python assemble.py --diagnostic --reuse-profile --fixes --memory game`.
+Use an ordinary `.build/test/foy-fixes.json` beside this test player to
+control its settings. Keep the production settings in `out/` separate.
+Run the same reload with warmup disabled, enabled, enabled, then disabled.
+Keep the camera still and the same window focused in each run.
+
+```sh
+python -m diagnostics.host --reload --low-memory --warm-timing --seconds 360 --play-seconds 30
+```
+
+For the off runs use `{"version":1,"aa":"game"}`. Add `"prewarm":true`
+for the on runs. `shader_warmup` in the summary reports package calls
+at the title and by player control, elapsed time in Unity's warmup calls
+and whether a work limit was reached. It checks that no further work
+was submitted during control. A successful request cannot establish a
+Metal cache hit.
+
+`warm_timing` separates title and lobby waits, loading after character
+selection and continuous control. Check focus, time to control, the
+95th and 99th percentiles, worst frame, intervals above 50 and 100 ms
+and process peak footprint. A missing or zero Unity profiler marker in
+the release player cannot rule out shader compilation. Apple caches can
+already be populated, and network waits vary. Avoid captures, validation
+and other GPU work during measurement. Run a separate validation pass
+and compare the [five-island lab](../renderer/README.md#shader-warmup-tour)
+for a route with no network or save operations.
+
+### Reference frame measurements
+
 On 14 December 2026 two saved private co-op profiles on a 48 GiB M5 Pro
 completed movement, 45 seconds of control and a return to the menu.
 Validation and captures were off. Each had eight full sample windows.

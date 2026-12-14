@@ -1,5 +1,6 @@
 // Optional, passive Update-to-Update timings for a disposable private world.
 using System;
+using System.Reflection;
 using System.Text;
 using Unity.Profiling;
 using UnityEngine;
@@ -10,6 +11,26 @@ namespace FoyDiagnostics
     public sealed partial class StartupProbe
     {
         WarmTiming warmTiming;
+
+        void ObserveWarmup(string stage)
+        {
+            // Read only the optional package's counters, never invoke warmup.
+            if (!hostTest) return;
+            try
+            {
+                var type = typeof(UnityEngine.Rendering.PostProcessing.RuntimeUtilities);
+                const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+                object Read(string name) => type.GetField(name, flags)?.GetValue(null);
+                if (!(Read("s_Prewarm") is bool enabled)) return;
+                int rows = (Read("s_WarmRows") as Array)?.Length ?? 0;
+                Emit("shader_warmup", $"\"stage\":\"{stage}\",\"enabled\":{Bool(enabled)},\"rows\":{rows}," +
+                    $"\"startup\":{Read("s_WarmStartup")},\"calls\":{Read("s_WarmCalls")}," +
+                    $"\"failed\":{Read("s_WarmFailed")},\"limited\":{Read("s_WarmLimited")}," +
+                    $"\"total_ms\":{Number((double)Read("s_WarmTime") * 1000)}," +
+                    $"\"longest_ms\":{Number((double)Read("s_WarmMax") * 1000)}");
+            }
+            catch (Exception) { Emit("probe_error", "\"stage\":\"shader_warmup\""); }
+        }
 
         void BeginWarmTiming(bool isolated)
         {

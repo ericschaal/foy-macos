@@ -56,6 +56,7 @@ namespace FoyDiagnostics
         {
             hostStep = next;
             nextStep = Now + delay;
+            if (next == "world") ObserveWarmup("title");
             Emit("host", $"\"stage\":\"{next}\",\"reload\":{Bool(reload)}");
         }
 
@@ -263,6 +264,7 @@ namespace FoyDiagnostics
                 if (readySince == 0)
                 {
                     readySince = Now;
+                    ObserveWarmup("control");
                     BeginControllers();
                     captureAfter = Now + 4;
                 }
@@ -280,6 +282,7 @@ namespace FoyDiagnostics
                     $"\"shadows_m\":{Number(QualitySettings.shadowDistance)},\"textures\":{Texture.currentTextureMemory}");
                 Emit("playable", $"\"restored\":{Bool(restored)},\"seconds\":{Number(Now - readySince)}");
                 EndWarmTiming();
+                ObserveWarmup("playable");
                 if (traceErrors && reload) CheckStoredChildren();
                 TracePlayer();
                 if (!reload) sceneName = LoadManager.Instance.GetLastLoadedSceneName();

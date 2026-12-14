@@ -530,11 +530,15 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
     if pad_test:
         report["controller_play"] = pad
     if warm_timing:
-        from diagnostics.warm_timing import warm_timing_report
+        from converter import settings
+        from diagnostics.warm_timing import warm_timing_report, warmup_report
         timing = warm_timing_report(events, reload=reload)
+        warm = warmup_report(events, enabled=settings.read(TEST).get("prewarm", False))
+        report["shader_warmup"] = warm
         report["warm_timing"] = timing
+        tests["shader_warmup"] = warm["ok"]
         tests["warm_timing"] = timing["ok"]
-        report["ok"] &= timing["ok"]
+        report["ok"] &= timing["ok"] and warm["ok"]
     if performance:
         from diagnostics.performance import performance_report
         comparison = performance_report(events, compare=performance == "compare", matrix=performance == "matrix",
