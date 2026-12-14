@@ -9,6 +9,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
 import stat
 import struct
@@ -59,7 +60,11 @@ def digest(path):
 def fetch(path, url, expected):
     path.parent.mkdir(exist_ok=True, parents=True)
     target = path if path.exists() else path.with_suffix(".part")
+    if path.is_symlink() or target.is_symlink():
+        raise ValueError(f"Unexpected linked cache entry: {path.name}")
     if target != path:
+        if os.environ.get("FOY_OFFLINE") == "1":
+            raise ValueError(f"{path.name} is absent from the offline cache")
         subprocess.run(["curl", "--fail", "--location", "--retry", "3", "--continue-at", "-",
                         "--proto", "=https", "--output", target, url], check=True)
     if digest(target) != expected:

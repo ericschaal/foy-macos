@@ -44,6 +44,7 @@ def digest(path):
 
 def checkout():
     if not SOURCE.exists():
+        require(os.environ.get("FOY_OFFLINE") != "1", "Steamworks.NET is absent from the offline cache")
         run("git", "clone", "--depth", "1", "--branch", "20.1.0",
             "https://github.com/rlabrecque/Steamworks.NET.git", SOURCE)
     require(output("git", "-C", SOURCE, "rev-parse", "HEAD") == REV,
