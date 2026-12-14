@@ -28,6 +28,8 @@ static NSString *validate(id<MTLDevice> device, MTLCompileOptions *options,
         id<MTLComputePipelineState> pipeline = [device newComputePipelineStateWithFunction:fn
                                                                                   error:&error];
         if (!pipeline) return error.localizedDescription ?: @"Pipeline creation failed";
+        if (pipeline.staticThreadgroupMemoryLength > 32 * 1024)
+            return @"Exceeds Apple7 threadgroup memory";
     } else {
         MTLFunctionType expected = [stage isEqualToString:@"vertex"] ?
             MTLFunctionTypeVertex : MTLFunctionTypeFragment;

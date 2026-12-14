@@ -1,9 +1,12 @@
 """Integration checks against the local game and its staged shader files."""
 import json
+import math
+import re
 import unittest
 
 from translate import BUILD, DATA, VR_BLIT
 import UnityPy
+import compute_support
 import inject
 
 
@@ -16,11 +19,34 @@ def programs(tree, platform):
 
 
 class StagingTest(unittest.TestCase):
+    def test_apple7_slots(self):
+        # Apple's Metal Feature Set Tables, Apple7 function argument limits.
+        limits = {b"buffer": 31, b"attribute": 31, b"texture": 128, b"sampler": 16}
+        slot = re.compile(rb"\[\[\s*(buffer|attribute|texture|sampler)\s*\(\s*(\d+)")
+        root = BUILD / "msl"
+        high = {}
+        for digest in json.loads((root / "sources.json").read_text()):
+            for kind, index in slot.findall((root / (digest + ".metal")).read_bytes()):
+                high[kind] = max(high.get(kind, 0), int(index) + 1)
+                self.assertLess(int(index), limits[kind], f"{digest} exceeds Apple7 {kind!r} limit")
+        self.assertEqual(high.keys(), limits.keys())
+
     def test_shader_platforms(self):
         manifest = json.loads((BUILD / "staging.json").read_text())
         stripped = set()
         for path in manifest:
             for pid, obj in objects(BUILD / "staged", path).items():
+                if obj.type.name == "ComputeShader":
+                    with self.subTest(path=path, pid=pid):
+                        tree = obj.read_typetree()
+                        for *_, kernel in compute_support.descriptors(tree, compute_support.C.METAL_RENDERER):
+                            self.assertLessEqual(math.prod(kernel["threadGroupSize"]), 1024)
+                            for binding in kernel["outBuffers"]:
+                                counter = binding["bindPoint"] >> 16
+                                if counter:
+                                    name = re.escape(binding["name"])
+                                    self.assertRegex(bytes(kernel["code"])[20:].decode(),
+                                                     rf"\b{name}_counter\s*\[\[\s*buffer\({counter - 1}\)")
                 if obj.type.name != "Shader":
                     continue
                 with self.subTest(path=path, pid=pid):
