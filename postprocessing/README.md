@@ -60,6 +60,21 @@ materials, changes camera settings or forces a graphics preset. It retains
 only the plan and the combinations already requested for each live shader
 instance. Temporary variant collections are destroyed after use.
 
+Each synchronous submission groups up to eight variants at startup and
+two on scene changes. The shader and vertex layout must match. Only nearby
+entries in the ranked plan can share
+a batch. This keeps frequently referenced passes near the front even when
+less common variants use the same shader. If Unity rejects one entry,
+other valid entries can still proceed. On the first post-processing
+context the player stops starting new batches after two seconds. Later
+scene callbacks use 250 ms each. These are soft limits. A call in progress
+can finish later. There is no per-frame warmup loop.
+
+The renderer keeps its deduplication set in memory for the current process.
+The [signed plan and Metal cache](../graphics/README.md#what-is-compiled-and-cached)
+serve different purposes. A row sent during an earlier session cannot
+prove that a usable compiled pipeline still exists on this device.
+
 Unity's [Metal prewarming guidance](https://docs.unity3d.com/2022.3/Documentation/Manual/shader-loading.html)
 requires the correct vertex layout and render state. The API used here
 accepts a vertex declaration. Render target formats, batching, lighting,

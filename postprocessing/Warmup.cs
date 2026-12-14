@@ -24,6 +24,7 @@ namespace UnityEngine.Rendering.PostProcessing
         static void BeginWarmup(string dataPath)
         {
             if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal) return;
+            double start = Time.realtimeSinceStartupAsDouble;
             try
             {
                 var bundle = GameBundle(dataPath);
@@ -71,7 +72,7 @@ namespace UnityEngine.Rendering.PostProcessing
                 s_WarmIds = new HashSet<long>();
                 SceneManager.sceneLoaded += WarmScene;
                 // Include candidates from *all* scenes whose shaders are resident.
-                WarmResident(-1);
+                WarmResident(-1, start);
                 s_WarmStartup = s_WarmCalls;
             }
             catch (Exception)
@@ -112,15 +113,50 @@ namespace UnityEngine.Rendering.PostProcessing
             foreach (long mask in s_WarmMasks)
                 if ((mask & bit) != 0)
                 {
-                    WarmResident(bit);
+                    WarmResident(bit, Time.realtimeSinceStartupAsDouble);
                     return;
                 }
         }
 
-        static void WarmResident(long mask)
+        static void WarmBatch(Shader shader, ShaderVariantCollection collection, List<long> pending,
+                              int start, int end)
+        {
+            collection.Clear();
+            int accepted = 0;
+            for (int j = start; j < end; ++j)
+            {
+                long key = pending[j];
+                var row = s_WarmRows[(int)(key >> 32)];
+                string[] keywords = row[4].Length == 0 ? Array.Empty<string>() : row[4].Split(' ');
+                try
+                {
+                    var variant = new ShaderVariantCollection.ShaderVariant(shader, (PassType)(row[1][0] - '0'), keywords);
+                    if (collection.Add(variant)) pending[start + accepted++] = key;
+                    else ++s_WarmFailed;
+                }
+                catch (ArgumentException) { ++s_WarmFailed; }
+            }
+            if (accepted == 0) return;
+            if (collection.variantCount != accepted)
+            {
+                ++s_WarmFailed;
+                return;
+            }
+            var first = s_WarmRows[(int)(pending[start] >> 32)];
+            var setup = new ShaderWarmupSetup { vdecl = s_WarmLayouts[first[3]] };
+            ShaderWarmup.WarmupShaderFromCollection(collection, shader, setup);
+            // Keep no shader references past scene unload. A different instance
+            // of the same shader is eligible on a later load.
+            for (int j = 0; j < accepted; ++j) s_WarmIds.Add(pending[start + j]);
+            ++s_WarmCalls;
+            s_WarmVariants += accepted;
+        }
+
+        static void WarmResident(long mask, double start)
         {
             // No renderer traversal, no material clones, no graphics state changes.
-            double start = Time.realtimeSinceStartupAsDouble;
+            double deadline = start + (mask == -1 ? 2.0 : 0.25);
+            int batchSize = mask == -1 ? 8 : 2;
             ShaderVariantCollection collection = null;
             try
             {
@@ -148,44 +184,19 @@ namespace UnityEngine.Rendering.PostProcessing
                             long key = ((long)i << 32) | id;
                             if ((s_WarmMasks[i] & mask) != 0 && !s_WarmIds.Contains(key)) pending.Add(key);
                         }
-                        if (pending.Count == 0) continue;
-                        // Bound a cold launch and protect networking during scene changes.
-                        if (Time.realtimeSinceStartupAsDouble - start >= (mask == -1 ? 2.0 : 0.25))
+                        // A synchronous call cannot be cancelled. During a
+                        // transition check time again after every two variants.
+                        for (int j = 0; j < pending.Count; j += batchSize)
                         {
-                            ++s_WarmLimited;
-                            return;
-                        }
-                        if (!shader.isSupported) continue;
-                        if (!collection) collection = new ShaderVariantCollection();
-                        collection.Clear();
-                        int accepted = 0;
-                        for (int j = 0; j < pending.Count; ++j)
-                        {
-                            long key = pending[j];
-                            var row = s_WarmRows[(int)(key >> 32)];
-                            string[] keywords = row[4].Length == 0 ? Array.Empty<string>() : row[4].Split(' ');
-                            try
+                            if (Time.realtimeSinceStartupAsDouble >= deadline)
                             {
-                                var variant = new ShaderVariantCollection.ShaderVariant(shader,
-                                    (PassType)(row[1][0] - '0'), keywords);
-                                if (collection.Add(variant)) pending[accepted++] = key;
-                                else ++s_WarmFailed;
+                                ++s_WarmLimited;
+                                return;
                             }
-                            catch (ArgumentException) { ++s_WarmFailed; }
+                            if (!shader.isSupported) break;
+                            if (!collection) collection = new ShaderVariantCollection();
+                            WarmBatch(shader, collection, pending, j, Math.Min(j + batchSize, pending.Count));
                         }
-                        if (accepted == 0) continue;
-                        if (collection.variantCount != accepted)
-                        {
-                            ++s_WarmFailed;
-                            continue;
-                        }
-                        var setup = new ShaderWarmupSetup { vdecl = s_WarmLayouts[first[3]] };
-                        ShaderWarmup.WarmupShaderFromCollection(collection, shader, setup);
-                        // Do not hold shader references past scene unload. A different
-                        // instance of the same shader is eligible on a later load.
-                        for (int j = 0; j < accepted; ++j) s_WarmIds.Add(pending[j]);
-                        ++s_WarmCalls;
-                        s_WarmVariants += accepted;
                     }
                 }
             }

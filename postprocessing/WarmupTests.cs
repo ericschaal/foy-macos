@@ -187,6 +187,7 @@ namespace UnityEngine.Rendering.PostProcessing
             global::UnityEngine.Resources.resident = new[] { first, second };
             SceneManager.Load(2);
             Check(ShaderWarmup.entries == 12, "ignore unrelated scene members of a batch");
+            Check(ShaderWarmup.calls == 7, "limit scene changes to two variants in flight");
             SceneManager.Load(4);
             Check(ShaderWarmup.entries == 13, "later scene still gets its own batch member");
             File.WriteAllText(path, "4\t4\tFirst\t00000300\tREJECT\n4\t4\tFirst\t00000300\tINVALID\n" + shared);
