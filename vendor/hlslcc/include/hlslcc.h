@@ -660,6 +660,17 @@ public:
     virtual bool OnConstant(const std::string &name, int bindIndex, SHADER_VARIABLE_TYPE cType, int rows, int cols, bool isMatrix, int arraySize, bool isUsed) { return true; }
 
     virtual void OnConstantBufferBinding(const std::string &name, int bindIndex) {}
+
+    // Optional Metal register layout for constant buffers reflected as a
+    // flat float4 array. A nonnegative entry redirects that lane to the
+    // x component of the specified register. Other lanes stay in place.
+    virtual bool GetMetalRegisterLayout(uint32_t binding, uint32_t reg,
+                                        bool dynamic, int32_t (&targets)[4]) { return false; }
+
+    // Expose the source register together with the Metal slot at declaration.
+    // A sampler is a distinct binding even when several textures share it.
+    enum class MetalResource { Texture, Constant, Buffer, Writable, Sampler };
+    virtual void OnMetalBinding(MetalResource kind, uint32_t source, uint32_t slot) {}
     virtual void OnTextureBinding(const std::string &name, int bindIndex, int samplerIndex, bool multisampled, HLSLCC_TEX_DIMENSION dim, bool isUAV) {}
     virtual void OnBufferBinding(const std::string &name, int bindIndex, bool isUAV) {}
     virtual void OnThreadGroupSize(unsigned int xSize, unsigned int ySize, unsigned int zSize) {}

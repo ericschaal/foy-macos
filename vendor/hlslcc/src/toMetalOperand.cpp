@@ -760,7 +760,35 @@ std::string ToMetal::TranslateVariableName(const Operand* psOperand, uint32_t ui
                             fullName.insert(commaPos + 1, prefix);
                     }
 
-                    oss << MakeCBVarName(cbName, fullName, isUnityInstancingBuffer);
+                    // Unity's Metal uploads can consume a whole register for a
+                    // three-component vector. Reconstruct the original DXBC
+                    // register here, before applying the operand's swizzle,
+                    // bitcast and modifier. Reflection supplies the new layout.
+                    const std::string field = MakeCBVarName(cbName, fullName, isUnityInstancingBuffer);
+                    int32_t targets[4] = { -1, -1, -1, -1 };
+                    const uint32_t reg = psOperand->aui32ArraySizes[1];
+                    if (psContext->m_Reflection.GetMetalRegisterLayout(
+                            psOperand->aui32ArraySizes[0], reg, psDynIndexOp != NULL, targets))
+                    {
+                        if (!isArray || psDynIndexOp || arrayIndices.size() != 1 ||
+                            psVarType->Class != SVC_VECTOR || psVarType->Columns != 4 ||
+                            psVarType->Type != SVT_FLOAT || arrayIndices.front() != reg)
+                            psContext->m_Reflection.OnDiagnostics("Expected a flat float4 register array", 0, true);
+                        oss << "float4(";
+                        for (int lane = 0; lane < 4; ++lane)
+                        {
+                            if (lane) oss << ", ";
+                            const bool moved = targets[lane] >= 0;
+                            const uint32_t source = moved ? uint32_t(targets[lane]) : reg;
+                            if (source >= psVarType->Elements)
+                                psContext->m_Reflection.OnDiagnostics("Metal constant register exceeds reflection", 0, true);
+                            oss << field << "[" << source << "]." << (moved ? 'x' : "xyzw"[lane]);
+                        }
+                        oss << ")";
+                        isArray = false; // The vector constructor already indexed its fields.
+                    }
+                    else
+                        oss << field;
                 }
                 else
                 {

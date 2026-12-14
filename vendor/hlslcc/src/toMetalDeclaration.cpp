@@ -1135,6 +1135,7 @@ void ToMetal::DeclareConstantBuffer(const ConstantBuffer *psCBuf, uint32_t ui32B
 
     std::ostringstream oss;
     uint32_t slot = m_BufferSlots.GetBindingSlot(ui32BindingPoint, BindingSlotAllocator::ConstantBuffer);
+    psContext->m_Reflection.OnMetalBinding(HLSLccReflection::MetalResource::Constant, ui32BindingPoint, slot);
 
     if (HLSLcc::IsUnityFlexibleInstancingBuffer(psCBuf))
         oss << "const constant " << psCBuf->asVars[0].name << "_Type* ";
@@ -1184,6 +1185,8 @@ void ToMetal::DeclareBufferVariable(const Declaration *psDecl, bool isRaw, bool 
             oss << "device " << BufType << " *" << BufName;
 
         uint32_t loc = m_BufferSlots.GetBindingSlot(regNo, isUAV ? BindingSlotAllocator::RWBuffer : BindingSlotAllocator::Texture);
+        psContext->m_Reflection.OnMetalBinding(isUAV ? HLSLccReflection::MetalResource::Writable :
+            HLSLccReflection::MetalResource::Buffer, regNo, loc);
         oss << " [[ buffer(" << loc << ") ]]";
 
         m_StructDefinitions[""].m_Members.push_back(std::make_pair(BufName, oss.str()));
@@ -2040,6 +2043,7 @@ void ToMetal::TranslateDeclaration(const Declaration* psDecl)
                 if (!psContext->psDependencies->IsMemberDeclared(samplerName))
                 {
                     const uint32_t slot = m_SamplerSlots.GetBindingSlot(psDecl->asOperands[0].ui32RegisterNumber, BindingSlotAllocator::Texture);
+                    psContext->m_Reflection.OnMetalBinding(HLSLccReflection::MetalResource::Sampler, psDecl->asOperands[0].ui32RegisterNumber, slot);
                     std::ostringstream oss;
                     oss << "sampler " << samplerName << " [[ sampler (" << slot << ") ]]";
 
@@ -2074,6 +2078,7 @@ void ToMetal::TranslateDeclaration(const Declaration* psDecl)
             if (!psContext->psDependencies->IsMemberDeclared(texName))
             {
                 uint32_t slot = m_TextureSlots.GetBindingSlot(psDecl->asOperands[0].ui32RegisterNumber, BindingSlotAllocator::UAV);
+                psContext->m_Reflection.OnMetalBinding(HLSLccReflection::MetalResource::Writable, psDecl->asOperands[0].ui32RegisterNumber, slot);
 
                 std::ostringstream oss;
                 oss << samplerTypeName << " " << texName << " [[ texture(" << slot << ") ]] ";
@@ -2243,6 +2248,7 @@ void ToMetal::TranslateResourceTexture(const Declaration* psDecl, uint32_t sampl
     if (!psContext->psDependencies->IsMemberDeclared(texName))
     {
         uint32_t slot = m_TextureSlots.GetBindingSlot(psDecl->asOperands[0].ui32RegisterNumber, BindingSlotAllocator::Texture);
+        psContext->m_Reflection.OnMetalBinding(HLSLccReflection::MetalResource::Texture, psDecl->asOperands[0].ui32RegisterNumber, slot);
 
         std::ostringstream oss;
         oss << samplerTypeName << " " << texName << " [[ texture(" << slot << ") ]] ";
