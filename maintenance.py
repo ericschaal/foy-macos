@@ -118,6 +118,58 @@ def _obsolete(path, diagnostic):
     return inventory
 
 
+def _underwater(run, report):
+    """Only a complete set from the isolated camera probe. Screenshot files stay in place."""
+    from diagnostics.underwater import PHASES, PLANES, PIXEL
+
+    study = report["underwater"]
+    views = study["views"]
+    if (study["ok"] is not True or set(views) != set(PHASES)
+            or type(report["return_code"]) is not int):
+        raise ValueError("Incomplete underwater summary")
+    log = run / "events.jsonl"
+    finished = _file(log).st_mtime_ns
+    if finished > _file(run / "summary.json").st_mtime_ns:
+        raise ValueError("Changed capture events")
+    expected = ["profile", "started"] + ["dive", "water_pass"] * len(PHASES) + [
+        "display", "playable", "host_stop", "quitting"]
+    events = [json.loads(row) for row in _read(log).splitlines()]
+    rows = [e for e in events if e["event"] in expected or e["event"] == "probe_error"]
+    if ([e["event"] for e in rows] != expected or rows[0]["isolated"] is not True
+            or rows[0]["host_test"] is not True or rows[1]["renderer"] != "Metal"
+            or rows[-3]["restored"] is not True or rows[-2]["reason"] != "complete"):
+        raise ValueError("Not a finished underwater reload")
+    display, = report["display"]
+    size = display["width"], display["height"]
+    if (size not in ((1280, 720), (1920, 1080)) or not all(type(v) is int for v in size)
+            or size != (rows[-4]["width"], rows[-4]["height"])):
+        raise ValueError("Unexpected capture display")
+    pixels = size[0] * size[1]
+    files = {}
+    present = {p.name for p in run.iterdir()}
+    for phase, dive, span in zip(PHASES, rows[2:-4:2], rows[3:-4:2], strict=True):
+        view = views[phase]
+        wet = phase not in ("air", "return")
+        if (dive["phase"] != phase or span["phase"] != phase or span["spans"] is not wet
+                or dive["camera"] is not True or dive["active"] is not wet
+                or (dive["width"], dive["height_px"]) != size
+                or type(dive["width"]) is not int or type(dive["height_px"]) is not int
+                or view["ok"] is not True or view["pixels"] != pixels):
+            raise ValueError("Unexpected underwater phase")
+        for plane in PLANES:
+            target = run / f"{phase}-{plane}.rgba16f"
+            if target.name not in present:
+                continue
+            meta = _file(target)
+            if (view[plane]["ok"] is not True or meta.st_size != pixels * PIXEL.size
+                    or max(meta.st_mtime_ns, meta.st_ctime_ns) > finished):
+                raise ValueError("Changed underwater capture")
+            files[target] = meta
+    if files and len(files) != len(PHASES) * len(PLANES):
+        raise ValueError("Incomplete underwater capture")
+    return files
+
+
 def _captures(run):
     _directory(run)
     summary = run / "summary.json"
@@ -127,6 +179,8 @@ def _captures(run):
             or any(checks.get(k) is not True for k in ("isolated", "completed", "closed"))):
         raise ValueError("Not a finished diagnostic run")
     modes = [name for name in _CASES if checks.get(name) is True]
+    if "underwater" in checks:
+        return _underwater(run, report) if not modes and checks["underwater"] is True else {}
     if len(modes) != 1:
         return {}
     mode, = modes

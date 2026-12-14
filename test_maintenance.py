@@ -69,6 +69,33 @@ class MaintenanceTests(unittest.TestCase):
         (run / "summary.json").write_text(json.dumps(summary))
         return run, targets
 
+    def dive(self, name, size=(1280, 720)):
+        run = self.build / "logs" / name
+        run.mkdir(parents=True)
+        width, height = size
+        rows = [dict(event="profile", isolated=True, host_test=True), dict(event="started", renderer="Metal")]
+        targets, views = [], {}
+        for phase in ("air", "shallow", "deep", "seabed", "volume-off", "repeat", "up", "return"):
+            wet = phase not in ("air", "return")
+            rows.extend([dict(event="dive", phase=phase, camera=True, active=wet, width=width, height_px=height),
+                         dict(event="water_pass", phase=phase, spans=wet)])
+            views[phase] = dict(ok=True, pixels=width*height)
+            for plane in ("opaque", "filtered", "before", "after"):
+                views[phase][plane] = dict(ok=True)
+                targets.append(run / f"{phase}-{plane}.rgba16f")
+                with targets[-1].open("wb") as stream:
+                    stream.truncate(width*height*8)
+        display = dict(width=width, height=height)
+        rows.extend([dict(event="display", **display), dict(event="playable", restored=True),
+                     dict(event="host_stop", reason="complete"), dict(event="quitting")])
+        rows.insert(6, dict(event="frames"))
+        (run / "events.jsonl").write_text("".join(json.dumps(row)+"\n" for row in rows))
+        checks = dict(isolated=True, completed=True, closed=True, underwater=True)
+        summary = dict(reload=True, return_code=0, checks=checks, display=[display],
+                       underwater=dict(ok=True, views=views))
+        (run / "summary.json").write_text(json.dumps(summary))
+        return run, targets
+
     def test_preview_and_apply_only_verified_obsolete_builds(self):
         old = [self.bundle("diag-previous-abc01_23"), self.bundle("candidate-abcdef12")]
         protected = [self.bundle(name) for name in ("play-previous-abcd1234", "test", "working", "current",
@@ -122,6 +149,25 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(maintenance.clean(self.root, apply=True)["files"], 0)
         self.assertEqual(keep.read_text(), "untouched")
 
+    def test_native_helper_requires_the_signed_inventory(self):
+        accepted = self.bundle("diag-previous-abcdef12")
+        protected = self.bundle("candidate-abcdef12")
+        for folder in (accepted, protected):
+            contents = folder / APP_NAME / "Contents"
+            seal = contents / "_CodeSignature/CodeResources"
+            data = plistlib.loads(seal.read_bytes())
+            for rel in ("Frameworks/UnityPlayer.dylib", "Helpers/FOYShaderProgress"):
+                target = contents / rel
+                target.parent.mkdir()
+                target.write_bytes(b"fixture")
+                if folder == accepted or rel.startswith("Frameworks/"):
+                    data["files2"][rel] = dict(cdhash=bytes(20))
+            seal.write_bytes(plistlib.dumps(data))
+        result = maintenance.clean(self.root, apply=True)
+        self.assertEqual(result["groups"]["diagnostics"]["items"], 1)
+        self.assertFalse(accepted.exists())
+        self.assertTrue((protected / APP_NAME / "Contents/Helpers/FOYShaderProgress").is_file())
+
     def test_opt_in_only_removes_generated_streams(self):
         run, targets = self.capture("reload-abc12_34", "shadow_trace")
         _, temporal = self.capture("reload-aaa22222", "temporal")
@@ -155,6 +201,90 @@ class MaintenanceTests(unittest.TestCase):
         self.capture("host-00000005")
         (self.build / "logs/reload-00000006").symlink_to(self.root)
         self.assertEqual(maintenance.clean(self.root, captures=True, apply=True)["files"], 0)
+
+    def test_underwater_only_removes_the_complete_opted_in_raw_set(self):
+        run, targets = self.dive("reload-abc12_34")
+        _, high = self.dive("reload-aaa22222", (1920, 1080))
+        targets.extend(high)
+        keep = [run / name for name in ("summary.json", "events.jsonl", "Player.log", "console.log",
+                                        "seabed.png", "untouched.png", "compare.html",
+                                        "untouched-before.rgba16f", "air-extra.rgba16f", "other.rgba16f")]
+        for path in keep[2:]:
+            path.write_text("untouched")
+        self.assertEqual(maintenance.clean(self.root, apply=True)["files"], 0)
+        preview = maintenance.clean(self.root, captures=True)
+        self.assertEqual(preview["groups"]["captures"], dict(items=2, files=64,
+                         logical_bytes=(1280*720 + 1920*1080)*32*8))
+        self.assertTrue(all(path.exists() for path in targets))
+        self.assertEqual(maintenance.clean(self.root, captures=True, apply=True), preview | {"apply": True})
+        self.assertTrue(all(path.is_file() for path in keep))
+        self.assertFalse(any(path.exists() for path in targets))
+        self.assertEqual(maintenance.clean(self.root, captures=True)["skipped"], {})
+
+    def test_underwater_requires_matching_summary_events_and_app_lifecycle(self):
+        run, targets = self.dive("reload-oooooooo")
+        events = run / "events.jsonl"
+        summary = run / "summary.json"
+        lines, text = events.read_text().splitlines(), summary.read_text()
+        for key in ("isolated", "renderer", "duplicate", "phase", "spans", "width", "display",
+                    "restored", "stop", "quitting", "failed", "pixels", "plane", "mixed"):
+            with self.subTest(key=key):
+                rows = list(map(json.loads, lines))
+                report = json.loads(text)
+                view = report["underwater"]["views"]["air"]
+                if key == "isolated":
+                    rows[0][key] = False
+                elif key == "renderer":
+                    rows[1][key] = "other"
+                elif key == "duplicate":
+                    rows.insert(4, rows[2])
+                elif key == "phase":
+                    rows[2][key] = "../other"
+                elif key == "spans":
+                    rows[3][key] = True
+                elif key == "width":
+                    rows[4]["width"], rows[4]["height_px"] = 720, 1280
+                elif key == "display":
+                    report[key][0]["width"] = 1920
+                elif key == "restored":
+                    rows[-3][key] = False
+                elif key == "stop":
+                    rows[-2]["reason"] = "timeout"
+                elif key == "quitting":
+                    rows.pop()
+                elif key == "failed":
+                    report["checks"]["underwater"] = False
+                elif key == "pixels":
+                    view["pixels"] = 1
+                elif key == "plane":
+                    del view["before"]
+                elif key == "mixed":
+                    report["checks"]["flicker"] = True
+                events.write_text("".join(json.dumps(r)+"\n" for r in rows))
+                summary.write_text(json.dumps(report))
+                self.assertEqual(maintenance.clean(self.root, captures=True, apply=True)["files"], 0)
+                self.assertTrue(all(file.exists() for file in targets))
+
+    def test_underwater_rejects_missing_changed_or_linked_sets(self):
+        for i, why in enumerate(("missing", "resized", "newer", "hardlink", "symlink", "events")):
+            run, targets = self.dive(f"reload-{i:08d}")
+            target = targets[-1]
+            if why == "missing":
+                target.unlink()
+            elif why == "resized":
+                target.write_bytes(b"x")
+            elif why == "newer":
+                t = (run / "summary.json").stat().st_mtime_ns + 1_000_000_000
+                os.utime(target, ns=(t, t))
+            elif why == "hardlink":
+                (self.root / "private").hardlink_to(target)
+            elif why == "symlink":
+                target.unlink()
+                target.symlink_to(targets[0])
+            else:
+                (run / "events.jsonl").unlink()
+            self.assertEqual(maintenance.clean(self.root, captures=True, apply=True)["files"], 0)
+            self.assertTrue(targets[0].is_file())
 
     def test_unsafe_roots_and_subdirectories_are_rejected(self):
         alias = self.root / "alias"
