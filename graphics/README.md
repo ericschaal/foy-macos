@@ -7,6 +7,68 @@ to that folder or use the default `game/`. It reads the local files, writes to
 game data and belongs on the local machine. The graphics build never starts the
 game or Steam. App assembly separately installs Unity's macOS default resources.
 
+## What is compiled and cached
+
+The converter translates DXBC into Metal Shading Language ahead of time.
+The Unity assets contain Metal source. [Compiler checks](check.m) compile
+25,522 distinct programs on the build Mac and the [link test](links.m)
+creates 27,033 requested graphics pipelines with synthetic descriptors.
+Those tests discard the libraries and pipeline objects after validation.
+The app does not ship a `.metallib` or a Metal binary archive.
+
+The player creates its own pipelines for actual meshes and render targets.
+[Metal's automatic shader cache](https://developer.apple.com/videos/play/wwdc2020/10615/)
+can reuse compiled functions between launches. Cache retention and hits
+are managed by Metal. An explicit archive would have to be attached to the
+pipeline descriptors Unity creates. The supported player exposes no such
+integration here. A completed warmup on an earlier launch is insufficient
+evidence to skip preparation after a driver, hardware or content change.
+
+### Optional startup and scene warmup
+
+Enable **Warm up shaders** in the launcher or run `./foy fixes --prewarm`.
+Disable with `./foy fixes --no-prewarm`. The setting applies at next launch.
+The [source-built renderer](../postprocessing/README.md#shader-warmup)
+uses Unity's [ShaderWarmup API](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Experimental.Rendering.ShaderWarmup.html).
+It includes vertex layouts, which the synthetic link checks cannot predict.
+Unity's [shader loading guide](https://docs.unity3d.com/2022.3/Documentation/Manual/shader-loading.html)
+explains why a warmup with different render state can still miss a pipeline.
+
+The [plan builder](warmup.py) scans all 17 scenes at conversion. It matches
+the first compatible Metal subshader and same-tier vertex and fragment
+programs against material keywords, shadow settings, scene lights, GPU
+Instancer bindings and serialized mesh channels. Duplicate shader names
+require an exact common pass, keyword set and vertex input mapping.
+Rows are ordered by the number of references. A scene mask allows the
+player to retry relevant rows when an island makes more shaders available.
+
+For Steam build 26728037 two independent builds produced the same
+182,200-byte file. It has 1,681 rows, including 173 procedural instancing
+rows and 43 common to duplicate shader names. It covers 178,385 of the
+201,227 material slots on 183,975 serialized mesh renderers. Each covered
+slot has at least one candidate. A slot can have many passes and a draw
+can use different keywords. **88.65% describes stored slots only.**
+
+Inspect `warmup` in the output manifest for the plan digest, per-scene
+counts, exclusions and pass breakdown. Run the
+[isolated renderer tour](../renderer/README.md#shader-warmup-tour) for the
+five islands or the [private host comparison](../diagnostics/README.md#measuring-shader-warmup)
+for actual menu and gameplay measurements.
+
+| Excluded mesh material slots | Count |
+| --- | ---: |
+| Compressed mesh with no reliable packed vertex declaration | 13,712 |
+| Disabled renderer | 7,030 |
+| Ambiguous shader definitions | 1,340 |
+| Unassigned material or mesh | 758 |
+| Missing shader | 2 |
+
+This is a mesh renderer plan. Skinned meshes, particles, scripts that
+create materials, weather changes, UI, post effects and compute dispatches
+can introduce additional work. Replacing the list with
+[`Shader.WarmupAllShaders`](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Shader.WarmupAllShaders.html)
+would reach only currently loaded shaders and give up explicit layouts.
+
 ## Reproduce the build
 
 Use an Apple Silicon Mac with a working Metal device, a selected macOS SDK,

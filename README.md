@@ -1,9 +1,9 @@
 # Survival: Fountain of Youth on Apple silicon
 
 `foy` converts a local Windows Steam installation into a native ARM64 macOS
-app. The optional [Mac launcher](launcher/README.md) lets you keep temporal
-anti-aliasing enabled while using the game's own graphics presets. Finder
-and the CLI can start the game directly.
+app. The optional [Mac launcher](launcher/README.md) can keep temporal
+anti-aliasing enabled across preset changes and warm shaders during loading.
+Finder and the CLI can start the game directly.
 
 **Supported input** is Steam build `26728037`, Unity `2022.3.7f1`, Photon
 `Coop_1842`. The converter checks the original files and leaves them in place.
@@ -61,18 +61,21 @@ The playable app keeps the original native-resolution and fullscreen
 defaults. You can resize the Mac window in windowed mode.
 
 The launcher's **Play** button saves and starts the game. **Save** records
-the choice for the next launch. **Restore Defaults** gives AA back to the
-game. The CLI reads and writes the same per-installation `foy-fixes.json`.
+both choices for the next launch. **Restore Defaults** gives AA back to the
+game and disables shader warmup. The CLI uses the same `foy-fixes.json`.
 
 ```sh
 ./foy fixes
 ./foy fixes --aa taa
+./foy fixes --prewarm
+./foy fixes --no-prewarm
 ./foy fixes --reset
 ```
 
 | Option | Choices | Effect |
 | --- | --- | --- |
 | `--aa` | `game`, `taa`, `fxaa`, `smaa`, `off` | Applied to eligible game cameras on each render. Works when opening the game directly. |
+| Shader warmup | `--prewarm`, `--no-prewarm` | Optional. Tries to move work to startup and scene loads. Disabled by default. |
 | `convert --memory` | `game` or `compact` | Build-time texture streaming and upload budgets. Reconvert to switch. |
 
 **For foliage shimmer**, try `./foy fixes --aa taa`. Changes take effect on the
@@ -89,6 +92,13 @@ TAA reduced rapid brightness variation in a stationary foliage crop by 66% at
 can leave a small trail. See [measurements](diagnostics/README.md#measuring-foliage-shimmer).
 The straight [shadow cascade boundary](diagnostics/README.md#sharp-shadow-boundaries)
 remains visible in some scenes.
+
+**For first-use stalls**, try `./foy fixes --prewarm` or select **Warm up shaders**.
+The [warmup plan](graphics/README.md#optional-startup-and-scene-warmup)
+uses data from every scene. Unity submits eligible variants for resident
+shaders at startup and when scenes load. This can lengthen loading and
+cannot cover every pipeline created at runtime. Metal manages the compiled
+shader cache. Use `--no-prewarm` to stop warmup without affecting AA.
 
 **For an 8 GB Mac**, a starting point for testing is a smaller texture budget,
 a 720p window, Low or Medium and the game's 30 FPS limit. This profile still
@@ -128,9 +138,10 @@ Keep the game, optional `FOY Launcher.app`, `steam_appid.txt`, `manifest.json`,
 Keep that folder writable for the launcher. The generated apps use local
 ad-hoc signatures. No game files, converted apps or user data belong in Git.
 
-* Rerun `convert` to update. The previous launcher choice, memory budget and
-  AA override carry forward unless specified. Use `--no-launcher` to remove the
-  launcher on the next conversion. `--reset` affects only the AA override.
+* Rerun `convert` to update. The previous launcher choice, memory budget,
+  AA override and shader warmup setting carry forward unless specified.
+  Use `--no-launcher` to remove the launcher on the next conversion.
+  `--reset` restores the AA and shader warmup defaults.
   An upgrade from the early display launcher preserves its AA choice and
   leaves the old screen settings in the backup.
 * The installer preserves the previous build in a hidden `.foy-backup-*`
@@ -163,9 +174,11 @@ Xbox controllers still need [live tests](input/README.md#steam-input-and-live-ve
 ## How it works
 
 The ARM64 Unity player runs the original gameplay and networking assemblies
-through Mono. The converter translates Direct3D shader bytecode to Metal
-ahead of time. Mono compiles managed game code for ARM64 at runtime. There
-is no Windows player, Wine or Rosetta in the game process.
+through Mono. The converter translates Direct3D shader bytecode into Metal
+source ahead of time. The compiler and pipeline link checks run locally.
+Unity still creates GPU pipelines at runtime and Metal manages its own cache.
+Mono compiles managed game code for ARM64 at runtime. The game process
+uses no Windows player, Wine or Rosetta.
 
 | Area | Source and evidence |
 | --- | --- |
