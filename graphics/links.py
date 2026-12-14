@@ -9,6 +9,7 @@ import struct
 import subprocess
 
 from translate import BUILD, ROOT
+from cache_guard import asset_name, check_cache, run_report, temporary_output
 import UnityPy
 import bindings
 import capabilities
@@ -50,7 +51,7 @@ def variants(stage, programs, cache):
 def inventory():
     pairs, unmatched, widened = defaultdict(dict), defaultdict(int), {}
     for path in json.loads((BUILD / "coverage.json").read_text())["files"]:
-        assets = UnityPy.load(str(BUILD / "overlay" / path))
+        assets = UnityPy.load(str(BUILD / "overlay" / asset_name(path)))
         for obj in assets.file.objects.values():
             if obj.type.name != "Shader":
                 continue
@@ -118,16 +119,17 @@ def main():
     parser.add_argument("--all", action="store_true", help="Link all matched interfaces without sampling")
     parser.add_argument("--prepare-only", action="store_true", help="Prepare requests without using the GPU")
     args = parser.parse_args()
+    check_cache(BUILD, ("msl", "overlay"))
     jobs = list(requests(args.all))
     if not jobs:
         raise ValueError("No matching shader pairs")
     print(f"Prepared {len(jobs)} render pipeline requests", flush=True)
     atomic_write(BUILD / "link-requests.json", json.dumps(jobs).encode())
-    subprocess.run(["clang", "-fobjc-arc", "-framework", "Foundation", "-framework", "Metal",
-                    str(ROOT / "graphics/links.m"), "-o", str(BUILD / "check-links")], check=True)
+    with temporary_output(BUILD / "check-links") as binary:
+        subprocess.run(["clang", "-fobjc-arc", "-framework", "Foundation", "-framework", "Metal",
+                        str(ROOT / "graphics/links.m"), "-o", str(binary)], check=True)
     if not args.prepare_only:
-        with (BUILD / "link-report.ndjson").open("wb") as stream:
-            subprocess.run([str(BUILD / "check-links")], cwd=BUILD, stdout=stream, check=True)
+        run_report(BUILD / "check-links", BUILD, BUILD / "link-report.ndjson")
 
 
 if __name__ == "__main__":

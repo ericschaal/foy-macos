@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 
 from translate import BUILD, DATA
+from cache_guard import asset_name, check_cache
 
 import UnityPy
 import compute_support
@@ -80,6 +81,7 @@ def packed_programs(obj, sources, stats):
 
 
 def append_asset(path, index, sources, pool):
+    asset_name(path)
     before = UnityPy.load(str(DATA / path))
     data = bytearray((DATA / path).read_bytes())
     original_sha = hashlib.sha256(data).hexdigest()
@@ -147,6 +149,7 @@ def append_asset(path, index, sources, pool):
 
 
 def main():
+    check_cache(BUILD, ("staged", "msl", "cache", "bin"))
     index = json.loads((BUILD / "index.json").read_text())
     sources, files = {}, {}
     # Validation is a separate step, run against MSL extracted after serialization.

@@ -14,9 +14,11 @@ sys.path.insert(0, str(TOOLS))
 
 from metal_check import atomic_write
 from shader_coverage import scan
+from cache_guard import check_cache
 
 
 def main():
+    check_cache(BUILD)
     jobs = {}
     assets = {}
     for path in [*sorted(DATA.glob("*.assets")), DATA / "Resources" / "unity_builtin_extra"]:
