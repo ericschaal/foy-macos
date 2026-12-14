@@ -601,6 +601,146 @@ void ToMetal::CallHelper2UInt(const char* name, Instruction* psInst,
     AddAssignPrologue(numParenthesis);
 }
 
+static bool IsNormalInput(const ShaderInfo& info, const Operand& input, unsigned mask)
+{
+    const ShaderInfo::InOutSignature* sig = nullptr;
+    return input.eType == OPERAND_TYPE_INPUT && input.iIndexDims == 1 &&
+           input.eIndexRep[0] == OPERAND_INDEX_IMMEDIATE32 && input.eModifier == OPERAND_MODIFIER_NONE &&
+           input.eMinPrecision == OPERAND_MIN_PRECISION_DEFAULT &&
+           info.GetInputSignatureFromRegister(input.ui32RegisterNumber, mask, &sig, true) &&
+           sig->semanticName == "NORMAL" && sig->eComponentType == INOUT_COMPONENT_FLOAT32;
+}
+
+// Accept the input normal itself, or three consecutive DP3s transforming
+// NORMAL.xyz by consecutive rows of a single constant buffer. No assumptions
+// about the input register, buffer slot, matrix location or shader name.
+static bool IsNormalVector(const Shader& shader, const Instruction& dp, unsigned lanes)
+{
+    const Operand& v = dp.asOperands[1];
+    if (v.eType == OPERAND_TYPE_INPUT)
+        return IsNormalInput(shader.sInfo, v, lanes);
+    if (v.eType != OPERAND_TYPE_TEMP || dp.eOpcode != OPCODE_DP3 || v.m_Defines.size() != 3)
+        return false;
+    // Collect one defining instruction per measured component. A lane with
+    // multiple possible writers or an unrelated fourth lane fails the proof.
+    const Instruction* rows[3] = {};
+    for (const auto& def : v.m_Defines)
+    {
+        if (!def.m_Inst || def.m_Op != &def.m_Inst->asOperands[0])
+            return false;
+        for (unsigned i = 0; i < 3; ++i)
+            if (def.m_Op->GetAccessMask() == (1u << v.aui32Swizzle[i]))
+                rows[i] = def.m_Inst;
+    }
+    const auto xyz = [](const Operand& op)
+    {
+        return op.eSelMode == OPERAND_4_COMPONENT_SWIZZLE_MODE &&
+               op.aui32Swizzle[0] == 0 && op.aui32Swizzle[1] == 1 && op.aui32Swizzle[2] == 2;
+    };
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        if (!rows[i] || rows[i] + 1 != (i == 2 ? &dp : rows[i + 1]))
+            return false;
+        const Instruction& row = *rows[i];
+        const Operand& dst = row.asOperands[0];
+        const Operand& input = row.asOperands[1];
+        const Operand& cb = row.asOperands[2];
+        if (row.eOpcode != OPCODE_DP3 || row.bSaturate || row.ui32PreciseMask || row.m_SkipTranslation ||
+            dst.eType != OPERAND_TYPE_TEMP || dst.ui32RegisterNumber != v.ui32RegisterNumber ||
+            dst.iIndexDims != 1 || dst.eIndexRep[0] != OPERAND_INDEX_IMMEDIATE32 ||
+            !IsNormalInput(shader.sInfo, input, 7) || !xyz(input) ||
+            input.ui32RegisterNumber != rows[0]->asOperands[1].ui32RegisterNumber ||
+            cb.eType != OPERAND_TYPE_CONSTANT_BUFFER || cb.iIndexDims != 2 || !xyz(cb) ||
+            cb.eModifier != OPERAND_MODIFIER_NONE || cb.eMinPrecision != OPERAND_MIN_PRECISION_DEFAULT ||
+            cb.eIndexRep[0] != OPERAND_INDEX_IMMEDIATE32 || cb.eIndexRep[1] != OPERAND_INDEX_IMMEDIATE32 ||
+            cb.aui32ArraySizes[0] != rows[0]->asOperands[2].aui32ArraySizes[0] ||
+            cb.aui32ArraySizes[1] != rows[0]->asOperands[2].aui32ArraySizes[1] + i)
+            return false;
+    }
+    return true;
+}
+
+// A zero normal can result from opposing faces on a simulated mesh. Only
+// change the reciprocal if its sole use scales the vector whose length was
+// measured. Adjacent instructions exclude intervening writes and branches.
+static bool IsVertexNormalization(HLSLCrossCompilerContext* ctx, const Instruction& rsq)
+{
+    const Operand& length = rsq.asOperands[1];
+    if (ctx->psShader->eShaderType != VERTEX_SHADER || length.m_Defines.size() != 1 || rsq.m_Uses.size() != 1)
+        return false;
+    const Instruction* dp = length.m_Defines[0].m_Inst;
+    const Instruction* mul = rsq.m_Uses[0].m_Inst;
+    if (!dp || !mul || dp + 1 != &rsq || &rsq + 1 != mul || mul->eOpcode != OPCODE_MUL)
+        return false;
+    const unsigned width = dp->eOpcode == OPCODE_DP2 ? 2 : dp->eOpcode == OPCODE_DP3 ? 3 :
+                           dp->eOpcode == OPCODE_DP4 ? 4 : 0;
+    if (!width)
+        return false;
+    for (const Instruction* inst : {dp, &rsq, mul})
+    {
+        if (inst->bSaturate || inst->ui32PreciseMask || inst->m_SkipTranslation)
+            return false;
+        for (unsigned i = 0; i < inst->ui32NumOperands; ++i)
+        {
+            const Operand& op = inst->asOperands[i];
+            if (op.iIndexDims != 1 || op.eIndexRep[0] != OPERAND_INDEX_IMMEDIATE32 ||
+                op.iNumComponents != 4 || !op.iWriteMaskEnabled ||
+                (op.eSelMode == OPERAND_4_COMPONENT_MASK_MODE) != (i == 0) ||
+                op.eModifier != OPERAND_MODIFIER_NONE || op.eMinPrecision != OPERAND_MIN_PRECISION_DEFAULT ||
+                op.m_ForLoopInductorName || op.GetDataType(ctx) != SVT_FLOAT)
+                return false;
+        }
+    }
+
+    // The def/use lists track individual temporary lanes before register
+    // splitting. Check their final register and lane after rebasing as well.
+    const auto scalarLink = [](const Instruction& writer, const Operand& reader)
+    {
+        const Operand& dst = writer.asOperands[0];
+        return dst.eType == OPERAND_TYPE_TEMP && dst.GetNumSwizzleElements() == 1 &&
+               reader.eType == OPERAND_TYPE_TEMP && reader.ui32RegisterNumber == dst.ui32RegisterNumber &&
+               reader.GetAccessMask() == dst.GetAccessMask() && reader.m_Defines.size() == 1 &&
+               reader.m_Defines[0].m_Inst == &writer && writer.m_Uses.size() == 1 && writer.m_Uses[0].m_Op == &reader;
+    };
+    const int scale = rsq.m_Uses[0].m_Op == &mul->asOperands[1] ? 1 : 2;
+    if (!scalarLink(*dp, length) || !scalarLink(rsq, mul->asOperands[scale]))
+        return false;
+
+    const Operand& a = dp->asOperands[1];
+    const Operand& b = dp->asOperands[2];
+    const Operand& v = mul->asOperands[3 - scale];
+    if ((a.eType != OPERAND_TYPE_TEMP && a.eType != OPERAND_TYPE_INPUT) ||
+        a.eType != b.eType || a.eType != v.eType || a.ui32RegisterNumber != b.ui32RegisterNumber ||
+        a.ui32RegisterNumber != v.ui32RegisterNumber || a.eSelMode != OPERAND_4_COMPONENT_SWIZZLE_MODE ||
+        b.eSelMode != OPERAND_4_COMPONENT_SWIZZLE_MODE || v.eSelMode != OPERAND_4_COMPONENT_SWIZZLE_MODE)
+        return false;
+    unsigned lanes = 0;
+    for (unsigned i = 0; i < width; ++i)
+    {
+        unsigned lane = a.aui32Swizzle[i];
+        if (lane != b.aui32Swizzle[i] || (lanes & (1u << lane)))
+            return false;
+        lanes |= 1u << lane;
+    }
+    for (const Operand* dst : {&dp->asOperands[0], &rsq.asOperands[0]})
+        if (a.eType == OPERAND_TYPE_TEMP && dst->ui32RegisterNumber == a.ui32RegisterNumber &&
+            (lanes & dst->GetAccessMask()))
+            return false;
+
+    // MUL uses its destination mask. Permit extra copies of normalized
+    // components (e.g. xyz -> xyzz), never a fourth, unmeasured component.
+    unsigned written = 0;
+    for (unsigned i = 0; i < 4; ++i)
+        if (mul->asOperands[0].GetAccessMask() & (1u << i))
+        {
+            unsigned lane = v.aui32Swizzle[i];
+            if (!(lanes & (1u << lane)) || (written < width && lane != a.aui32Swizzle[written]))
+                return false;
+            ++written;
+        }
+    return written >= width && IsNormalVector(*ctx->psShader, *dp, lanes);
+}
+
 void ToMetal::CallHelper1(const char* name, Instruction* psInst,
     int dest, int src0, int paramsShouldFollowWriteMask)
 {
@@ -619,7 +759,11 @@ void ToMetal::CallHelper1(const char* name, Instruction* psInst,
 
     bformata(glsl, "%s(", name);
     numParenthesis++;
-    glsl << TranslateOperand(&psInst->asOperands[src0], ui32Flags, destMask);
+    const std::string source = TranslateOperand(&psInst->asOperands[src0], ui32Flags, destMask);
+    // Select before rsqrt, so even speculative execution never forms 0 * INF.
+    if (psInst->eOpcode == OPCODE_RSQ && IsVertexNormalization(psContext, *psInst))
+        bformata(glsl, "%s == 0.0f ? 1.0f : ", source.c_str());
+    glsl << source;
     AddAssignPrologue(numParenthesis);
 }
 
