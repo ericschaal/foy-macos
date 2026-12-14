@@ -159,6 +159,59 @@ def temporal_support(events):
             and info["shader"] and info["passes"] >= 2)
 
 
+def valid_override_mode(check_taa, reload, low_memory, **options):
+    other = ("look", "capture", "validate", "flicker", "temporal", "lighting", "shadow_study",
+             "shadow_trace", "performance", "controllers", "pad_test")
+    return check_taa is None or (check_taa in ("apply", "restart") and reload and low_memory
+                                 and not any(options.get(k) for k in other))
+
+
+def override_settings(test, profile, require_off):
+    """Read only the verified disposable player's policy and graphics choice."""
+    def read(path):
+        if (path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1
+                or path.stat().st_size > 16384):
+            raise ValueError("Expected unlinked diagnostic settings files")
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+
+    policy = read(test / "foy-fixes.json")
+    if (policy != dict(version=1, aa="taa", resolution="game", window="game")
+            or type(policy["version"]) is not int):
+        raise ValueError("Expected only the TAA override in the diagnostic bundle directory")
+    saved = read(profile / "GraphicsSettings.json").get("Antialiasing")
+    if type(saved) is not int or saved not in range(4) or require_off and saved != 0:
+        raise ValueError("Expected a saved game AA choice, Off for the restart test")
+    return saved
+
+
+def check_taa_override(events, mode, initial):
+    """Require the public AA field, live temporal samples and uninterrupted private play."""
+    if mode == "apply":
+        expected = [("initial", 1280, 720, initial), ("resized", 1600, 900, 0), ("restored", 1280, 720, 0)]
+    elif mode == "restart" and initial == 0:
+        expected = [("restart", 1280, 720, 0)]
+    else:
+        return False
+    ready = finished = False
+    observed = []
+    for row in events:
+        if row["event"] == "world":
+            ready = ready_world(row, True)
+            if observed and not finished and not ready:
+                return False
+        elif row["event"] == "taa_override":
+            fields = ("width", "height", "game_aa", "advances")
+            if (not ready or finished or any(type(row.get(k)) is not int for k in fields)
+                    or row["advances"] < 16 or any(row.get(k) is not True for k in ("active", "motion_depth", "unchanged"))):
+                return False
+            observed.append((row.get("phase"), row["width"], row["height"], row["game_aa"]))
+        elif row["event"] == "playable":
+            if finished or not ready or row.get("restored") is not True:
+                return False
+            finished = True
+    return finished and observed == expected
+
+
 def check_temporal(events, width, height):
     """Require actual temporal sampling and the same camera path at both settings."""
     if not temporal_support(events):
@@ -337,7 +390,9 @@ def pad_report(events):
 
 def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12, flicker=False,
         performance=None, temporal=False, lighting=False, shadow_study=False, controllers=False, pad_test=False,
-        shadow_trace=False):
+        shadow_trace=False, check_taa=None):
+    if not valid_override_mode(**locals()):
+        raise ValueError("--check-taa requires --reload --low-memory without other tests or captures")
     exe, version, identifier = check_bundle(host=True)
     if subprocess.run(["/usr/bin/pgrep", "-x", exe.name], stdout=subprocess.DEVNULL).returncode != 1:
         raise RuntimeError("Cannot confirm that the game is closed. Skipping the private host test.")
@@ -345,6 +400,8 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
     verify_profile(root, reload)
     if low_memory:
         prepare_low_memory(root, reload)
+    if check_taa:
+        initial_aa = override_settings(TEST, root, check_taa == "restart")
     logs = BUILD / "logs"
     logs.mkdir(exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="reload-" if reload else "host-", dir=logs))
@@ -352,6 +409,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
     env = dict(os.environ, FOY_PROBE_DIR=str(directory), FOY_PROBE_SECONDS=str(seconds),
                FOY_PROBE_MENU="private-reload" if reload else "private-host",
                FOY_PROBE_LOOK="1" if look else "0",
+               FOY_PROBE_CHECK_TAA=check_taa or "",
                FOY_PROBE_FLICKER="1" if flicker else "0",
                FOY_PROBE_TEMPORAL="1" if temporal else "0",
                FOY_PROBE_LIGHTING="trace" if shadow_trace else "shadows" if shadow_study else "1" if lighting else "0",
@@ -381,6 +439,13 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
     if low_memory:
         requested = dict(width=width, height=height, preset=1, mip_limit=2, vsync=0, target_fps=30)
         tests["low_memory"] = len(display) == 1 and requested.items() <= display[0].items()
+    if check_taa:
+        try:
+            saved_off = override_settings(TEST, root, True) == 0
+        except (ValueError, OSError):
+            saved_off = False
+        observed = check_taa_override(events, check_taa, initial_aa)
+        tests["taa_override"] = saved_off and observed and tests["low_memory"]
     if flicker:
         tests["flicker"] = check_flicker(events)
     if temporal and not shadow_trace:
@@ -407,6 +472,9 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                   ok=all(tests.values()) and result.returncode == 0 and not errors)
     if stats.is_file():
         report.update(memory_report(stats.read_text()))
+    if check_taa:
+        report["taa_override"] = dict(mode=check_taa, saved_off_before=initial_aa == 0, saved_off_after=saved_off,
+                                      verified_windows=observed, ok=tests["taa_override"])
     if controllers:
         report["controllers"] = devices
     if pad_test:
@@ -427,7 +495,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
     return 0 if report["ok"] else 1
 
 
-if __name__ == "__main__":
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reload", action="store_true", help="Reload this test profile's quicksave")
     parser.add_argument("--seconds", type=int, default=190, help="In-game timeout in seconds")
@@ -438,6 +506,8 @@ if __name__ == "__main__":
     parser.add_argument("--play-seconds", type=int, default=12, help="Require 12 to 180 seconds of control")
     parser.add_argument("--flicker", action="store_true", help="Record 90 private game frames at each AA mode")
     parser.add_argument("--temporal", action="store_true", help="Compare FXAA and TAA, or use TAA in --shadow-trace")
+    parser.add_argument("--check-taa", choices=("apply", "restart"),
+                        help="Verify persistent TAA in a disposable Low reload. Apply saves game AA Off")
     parser.add_argument("--lighting", action="store_true", help="Compare lighting, shadows and filtering at fixed FXAA")
     parser.add_argument("--shadow-study", action="store_true", help="Compare shadow settings at fixed FXAA")
     parser.add_argument("--shadow-trace", action="store_true", help="Read back camera depth, masks and cascade transforms")
@@ -445,7 +515,9 @@ if __name__ == "__main__":
     parser.add_argument("--pad-test", action="store_true", help="Prompt for two live controller stick movements")
     parser.add_argument("--performance", choices=("single", "compare", "matrix", "temporal"),
                         help="Time uncapped private gameplay")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if not valid_override_mode(**vars(args)):
+        parser.error("--check-taa requires --reload --low-memory without other tests or captures")
     if args.pad_test:
         if any((args.look, args.temporal, args.flicker, args.performance, args.shadow_study, args.shadow_trace, args.lighting,
                 args.capture, args.validate)):
@@ -471,6 +543,8 @@ if __name__ == "__main__":
         parser.error("--performance measures a reloaded world without validation, view changes or captures")
     if not 12 <= args.play_seconds <= 180 or args.play_seconds >= args.seconds:
         parser.error("Use 12 to 180 seconds of play and leave time for loading and exit")
-    raise SystemExit(run(args.seconds, args.reload, args.capture, args.validate, args.look,
-                         args.low_memory, args.play_seconds, args.flicker, args.performance, args.temporal,
-                         args.lighting, args.shadow_study, args.controllers, args.pad_test, args.shadow_trace))
+    return args
+
+
+if __name__ == "__main__":
+    raise SystemExit(run(**vars(parse_args())))

@@ -77,6 +77,11 @@ namespace FoyDiagnostics
         // Queue one input for the next update, then observe the real camera.
         void LateUpdate()
         {
+            if (overridePhase != null && overridePhase != "done" && !stopping && hostStep != "stop")
+            {
+                try { TickOverride(); }
+                catch (Exception) { StopHost("override_exception"); }
+            }
             if (!pendingLook || stopping) return;
             pendingLook = false;
             beforeYaw = Game.PlayerController.Instance.MainCamera.transform.eulerAngles.y;
@@ -130,7 +135,7 @@ namespace FoyDiagnostics
         void HoldCameraTest()
         {
             if (!reload || cameraTest || InputManager.SuppressMidLevelHandlers) return;
-            if (!temporalTest && !flickerTest && !lightingTest && !shadowTest &&
+            if (!OverrideRequested && !temporalTest && !flickerTest && !lightingTest && !shadowTest &&
                 String.IsNullOrEmpty(performanceMode)) return;
             InputManager.SuppressMidLevelHandlers = true;
             cameraTest = true;
@@ -138,6 +143,7 @@ namespace FoyDiagnostics
 
         void ReleaseCameraTest()
         {
+            RestoreOverrideSize();
             if (!cameraTest) return;
             InputManager.SuppressMidLevelHandlers = false;
             cameraTest = false;
@@ -246,6 +252,7 @@ namespace FoyDiagnostics
             {
                 if (!ReadyForPlay())
                 {
+                    if (overridePhase != null) StopHost("override_world");
                     CancelPerformance();
                     ReleaseMovement();
                     ReleaseCameraTest();
@@ -261,8 +268,8 @@ namespace FoyDiagnostics
                 HoldCameraTest();
                 CheckMovement();
                 StartPadTest();
-                if (!movementTested || !CompletedPadTest() || !CheckFlicker() || !CheckView() || Now - readySince < playSeconds ||
-                    !CheckPerformance()) return;
+                if (!movementTested || !CompletedPadTest() || !CheckFlicker() || !CheckView() ||
+                    !CheckOverride() || Now - readySince < playSeconds || !CheckPerformance()) return;
                 ReleaseCameraTest();
                 EndControllers();
                 ReadDirectionalShadows();

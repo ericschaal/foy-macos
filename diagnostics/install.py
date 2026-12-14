@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
@@ -37,7 +38,7 @@ def build(managed):
                     ROOT / "diagnostics/PrivateHost.cs", ROOT / "diagnostics/ShadowChecks.cs",
                     ROOT / "diagnostics/ControllerChecks.cs", ROOT / "diagnostics/ShadowTrace.cs",
                     ROOT / "diagnostics/FlickerCapture.cs", ROOT / "diagnostics/LightingCapture.cs",
-                    ROOT / "diagnostics/FramePerformance.cs")
+                    ROOT / "diagnostics/FramePerformance.cs", ROOT / "diagnostics/OverrideChecks.cs")
     return (BUILD / DLL).read_bytes()
 
 
@@ -82,7 +83,9 @@ def main():
     parser.add_argument("--check", action="store_true", help="Compile and test manifests without editing any app")
     args = parser.parse_args()
     if args.check and not args.app:
-        source = ROOT / "game/Survival Fountain of Youth_Data"
+        sys.path.insert(0, str(ROOT))
+        from paths import DATA_NAME, get_game
+        source = get_game() / DATA_NAME
         build(source / "Managed")
         manifests = metadata(source)
         for name, content in manifests.items():

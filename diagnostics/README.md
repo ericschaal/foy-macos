@@ -178,6 +178,40 @@ graphics tests. The diagnostic exits after success or a four-minute timeout.
 It checks Steam Input again at the end so a device connected after the first
 sample is visible in the report. See the [reported fields](../input/README.md#steam-input-and-live-verification).
 
+### Verifying the persistent TAA override
+
+Use the signed diagnostic build containing the optional post-processing package
+and an existing disposable Low co-op save. Both commands connect to the private
+room. They require a window that can reach 1600 × 900. Do not combine them
+with other tests or captures.
+
+Back up the **diagnostic** profile's `GraphicsSettings.json` before testing.
+The first run calls the game's normal graphics settings API and leaves the
+saved AA choice at Off. Put the following policy in `.build/test/foy-fixes.json`
+beside the diagnostic player for both runs.
+
+```json
+{"version":1,"aa":"taa","resolution":"game","window":"game"}
+```
+
+```sh
+python -m diagnostics.host --reload --low-memory --check-taa apply --seconds 270
+python -m diagnostics.host --reload --low-memory --check-taa restart --seconds 270
+```
+
+The apply run observes the original 1280 × 720 view, switches to 1600 × 900
+and applies Off, then restores 1280 × 720. Restart requires Off on disk and
+observes the reloaded camera without issuing a settings or resize request.
+Each window requires a stable, playable private world, the public AA field
+matching the game's choice, active temporal processing, depth and motion
+vectors, and at least 16 consecutive jitter advances. The observer never
+sets the public AA field to TAA during this check.
+
+Inspect `checks.taa_override` and `taa_override` in each `summary.json`.
+The overall result also includes the existing host, shutdown and error checks.
+With the diagnostic player closed, restore its backed-up preferences and
+previous policy before making ordinary AA or performance comparisons.
+
 ### Measuring foliage shimmer
 
 Use `python diagnostics/host.py --reload --low-memory --flicker --seconds 360`
