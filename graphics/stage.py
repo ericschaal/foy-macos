@@ -122,8 +122,7 @@ def append_asset(path, index, sources):
             if not row["programs"] and not entries(tree):
                 preserved[pid] = "Empty shader"
                 continue
-            bindings.expand_shared_resources(tree, stats)
-            if not inject.patch_shader(tree, stats):
+            if not bindings.patch_graphics(tree, stats):
                 raise RuntimeError(f"{path}, {pid}, {row['name']} incomplete. Stats {stats}")
         else:
             tree = compute(tree)
