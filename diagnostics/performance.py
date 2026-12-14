@@ -31,14 +31,22 @@ def _display(row):
     return result
 
 
-def _window(row, index, original, previous, matrix):
+def _camera(row):
+    result = {key: row[key] for key in ("camera_mask", "camera_width", "camera_height", "depth_mask")}
+    if (not all(type(v) is int for v in result.values())
+            or min(result["camera_width"], result["camera_height"]) <= 0 or result["depth_mask"] < 0):
+        raise ValueError("camera")
+    return result
+
+
+def _window(row, index, original, previous, matrix, temporal):
     display = _display(row)
     if (row["index"] != index or display["vsync"] != 0 or display["target_fps"] != -1
             or any(display[k] != original[k] for k in ("quality", "mode", "mip_limit"))):
         raise ValueError("settings")
     width, height = original["width"], original["height"]
     allowed = {(width, height)}
-    if index >= (2 if matrix else 1):
+    if not temporal and index >= (2 if matrix else 1):
         allowed = {(width * 3 // 4, height * 3 // 4)}
         if width <= 1280 and height <= 720:
             allowed.add((width * 3 // 2, height * 3 // 2))
@@ -47,7 +55,16 @@ def _window(row, index, original, previous, matrix):
     camera = {key: row.get(key) for key in ("travel", "turn", "fov_delta")}
     if not all(_number(v) and v >= 0 for v in camera.values()):
         raise ValueError("camera observation")
-    if type(row.get("aa")) is not int or row["aa"] != ([0, 1, 1, 0][index] if matrix else original["aa"]):
+    wanted = [0, 1, 1, 0][index] if matrix else original["aa"]
+    if temporal:
+        wanted = [1, 3][index]
+        camera.update(_camera(row))
+        if any(camera[k] != original[k] for k in ("camera_mask", "camera_width", "camera_height")):
+            raise ValueError("camera changed")
+        if type(row["jittered"]) is not int:
+            raise ValueError("jitter count")
+        camera["jittered"] = row["jittered"]
+    if type(row.get("aa")) is not int or row["aa"] != wanted:
         raise ValueError("anti-aliasing mode")
     start, end, warmup = row["start"], row["end"], row["warmup_seconds"]
     if (not all(_number(v) for v in (start, end, warmup, previous, row["t"]))
@@ -94,31 +111,52 @@ def _comparison(windows):
     return result
 
 
-def performance_report(events, *, compare=False, matrix=False):
+def _temporal_comparison(fxaa, taa):
+    result = dict(resolution=[fxaa["width"], fxaa["height"]],
+                  fxaa_fps=fxaa["fps"], taa_fps=taa["fps"])
+    for name in ("observed_ms", "cpu_main_ms", "cpu_render_ms", "gpu_ms"):
+        if fxaa[name]["samples"] == fxaa["frames"] and taa[name]["samples"] == taa["frames"]:
+            result[f"taa_minus_fxaa_{name}"] = round(taa[name]["mean"] - fxaa[name]["mean"], 3)
+    return result
+
+
+def performance_report(events, *, compare=False, matrix=False, temporal=False):
     """Validate the phase sequence, display restoration and independently reported timing coverage."""
     rows = [e for e in events if e["event"].startswith("performance_")]
-    count = 4 if matrix else 2 if compare else 1
+    count = 4 if matrix else 2 if compare or temporal else 1
     expected = ["performance_begin"] + ["performance_window"] * count + ["performance_restored"]
     result = dict(ok=False, restored=False, timings_available=False, windows=[])
+    if temporal and (matrix or compare):
+        return dict(result, reason="conflicting performance modes")
     if [r["event"] for r in rows] != expected:
         return dict(result, reason="interrupted" if any(r["event"] == "performance_cancelled" for r in rows)
                     else "missing or repeated phase")
     try:
         original = dict(_display(rows[0]), aa=rows[0]["aa"])
-        if type(original["aa"]) is not int:
+        restored = dict(_display(rows[-1]), aa=rows[-1]["aa"])
+        if type(original["aa"]) is not int or type(restored["aa"]) is not int:
             raise ValueError("original anti-aliasing mode")
+        if temporal:
+            original.update(_camera(rows[0]))
+            restored.update(_camera(rows[-1]))
         result["original"] = original
-        result["restored"] = dict(_display(rows[-1]), aa=rows[-1]["aa"]) == original
+        result["restored"] = restored == original
         if not result["restored"] or rows[-1]["t"] < rows[-2]["t"]:
             return dict(result, reason="restoration")
         for i, row in enumerate(rows[1:-1]):
-            result["windows"].append(_window(row, i, original, rows[i]["t"], matrix))
+            result["windows"].append(_window(row, i, original, rows[i]["t"], matrix, temporal))
         result["timings_available"] = all(w["timings_available"] for w in result["windows"])
         result["static_view"] = all(w["travel"] < .05 and w["turn"] < .1 and w["fov_delta"] < .1
                                     for w in result["windows"])
         if not result["static_view"]:
             return dict(result, reason="camera moved")
-        if matrix:
+        if temporal:
+            fxaa, taa = result["windows"]
+            # DepthTextureMode.Depth (1) and MotionVectors (4) are both required.
+            if fxaa["jittered"] or taa["jittered"] != taa["frames"] or (taa["depth_mask"] & 5) != 5:
+                return dict(result, reason="temporal sampling not verified")
+            result["comparison"] = _temporal_comparison(fxaa, taa)
+        elif matrix:
             a, b, c, d = result["windows"]
             if (c["width"], c["height"]) != (d["width"], d["height"]):
                 raise ValueError("resolution changed")

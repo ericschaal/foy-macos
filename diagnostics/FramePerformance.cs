@@ -27,6 +27,9 @@ namespace FoyDiagnostics
         Camera perfCamera;
         PostProcessLayer perfLayer;
         AA originalAA, wantedAA;
+        DepthTextureMode originalDepth;
+        int originalMask, originalPixelsWide, originalPixelsHigh, previousJitterIndex, jitteredFrames;
+        bool TemporalPerformance => performanceMode == "temporal";
         Vector3 referencePosition;
         Quaternion referenceRotation;
         float referenceFov, maxTravel, maxAngle, maxFov;
@@ -37,9 +40,14 @@ namespace FoyDiagnostics
             $"\"quality\":{QualitySettings.GetQualityLevel()},\"mip_limit\":{QualitySettings.globalTextureMipmapLimit}," +
             $"\"vsync\":{QualitySettings.vSyncCount},\"target_fps\":{Application.targetFrameRate}";
 
+        string PerformanceCamera() => !TemporalPerformance ? "" :
+            $",\"camera_mask\":{perfCamera.cullingMask},\"depth_mask\":{(int)perfCamera.depthTextureMode}," +
+            $"\"camera_width\":{perfCamera.pixelWidth},\"camera_height\":{perfCamera.pixelHeight}";
+
         bool CheckPerformance()
         {
-            if (performanceMode != "1" && performanceMode != "compare" && performanceMode != "matrix") return true;
+            if (performanceMode != "1" && performanceMode != "compare" &&
+                performanceMode != "matrix" && !TemporalPerformance) return true;
             if (perf != PerfPhase.Idle) return perf == PerfPhase.Complete;
             originalWidth = Screen.width;
             originalHeight = Screen.height;
@@ -56,10 +64,24 @@ namespace FoyDiagnostics
                 StopHost("performance_camera");
                 return false;
             }
+            if (TemporalPerformance)
+            {
+                var shader = Shader.Find("Hidden/PostProcessing/TemporalAntialiasing");
+                if (!shader || !shader.isSupported || shader.passCount < 2 ||
+                    !perfLayer.temporalAntialiasing.IsSupported())
+                {
+                    StopHost("performance_taa_unsupported");
+                    return false;
+                }
+                originalDepth = perfCamera.depthTextureMode;
+                originalMask = perfCamera.cullingMask;
+                originalPixelsWide = perfCamera.pixelWidth;
+                originalPixelsHigh = perfCamera.pixelHeight;
+            }
             observed = new List<double>(8192);
             timings = new List<FrameTiming>(8192);
             latest = new FrameTiming[1];
-            Emit("performance_begin", PerformanceDisplay() + $",\"aa\":{(int)originalAA}");
+            Emit("performance_begin", PerformanceDisplay() + $",\"aa\":{(int)originalAA}" + PerformanceCamera());
             WarmPerformance(originalWidth, originalHeight);
             return false;
         }
@@ -78,7 +100,13 @@ namespace FoyDiagnostics
             wantedAA = performanceMode == "matrix"
                 ? (sampleIndex == 1 || sampleIndex == 2 ? AA.FastApproximateAntialiasing : AA.None)
                 : originalAA;
-            if (performanceMode == "matrix") Preferences.Antialiasing = wantedAA;
+            if (TemporalPerformance)
+            {
+                wantedAA = sampleIndex == 0 ? AA.FastApproximateAntialiasing : AA.TemporalAntialiasing;
+                jitteredFrames = 0;
+                if (wantedAA == AA.TemporalAntialiasing) perfLayer.ResetHistory();
+            }
+            if (performanceMode == "matrix" || TemporalPerformance) Preferences.Antialiasing = wantedAA;
             if (width != Screen.width || height != Screen.height)
             {
                 resized = true;
@@ -93,7 +121,9 @@ namespace FoyDiagnostics
         {
             QualitySettings.vSyncCount = originalVsync;
             Application.targetFrameRate = originalCap;
-            if (performanceMode == "matrix") Preferences.Antialiasing = originalAA;
+            if (performanceMode == "matrix" || TemporalPerformance) Preferences.Antialiasing = originalAA;
+            // PostProcessLayer adds Depth and MotionVectors without clearing them on mode changes.
+            if (TemporalPerformance && perfCamera) perfCamera.depthTextureMode = originalDepth;
             // Supersede even a pending resize that has yet to reach the end of the frame.
             if (resized || Screen.width != originalWidth || Screen.height != originalHeight ||
                 Screen.fullScreenMode != originalMode)
@@ -117,7 +147,9 @@ namespace FoyDiagnostics
                 return;
             }
             double now = Now;
-            if (!perfCamera || !perfLayer || !perfLayer.isActiveAndEnabled)
+            if (!perfCamera || !perfLayer || !perfLayer.isActiveAndEnabled ||
+                TemporalPerformance && (!perfCamera.isActiveAndEnabled || perfCamera.cullingMask != originalMask ||
+                    perfCamera.pixelWidth != originalPixelsWide || perfCamera.pixelHeight != originalPixelsHigh))
             {
                 StopHost("performance_camera");
                 return;
@@ -126,7 +158,11 @@ namespace FoyDiagnostics
                            originalMip == QualitySettings.globalTextureMipmapLimit;
             if (perf == PerfPhase.Restoring)
             {
+                // A final render can happen before the game's controller consumes the restored preference.
+                if (TemporalPerformance && restoredFrames == 0 && perfLayer.antialiasingMode == originalAA)
+                    perfCamera.depthTextureMode = originalDepth;
                 bool restored = quality && perfLayer.antialiasingMode == originalAA &&
+                    (!TemporalPerformance || perfCamera.depthTextureMode == originalDepth) &&
                     Screen.width == originalWidth && Screen.height == originalHeight &&
                     Screen.fullScreenMode == originalMode && QualitySettings.vSyncCount == originalVsync &&
                     Application.targetFrameRate == originalCap;
@@ -134,7 +170,8 @@ namespace FoyDiagnostics
                 if (restoredFrames >= 2)
                 {
                     perf = PerfPhase.Complete;
-                    Emit("performance_restored", PerformanceDisplay() + $",\"aa\":{(int)perfLayer.antialiasingMode}");
+                    Emit("performance_restored", PerformanceDisplay() +
+                         $",\"aa\":{(int)perfLayer.antialiasingMode}" + PerformanceCamera());
                 }
                 else if (now - requestedAt > 5) StopHost("performance_restore");
                 return;
@@ -176,6 +213,7 @@ namespace FoyDiagnostics
                 }
                 sampleStart = sampleEnd = now;
                 sampleFrame = Time.frameCount;
+                if (TemporalPerformance) previousJitterIndex = perfLayer.temporalAntialiasing.sampleIndex;
                 perf = PerfPhase.Sampling;
                 return;
             }
@@ -188,6 +226,21 @@ namespace FoyDiagnostics
                     return;
                 }
                 observed.Add((now - sampleEnd) * 1000);
+                if (TemporalPerformance)
+                {
+                    // This Update sees the projection used by the preceding rendered frame.
+                    var taa = perfLayer.temporalAntialiasing;
+                    var flags = DepthTextureMode.Depth | DepthTextureMode.MotionVectors;
+                    if (wantedAA == AA.TemporalAntialiasing)
+                    {
+                        if (RuntimeUtilities.IsTemporalAntialiasingActive(perfLayer) &&
+                            (perfLayer.cameraDepthFlags & perfCamera.depthTextureMode & flags) == flags &&
+                            taa.jitter.sqrMagnitude > 0 && taa.sampleIndex == (previousJitterIndex + 1) % 8)
+                            ++jitteredFrames;
+                    }
+                    else if (taa.sampleIndex != previousJitterIndex) ++jitteredFrames;
+                    previousJitterIndex = taa.sampleIndex;
+                }
                 if (Application.isFocused) ++focusedFrames;
                 sampleEnd = now;
                 if (sampleEnd - sampleStart >= 30) perf = PerfPhase.Draining;
@@ -204,7 +257,8 @@ namespace FoyDiagnostics
             }
             if (perf != PerfPhase.Draining || timingEnabled && measured < observed.Count - 1) return;
             EmitPerformance();
-            if (performanceMode == "matrix" && (sampleIndex == 0 || sampleIndex == 2))
+            if ((performanceMode == "matrix" && (sampleIndex == 0 || sampleIndex == 2)) ||
+                (TemporalPerformance && sampleIndex == 0))
             {
                 ++sampleIndex;
                 WarmPerformance(wantedWidth, wantedHeight);
@@ -231,6 +285,7 @@ namespace FoyDiagnostics
             // Format only after the timed interval. No per-frame log writes,
             // process timestamps, camera transforms, user names or identifiers.
             var data = new StringBuilder(PerformanceDisplay());
+            if (TemporalPerformance) data.Append(PerformanceCamera()).Append($",\"jittered\":{jitteredFrames}");
             data.Append($",\"index\":{sampleIndex},\"timing_enabled\":{Bool(timingEnabled)}," +
                         $"\"aa\":{(int)perfLayer.antialiasingMode},\"travel\":{TimingNumber(maxTravel)}," +
                         $"\"turn\":{TimingNumber(maxAngle)},\"fov_delta\":{TimingNumber(maxFov)}," +

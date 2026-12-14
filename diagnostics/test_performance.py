@@ -23,6 +23,15 @@ def trace(compare=False):
     return rows
 
 
+def temporal_trace():
+    rows = trace(True)
+    for row in rows:
+        row.update(aa=2, camera_mask=-5, camera_width=1280, camera_height=720, depth_mask=1)
+    rows[1].update(aa=1, jittered=0)
+    rows[2].update(aa=3, width=1280, height=720, depth_mask=5, jittered=len(rows[2]["observed_ms"]))
+    return rows
+
+
 class PerformanceTests(unittest.TestCase):
     def test_isolates_windows_and_compares_costs(self):
         events = trace(True)
@@ -76,6 +85,43 @@ class PerformanceTests(unittest.TestCase):
             bad = list(rows)
             bad[index] = dict(rows[index], **fields)
             self.assertFalse(performance_report(bad, matrix=True)["ok"])
+
+    def test_temporal_matches_resolution_reports_deltas_and_restores_smaa(self):
+        rows = temporal_trace()
+        report = performance_report(rows, temporal=True)
+        self.assertTrue(report["ok"], report.get("reason"))
+        self.assertEqual(report["original"]["aa"], 2)
+        self.assertEqual([w["aa"] for w in report["windows"]], [1, 3])
+        self.assertEqual(report["comparison"], dict(resolution=[1280, 720], fxaa_fps=100,
+                         taa_fps=50, taa_minus_fxaa_observed_ms=10, taa_minus_fxaa_cpu_main_ms=0,
+                         taa_minus_fxaa_cpu_render_ms=0, taa_minus_fxaa_gpu_ms=10))
+        for row in rows:
+            row.update(width=1920, height=1080, camera_width=1920, camera_height=1080)
+        rows[2]["timings_ms"].pop()
+        report = performance_report(rows, temporal=True)
+        self.assertTrue(report["ok"])
+        self.assertFalse(report["timings_available"])
+        self.assertNotIn("taa_minus_fxaa_gpu_ms", report["comparison"])
+        self.assertEqual(report["comparison"]["resolution"], [1920, 1080])
+
+    def test_temporal_rejects_silent_fallback_camera_changes_and_incomplete_restoration(self):
+        rows = temporal_trace()
+        for i, fields in ((1, dict(aa=0)), (1, dict(jittered=1)), (2, dict(aa=1)),
+                          (2, dict(jittered=1499)), (2, dict(jittered=1501)), (2, dict(jittered=None)),
+                          (2, dict(depth_mask=1)), (2, dict(depth_mask=4)), (2, dict(camera_mask=-1)),
+                          (2, dict(camera_width=1200)), (2, dict(width=1920, height=1080)),
+                          (2, dict(travel=.05)), (2, dict(turn=.1)), (2, dict(fov_delta=.1)),
+                          (3, dict(depth_mask=5)), (3, dict(aa=3)), (3, dict(camera_mask=-1))):
+            with self.subTest(i=i, fields=fields):
+                bad = list(rows)
+                bad[i] = dict(rows[i], **fields)
+                result = performance_report(bad, temporal=True)
+                self.assertFalse(result["ok"])
+                self.assertNotIn("comparison", result)
+        self.assertFalse(performance_report(rows, compare=True, temporal=True)["ok"])
+        self.assertFalse(performance_report(rows, matrix=True, temporal=True)["ok"])
+        self.assertFalse(performance_report(rows[:-1], temporal=True)["ok"])
+        self.assertFalse(performance_report(rows)["ok"])
 
     def test_elapsed_fps_and_slow_frames(self):
         rows = trace()
