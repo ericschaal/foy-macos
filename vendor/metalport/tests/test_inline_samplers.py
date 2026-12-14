@@ -3,7 +3,9 @@ from collections import Counter
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -14,21 +16,23 @@ from compute_shader.unityblob import VERSION, parse_params, parse_program, write
 from dxbc_rdef import add_rdef, chunks, sampler_name
 from metal_check import require_valid
 from test_layout import fixture, stage
+from test_metal_points import vertex_shader
 from xlate_all import H2M, bytecode, compile_program
 
 
-def pixel_shader():
-    """Three sample_l instructions from separate D3D texture and sampler slots."""
+def pixel_shader(samples=((1, 0), (4, 3), (6, 7)), uv=(0.5, 0.5), lod=0):
+    """Build sample_l instructions with independent D3D texture and sampler slots."""
     signature = struct.pack("<7I2B2x", 1, 8, 32, 0, 0, 3, 0, 15, 0) + b"SV_Target\0\0\0"
+    u, v, level = struct.unpack("<3I", struct.pack("<3f", *uv, lod))
     words = []
-    for slot in (0, 3, 7):
+    for _, slot in samples:
         words.extend((0x0300005A, 0x00106000, slot))  # dcl_sampler
-    for reg in (1, 4, 6):
+    for reg, _ in samples:
         words.extend((0x04001858, 0x00107000, reg, 0x5555))  # dcl_resource_texture2d
     words.extend((0x03000065, 0x001020F2, 0))  # dcl_output o0.xyzw
-    for reg, slot in ((1, 0), (4, 3), (6, 7)):
-        words.extend((0x0E000048, 0x001020F2, 0, 0x4002, 0x3f000000, 0x3f000000, 0, 0,
-                      0x00107E46, reg, 0x00106000, slot, 0x4001, 0))
+    for reg, slot in samples:
+        words.extend((0x0E000048, 0x001020F2, 0, 0x4002, u, v, 0, 0,
+                      0x00107E46, reg, 0x00106000, slot, 0x4001, level))
     words.append(0x0100003E)
     code = struct.pack(f"<{len(words)+2}I", 0x40, len(words)+2, *words)
     osgn = b"OSGN" + struct.pack("<I", len(signature)) + signature
@@ -74,6 +78,42 @@ class SamplerReflectionTests(unittest.TestCase):
 
 @unittest.skipUnless(H2M.is_file(), "Build the local graphics compiler")
 class MetalSamplerTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("RUN_METAL_TESTS") == "1", "Enable offscreen Metal draws")
+    def test_filter_and_address_modes_without_runtime_samplers(self):
+        # A two-by-two RG texture ramp and a blue mip distinguish spatial
+        # interpolation, address modes and mip interpolation independently.
+        clamp = (1 << 2) | (1 << 4) | (1 << 6)
+        cases = [
+            ("point", clamp, (.375, .625), 0, (0, 255, 0, 255)),
+            ("bilinear", clamp | 1, (.375, .625), 0, (64, 191, 0, 255)),
+            ("clamp", clamp | 1, (1.25, -.25), 0, (255, 0, 0, 255)),
+            ("repeat", 1, (1.25, -.25), 0, (0, 255, 0, 255)),
+            ("mirror", (clamp << 1) | 1, (1.75, 1.25), 0, (0, 255, 0, 255)),
+            ("clamp_u_repeat_v", (1 << 2) | 1, (1.25, -.25), 0, (255, 255, 0, 255)),
+            ("trilinear", clamp | 2, (.25, .25), .25, (0, 0, 64, 255)),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            probe = root / "sampler_readback"
+            subprocess.run(["clang", "-fobjc-arc", "-framework", "Foundation", "-framework", "Metal",
+                            HERE / "sampler_readback.m", "-o", probe], check=True, timeout=60)
+            vertex = root / "vertex.metal"
+            vertex.write_bytes(compile_program(vertex_shader()).source)
+            paths = []
+            for name, state, uv, lod, _ in cases:
+                dx = pixel_shader(((2, 3),), uv, lod)
+                program = compile_program(dx, inline_samplers=((3, state),))
+                self.assertEqual(program.bindings, {(0, 2): 0}, name)
+                path = root / (name + ".metal")
+                path.write_bytes(program.source)
+                paths.append(path)
+            run = subprocess.run([probe, vertex, *paths], check=True, stdout=subprocess.PIPE, timeout=60)
+            self.assertEqual(len(run.stdout), 4 * len(cases))
+            for case, rgba in zip(cases, struct.iter_unpack("4B", run.stdout), strict=True):
+                with self.subTest(mode=case[0]):
+                    for actual, expected in zip(rgba, case[-1], strict=True):
+                        self.assertAlmostEqual(actual, expected, delta=1)
+
     def test_cache_distinguishes_state_and_preserves_dynamic_sampler(self):
         shader = pixel_shader()
         linear = compile_program(shader, inline_samplers=((0, 85), (3, 85)))

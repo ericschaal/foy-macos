@@ -23,7 +23,8 @@ disassembler is required.
 
 The script runs the MetalPort unit tests and always compiles the final
 packaged shaders on the local GPU. Set `RUN_METAL_TESTS=1` to also translate
-synthetic DXBC fixtures and compile their Metal output. With several Xcodes
+synthetic DXBC fixtures, compile their Metal output and check rendered pixels
+from an offscreen sampler test. With several Xcodes
 installed, select a matching compiler and SDK together. For example
 
 ```sh
@@ -161,9 +162,17 @@ conversion preserves the original keyword sets.
   The inspected graphics data has 250 inline sampler bindings across 248
   stage entries in 18 shaders, including ocean displacement and terrain.
   These comprise 247 bilinear clamp, two bilinear repeat and one point
-  clamp binding. An offscreen test using a two-by-two texture verified
-  nearest, bilinear and trilinear filtering and clamp and repeat addressing
-  on the M5 Pro without runtime sampler objects.
+  clamp binding. The [GPU regression](../vendor/metalport/tests/test_inline_samplers.py)
+  draws a one-pixel point for each translated shader using a two-by-two
+  texture and a separate mip. It checks nearest, bilinear and trilinear
+  filtering, clamp, repeat, mirror and independent axis addressing without
+  binding a runtime sampler. It allows one RGBA8 step of rounding per channel.
+
+  Hardware interpolation has finite precision. A separate M5 Pro measurement
+  found bilinear weights changing in steps of 1/256 near a texel boundary.
+  At grazing angles a steep displacement pattern can still expose isolated
+  pixels along otherwise overlapping tile edges. The regression checks colors
+  without assuming the same interpolation precision on other GPUs.
 * **Shared constants.** A D3D scalar can occupy the fourth lane of a three-float
   vector. On Metal the vector upload can overwrite that scalar. The planner
   moves 1,621 scalar entries in `$Globals`, including sky and foliage variants.
@@ -205,7 +214,7 @@ three stripped shader tables and 51 compute shaders. The build produced
 
 On the same Mac, all 27,033 synthetic render pipelines linked successfully
 across 328 shader names, including one point pipeline and 27,032 triangle
-pipelines. All 58 MetalPort tests passed with
+pipelines. All 59 MetalPort tests passed with
 `RUN_METAL_TESTS=1`, including a synthetic pixel shader that reads one moved
 scalar twice through a mixed swizzle. The test verifies both neighboring
 registers and a separate buffer at the same offset retain their original reads.
