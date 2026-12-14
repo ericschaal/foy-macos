@@ -1,12 +1,13 @@
 """Synthetic, CPU-only captures. No Unity, player accounts or screenshots required."""
 import json
+import math
 from pathlib import Path
 import tempfile
 import unittest
 
 from PIL import Image, ImageChops, ImageDraw
 
-from .flicker import analyze, measure
+from .flicker import _capture, analyze, measure, spectrum
 
 
 class TemporalTests(unittest.TestCase):
@@ -67,6 +68,64 @@ class TemporalTests(unittest.TestCase):
         self.assertGreater(report["rms_luma"], soft["rms_luma"])
 
 
+class SpectrumTests(unittest.TestCase):
+    def test_subthreshold_local_shimmer_and_global_exposure_are_distinct(self):
+        times = [i / 30 for i in range(90)]
+        for global_shift in (False, True):
+            frames = []
+            for t in times:
+                delta = round(6 * math.cos(2 * math.pi * 10 * (t + 1 / 60)))
+                image = Image.new("L", (32, 18), 60 + delta)
+                image.paste(160 + (delta if global_shift else -delta), (16, 0, 32, 18))
+                frames.append(image)
+            report = measure(frames, times)
+            self.assertEqual(report["changed_pct"]["lag1"], 0)
+            self.assertEqual(report["strong_pct"], 0)
+            bands = report["spectrum"]
+            self.assertEqual(bands["sampled_pixels"], 32 * 18)
+            self.assertAlmostEqual(bands["high_rms"], 6 / math.sqrt(2), places=4)
+            self.assertEqual(bands["high_p95"], bands["high_rms"])
+            self.assertEqual(bands["low_rms"], 0)
+            self.assertAlmostEqual(bands["mean_high_rms"], bands["high_rms"] if global_shift else 0, places=4)
+
+    def test_nonuniform_clock_preserves_slow_motion_without_high_band_leakage(self):
+        times = [(i + .24 * math.sin(2 * math.pi * i * 13 / 89)) / 30 for i in range(90)]
+        samples = [[90 + 15 * math.cos(6 * math.pi * (t + 1 / 60))] for t in times]
+        means = [row[0] for row in samples]
+        bands = spectrum(samples, means, times)
+        self.assertAlmostEqual(bands["low_rms"], 15 / math.sqrt(2), delta=.03)
+        self.assertEqual(bands["high_rms"], 0)
+        wrong_clock = spectrum(samples, means, [i / 30 for i in range(90)])
+        self.assertGreater(wrong_clock["high_rms"], .2)
+
+    def test_power_outside_the_band_and_incomplete_spectral_coverage(self):
+        times = [i / 60 for i in range(120)]
+        means = [80 + 4 * math.cos(2 * math.pi * 20 * (t + 1 / 120)) for t in times]
+        bands = spectrum([[v] for v in means], means, times)
+        self.assertTrue(bands["full_band"])
+        self.assertEqual(bands["high_rms"], 0)
+        self.assertAlmostEqual(bands["above_14_rms"], 4 / math.sqrt(2), places=4)
+        self.assertFalse(spectrum([[1]] * 90, [1.] * 90, [i / 24 for i in range(90)])["full_band"])
+        self.assertFalse(spectrum([[1]] * 10, [1.] * 10, times[:10])["available"])
+
+    def test_constant_signal_and_multiple_windows(self):
+        times = [i / 30 for i in range(180)]
+        bands = spectrum([[200]] * 180, [200.] * 180, times)
+        self.assertEqual(bands["blocks"], 2)
+        for key in ("high_rms", "low_rms", "above_14_rms", "mean_high_rms"):
+            self.assertAlmostEqual(bands[key], 0, places=4)
+
+    def test_fixed_native_samples_and_no_loop_cut(self):
+        image = Image.linear_gradient("L").resize((192, 108))
+        times = [i / 30 for i in range(30)]
+        frames = [image.point(lambda v: v // 2 + i * 4) for i in range(30)]
+        first = measure(frames, times)["spectrum"]
+        self.assertEqual(first, measure(frames, times)["spectrum"])
+        self.assertLessEqual(first["sampled_pixels"], 16384)
+        self.assertGreater(first["low_rms"], 30)
+        self.assertLess(first["high_rms"], .3)
+
+
 class CaptureTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -115,6 +174,21 @@ class CaptureTests(unittest.TestCase):
         with self.stream.open("r+b") as stream:
             stream.truncate(self.stream.stat().st_size - 1)
         self.assertIn("error", analyze(self.root, 7))
+
+    def test_normalized_region_and_supported_dimensions(self):
+        top = analyze(self.root, 7, normalized_region=(0, 0, .25, .5))
+        self.assertEqual(top["region_xywh"], [0, 0, 160, 180])
+        self.assertEqual(top, analyze(self.root, 7, region=(0, 0, 160, 180)))
+        self.assertIn("error", analyze(self.root, 7, normalized_region=(0, .75, .5, .5)))
+        for w, h in ((320, 180), (960, 540), (1600, 900), (1920, 1080), (2560, 1440)):
+            self.write_rows([dict(row, width=w, height=h) for row in self.rows])
+            with self.stream.open("wb") as stream:
+                stream.truncate(w * h * 4 * len(self.rows))
+            self.assertEqual(_capture(self.root, 7)[1], (w, h))
+        for w, h in ((2560, 1439), (3840, 2160), (0, 0)):
+            self.write_rows([dict(row, width=w, height=h) for row in self.rows])
+            with self.assertRaisesRegex(ValueError, "capture size"):
+                _capture(self.root, 7)
 
 
 if __name__ == "__main__":
