@@ -62,6 +62,40 @@ with the original game and graphics overlay present. Tests cover relocated
 object IDs, renamed assets and kernels, changed serialized field positions,
 alternative dispatch sizes, shared files and repeated conversions.
 
+## CPU mesh access
+
+The [mesh planner](mesh_access.py) follows Unity object references through
+the serialized asset and scene files. It also examines [managed startup
+code](managed_mesh.py) for reads through serialized fields or local mesh
+providers. The strongest requirement across consumers determines storage.
+
+| Consumer | Storage policy |
+| --- | --- |
+| Ordinary renderer or an instanced particle mesh | Leave existing draw data alone |
+| Cloth, particle simulation and colliders with special cooking, mirrored convex transforms or shear | Retain native vertex and index data |
+| Proven script access to a CPU mesh API | Also enable managed readability |
+
+When a required payload lives in a stream, the converter checks its range
+and copies it into the serialized mesh record in the local app. The original
+resource files stay intact. Conversion verifies the payload and object table
+on readback and checks unaffected records byte for byte.
+
+This build contains 5,070 meshes in 39 files. Seven records needed a change.
+One of them needed 101,376 bytes of vertex data inlined. The resulting app
+still streams 506,247,996 bytes across 2,379 meshes. The planner found no
+further changes on a second pass. Forty-nine meshes had no identified
+consumer. Code that constructs, replaces or reads meshes dynamically can
+fall outside static analysis.
+
+Run both audits with the build interpreter. The [viewer tour](../renderer/README.md)
+also exercises 85 distinct CPU consumers in Unity, including 53 collider
+raycasts, 27 cloth cases, four script reads and one particle simulation.
+
+```sh
+python -m compatibility.meshes --json .build/windows-meshes.json
+python -m compatibility.meshes --data "out/Survival Fountain of Youth.app/Contents/Resources/Data" --json .build/mac-meshes.json
+```
+
 ## Additional checks
 
 To inspect the original Windows texture, quality and dispatch settings or the

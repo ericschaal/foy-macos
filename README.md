@@ -1,0 +1,99 @@
+# Survival: Fountain of Youth on Apple silicon
+
+This local prototype runs the supplied Steam build 26728037 with an ARM64
+Unity 2022.3.7f1 Mac player. The shader conversion runs ahead of time. Unity
+Mono compiles gameplay IL for ARM64 at runtime. The original gameplay and
+Photon assemblies stay intact. The game, viewer and generated assets stay
+under ignored directories.
+
+## Play
+
+Sign in to the Mac Steam client with an account that owns the game. Open
+the app directly from Finder or run the command below from this folder.
+
+```sh
+open "out/Survival Fountain of Youth.app"
+```
+
+Keep `out/steam_appid.txt` beside the app. Steam's Play button still uses
+the publisher's Windows launch configuration and reports “Invalid platform”
+on macOS. The local app opens a resizable Retina window. It requests
+1920 × 1080 initially and respects the game's own graphics preferences.
+For a smaller unified memory budget, try 1280 × 720, Low or Medium and a
+30 FPS limit. You can also launch a smaller window explicitly.
+
+```sh
+open "out/Survival Fountain of Youth.app" --args -screen-fullscreen 0 -screen-width 1280 -screen-height 720
+```
+
+Use the in-game Multiplayer menu with the same region and game version on
+both computers. The matching Photon version is `Coop_1842`. A private Mac
+host has connected to the online service, entered the Island of Hope, saved
+and reloaded. Two-way co-op with a separate licensed Windows player still
+needs a live test. Host diagnostics recorded errors even when the game
+completed the save and reload. Back up important saves before using a
+prototype for ongoing play.
+
+## Explore without Steam
+
+```sh
+open "out/FOY Island Viewer.app"
+```
+
+The viewer isolates graphics from gameplay and networking. It uses a fixed
+daylight environment and the game camera's post-processing. It omits
+gameplay-driven weather, volumetric scattering and some atmospheric effects.
+Use the playable app to assess gameplay fidelity.
+
+| Key | Action |
+| --- | --- |
+| 1 through 5 | Island of Hope, Copper, Iron, Sulfur or Bimini |
+| Tab | Next viewpoint |
+| WASD, Q / E, Shift | Fly, descend or ascend, move faster |
+| Drag or arrows | Look around |
+| H, Esc | Toggle help, quit |
+
+## Build from a local installation
+
+Use an Apple silicon Mac, a selected Xcode installation with the macOS SDK,
+CMake, Git, Python 3.13 and the .NET SDK. The local test machine uses Xcode
+26.6. A working Metal device is required. Online play also needs a version of
+macOS supported by the current Steam client. The ARM64 runtime targets macOS
+11 or later. Compatibility checks on an M5 Pro cannot establish performance
+or stability on an actual M1.
+
+1. Put the original Windows installation under `game/`. The executable and
+   `Survival Fountain of Youth_Data` should be directly inside that folder.
+2. Select the matching Xcode with `DEVELOPER_DIR` if needed. Run the build
+   below. The first run downloads pinned Unity packages, Steamworks.NET and
+   Python dependencies. It extracts the required runtime locally. The build
+   never launches the game or signs in.
+3. Optionally build the standalone viewer after the game is assembled.
+
+```sh
+RUN_METAL_TESTS=1 sh build.sh
+.build/venv/bin/python renderer/build.py --viewer
+```
+
+For an existing environment with the packages in `requirements.txt`, set
+`PYTHON` to the absolute interpreter path and use that interpreter for
+follow-up commands. The build writes to `.build/` and `out/`. The apps are
+locally signed. APFS allows copy-on-write data clones. Other file systems
+may require several full copies of the game.
+
+## Verification
+
+* [Graphics](graphics/README.md) covers the source forks of MetalPort and
+  HLSLcc, shader binding checks and optional full pipeline linking.
+* [Compatibility](compatibility/README.md) covers mesh access, GPU Instancer,
+  M1 resource limits and hardware compute tests.
+* [Renderer](renderer/README.md) covers water seams, Metal validation,
+  memory profiles and the five-island tour.
+* [Steam](steam/README.md) describes the source-built Mac wrapper and
+  native callback layout checks.
+* [Diagnostics](diagnostics/README.md) covers the optional signed test
+  player, login, private room, save and reload checks.
+
+[Initial feasibility study](PORTING.md), [framework survey](FRAMEWORKS.md)
+and [early shader experiments](SHADERS.md) describe the research phase. The
+current build and test commands above supersede the early prototypes.

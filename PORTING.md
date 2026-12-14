@@ -1,5 +1,9 @@
 # Survival: Fountain of Youth on Apple silicon
 
+> **Historical feasibility study.** The native prototype has since reached
+> a private online world. See [the current build and limitations](README.md)
+> and [the co-op tests](diagnostics/README.md) for updated results.
+
 ## Recommendation
 
 For the Steam files in this workspace, use **Unity’s ARM64 macOS player, the shipped Mono gameplay assemblies, and an offline conversion of the Direct3D shaders to Metal**. Keep the existing Steam and Photon services. The first milestone is a real Steam login and a private room shared with a stock Windows client, plus a small Metal test of ocean physics and vegetation. Defer the full shader conversion until those tests pass.
