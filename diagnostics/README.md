@@ -420,11 +420,13 @@ play, zero while playing and nine on exit.
   missing rigidbodies and one with interpolation off. The scene bytes
   match in both installations.
 * The game logged nine missing player-controller messages while leaving
-  the island. Its network cleanup destroys objects before scene unload
-  completes. The exact callers of the remaining queries are unconfirmed.
+  the island. Network cleanup destroys the player before the island
+  unloads. The still-active ocean queries that controller once per frame.
 
-These observations describe one Mac test sequence. A Windows comparison
-is still needed to determine which messages occur there as well.
+The [error investigation](ERRORS.md) covers four traced Mac runs, checks
+the callers against the Windows assemblies and follows unnamed child
+objects across a save and reload. It includes a comparison script for a
+Windows run. We still need that run to establish platform timing.
 
 ## Observer
 

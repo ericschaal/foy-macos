@@ -1,0 +1,116 @@
+# Loading, saving and returning to the menu
+
+The reproducible errors in the 14 December 2026 Mac tests came from the
+original game and Photon code. The scene data explains the physics and
+save messages. A lifetime mismatch explains the exit messages. The frame
+when a timer fires or ocean data becomes available can differ by platform.
+We still need a Windows run of the same host sequence to measure that.
+
+## Measurements
+
+These were single-client private hosts on an M5 Pro, on build 26728037
+(`Coop_1842`) at Low 720p, capped at 30 FPS. The second row had both Metal
+API and shader validation enabled for 30 seconds of control. Neither layer
+reported a fault. Other rows had 12 seconds of control. The last two used
+a new diagnostic profile and the original Windows post-processing package.
+
+| Run | Loading | Control | Saving | Leaving | Game process |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Reload with optional AA support | 11 | 0 | – | 9 | Normal exit |
+| Reload with Metal validation | 10 | 0 | – | 9 | Normal exit |
+| New world and quicksave | 14 | 0 | 5 | 9 | Normal exit |
+| Restore that quicksave | 11 | 0 | – | 9 | Normal exit |
+
+All four passed the individual host checks, including movement, private
+room, save or restore and shutdown. **All four failed the strict error
+check.** The observer keeps the original Unity severity. It never dismisses
+an error just because the category is familiar. An independent session in
+the playable app also logged the load and exit categories.
+
+All 87 errors resolved to callers in the pinned Windows `Assembly-CSharp`,
+`PhotonClient` or `Photon.Realtime` assemblies. Those assemblies and
+`Crest` were byte-identical across the local original, the test copies and
+the playable Mac app. The observer invoked the regular quicksave menu
+action, which appears as an outer caller for the five save messages. The
+loading and exit stacks did not include the observer as a caller. Matching
+bytes establish the source of a message. They cannot establish identical
+platform timing.
+
+## What triggered each message
+
+* **Joining a missing room, twice.** The host first tries to rejoin by
+  name. Photon and the game's callback logged the same
+  [32758 response](https://doc.photonengine.com/realtime/v5/troubleshooting/analyzing-disconnects)
+  on the same frame. The host then created a private room and became
+  master. A failed join without that recovery would be a different result.
+* **Early manager access, zero to four times here.** `TimeSyncer.Update`
+  called `SendSync` on its three-second timer before `GameManagerAdapter`
+  was initialized. A longer introduction allowed more ticks.
+* **One placement and one level query.** `PlayerController.OnEnable`
+  tried a ground raycast before the island level was present. A
+  [Windows D3D11 report](https://steamcommunity.com/app/1967630/discussions/2/586182995821602844/)
+  also contains the placement message. Later the HUD requested the level
+  inside `GameSceneManager.Init`. The reference already existed, but its
+  initialized flag was still false. The host subsequently spawned and moved.
+* **Three physics errors.** The byte-identical Island of Hope scene has
+  1,273 `RigidbodyFxFollower` components. Two affected objects have no
+  rigidbody and one has interpolation disabled. The original `Awake`
+  removes the two visual followers and enables interpolation on the third.
+* **Three or four ocean errors.** The first calls from `Ocean.Update`
+  had fewer than two asynchronous displacement results. Crest needs both
+  to compute velocity. On the very next frame after the last error, the
+  observer saw both results and a complete 512-point batch. Across four
+  short observation windows, 19,968 points passed broad height, normal
+  length and velocity checks. These checks detect missing or implausible
+  data, not numerical parity. A [2023 game report](https://steamcommunity.com/app/1967630/eventcomments/6960929220472914681/)
+  contains the same message. Investigate any recurrence during control.
+* **Five empty child names on save.** The original serializer reports a
+  missing name and still stores the child. A null name selects restoration
+  by index. Each affected parent had just one child. Both before exit and
+  after a new process loaded the save, all five child identities matched
+  the saved entries and all 15 packet types matched registered components.
+  Individual packet values were not compared.
+* **Nine missing player controllers on exit.** The in-world controller
+  was alive before opening the exit menu. During return to the title,
+  network cleanup destroyed the player before the island unloaded. The
+  ocean stayed active. Every frame, `InfiniteTankBehaviour.OnUpdate`
+  asked `GlobalResourcesProvider` for the controller. The managed reference
+  was still present, but the Unity object had been destroyed. This continued
+  for nine frames in each run, stopped on island unload and preceded the
+  quit request. It concerns the in-world player, not a physical gamepad.
+
+## Reproduce locally
+
+Follow the [private host safety checks](README.md#private-mac-host).
+Use the converter's Python environment. Each invocation prints its run
+directory. Resolve traces while the corresponding test app is still present.
+
+```sh
+python assemble.py --diagnostic --fresh-profile --memory game
+python -m diagnostics.host --low-memory --trace-errors --seconds 360
+# Check the private host, save, completion and game return code in summary.json.
+python -m diagnostics.error_trace .build/logs/host-EXAMPLE --playable "out/Survival Fountain of Youth.app"
+python -m diagnostics.host --low-memory --trace-errors --reload --seconds 270
+python -m diagnostics.error_trace .build/logs/reload-EXAMPLE --playable "out/Survival Fountain of Youth.app"
+```
+
+The optional observer records the first 64 error call chains as allowlisted
+module names and method row numbers, with a limit of 24 methods per chain.
+It reads the existing scene, query results and saved child identities.
+The offline report resolves method names only from hash-verified code.
+`all_resolved` describes trace coverage. `strict_host_passed` preserves
+the separate host verdict. A missing or changed assembly, unknown error
+or incomplete trace requires review.
+
+For comparison on an unmodified Windows installation, use the same build,
+private room, scene, settings and menu sequence. Run this standard-library
+script locally on the [Unity player log](https://docs.unity3d.com/2022.3/Documentation/Manual/LogFiles.html)
+before relaunching the game.
+
+```powershell
+py -3 diagnostics/errors.py "$env:USERPROFILE\AppData\LocalLow\Odinsoft\Survival Fountain of Youth\Player.log"
+```
+
+It prints fixed category counts and version hints. A text match alone
+does not identify the severity, phase or exact caller. Keep the original
+logs, game files, screenshots, account data, save data and room codes private.

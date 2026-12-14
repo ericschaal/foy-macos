@@ -153,8 +153,8 @@ ad-hoc signatures. No game files, converted apps or user data belong in Git.
 Use Multiplayer in the game. Match the Photon region and `Coop_1842` version
 on both machines. A private Mac host reached the Island of Hope, saved and
 reloaded. A second licensed Windows client is needed to test joining in
-both directions. The diagnostic host still logs errors during loading and
-shutdown. See the [private co-op checklist](diagnostics/CROSSPLAY.md).
+both directions. The diagnostic host still logs [loading, save and exit
+errors](diagnostics/ERRORS.md). See the [private co-op checklist](diagnostics/CROSSPLAY.md).
 
 A Bluetooth DualSense moved the character and camera on the private host.
 The game used its PlayStation input path. Steam Input remapping and physical
