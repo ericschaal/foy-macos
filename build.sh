@@ -41,7 +41,8 @@ PY
 sh graphics/build.sh
 "$PYTHON" -m unittest compatibility.test_mesh_access compatibility.test_managed_mesh \
     compatibility.test_gpui diagnostics.test_lobby diagnostics.test_host diagnostics.test_crossplay renderer.test_check \
-    renderer.test_camera_fixture renderer.test_daylight renderer.test_water text.test_build
+    diagnostics.test_flicker diagnostics.test_performance \
+    renderer.test_camera_fixture renderer.test_companions renderer.test_daylight renderer.test_water text.test_build
 "$PYTHON" assemble.py
 "$PYTHON" -m diagnostics.crossplay
 sh compatibility/check.sh

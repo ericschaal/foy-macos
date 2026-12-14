@@ -3,8 +3,8 @@ import json
 from pathlib import Path
 
 
-def register_mesh_checks(file, data):
-    report = json.loads((Path(__file__).resolve().parents[1] / "out/manifest.json").read_bytes())["meshes"]
+def register_mesh_checks(file, data, manifest):
+    report = json.loads(manifest.read_bytes())["meshes"]
     externals = {ref.name.casefold(): i for i, ref in enumerate(file.externals, 1)}
     manager, = (obj for obj in file.objects.values() if obj.type.name == "ResourceManager")
     tree = manager.read_typetree()

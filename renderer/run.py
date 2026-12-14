@@ -56,6 +56,7 @@ def main():
     print(f"Testing in {directory}", flush=True)
     env = dict(os.environ, FOY_RENDER_DIR=str(directory), FOY_WATER_TEST=str(int(args.water)),
                FOY_TOUR_CYCLES=str(args.cycles),
+               FOY_GEOMETRY_CHECKS=str(int(args.validate)),
                FOY_LOW_MEMORY=str(int(args.low_memory)), FOY_MESH_TEST="1", FOY_PREVIEW_HUD="0")
     if args.validate:
         # Collect all failing draws in the disposable player. The offline

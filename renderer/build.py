@@ -13,7 +13,8 @@ from scene import DATA, EFFECTS, ISLANDS, LAB, ROOT, extract
 sys.path.insert(0, str(ROOT))
 from assemble import APP, EXE, clone, run, require
 from diagnostics.install import compile_library
-from renderer.camera_fixture import register_camera
+from renderer.camera_fixture import register_camera, register_resource
+from renderer.companions import Companions
 import UnityPy
 
 HERE = ROOT / "renderer"
@@ -42,7 +43,7 @@ def managed(source, data):
             clone(path, dest / path.name)
     compile_library(dest, dest / "IslandView.dll", HERE / "IslandView.cs", REFERENCES,
                     HERE / "Navigation.cs", HERE / "CameraProfile.cs", HERE / "MeshChecks.cs",
-                    HERE / "WaterChecks.cs", HERE / "ViewerQuality.cs")
+                    HERE / "WaterChecks.cs", HERE / "ViewerQuality.cs", HERE / "GeometryChecks.cs")
     catalog = json.loads((source / "ScriptingAssemblies.json").read_bytes())
     entries = [(name, tag) for name, tag in zip(catalog["names"], catalog["types"], strict=True)
                if (dest / name).is_file()] + [("IslandView.dll", 16)]
@@ -79,11 +80,12 @@ def skybox(source, externals):
     raise ValueError("No accessible Skybox/Cubemap material with a Cubemap in _Tex")
 
 
-def settings(source, data, islands):
+def settings(source, data, plan, manifest):
     env = UnityPy.load(str(source / "globalgamemanagers"))
-    register_mesh_checks(env.file, data)
+    register_mesh_checks(env.file, data, manifest)
     post = register_camera(env.file, source, data)
     sky = skybox(source, env.file.externals)
+    register_resource(env.file, "rendererchecks/daylight", sky)
     for obj in env.objects:
         if obj.type.name == "PlayerSettings":
             tree = obj.read_typetree()
@@ -94,23 +96,27 @@ def settings(source, data, islands):
                     tree["preloadedAssets"].append(ptr)
         elif obj.type.name == "BuildSettings":
             tree = obj.read_typetree()
-            tree["scenes"] = [tree["scenes"][i] for i in islands]
+            tree["scenes"] = [tree["scenes"][i] for i in plan.islands]
         elif obj.type.name == "AudioManager":
             tree = obj.read_typetree()
             tree.update(m_DisableAudio=True, m_Volume=0.0)
         else:
             continue
         obj.save_typetree(tree)
-    (data / "globalgamemanagers").write_bytes(env.file.save())
+    plan.retarget(env.file)
+    target = data / "globalgamemanagers"
+    target.write_bytes(env.file.save())
+    plan.verify(env.file, target)
     (data / "app.info").write_text("FOY-test\n" + TITLE)
 
 
-def build(bundle, scenes, linked_test=False):
-    src = APP / "Contents"
+def build(bundle, scenes, linked_test=False, *, player=APP):
+    src = player / "Contents"
     require((src / "Resources/unity default resources").is_file(), "Build the Mac app first")
     root = bundle / "Contents"
     resources = root / "Resources"
     source = src / "Resources/Data"
+    plan = Companions(source, scenes)
     data = resources / "Data"
     data.mkdir(parents=True)
     for directory in ("Frameworks", "MacOS", "MonoBleedingEdge", "Resources/MainMenu.nib",
@@ -128,15 +134,15 @@ def build(bundle, scenes, linked_test=False):
 
     for pattern in ("*.assets", "*.assets.resS", "*.assets.resource"):
         for path in source.glob(pattern):
-            asset(path, data / path.name)
+            plan.copy(path, data, asset)
     for level, (index, scene) in enumerate(scenes.items()):
-        asset(scene, data / f"level{level}")
+        plan.copy(scene, data, asset, dest_name=f"level{level}")
         # Streamed resources are referenced by their original serialized
         # filename even when the scene's build index changes in this fixture.
         stream = source / f"level{index}.resS"
         if stream.exists():
             asset(stream, data / stream.name)
-    settings(source, data, scenes)
+    settings(source, data, plan, player.parent / "manifest.json")
     managed(source, data)
     info = plistlib.loads((src / "Info.plist").read_bytes())
     info.update(CFBundleName=TITLE, CFBundleDisplayName=TITLE, CFBundleIdentifier=IDENTIFIER,

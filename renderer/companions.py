@@ -44,6 +44,7 @@ class Companions:
         if (not indices or any(type(i) is not int or i < 0 for i in indices)
                 or len(set(indices)) != len(indices)):
             raise ValueError("Expected distinct nonnegative scene indices")
+        self.islands = indices
         self._levels = {f"level{old}": f"level{new}" for new, old in enumerate(indices)}
         # Move the selected companions first. Existing occupants still have
         # callers, so assign them the slots vacated by those moves.

@@ -110,7 +110,7 @@ class LocalCameraTests(unittest.TestCase):
         self.assertTrue(normal["detailShadows"])
         self.assertFalse(reduced["detailShadows"])
         with self.assertRaisesRegex(ValueError, "already in use"):
-            fixture._register_resource(edited, profile["resourcesKey"].upper(), ptr)
+            fixture.register_resource(edited, profile["resourcesKey"].upper(), ptr)
 
     def test_zeroes_only_global_volumes_owned_by_stripped_scripts(self):
         index = min(ISLANDS, key=lambda i: (DATA / f"level{i}").stat().st_size)

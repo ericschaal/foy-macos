@@ -48,6 +48,14 @@ python renderer/build.py --linked-test --island 8 10
 python renderer/run.py --island 8 10 --cycles 3 --validate
 ```
 
+Unity preloads `sharedassetsN.assets` by the scene's build index. When an
+island moves to a different index the fixture moves its companion with it,
+retargets serialized external references and verifies the rewritten files.
+Stream paths, object IDs and mesh payloads stay unchanged. Preloading the
+wrong companion can bring menu cameras into an island and leave render
+textures attached during a scene change. The viewer registers the cubemap
+as an explicit resource and uses the island's original directional light.
+
 ## What the tests measure
 
 * The tour checks 14 known camera positions, 512 Crest displacement,
@@ -66,7 +74,9 @@ python renderer/run.py --island 8 10 --cycles 3 --validate
   and [shader validation](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-shader-usage)
   only for the test process. Both startup banners must be present. The
   runner collects errors without interrupting the first draw and fails the
-  check on missing bindings or other Metal diagnostics. Use uninstrumented
+  check on missing bindings or other Metal diagnostics. Geometry checks
+  log the cloth normals, transforms and light probe health after each
+  measured view. Use uninstrumented
   runs for frame timing. The [metal-ai-skill workflow](https://github.com/rudybear/metal-ai-skill)
   informed these checks. No external server or agent installation is required.
 

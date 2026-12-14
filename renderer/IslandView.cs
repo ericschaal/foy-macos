@@ -70,25 +70,33 @@ namespace Renderer
             if (scene.buildIndex < 0) return;
             SelectIsland(scene.buildIndex);
             ApplyViewerFoliage();
-            var sun = RenderSettings.sun;
-            if (!sun) sun = new GameObject("Daylight").AddComponent<Light>();
-            sun.type = LightType.Directional;
+            // The removed weather controller and Crest reference the same
+            // authored sun, even where RenderSettings has no explicit sun.
+            var ocean = OceanRenderer.Instance;
+            var sun = ocean && ocean._primaryLight ? ocean._primaryLight : RenderSettings.sun;
+            int directional = 0;
+            foreach (var light in FindObjectsByType<Light>(FindObjectsSortMode.None))
+            {
+                if (!light.isActiveAndEnabled || light.type != LightType.Directional ||
+                    light.gameObject.scene != scene) continue;
+                ++directional;
+                if (!sun) sun = light;
+            }
+            if (!sun || sun.gameObject.scene != scene || sun.type != LightType.Directional)
+                throw new InvalidDataException("Missing island directional light");
             RenderSettings.sun = sun;
             RenderSettings.fog = false;
             NeutralVolume();
-            if (!daylight)
-                foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
-                    if (m.shader && m.shader.name == "Skybox/Cubemap" &&
-                        m.HasProperty("_Tex") && m.GetTexture("_Tex") is Cubemap)
-                    {
-                        daylight = m;
-                        break;
-                    }
+            // Scene numbering can change which materials are resident.
+            // Resolve the validated resource explicitly on every first load.
+            if (!daylight) daylight = Resources.Load<Material>("rendererchecks/daylight");
             if (daylight && daylight.GetTexture("_Tex") is Cubemap sky)
             {
                 RenderSettings.skybox = daylight;
                 eye.clearFlags = CameraClearFlags.Skybox;
                 ConfigureDaylight(sun, sky);
+                Debug.Log($"Viewer sun lights={directional} ocean={(ocean && ocean._primaryLight == sun)} " +
+                          $"bias={sun.shadowNormalBias} forward={sun.transform.forward:F5}");
             }
             else Debug.LogError("Missing cubemap environment");
             Emit($"scene={scene.name} sky={eye.clearFlags} index={scene.buildIndex}");
@@ -246,6 +254,7 @@ namespace Renderer
                 Emit($"textures={Texture.currentTextureMemory} target={Texture.targetTextureMemory} fixed={Texture.nonStreamingTextureMemory} desired={Texture.desiredTextureMemory} budget_mb={QualitySettings.streamingMipmapsMemoryBudget}");
                 Emit($"view={name} fps={fps:F1} managers={managers.Length} initialized={active} water={samples} missed={failed} invalid={invalid} min={(samples > 5 ? low : 0):F5} max={(samples > 5 ? high : 0):F5} speed={maxSpeed:F5} errors={errors} warnings={warnings}");
                 Capture(name);
+                CheckGeometry(name);
             }
         }
     }

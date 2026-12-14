@@ -167,7 +167,7 @@ def discover_camera(file, source, generator):
     return profile, dict(m_FileID=index, m_PathID=resources.path_id)
 
 
-def _register_resource(file, key, ptr):
+def register_resource(file, key, ptr):
     manager = _one((o for o in file.objects.values() if o.type.name == "ResourceManager"), "ResourceManager")
     # UnityPy reads the original bytes until file.save(). Preserve any earlier
     # in-memory registrations made by the mesh fixture.
@@ -188,7 +188,7 @@ def register_camera(file, source: Path, data: Path):
     generator = generator_for(source, file.unity_version)
     profile, ptr = discover_camera(file, source, generator)
     profile["daylight"] = daylight_profile(source, generator=generator)
-    _register_resource(file, profile["resourcesKey"], ptr)
+    register_resource(file, profile["resourcesKey"], ptr)
     target = data / "StreamingAssets/camera.json"
     target.parent.mkdir(exist_ok=True)
     target.write_text(json.dumps(profile, indent=2, allow_nan=False) + "\n")
