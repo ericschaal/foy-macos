@@ -8,6 +8,8 @@ import re
 import stat
 import tempfile
 
+from .files import move_exclusive
+
 
 FILE = "foy-fixes.json"
 DEFAULTS = {"version": 1, "aa": "game", "resolution": "game", "window": "game"}
@@ -92,7 +94,7 @@ def write(directory, value):
             if _read(directory) != before:
                 raise RuntimeError("The launcher settings changed while being saved")
             if before is None:
-                os.link(path, name)
+                move_exclusive(path, name)
             else:
                 os.replace(path, name)
         finally:
