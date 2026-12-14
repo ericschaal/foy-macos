@@ -49,8 +49,8 @@ index and fresh capture.
 Build the temporary lab from a conversion with shader warmup support.
 The [remapper](warmup_plan.py) checks the source plan and maps the original
 game scene indices to the chosen lab order. The reduced list contains
-1,512 distinct combinations for all five islands. It keeps trigger counts
-of 733, 813, 779, 857 and 730 in the default order. Some combinations
+1,451 distinct combinations for all five islands. It keeps trigger counts
+of 710, 809, 771, 849 and 690 in the default order. Some combinations
 occur on multiple islands.
 
 ```sh

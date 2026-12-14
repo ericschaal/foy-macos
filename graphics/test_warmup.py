@@ -156,6 +156,19 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(report["skipped"]["ambiguous_shader"], 2)
         self.assertEqual(self.target.read_text(), "1\t0\tA\t00000300\t\n")
 
+    def test_dummy_draw_excludes_per_instance_probe_lighting_only(self):
+        for flags, safe in ((["INSTANCING_ON", "LIGHTPROBE_SH"], False),
+                            (["PROCEDURAL_INSTANCING_ON", "LIGHTPROBE_SH"], True),
+                            (["INSTANCING_ON"], True), (["LIGHTPROBE_SH"], True)):
+            with self.subTest(flags=flags):
+                vertex = [[["DIRECTIONAL", *flags]]]
+                self.assets[13] = obj("Shader", shader("Any surface", "ForwardBase", vertex, [[[]]]))
+                report = self.plan()
+                self.assertEqual(report["rows"], 2 if safe else 1)
+                self.assertEqual("Any surface" in self.target.read_text(), safe)
+                self.assertEqual(report["excluded_instance_probe_rows"], int(not safe))
+                self.assertEqual(report["skipped"].get("instance_probes", 0), int(not safe))
+
     def test_same_name_intersects_actual_keywords_and_vertex_channels(self):
         self.assets[42] = obj("Shader", shader("Z surface", "", [[[], ["DETAIL"]]], [[[]]]))
         report = self.plan()

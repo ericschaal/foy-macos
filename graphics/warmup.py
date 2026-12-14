@@ -317,7 +317,7 @@ def build(data: Path, destination: Path):
     links = _bindings(data)
     meshes, materials, shaders, duplicates = _catalog(data, scenes)
     weights, masks = Counter(), Counter()
-    combinations, gpu, common = set(), set(), set()
+    combinations, gpu, common, instance_probes = set(), set(), set(), set()
     for index, uses in enumerate(scenes):
         for (mesh, mat, *flags), n in uses.items():
             packed, reason = meshes.get(mesh, (None, "missing_mesh"))
@@ -330,6 +330,7 @@ def build(data: Path, destination: Path):
                 continue
             label = shaders[source][0]
             rows = set()
+            requires_probes = False
             for ref, procedural in ((source, False), (links.get(label), True)):
                 if ref not in shaders:
                     continue
@@ -338,13 +339,22 @@ def build(data: Path, destination: Path):
                     if name in duplicates and not _common(duplicates[name], kind, keys, packed):
                         continue
                     key = (kind, name, packed, keys)
+                    # The synthetic instance lacks the real mesh normal,
+                    # transform and sampled lighting from a scene renderer.
+                    # Metal flagged nonfinite SH outputs on these warmup draws.
+                    # These variants stay intact for real draws.
+                    if "INSTANCING_ON" in keys and "LIGHTPROBE_SH" in keys:
+                        instance_probes.add(key)
+                        requires_probes = True
+                        continue
                     rows.add(key)
                     if name in duplicates:
                         common.add(key)
                     if procedural:
                         gpu.add(key)
             if not rows:
-                skipped["ambiguous_shader" if label in duplicates else "no_variant"] += n
+                reason = "ambiguous_shader" if label in duplicates else "no_variant"
+                skipped["instance_probes" if requires_probes else reason] += n
                 continue
             stats["covered_references"] += n
             combinations.add((mat, packed))
@@ -357,5 +367,5 @@ def build(data: Path, destination: Path):
     return dict(stats, rows=len(weights), bytes=len(payload), sha256=sha256(payload).hexdigest(),
                 scenes=count, scene_rows=[sum(bool(m & (1 << i)) for m in masks.values()) for i in range(count)],
                 material_combinations=len(combinations), gpui_rows=len(gpu), shared_name_rows=len(common),
-                skipped=dict(skipped),
+                skipped=dict(skipped), excluded_instance_probe_rows=len(instance_probes),
                 other_renderers=dict(other), pass_rows=dict(sorted(Counter(str(row[0]) for row in weights).items())))

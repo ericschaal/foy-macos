@@ -84,6 +84,20 @@ def _warmup(directory, manifest, *, scenes):
             or not all(type(n) is int and 0 <= n <= len(rows) for n in counts)
             or type(covered) is not int or type(total) is not int or not 0 < covered <= total):
         raise ValueError("Metal warmup plan differs from its build manifest")
+    # Check the actual requests, independently of the builder's exclusion counts.
+    actual = [0] * scenes
+    for row in rows:
+        mask, kind, name, layout, keys = row.split(b"\t")
+        if (not mask.isdigit() or not 0 < int(mask) < 1 << scenes or kind not in (b"0", b"4", b"5", b"8")
+                or not name or not 0 < len(layout) <= 112 or len(layout) % 8):
+            raise ValueError("Invalid Metal warmup request")
+        if {b"INSTANCING_ON", b"LIGHTPROBE_SH"} <= set(keys.split()):
+            raise ValueError("Unsafe per-instance probe lighting in the warmup plan. Reconvert to update it.")
+        bits = int(mask)
+        for i in range(scenes):
+            actual[i] += (bits >> i) & 1
+    if actual != counts:
+        raise ValueError("Metal warmup plan has inconsistent scene coverage")
     return dict(rows=len(rows), scenes=scenes, covered_references=covered, references=total)
 
 

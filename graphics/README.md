@@ -43,7 +43,7 @@ Rows are ordered by the number of references. A scene mask allows the
 player to retry relevant rows when an island makes more shaders available.
 
 For Steam build 26728037 two independent builds produced the same
-182,200-byte file. It has 1,681 rows, including 173 procedural instancing
+169,073-byte file. It has 1,582 rows, including 173 procedural instancing
 rows and 43 common to duplicate shader names. It covers 178,385 of the
 201,227 material slots on 183,975 serialized mesh renderers. Each covered
 slot has at least one candidate. A slot can have many passes and a draw
@@ -62,6 +62,21 @@ for actual menu and gameplay measurements.
 | Ambiguous shader definitions | 1,340 |
 | Unassigned material or mesh | 758 |
 | Missing shader | 2 |
+
+**Per-instance lighting.** The first offscreen validation generated two
+nonfinite `TEXCOORD5` reports from instanced warmup draws. Repeating with
+warmup disabled was clean. Re-enabling it reproduced both reports. The
+affected vertex programs use the same normal transformation and spherical
+harmonic calculations as the Windows bytecode. Unity zero-fills the
+temporary vertex buffer used for warmup. Normalizing the resulting zero
+normal can produce a nonfinite value in those lighting calculations.
+
+The plan therefore omits 99 combinations of `INSTANCING_ON` with
+`LIGHTPROBE_SH`. These read per-instance lighting data. The 26 procedural
+instancing combinations with that probe keyword read a separate global
+lighting buffer and remain eligible. The rule only affects the warmup
+list. Every shader remains available for regular draws. All 178,385
+previously covered slots still have at least one other eligible variant.
 
 This is a mesh renderer plan. Skinned meshes, particles, scripts that
 create materials, weather changes, UI, post effects and compute dispatches

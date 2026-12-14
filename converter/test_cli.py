@@ -247,3 +247,8 @@ class CommandTests(unittest.TestCase):
         path.write_bytes(payload.replace(b"LIGHT", b"OTHER"))
         with self.assertRaises(ValueError):
             pipeline._warmup(self.out, current, scenes=2)
+        unsafe = payload.replace(b"LIGHT", b"INSTANCING_ON LIGHTPROBE_SH")
+        path.write_bytes(unsafe)
+        updated = dict(meta, bytes=len(unsafe), sha256=hashlib.sha256(unsafe).hexdigest())
+        with self.assertRaisesRegex(ValueError, "instance"):
+            pipeline._warmup(self.out, dict(current, warmup=updated), scenes=2)
