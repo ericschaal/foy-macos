@@ -1,0 +1,59 @@
+#import "ReadSettings.h"
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+const char FOYSettingsFile[] = "foy-fixes.json";
+
+BOOL FOYValidSettings(NSDictionary *settings) {
+    if (![settings isKindOfClass:NSDictionary.class]) return NO;
+    id prewarm = settings[@"prewarm"];
+    if (settings.count != (prewarm ? 3 : 2) ||
+        (prewarm && CFGetTypeID((__bridge CFTypeRef)prewarm) != CFBooleanGetTypeID())) return NO;
+    NSNumber *version = settings[@"version"];
+    return [version isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)version) == CFNumberGetTypeID()
+        && !CFNumberIsFloatType((__bridge CFNumberRef)version) && [version isEqual:@1]
+        && [@[@"game", @"taa", @"fxaa", @"smaa", @"off"] containsObject:settings[@"aa"]];
+}
+
+NSDictionary *FOYCanonicalSettings(NSDictionary *settings) {
+    if (settings[@"prewarm"] == (__bridge id)kCFBooleanFalse)
+        return @{@"version": @1, @"aa": settings[@"aa"]};
+    return settings;
+}
+
+int FOYOpenDirectory(int parent, const char *path) {
+    return openat(parent, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+}
+
+NSData *FOYReadFile(int dir, const char *name, off_t limit, BOOL *missing) {
+    int fd = openat(dir, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (missing) *missing = fd < 0 && errno == ENOENT;
+    if (fd < 0) return nil;
+    struct stat status;
+    if (fstat(fd, &status) || !S_ISREG(status.st_mode) || status.st_nlink != 1 || status.st_size > limit) {
+        close(fd);
+        return nil;
+    }
+    NSFileHandle *file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+    NSData *data = [file readDataUpToLength:limit + 1 error:nil];
+    return data.length == (NSUInteger)status.st_size ? data : nil;
+}
+
+NSDictionary *FOYJSON(NSData *data) {
+    id result = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    return [result isKindOfClass:NSDictionary.class] ? result : nil;
+}
+
+NSDictionary *FOYDecodeSettings(NSData *bytes) {
+    if (!bytes.length || memchr(bytes.bytes, 0, bytes.length)) return nil;
+    NSString *text = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+    NSDictionary *settings = FOYJSON(bytes);
+    if (!text || [text hasPrefix:@"\ufeff"] || !FOYValidSettings(settings)) return nil;
+    // Foundation collapses duplicate JSON keys and permits trailing commas.
+    // No valid key or value in this flat schema contains either separator.
+    if ([text componentsSeparatedByString:@":"].count != settings.count + 1 ||
+        [text componentsSeparatedByString:@","].count != settings.count)
+        return nil;
+    return FOYCanonicalSettings(settings);
+}

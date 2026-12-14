@@ -1,8 +1,7 @@
-#import <Foundation/Foundation.h>
+#import "ReadSettings.h"
 
 extern NSString *const FOYPlayerID;
 NSDictionary *FOYDefaults(void);
-BOOL FOYValidSettings(NSDictionary *settings);
 
 // Each operation returns nil on success or a message suitable for the panel.
 @interface FOYSettings : NSObject

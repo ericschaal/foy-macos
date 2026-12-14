@@ -332,7 +332,13 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
                 LSMinimumSystemVersion="11.0", LSApplicationCategoryType="public.app-category.games",
                 NSAppSleepDisabled=True, NSHighResolutionCapable=True)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-    clone(PLAYER / "MacOS/UnityPlayer", contents / "MacOS" / EXE)
+    if fixes:
+        # Unity's Metal job count is a startup option. This tiny native
+        # entry works for Finder, Steam, the CLI and the optional launcher.
+        from launcher import entry
+        report["entry"] = entry.build(contents / "MacOS" / EXE, contents / "Frameworks/UnityPlayer.dylib")
+    else:
+        clone(PLAYER / "MacOS/UnityPlayer", contents / "MacOS" / EXE)
     (contents / "MacOS" / EXE).chmod(0o755)
     if diagnostic:
         run(sys.executable, ROOT / "diagnostics/install.py", app)
