@@ -15,14 +15,16 @@ import tempfile
 
 import UnityPy
 
-from runtime import ROOT, PLAYER, PAYLOAD, LIBS, PATCH_SHA, PATCHED, COMPILER_FILES, digest
+from paths import NAME, DATA_NAME, STEAM_BUILD, STEAM_ID, get_game
+from runtime import ROOT, PLAYER, PAYLOAD, LIBS, PATCHED, COMPILER_FILES, check_runtime, digest
+from steam import build as steam_package
+import source_check
 from compatibility import gpui, meshes
 from input import build as input_package
 
-NAME = "Survival Fountain of Youth"
 BUILD = ROOT / ".build"
-GAME = ROOT / "game"
-DATA = GAME / (NAME + "_Data")
+GAME = get_game()
+DATA = GAME / DATA_NAME
 GRAPHICS = BUILD / "graphics"
 STEAM = BUILD / "steam"
 TEXT = BUILD / "text"
@@ -54,7 +56,7 @@ def clone(source, destination):
     shutil.copyfile(source, destination)
 
 
-def settings(dest, diagnostic=False, *, shadow32=False):
+def settings(dest, diagnostic=False, *, shadow32=False, compact=False):
     """Configure the player through its serialized Unity settings."""
     src = DATA / "globalgamemanagers"
     env = UnityPy.load(str(src))
@@ -92,7 +94,7 @@ def settings(dest, diagnostic=False, *, shadow32=False):
             require(len(tree["m_QualitySettings"]) == 1, "Unexpected quality settings")
             fields = tree["m_QualitySettings"][0]
             # Keep the initial working set reasonable for 8 GB M1 machines.
-            update = dict(streamingMipmapsMemoryBudget=1536.0, asyncUploadBufferSize=64)
+            update = dict(streamingMipmapsMemoryBudget=1536.0, asyncUploadBufferSize=64) if compact else {}
         changes[kind] = {k: [fields[k], v] for k, v in update.items()}
         fields.update(update)
         obj.save_typetree(tree)
@@ -150,7 +152,36 @@ def text_package():
     return meta
 
 
-def managed(dest):
+def verified_steam():
+    """Validate the closed set of artifacts from Steamworks.NET before assembly."""
+    meta = read_json(STEAM / "verification.json")
+    root = STEAM / "stage/Contents"
+    expected = {
+        f"Resources/Data/Managed/{steam_package.ASM}.dll": steam_package.MANAGED_SHA,
+        "Resources/Notices/Steamworks.NET.txt": meta["notice_sha256"],
+        "PlugIns/steam_api.bundle/Contents/MacOS/libsteam_api.dylib": meta["native_sha256"],
+        "PlugIns/steam_api.bundle/Contents/Info.plist": "aec8ccc1d50d8d5b88865c59e25f64aa6d998342d28b5dc03e1ebd029d8fd2cd",
+        "PlugIns/steam_api.bundle/Contents/_CodeSignature/CodeResources": None,
+    }
+    require(meta["managed_sha256"] == steam_package.MANAGED_SHA and meta["revision"] == steam_package.REV
+            and meta["compiler_sha256"] == COMPILER_FILES["csc.dll"]
+            and meta["macos_library_sha256_before_thinning"] == steam_package.NATIVE_SHA,
+            "Run steam/build.py with the pinned source and compiler")
+    files = set()
+    for path in root.rglob("*"):
+        require(not path.is_symlink(), "Unexpected symlink in the Steam integration")
+        if path.is_dir():
+            continue
+        rel = path.relative_to(root).as_posix()
+        require(path.is_file() and rel in expected and (not expected[rel] or digest(path) == expected[rel]),
+                f"Unexpected Steam overlay component: {rel}")
+        files.add(rel)
+    require(files == set(expected), "Incomplete Steam integration")
+    run("codesign", "--verify", "--strict", root / "PlugIns/steam_api.bundle")
+    return meta
+
+
+def managed(dest, postprocessing=None):
     def index(path):
         return {f.name: f for f in path.rglob("*.dll")}
     engine = index(PAYLOAD / "Variations/mono/Managed")
@@ -167,7 +198,9 @@ def managed(dest):
             path, label = TEXT / TEXT_DLL, "TextMesh Pro 3.0.6 source build"
         elif name == controller.name:
             path, label = controller, "Unity Input System 1.6.3 macOS"
-        elif (wrapper / name).is_file():
+        elif postprocessing and name == postprocessing.name:
+            path, label = postprocessing, "Unity Post Processing 3.0.1 source build"
+        elif name == steam_package.ASM + ".dll":
             path, label = wrapper / name, "Steamworks.NET macOS"
         elif name in engine:
             path, label = engine[name], "Unity Mac player"
@@ -183,24 +216,35 @@ def managed(dest):
     return sources
 
 
-def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, shadow32=False):
+def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, shadow32=False,
+          compact=True, fixes=False):
+    source = source_check.verify(GAME)
+    check_runtime()
     contents = app / "Contents"
     resources = contents / "Resources"
     data = resources / "Data"
     data.mkdir(parents=True)
     (contents / "MacOS").mkdir()
-    require(digest(PATCHED) == PATCH_SHA, "Run runtime.py to obtain the patched Unity player")
-    report = dict(game=NAME, steam_build="26728037", photon_version="Coop_1842", diagnostic=diagnostic,
+    report = dict(game=NAME, steam_build=STEAM_BUILD, photon_version="Coop_1842", diagnostic=diagnostic,
                   player="2022.3.7f1", arch="arm64", graphics=read_json(GRAPHICS / "coverage.json"),
-                  steam=read_json(STEAM / "verification.json"))
+                  steam=verified_steam(), windows=source, memory="compact" if compact else "game",
+                  fixes=dict(version=1, aa=fixes))
     report["text"] = text_package()
     report["input"] = read_json(input_package.BUILD / "verification.json")
-    report["managed"] = managed(data / "Managed")
+    package = None
+    if fixes:
+        from postprocessing import build as post
+        package = post.verify_stage()
+        report["postprocessing"] = read_json(post.BUILD / "verification.json")
+    report["managed"] = managed(data / "Managed", package)
+    if package:
+        require(report["managed"][package.name]["sha256"] == report["postprocessing"]["sha256"],
+                "The post-processing package changed during assembly")
     require(report["managed"][input_package.DLL]["sha256"] == report["input"]["sha256"],
             "The input library changed during assembly")
     require(report["managed"][TEXT_DLL]["sha256"] == report["text"]["sha256"],
             "The text library changed during assembly")
-    report["settings"] = settings(data / "globalgamemanagers", diagnostic, shadow32=shadow32)
+    report["settings"] = settings(data / "globalgamemanagers", diagnostic, shadow32=shadow32, compact=compact)
     report["toolchain"] = {name: version(name) for name in
                            ("UnityPy", "TypeTreeGeneratorAPI", "dnfile", "dncil", "pefile", "lz4")}
     print("Resolving native and managed mesh consumers", flush=True)
@@ -258,6 +302,8 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
         shutil.copytree(STEAM / "stage/Contents" / subdir, contents / subdir)
     clone(TEXT / "LICENSE.md", resources / "Notices/TextMeshPro.md")
     clone(input_package.BUILD / "LICENSE.md", resources / "Notices/InputSystem.md")
+    if package:
+        clone(package.parent / "LICENSE.md", resources / "Notices/PostProcessing.md")
     shutil.copytree(TEMPLATE / "Resources/MainMenu.nib", resources / "MainMenu.nib")
     icon(resources / "PlayerIcon.icns", work)
     info = plistlib.loads((TEMPLATE / "Info.plist").read_bytes())
@@ -274,7 +320,7 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
     report["bundle_identifier"] = identifier
     info.update(CFBundleExecutable=EXE, CFBundleName=NAME, CFBundleDisplayName=NAME,
                 CFBundleIdentifier=identifier,
-                CFBundleGetInfoString=NAME + " – local Mac prototype", UnityBuildNumber="2022.3.7f1",
+                CFBundleGetInfoString=NAME + " – local Apple silicon conversion", UnityBuildNumber=report["player"],
                 CFBundleVersion=report["steam_build"], CFBundleShortVersionString="1.0",
                 LSMinimumSystemVersion="11.0", LSApplicationCategoryType="public.app-category.games",
                 NSAppSleepDisabled=True, NSHighResolutionCapable=True)
@@ -291,6 +337,9 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", type=Path, help="Empty private staging directory managed by the converter")
+    parser.add_argument("--fixes", action="store_true", help="Include support for optional AA preferences")
+    parser.add_argument("--memory", choices=("compact", "game"), default="compact")
     parser.add_argument("--diagnostic", action="store_true", help="Build a separate instrumented test app")
     parser.add_argument("--shadow32", action="store_true", help="Request 32-bit shadow maps in the test player")
     profile = parser.add_mutually_exclusive_group()
@@ -299,32 +348,53 @@ def main():
     args = parser.parse_args()
     if (args.fresh_profile or args.reuse_profile or args.shadow32) and not args.diagnostic:
         parser.error("Test profile options require --diagnostic")
-    app = PROBE if args.diagnostic else APP
-    app.parent.mkdir(parents=True, exist_ok=True)
-    # Unity sets its working directory to the directory containing the .app
-    # before SteamAPI_RestartAppIfNecessary. A file inside the bundle is ignored.
-    steam_id = app.parent / "steam_appid.txt"
-    if steam_id.exists():
-        require(steam_id.read_text().strip() == "1967630", "Another game's Steam app ID is in the output directory")
+    if not args.diagnostic and args.stage is None:
+        # Direct assembly uses the same pre-promotion checks as the main entry point.
+        cmd = [ROOT / "foy", "convert", GAME, "--memory", args.memory]
+        run(*cmd)
+        return
+    if args.stage:
+        directory = args.stage.absolute()
+        require(directory.is_dir() and not directory.is_symlink() and not any(directory.iterdir())
+                and not directory.resolve().is_relative_to(GAME)
+                and directory.name.startswith(".foy-stage-"), "Provide an empty converter staging directory")
+        app = directory / APP.name
     else:
-        with steam_id.open("x") as f:
-            f.write("1967630\n")
-    with tempfile.TemporaryDirectory(dir=BUILD) as d:
+        app = PROBE
+        app.parent.mkdir(parents=True, exist_ok=True)
+    if app.is_symlink():
+        parser.error("Refusing to replace a linked bundle")
+    steam_id = app.parent / "steam_appid.txt"
+    if steam_id.is_symlink() or steam_id.exists() and steam_id.read_text().strip() != STEAM_ID:
+        parser.error("Unrecognized Steam app ID in the output directory")
+    with tempfile.TemporaryDirectory(dir=app.parent) as d:
         work = Path(d)
         new = work / app.name
-        report = build(new, work, args.diagnostic, args.fresh_profile, args.reuse_profile, shadow32=args.shadow32)
+        report = build(new, work, args.diagnostic, args.fresh_profile, args.reuse_profile,
+                       shadow32=args.shadow32, compact=args.memory == "compact", fixes=args.fixes)
+        manifest = app.parent / "manifest.json"
+        private_manifest = work / "manifest.json"
+        private_manifest.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+        if not steam_id.exists():
+            with steam_id.open("x") as f:
+                f.write(STEAM_ID + "\n")
         if app.exists():
+            require(app == PROBE and args.diagnostic, "Refusing to overwrite an existing application")
+            from converter.publish import ensure_idle
+            ensure_idle(EXE)
             old_info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-            require(old_info.get("CFBundleIdentifier", "").startswith("local.foy.prototype"),
-                    "Refusing to replace an unrelated app")
+            require(old_info.get("CFBundleIdentifier", "").startswith("local.foy.prototype.test"),
+                    "Refusing to replace a non-diagnostic app")
             app.rename(work / "previous.app")
         try:
             new.rename(app)
-        except OSError:
+            private_manifest.replace(manifest)
+        except BaseException:
+            if app.exists() and not new.exists():
+                app.rename(new)
             if (work / "previous.app").exists():
                 (work / "previous.app").rename(app)
             raise
-        (app.parent / "manifest.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print(app)
 
 

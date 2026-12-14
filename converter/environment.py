@@ -13,8 +13,8 @@ from paths import ROOT
 BUILD = ROOT / ".build"
 VENV = BUILD / "venv"
 PYTHON = VENV / "bin/python"
-TOOLS = ("clang", "clang++", "cmake", "codesign", "curl", "dotnet", "git", "lipo",
-         "nm", "objdump", "otool", "pkgutil", "sips", "xcrun")
+TOOLS = ("clang", "clang++", "cmake", "codesign", "curl", "dotnet", "git", "lipo", "make",
+         "nm", "objdump", "otool", "patch", "pkgutil", "sips", "xcrun")
 LOCK = ROOT / "checksums/python-macos-arm64.txt"
 BUILD_LOCK = ROOT / "checksums/python-build.txt"
 
@@ -37,6 +37,19 @@ def check_packages():
     return missing
 
 
+def python_host():
+    if BUILD.is_symlink() or VENV.is_symlink():
+        raise ValueError("Unexpected linked converter environment")
+    python = shutil.which(os.environ.get("PYTHON") or "python3.13")
+    if not os.environ.get("PYTHON") and PYTHON.is_file():
+        python = str(PYTHON)
+    if python and not subprocess.run([python, "-B", "-c",
+            "import platform,sys;sys.exit(not(platform.machine()=='arm64' and sys.version_info[:2]==(3,13)))"],
+            capture_output=True).returncode:
+        return str(Path(python).absolute())
+    return None
+
+
 def preflight():
     missing = [name for name in TOOLS if not shutil.which(name)]
     native = platform.system() == "Darwin" and platform.machine() == "arm64"
@@ -45,13 +58,7 @@ def preflight():
         probe = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True, capture_output=True)
         if not probe.returncode and probe.stdout.strip() and Path(probe.stdout.strip()).is_dir():
             sdk = probe.stdout.strip()
-    python = shutil.which(os.environ.get("PYTHON") or "python3.13")
-    if not os.environ.get("PYTHON") and PYTHON.is_file():
-        python = str(PYTHON)
-    if python and subprocess.run([python, "-B", "-c",
-            "import platform,sys;sys.exit(not(platform.machine()=='arm64' and sys.version_info[:2]==(3,13)))"],
-            capture_output=True).returncode:
-        python = None
+    python = python_host()
     dotnet = False
     if "dotnet" not in missing:
         result = subprocess.run(["dotnet", "--list-sdks"], capture_output=True, text=True)
@@ -71,7 +78,14 @@ def prepare(*, offline=False):
     host = preflight()
     if not host["ready"]:
         raise RuntimeError(f"Conversion prerequisites missing. Run './foy doctor'. {host}")
-    python = Path(host["python_313"]).absolute()
+    return prepare_python(offline=offline, interpreter=host["python_313"]), host["macos_sdk"]
+
+
+def prepare_python(*, offline=False, interpreter=None):
+    python = interpreter or python_host()
+    if not python:
+        raise RuntimeError("Install Apple silicon Python 3.13 or set PYTHON to its absolute path")
+    python = Path(python)
     own = not os.environ.get("PYTHON")
     if own:
         if VENV.is_symlink():
@@ -99,4 +113,4 @@ def prepare(*, offline=False):
         _pip(python, "check")
         if missing():
             raise RuntimeError("The installed Python packages differ from the lock file")
-    return str(python), host["macos_sdk"]
+    return str(python)

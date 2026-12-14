@@ -1,0 +1,160 @@
+"""No game, GUI, account, network or GPU required."""
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from . import cli, environment, pipeline, publish, settings
+from .test_publish import fixture
+from paths import APP_NAME, WINDOWS_EXE, ROOT
+
+
+class CommandTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        self.game = self.root / "Game input"
+        self.game.mkdir()
+        self.out = self.root / "My local apps"
+        self.args = ["-o", str(self.out)]
+        for value in (patch.object(publish, "ensure_idle"), patch.object(pipeline, "BUILD", self.root / "cache"),
+                      patch.object(environment, "BUILD", self.root / "cache")):
+            value.start()
+            self.addCleanup(value.stop)
+
+    def invoke(self, *args, success=True):
+        buf = StringIO()
+        with redirect_stdout(buf), redirect_stderr(StringIO()):
+            code = cli.main([*args, "--json"])
+        self.assertEqual(code, int(not success), buf.getvalue())
+        result = json.loads(buf.getvalue())
+        self.assertIs(result["ok"], success)
+        return result
+
+    def test_outside_install_and_custom_output_are_independent(self):
+        with patch.object(pipeline.source_check, "verify", return_value={"files": 228}), \
+                patch.object(pipeline, "Pipeline") as job:
+            def create(folder, *, launcher, memory):
+                fixture(folder, launcher=launcher)
+                self.assertEqual(memory, "compact")
+                return 22
+            job.return_value.build.side_effect = create
+            job.return_value.verify.return_value = {"format": 1}
+            result = self.invoke("convert", str(self.game / WINDOWS_EXE), *self.args, "--memory", "compact",
+                                 "--offline", "--aa", "taa", "--launcher")
+            job.assert_called_once_with(self.game, offline=True)
+            self.assertTrue(result["verified"] and result["launcher"])
+            self.assertIsNone(result["backup"])
+            self.assertEqual(settings.read(self.out)["aa"], "taa")
+            self.assertEqual(list(self.game.iterdir()), [])
+
+    def test_hardware_rejection_never_replaces_existing_build(self):
+        fixture(self.out, "working")
+        previous = publish._inventory(self.out)
+        with patch.object(pipeline.source_check, "verify", return_value={}), patch.object(pipeline, "Pipeline") as job:
+            job.return_value.build.side_effect = lambda folder, **kw: fixture(folder)
+            job.return_value.verify.side_effect = ValueError("Metal failed")
+            error = self.invoke("convert", str(self.game), *self.args, success=False)
+        self.assertIn("Metal failed", error["error"])
+        self.assertEqual(publish._inventory(self.out), previous)
+        self.assertFalse(any(self.out.glob(".foy-*")))
+
+    def test_upgrades_preserve_opt_ins_and_allow_returning_to_the_game(self):
+        with patch.object(pipeline.source_check, "verify", return_value={}), patch.object(pipeline, "Pipeline") as job:
+            def create(folder, *, launcher, memory):
+                fixture(folder, launcher=launcher)
+                manifest = folder / publish.MANIFEST
+                manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), memory=memory)))
+                return 1
+            job.return_value.build.side_effect = create
+            job.return_value.verify.return_value = {"format": 1}
+            args = ["convert", str(self.game), *self.args]
+            first = self.invoke(*args)
+            self.assertFalse(first["launcher"])
+            self.assertEqual((first["memory"], first["fixes"]), ("game", settings.DEFAULTS))
+            self.invoke(*args, "--launcher", "--memory", "compact", "--aa", "taa", "--window", "windowed")
+            kept = self.invoke(*args)
+            self.assertTrue(kept["launcher"])
+            self.assertEqual((kept["memory"], kept["fixes"]), ("compact", dict(settings.DEFAULTS, aa="taa", window="windowed")))
+            reset = self.invoke(*args, "--reset", "--no-launcher", "--memory", "game")
+            self.assertFalse(reset["launcher"])
+            self.assertEqual((reset["memory"], reset["fixes"]), ("game", settings.DEFAULTS))
+
+    def test_json_usage_errors_respect_stdout_contract(self):
+        for args in (["fixes", "--aa", "unknown"], ["convert", "--resolution", "bad"], ["unsupported"]):
+            output = StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(cli.main([*args, "--json"]), 2)
+            self.assertFalse(json.loads(output.getvalue())["ok"])
+
+    def test_coop_failure_reports_the_check(self):
+        fixture(self.out)
+        report = {"ok": False, "failures": ["scene_order"]}
+        with patch.object(environment, "prepare", return_value=("python", "/sdk")):
+            job = pipeline.Pipeline(self.game, offline=True)
+        with patch.object(job, "run", side_effect=subprocess.CalledProcessError(1, "audit", json.dumps(report))):
+            with self.assertRaisesRegex(RuntimeError, "scene_order"):
+                job.verify(self.out, gpu=False, source={})
+
+    def test_concurrent_settings_change_during_build_is_not_discarded(self):
+        fixture(self.out, "working")
+        with patch.object(pipeline.source_check, "verify", return_value={}), patch.object(pipeline, "Pipeline") as job:
+            def edit(folder, **kwargs):
+                fixture(folder)
+                settings.write(self.out, dict(settings.DEFAULTS, window="fullscreen"))
+                return 1
+            job.return_value.build.side_effect = edit
+            job.return_value.verify.return_value = {"format": 1}
+            result = self.invoke("convert", str(self.game), *self.args, success=False)
+        self.assertIn("changed", result["error"])
+        self.assertEqual(publish.installed(self.out)["version"], "working")
+        self.assertEqual(settings.read(self.out)["window"], "fullscreen")
+
+    def test_fixes_require_capable_app_and_do_not_launch_implicitly(self):
+        fixture(self.out)
+        self.invoke("fixes", *self.args, "--aa", "taa", success=False)
+        manifest = self.out / publish.MANIFEST
+        meta = json.loads(manifest.read_text())
+        meta["fixes"] = {"version": 1, "aa": True}
+        manifest.write_text(json.dumps(meta))
+        with patch.object(cli.subprocess, "run") as run:
+            self.invoke("fixes", *self.args, "--aa", "taa", "--resolution", "1600x900")
+            self.invoke("fixes", *self.args, "--window", "windowed")
+            self.assertEqual(self.invoke("fixes", *self.args)["fixes"]["aa"], "taa")
+            self.invoke("play", *self.args, "--launcher", success=False)
+            run.assert_not_called()
+            self.invoke("play", *self.args)
+            run.assert_called_once_with(["/usr/bin/open", self.out / APP_NAME, "--args", "-screen-width", "1600",
+                                         "-screen-height", "900", "-screen-fullscreen", "0"], check=True)
+        self.assertEqual(self.invoke("fixes", *self.args, "--reset")["fixes"], settings.DEFAULTS)
+
+    def test_reject_unsafe_destinations(self):
+        link = self.root / "alias"
+        link.symlink_to(self.game)
+        for dest in (link, self.game, self.game / "nested", ROOT / ".git", ROOT, self.root / "old.app",
+                     self.root / "old.app/Contents", ROOT / "out/.foy-backup-old", ROOT / "game"):
+            with self.subTest(dest=dest), self.assertRaises(ValueError):
+                pipeline.output_directory(dest, self.game)
+
+    def test_all_direct_requirements_are_in_the_arm64_lock(self):
+        versions = {k.lower(): v for k, v in environment.pins().items()}
+        for name, value in environment.pins(ROOT / "requirements.txt").items():
+            self.assertEqual(versions[name.lower()], value)
+
+    def test_reject_empty_missing_duplicate_and_failed_pipeline_reports(self):
+        path = self.root / "cache/graphics"
+        path.mkdir(parents=True)
+        (path / "link-requests.json").write_text(json.dumps([["a"], ["b"]]))
+        ok = [dict(job=i, name=letter, error="") for i, letter in enumerate("ab")]
+        def verify(rows):
+            (path / "link-report.ndjson").write_text("".join(json.dumps(r)+"\n" for r in rows))
+            return pipeline._links()
+        self.assertEqual(verify(ok[::-1]), 2)
+        for bad in ([], ok[:1], ok + [ok[0]], [ok[0], dict(ok[1], error="failed")], [dict(ok[1], job=0)]):
+            with self.assertRaises(ValueError):
+                verify(bad)

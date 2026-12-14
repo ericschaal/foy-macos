@@ -1,0 +1,173 @@
+"""Compile, validate and publish a self-contained macOS player."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from paths import APP_NAME, ROOT
+import source_check
+from . import environment, publish, settings
+
+
+BUILD = environment.BUILD
+TESTS = (
+    "test_runtime", "test_source_check", "test_mac_settings", "test_maintenance",
+    "converter.test_settings", "converter.test_publish", "converter.test_cli",
+    "compatibility.test_audit", "compatibility.test_mesh_access", "compatibility.test_managed_mesh",
+    "compatibility.test_gpui", "diagnostics.test_lobby", "diagnostics.test_host",
+    "diagnostics.test_crossplay", "diagnostics.test_flicker", "diagnostics.test_pan",
+    "diagnostics.test_performance", "diagnostics.test_shimmer", "diagnostics.test_shadow_trace",
+    "diagnostics.test_cascade_edge", "diagnostics.test_overrides", "input.test_build",
+    "text.test_build", "postprocessing.test_build", "renderer.test_camera_fixture",
+    "renderer.test_check", "renderer.test_companions", "renderer.test_daylight", "renderer.test_water",
+)
+
+
+def progress(message):
+    print(f"[foy] {message}", file=sys.stderr, flush=True)
+
+
+def output_directory(location, game=None):
+    location = Path(location).expanduser().absolute()
+    if location.is_symlink() or location.suffix.lower() == ".app":
+        raise ValueError("Choose a real output directory that will contain the app")
+    root = location.resolve()
+    if (root in (ROOT, BUILD, Path.home(), Path(root.anchor)) or root.is_relative_to(ROOT / ".git")
+            or any(p.lower().endswith(".app") or p.startswith(".foy-") for p in root.parts)
+            or root.is_relative_to(ROOT / "game")
+            or game is not None and (root.is_relative_to(game) or BUILD.resolve().is_relative_to(game))):
+        raise ValueError("Keep the installation, output and converter cache separate")
+    return root
+
+
+def _links():
+    """Require one successful result for every requested stage pair."""
+    root = BUILD / "graphics"
+    jobs = json.loads((root / "link-requests.json").read_bytes())
+    seen = set()
+    with (root / "link-report.ndjson").open() as stream:
+        for line in stream:
+            row = json.loads(line)
+            job = row["job"]
+            if (type(job) is not int or not 0 <= job < len(jobs) or job in seen
+                    or row["name"] != jobs[job][0] or row["error"]):
+                raise ValueError("Invalid or failed Metal pipeline result")
+            seen.add(job)
+    if not seen or len(seen) != len(jobs):
+        raise ValueError("Incomplete Metal link results")
+    return len(seen)
+
+
+class Pipeline:
+    def __init__(self, source, *, offline):
+        self.source = source
+        self.python, sdk = environment.prepare(offline=offline)
+        self.env = dict(os.environ, FOY_GAME_DIR=str(source), PYTHON=self.python, SDKROOT=sdk,
+                        FOY_OFFLINE="1" if offline else "0", PYTHONDONTWRITEBYTECODE="1",
+                        PATH=str(Path(self.python).parent) + os.pathsep + os.environ.get("PATH", ""))
+        self.env.pop("FOY_CHECK_DIR", None)
+        self.env.pop("PYTHONPATH", None)
+        self.env["RUN_METAL_TESTS"] = "1"
+
+    def run(self, *cmd, capture=False, **env):
+        return subprocess.run(cmd, env=self.env | env, cwd=ROOT, check=True, text=True,
+                              stdout=subprocess.PIPE if capture else sys.stderr).stdout
+
+    def build(self, stage, *, launcher, memory):
+        for label, script in (("Unity runtime", "runtime"), ("Steamworks.NET", "steam.build"),
+                              ("TextMesh Pro", "text.build"), ("Input System", "input.build"),
+                              ("Post Processing", "postprocessing.build")):
+            progress(label)
+            self.run(self.python, "-m", script)
+        progress("Compiling and validating Metal programs")
+        self.run("sh", "graphics/build.sh")
+        progress("Linking Metal stage pairs")
+        self.run(self.python, "graphics/links.py", "--all")
+        count = _links()
+        self.run(self.python, "diagnostics/install.py", "--check")
+        progress("Assembling and signing a private candidate")
+        self.run(self.python, "assemble.py", "--stage", stage, "--memory", memory, "--fixes")
+        if launcher:
+            progress("Building and testing the optional Mac launcher")
+            self.run(self.python, "launcher/build.py", stage)
+        progress("Running offline integration tests on the candidate")
+        self.run(self.python, "-m", "unittest", *TESTS, FOY_CANDIDATE_DIR=str(stage))
+        return count
+
+    def verify(self, directory, *, gpu, source):
+        manifest = publish.installed(directory)
+        progress("Checking the signature, Steam library, original game code and co-op data")
+        try:
+            check = self.run(self.python, "-m", "diagnostics.crossplay", "--game", self.source,
+                             "--candidate", directory, capture=True)
+        except subprocess.CalledProcessError as error:
+            # The audit intentionally returns 1 for a valid report with failed checks.
+            if error.returncode != 1 or not error.stdout:
+                raise
+            check = error.stdout
+            if json.loads(check).get("ok") is not False:
+                raise
+        crossplay = json.loads(check)
+        if crossplay.get("ok") is not True:
+            raise RuntimeError(f"Co-op audit failed: {crossplay['failures']}")
+        if (directory / publish.LAUNCHER).exists():
+            self.run("codesign", "--verify", "--strict", "--deep", directory / publish.LAUNCHER)
+        progress("Checking ARM64 compatibility" + (" and running Metal kernels" if gpu else ""))
+        flags = () if gpu else ("--static",)
+        evidence = BUILD / "compatibility"
+        evidence.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=evidence, prefix="verification-") as work:
+            root = Path(work) / "results"
+            self.run("sh", "compatibility/check.sh", *flags, directory / APP_NAME, FOY_CHECK_DIR=str(root))
+            audit = json.loads((root / "result.json").read_bytes())
+        if audit.get("passed") is not True or audit.get("mode") != ("hardware" if gpu else "static"):
+            raise RuntimeError("Compatibility report is missing or incomplete")
+        if manifest.get("windows", source) != source:
+            raise ValueError("The source installation differs from the verified release")
+        if manifest["graphics"]["unique_msl"] != audit["assets"]["packedMSL"]["distinctSources"]:
+            raise ValueError("The packed shaders do not match the compiler inventory")
+        return dict(format=1, source=source, crossplay=crossplay, compatibility=audit,
+                    manifest_sha256=hashlib.sha256((directory / publish.MANIFEST).read_bytes()).hexdigest(),
+                    launcher=(directory / publish.LAUNCHER).is_dir())
+
+
+def convert(game, destination, *, offline, launcher, memory, overrides):
+    """Hold the build lock throughout. Defer replacing any installed file until all checks pass."""
+    out = output_directory(destination, game)
+    progress("Checking the Windows installation against the supported Steam build")
+    source = source_check.verify(game)
+    out.mkdir(parents=True, exist_ok=True)
+    with settings.locked(out):
+        previous = publish.installed(out, allow_empty=True)
+        launch = (out / publish.LAUNCHER).exists() if launcher is None else launcher
+        if memory is None:
+            legacy = (previous or {}).get("settings", {}).get("QualitySettings", {})
+            default = "compact" if "streamingMipmapsMemoryBudget" in legacy else "game"
+            memory = (previous or {}).get("memory", default)
+        current = settings.read(out)
+        policy = settings.update(current, **overrides)
+        starting_files = publish._inventory(out)
+        publish.ensure_idle()
+    job = Pipeline(game, offline=offline)
+    stage = Path(tempfile.mkdtemp(dir=out, prefix=publish.STAGE))
+    try:
+        count = job.build(stage, launcher=launch, memory=memory)
+        settings.write(stage, policy)
+        receipt = job.verify(stage, gpu=True, source=source)
+        receipt["metal_pipelines"] = count
+        (stage / publish.RECEIPT).write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
+        progress("Checks passed. Installing the verified local app")
+        with settings.locked(out):
+            if settings.read(out) != current or publish._inventory(out) != starting_files:
+                raise RuntimeError("The existing output changed during conversion. It has been preserved.")
+            backup = publish.promote(out, stage)
+    finally:
+        # Only discard our private stage. Leave any interrupted transaction recoverable.
+        if not os.path.lexists(out / publish.JOURNAL) and stage.is_dir() and not stage.is_symlink():
+            shutil.rmtree(stage)
+    return dict(app=str(out / APP_NAME), backup=str(backup) if backup else None, launcher=launch,
+                memory=memory, fixes=policy, verified=True, metal_pipelines=count, report=str(out / publish.RECEIPT))
