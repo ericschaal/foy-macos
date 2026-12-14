@@ -10,10 +10,8 @@ import gc
 from hashlib import sha256
 from pathlib import Path
 
-import lz4.block
 import UnityPy
 
-from vendor.metalport.tools.compute_shader import unityblob
 from .cache_guard import temporary_output
 
 
@@ -96,7 +94,7 @@ def layout(mesh):
 @dataclass
 class Pass:
     tag: str
-    vertex: dict
+    vertex: set
     fragment: set
     vkeys: set
     fkeys: set
@@ -109,18 +107,6 @@ class Pass:
         if frozenset(vs) in self.vertex and frozenset(fs) in self.fragment:
             return tuple(sorted(vs | fs))
         return None
-
-
-def _inputs(tree):
-    """Unity vertex channels are stored after each Metal subprogram's source."""
-    i = tree["platforms"].index(14)
-    blob = bytes(tree["compressedBlob"])
-    chunks = [lz4.block.decompress(blob[start:start + size], uncompressed_size=full)
-              for start, size, full in zip(tree["offsets"][i], tree["compressedLengths"][i],
-                                            tree["decompressedLengths"][i], strict=True)]
-    return {index: tuple(unityblob.parse_program(program)["channels"])
-            for index, program in enumerate(unityblob.entries(chunks))
-            if int.from_bytes(program[4:8], "little") == 23}
 
 
 def passes(shader):
@@ -138,10 +124,10 @@ def passes(shader):
 
             for vertex, fragment in zip(row["progVertex"]["m_PlayerSubPrograms"],
                                         row["progFragment"]["m_PlayerSubPrograms"]):
-                vs = defaultdict(set)
+                vs = set()
                 for item in vertex:
                     if item["m_GpuProgramType"] == 23:
-                        vs[keys(item)].add(item["m_BlobIndex"])
+                        vs.add(keys(item))
                 fs = {keys(item) for item in fragment if item["m_GpuProgramType"] == 24}
                 if vs and fs:
                     found = True
@@ -149,38 +135,6 @@ def passes(shader):
                     yield Pass(tag, vs, fs, set().union(*vs), set().union(*fs), invariant)
         if found:
             return
-
-
-def _duplicate_inputs(copies):
-    """Only duplicate names require decoding programs. Load each affected file once."""
-    assets = defaultdict(list)
-    for label, definitions in copies.items():
-        if len(definitions) > 1:
-            for path, pid, groups in definitions.values():
-                assets[path].append((pid, label, groups))
-    result = defaultdict(list)
-    for path, rows in assets.items():
-        file = UnityPy.load(str(path)).file
-        for pid, label, groups in rows:
-            channels = _inputs(file.objects[pid].read_typetree()) if groups else {}
-            result[label].append((groups, channels))
-        del file
-        gc.collect()
-    return result
-
-
-def _common(copies, kind, keywords, packed):
-    """The runtime resolves by shader name. Require exact agreement across duplicates."""
-    enabled = set(keywords)
-    layouts = set()
-    for groups, channels in copies:
-        matched = [g for g in groups if PASSES[g.tag] == kind and g.match(enabled) == keywords]
-        if not matched:
-            return False
-        for g in matched:
-            layouts.update(channels[i] for i in g.vertex[frozenset(enabled & g.vkeys)])
-    attributes = bytes.fromhex(packed)[::4]
-    return len(layouts) == 1 and all(i in attributes for i, _ in next(iter(layouts)))
 
 
 def variants(groups, material, cast, receive, probes, lights):
@@ -240,15 +194,15 @@ def _scene(file, stats, skipped, other):
             stats["references"] += 1
             mat = _ref(file, ptr)
             if not row["m_Enabled"]:
-                skipped["disabled"] += 1
-            elif not mesh or not mat:
+                stats["disabled_references"] += 1
+            if not mesh or not mat:
                 skipped["unassigned"] += 1
             elif row["m_StaticBatchInfo"]["subMeshCount"] or row["m_AdditionalVertexStreams"]["m_PathID"]:
                 skipped["alternate_layout"] += 1
             elif row["m_LightmapIndex"] < 65534:
                 skipped["lightmapped"] += 1
             else:
-                uses[mesh, mat, row["m_CastShadows"], row["m_ReceiveShadows"],
+                uses[mesh, mat, bool(row["m_Enabled"]), row["m_CastShadows"], row["m_ReceiveShadows"],
                      row["m_LightProbeUsage"], tuple(sorted(lights))] += 1
     return uses
 
@@ -259,56 +213,68 @@ def _catalog(data, scenes):
         for mesh, material, *_ in uses:
             for name, pid in (mesh, material):
                 wanted[name].add(pid)
-    meshes, materials, shaders = {}, {}, {}
-    copies = defaultdict(dict)
-    # Inspect all shaders, including unreferenced ones, to detect ambiguous names.
+
+    # Reference only objects reached through the mesh, material and shader
+    # pointers. A shader name need not identify a unique set of programs.
     files = [*sorted(data.glob("*.assets")), data / "Resources/unity_builtin_extra",
              data.parent / "unity default resources", *(data / f"level{i}" for i in range(len(scenes)))]
-    for path in files:
-        name = STOCK if path.parent == data.parent else path.relative_to(data).as_posix()
-        file = UnityPy.load(str(path)).file
-        for pid, obj in file.objects.items():
-            ref = name, pid
-            if obj.type.name == "Shader":
-                tree = obj.read_typetree()
-                shader = tree["m_ParsedForm"]
-                label = shader["m_Name"]
-                digest = sha256(obj.get_raw_data()).digest()
-                if digest not in copies[label]:
-                    groups = list(passes(shader)) if 14 in tree["platforms"] else []
-                    copies[label][digest] = path, pid, groups
-                shaders[ref] = label, copies[label][digest][2]
-            elif pid in wanted[name] and obj.type.name == "Mesh":
-                tree = obj.read_typetree()
-                reason = "layout"
-                if tree["m_MeshCompression"]:
-                    reason = "compressed_mesh"
-                elif any(c["stream"] and c["dimension"] & 15 for c in tree["m_VertexData"]["m_Channels"]):
-                    reason = "multiple_streams"
-                meshes[ref] = layout(tree), reason
-            elif pid in wanted[name] and obj.type.name == "Material":
-                row = obj.read_typetree()
-                materials[ref] = _ref(file, row["m_Shader"]), row
-        del file
-        gc.collect()
-    return meshes, materials, shaders, _duplicate_inputs(copies)
+
+    def objects(refs):
+        for path in files:
+            name = STOCK if path.parent == data.parent else path.relative_to(data).as_posix()
+            if name not in refs:
+                continue
+            file = UnityPy.load(str(path)).file
+            for pid in sorted(refs[name]):
+                if pid in file.objects:
+                    yield (name, pid), file, file.objects[pid]
+            del file
+            gc.collect()
+
+    meshes, materials, shaders = {}, {}, {}
+    sources = defaultdict(set)
+    for ref, file, obj in objects(wanted):
+        if obj.type.name == "Mesh":
+            tree = obj.read_typetree()
+            reason = "layout"
+            if tree["m_MeshCompression"]:
+                reason = "compressed_mesh"
+            elif any(c["stream"] and c["dimension"] & 15 for c in tree["m_VertexData"]["m_Channels"]):
+                reason = "multiple_streams"
+            meshes[ref] = layout(tree), reason
+        elif obj.type.name == "Material":
+            row = obj.read_typetree()
+            source = _ref(file, row["m_Shader"])
+            if source:
+                sources[source[0]].add(source[1])
+                materials[ref] = source, row
+    for ref, _, obj in objects(sources):
+        if obj.type.name != "Shader":
+            continue
+        tree = obj.read_typetree()
+        shader = tree["m_ParsedForm"]
+        shaders[ref] = shader["m_Name"], list(passes(shader)) if 14 in tree["platforms"] else []
+    return meshes, materials, shaders
 
 
-def _serialize(weights, masks):
+def _serialize(weights, masks, slots, active):
     if not 0 < len(weights) <= MAX_ROWS:
         raise ValueError("Invalid Metal warmup row count")
 
     def order(row):
-        kind, name, packed, keys = row
-        return -weights[row], (4, 0, 8, 5).index(kind), name, packed, -len(keys), keys
+        kind, name, packed, keys, source = row
+        # A dormant renderer may become visible later. Keep its extra
+        # requests behind every request from an enabled renderer.
+        return (-active[row], -weights[row], (4, 0, 8, 5).index(kind),
+                name, slots[source], packed, -len(keys), keys)
 
     lines = []
     for row in sorted(weights, key=order):
-        kind, name, packed, keys = row
+        kind, name, packed, keys, source = row
         if (not name or any(ord(c) < 32 for c in name)
                 or any(not key or any(c.isspace() or ord(c) < 32 for c in key) for key in keys)):
             raise ValueError("Invalid warmup shader name or keyword")
-        line = f"{masks[row]}\t{kind}\t{name}\t{packed}\t{' '.join(keys)}"
+        line = f"{masks[row]}\t{kind}\t{name}\t{packed}\t{' '.join(keys)}\t{slots[source]:04d}"
         if len(line.encode("utf-16-le")) > 2 * MAX_LINE:
             raise ValueError("Metal warmup line exceeds the player limit")
         lines.append(line + "\n")
@@ -318,22 +284,22 @@ def _serialize(weights, masks):
     return payload
 
 
-def _resources(settings, shaders, names):
-    """Resolve existing serialized shaders without loading their scenes or materials."""
+def _resources(settings, sources):
+    """Assign one stable resource key per referenced shader, even for identical names."""
     external = defaultdict(list)
     for i, asset in enumerate(settings.externals, 1):
         external[asset.path.casefold()].append(i)
-    resources = []
-    for (path, pid), (label, _) in shaders.items():
-        if label not in names:
-            continue
+    aliases = {}
+    for path, pid in sources:
         indices = external[path.casefold()]
-        if len(indices) != 1 or not pid:
+        if len(indices) != 1 or not pid or (indices[0], pid) in aliases:
             raise ValueError("Warmup shader has no unique reference in the player settings")
-        resources.append((indices[0], pid))
-    if not resources or len(set(resources)) != len(resources):
-        raise ValueError("Missing or repeated shader resource")
-    return [dict(m_FileID=i, m_PathID=pid) for i, pid in sorted(resources)]
+        aliases[indices[0], pid] = path, pid
+    if not 0 < len(aliases) <= MAX_ROWS:
+        raise ValueError("Invalid shader resource count")
+    ordered = sorted(aliases)
+    return ({aliases[ref]: i for i, ref in enumerate(ordered)},
+            [dict(m_FileID=i, m_PathID=pid) for i, pid in ordered])
 
 
 def register(file, resources):
@@ -359,17 +325,18 @@ def build(data: Path, destination: Path, *, managers=None):
     count = len(build_settings["scenes"])
     if not 0 < count <= 63:
         raise ValueError("Scene count outside supported warmup bitmask")
-    stats = Counter(references=0, covered_references=0, compressed_references=0)
+    stats = Counter(references=0, covered_references=0, compressed_references=0,
+                    disabled_references=0, covered_disabled_references=0)
     skipped, other = Counter(), Counter()
     scenes = []
     for index in range(count):
         scenes.append(_scene(UnityPy.load(str(data / f"level{index}")).file, stats, skipped, other))
         gc.collect()
-    meshes, materials, shaders, duplicates = _catalog(data, scenes)
-    weights, masks = Counter(), Counter()
-    combinations, common, compressed = set(), set(), set()
+    meshes, materials, shaders = _catalog(data, scenes)
+    weights, masks, active = Counter(), Counter(), Counter()
+    combinations, compressed = set(), set()
     for index, uses in enumerate(scenes):
-        for (mesh, mat, *flags), n in uses.items():
+        for (mesh, mat, enabled, *flags), n in uses.items():
             packed, reason = meshes.get(mesh, (None, "missing_mesh"))
             source, material = materials.get(mat, (None, None))
             if not packed:
@@ -379,32 +346,31 @@ def build(data: Path, destination: Path, *, managers=None):
                 skipped["missing_shader"] += n
                 continue
             label, groups = shaders[source]
-            rows = set()
-            for kind, keys in variants(groups, material, *flags):
-                if label in duplicates and not _common(duplicates[label], kind, keys, packed):
-                    continue
-                rows.add((kind, label, packed, keys))
+            rows = {(kind, label, packed, keys, source)
+                    for kind, keys in variants(groups, material, *flags)}
             if not rows:
-                skipped["ambiguous_shader" if label in duplicates else "no_variant"] += n
+                skipped["no_variant"] += n
                 continue
-            if label in duplicates:
-                common.update(rows)
             if reason == "compressed_mesh":
                 compressed.add(mesh)
                 stats["compressed_references"] += n
+            if not enabled:
+                stats["covered_disabled_references"] += n
             stats["covered_references"] += n
             combinations.add((mat, packed))
             for key in rows:
                 weights[key] += n
+                if enabled:
+                    active[key] += n
                 masks[key] |= 1 << index
-    payload = _serialize(weights, masks)
+    slots, resources = _resources(settings, {row[4] for row in weights})
+    payload = _serialize(weights, masks, slots, active)
     names = {row[1] for row in weights}
-    resources = _resources(settings, shaders, names)
     with temporary_output(Path(destination)) as temp:
         temp.write_bytes(payload)
-    return dict(stats, rows=len(weights), bytes=len(payload), sha256=sha256(payload).hexdigest(),
+    return dict(stats, format=2, rows=len(weights), bytes=len(payload), sha256=sha256(payload).hexdigest(),
                 scenes=count, scene_rows=[sum(bool(m & (1 << i)) for m in masks.values()) for i in range(count)],
-                material_combinations=len(combinations), shared_name_rows=len(common),
+                material_combinations=len(combinations), disabled_only_rows=len(weights) - len(active),
                 shader_names=len(names), shader_resources=resources,
                 compressed_meshes=len(compressed),
                 skipped=dict(skipped), backend="metal-async",

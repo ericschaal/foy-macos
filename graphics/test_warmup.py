@@ -36,7 +36,7 @@ def compressed_mesh(uv=1, count=7, quality=2):
     return shape
 
 
-def shader(name, tag, vertex, fragment, *, metal=True, channels=((0, 13),)):
+def shader(name, tag, vertex, fragment, *, metal=True):
     names = sorted({key for stage in (vertex, fragment) for tier in stage for keys in tier for key in keys})
 
     def program(stage, kind):
@@ -48,13 +48,7 @@ def shader(name, tag, vertex, fragment, *, metal=True, channels=((0, 13),)):
     row = dict(m_Type=0, m_State=state, progVertex=program(vertex, 23 if metal else 15),
                progFragment=program(fragment, 24 if metal else 17))
     tree = dict(m_Name=name, m_KeywordNames=names, m_SubShaders=[dict(m_Passes=[row])])
-    blob = w.unityblob.write_program(dict(version=w.unityblob.VERSION, type=23, stats=[0]*4, keywords=[],
-                                         code=b"shader", sourceMap=0, channels=channels, tail=b""))
-    chunk = w.unityblob.pack_entries([blob])
-    compressed = w.lz4.block.compress(chunk, store_size=False)
-    return dict(platforms=[4, 14] if metal else [4], m_ParsedForm=tree,
-                compressedBlob=list(compressed), offsets=[[], [0]], compressedLengths=[[], [len(compressed)]],
-                decompressedLengths=[[], [len(chunk)]])
+    return dict(platforms=[4, 14] if metal else [4], m_ParsedForm=tree)
 
 
 def candidates(tree, keys=(), *, cast=1, receive=1, lights=(), disabled=()):
@@ -183,6 +177,7 @@ class BuilderTests(unittest.TestCase):
                                                   m_EnableInstancingVariants=False, disabledShaderPasses=[]))
             self.assets[idx+10] = obj("Shader", shader(name, "", [[[]]], [[[]]]))
         self.assets[42] = self.assets[12]
+        self.disabled = set()
 
     def load(self, path):
         name = Path(path).name
@@ -191,7 +186,7 @@ class BuilderTests(unittest.TestCase):
             materials = [ref(2, 1)] if name == "level2" else [ref(2, 1), ref(3, 1), ref(0)]
             mesh_id = 4 if name == "level2" and 4 in self.assets else 1
             objects = {1: obj("MeshFilter", dict(m_GameObject=ref(4), m_Mesh=ref(mesh_id, 1))),
-                       2: obj("MeshRenderer", dict(m_GameObject=ref(4), m_Enabled=True,
+                       2: obj("MeshRenderer", dict(m_GameObject=ref(4), m_Enabled=name not in self.disabled,
                           m_Materials=materials, m_StaticBatchInfo=dict(subMeshCount=0),
                           m_AdditionalVertexStreams=ref(0), m_LightmapIndex=65535,
                           m_CastShadows=1, m_ReceiveShadows=1, m_LightProbeUsage=0))}
@@ -204,28 +199,32 @@ class BuilderTests(unittest.TestCase):
 
     def test_stable_ranking_identical_duplicates_union_scene_mask_and_empty_keywords(self):
         report = self.plan()
-        payload = b"5\t0\tZ surface\t00000300\t\n1\t0\tA\t00000300\t\n"
+        payload = b"5\t0\tZ surface\t00000300\t\t0000\n1\t0\tA\t00000300\t\t0001\n"
         self.assertEqual(self.target.read_bytes(), payload)
         self.assertEqual(report["sha256"], sha256(payload).hexdigest())
         self.assertEqual(report["references"], 4)
         self.assertEqual(report["covered_references"], 3)
         self.assertEqual(report["material_combinations"], 2)
         self.assertEqual(report["shader_names"], 2)
-        self.assertEqual(report["shader_resources"], [ref(12, 1), ref(13, 1), ref(42, 1)])
+        self.assertEqual(report["format"], 2)
+        self.assertEqual(report["shader_resources"], [ref(12, 1), ref(13, 1)])
         self.assertEqual(report["skipped"], {"unassigned": 1})
         self.assertEqual(report["scene_rows"], [2, 0, 1])
         self.assertEqual(self.plan(), report)
 
     def test_shader_catalog_uses_verified_file_indices_and_skips_unselected_shaders(self):
         manager = SimpleNamespace(externals=[SimpleNamespace(path="a.assets"), SimpleNamespace(path="B.assets")])
-        shaders = {("b.assets", 99): ("Wanted", []), ("a.assets", 1): ("Other", [])}
-        self.assertEqual(w._resources(manager, shaders, {"Wanted"}), [ref(99, 2)])
+        sources = {("b.assets", 99), ("a.assets", 9)}
+        self.assertEqual(w._resources(manager, sources),
+                         ({("b.assets", 99): 1, ("a.assets", 9): 0}, [ref(9, 1), ref(99, 2)]))
+        with self.assertRaisesRegex(ValueError, "unique reference"):
+            w._resources(manager, sources | {("B.assets", 99)})
         manager.externals.append(SimpleNamespace(path="b.assets"))
         with self.assertRaisesRegex(ValueError, "unique reference"):
-            w._resources(manager, shaders, {"Wanted"})
+            w._resources(manager, sources)
         manager.externals.clear()
         with self.assertRaisesRegex(ValueError, "unique reference"):
-            w._resources(manager, shaders, {"Wanted"})
+            w._resources(manager, sources)
 
     def test_shader_catalog_preserves_existing_keys_and_rejects_case_collisions(self):
         tree = {"m_Container": [("alpha", ref(2)), ("z", ref(4)), ("z", ref(3))]}
@@ -239,11 +238,26 @@ class BuilderTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already exists"):
             w.register(file, [ref(5)])
 
-    def test_conflicting_names_skip_all_references(self):
-        self.assets[42] = obj("Shader", shader("Z surface", "", [[["DIFFERENT"]]], [[[]]]))
+    def test_same_name_materials_retain_their_own_pass_and_keywords(self):
+        self.assets[13] = obj("Shader", shader("Z surface", "ForwardBase", [[["DIRECTIONAL"]]], [[[]]]))
         report = self.plan()
-        self.assertEqual(report["skipped"]["ambiguous_shader"], 2)
-        self.assertEqual(self.target.read_text(), "1\t0\tA\t00000300\t\n")
+        self.assertEqual(report["shader_names"], 1)
+        self.assertEqual(report["covered_references"], 3)
+        self.assertEqual(report["shader_resources"], [ref(12, 1), ref(13, 1)])
+        self.assertEqual(self.target.read_bytes(),
+                         b"5\t0\tZ surface\t00000300\t\t0000\n1\t4\tZ surface\t00000300\tDIRECTIONAL\t0001\n")
+
+    def test_disabled_slots_share_work_but_extra_rows_rank_after_active_rows(self):
+        self.disabled = {"level0"}
+        self.assets[13] = obj("Shader", shader("A", "ForwardBase", [[["DIRECTIONAL"]]], [[[]]]))
+        report = self.plan()
+        self.assertEqual(report["disabled_references"], 3)
+        self.assertEqual(report["covered_disabled_references"], 2)
+        self.assertEqual(report["disabled_only_rows"], 1)
+        self.assertEqual(report["covered_references"], 3)
+        self.assertEqual(report["skipped"], {"unassigned": 1})
+        self.assertEqual(self.target.read_bytes(),
+                         b"5\t0\tZ surface\t00000300\t\t0000\n1\t4\tA\t00000300\tDIRECTIONAL\t0001\n")
 
     def test_compressed_inference_and_skips_are_counted_separately(self):
         self.assets[1] = obj("Mesh", compressed_mesh())
@@ -268,17 +282,20 @@ class BuilderTests(unittest.TestCase):
                 self.assertEqual("Any surface" in self.target.read_text(), safe)
                 self.assertEqual(report["skipped"].get("no_variant", 0), int(not safe))
 
-    def test_same_name_intersects_actual_keywords_and_vertex_channels(self):
-        self.assets[42] = obj("Shader", shader("Z surface", "", [[[], ["DETAIL"]]], [[[]]]))
+    def test_exact_slot_is_preserved_when_names_and_variants_match(self):
+        self.assets[13] = self.assets[12]
         report = self.plan()
-        self.assertEqual(report["shared_name_rows"], 1)
-        self.assertEqual(report["covered_references"], 3)
-        self.assets[42] = obj("Shader", shader("Z surface", "", [[[]]], [[[]]], channels=((1, 13),)))
-        self.assertEqual(self.plan()["skipped"]["ambiguous_shader"], 2)
+        self.assertEqual(report["shader_names"], 1)
+        self.assertEqual(report["rows"], 2)
+        self.assertEqual(self.target.read_bytes(),
+                         b"5\t0\tZ surface\t00000300\t\t0000\n1\t0\tZ surface\t00000300\t\t0001\n")
 
-    def test_duplicate_without_metal_is_not_safe_even_with_same_pass(self):
-        self.assets[42] = obj("Shader", shader("Z surface", "", [[[]]], [[[]]], metal=False))
-        self.assertEqual(self.plan()["skipped"]["ambiguous_shader"], 2)
+    def test_missing_metal_pass_never_uses_an_unrelated_shader_with_the_same_name(self):
+        self.assets[12] = obj("Shader", shader("Z surface", "", [[[]]], [[[]]], metal=False))
+        report = self.plan()
+        self.assertEqual(report["skipped"]["no_variant"], 2)
+        self.assertEqual(report["shader_resources"], [ref(13, 1)])
+        self.assertEqual(self.target.read_bytes(), b"1\t0\tA\t00000300\t\t0000\n")
 
     def test_failure_does_not_replace_old_plan_or_follow_a_link(self):
         self.plan()
@@ -296,15 +313,15 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(alias.read_bytes(), before)
 
     def test_empty_or_malformed_plan_is_rejected(self):
-        for key in (None, (0, "A", "00000300", ("bad keyword",)), (0, "A\n", "00000300", ())):
+        for key in (None, (0, "A", "00000300", ("bad keyword",), 0), (0, "A\n", "00000300", (), 0)):
             counts = Counter() if key is None else Counter({key: 1})
             with self.assertRaises(ValueError):
-                w._serialize(counts, counts)
+                w._serialize(counts, counts, {0: 0}, counts)
 
     def test_runtime_limits_are_inclusive_and_count_utf8_bytes_separately(self):
         def encode(n, name=lambda i: str(i)):
-            rows = {(4, name(i), "00000300", ()): 1 for i in range(n)}
-            return w._serialize(rows, rows)
+            rows = {(4, name(i), "00000300", (), i): 1 for i in range(n)}
+            return w._serialize(rows, rows, {i: i for i in range(n)}, rows)
 
         self.assertEqual(encode(8192).count(b"\n"), 8192)
         with self.assertRaisesRegex(ValueError, "row count"):
@@ -313,9 +330,10 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(len(encode(1, lambda i: "a" * (1024 - overhead))), 1025)
         with self.assertRaisesRegex(ValueError, "line"):
             encode(1, lambda i: "a" * (1025 - overhead))
-        # Nine-byte unique prefix and two-byte letters make 1024 bytes including LF.
+        # Choose the ASCII prefix length so two-byte letters fill 1 KiB including LF.
         def padded(i):
-            return f"{i:09d}" + "é" * ((1024 - overhead - 10) // 2)
+            width = 8 + ((1023 - overhead) % 2)
+            return f"{i:0{width}d}" + "é" * ((1023 - overhead - width) // 2)
 
         self.assertEqual(len(encode(1024, padded)), 1024 * 1024)
         with self.assertRaisesRegex(ValueError, "byte"):

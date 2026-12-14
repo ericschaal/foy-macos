@@ -59,15 +59,21 @@ namespace UnityEngine.Rendering.PostProcessing
                 var rows = new string[lines.Length][];
                 var masks = new long[lines.Length];
                 var layouts = new Dictionary<string, VertexAttributeDescriptor[]>(StringComparer.Ordinal);
+                var names = new Dictionary<string, string>(StringComparer.Ordinal);
                 var batches = new List<List<int>>();
                 var open = new Dictionary<string, List<int>>(StringComparer.Ordinal);
                 for (int i = 0; i < lines.Length; ++i)
                 {
                     if (lines[i].Length > 1024) return;
                     string[] row = lines[i].Split('\t');
-                    if (row.Length != 5 || row[2].Length == 0 ||
+                    if (row.Length != 6 || row[2].Length == 0 ||
                         !long.TryParse(row[0], NumberStyles.None, CultureInfo.InvariantCulture, out long mask) ||
                         mask <= 0 || !(row[1] == "0" || row[1] == "4" || row[1] == "5" || row[1] == "8")) return;
+                    string asset = row[5];
+                    if (asset.Length != 4 || string.CompareOrdinal(asset, "8191") > 0) return;
+                    foreach (char c in asset) if (c < '0' || c > '9') return;
+                    if (names.TryGetValue(asset, out var name) && name != row[2]) return;
+                    names[asset] = row[2];
                     if (!layouts.ContainsKey(row[3]))
                     {
                         var decl = WarmLayout(row[3]);
@@ -79,7 +85,7 @@ namespace UnityEngine.Rendering.PostProcessing
                     // A Unity warmup submission takes exactly one shader and
                     // one vertex declaration. Keep the highest ranked group
                     // first and limit each call to eight variants.
-                    string key = row[2] + "\t" + row[3];
+                    string key = asset + "\t" + row[3];
                     if (!open.TryGetValue(key, out var batch) || batch.Count == 8 || i - batch[0] >= 128)
                     {
                         open[key] = batch = new List<int>(8);
@@ -87,10 +93,6 @@ namespace UnityEngine.Rendering.PostProcessing
                     }
                     batch.Add(i);
                 }
-                // The resource keys refer to the shaders already in the
-                // signed game data, including shaders from unvisited scenes.
-                var assets = global::UnityEngine.Resources.LoadAll<Shader>("foyshaderwarmup");
-                if (assets.Length == 0) { ++s_WarmFailed; return; }
                 s_WarmRows = rows;
                 s_WarmGroups = batches;
                 s_WarmMasks = masks;
@@ -98,7 +100,6 @@ namespace UnityEngine.Rendering.PostProcessing
                 s_WarmIds = new HashSet<long>();
                 SceneManager.sceneLoaded += WarmScene;
                 WarmResident(-1, start);
-                GC.KeepAlive(assets);
                 s_WarmStartup = s_WarmCalls;
             }
             catch (Exception)
@@ -192,49 +193,65 @@ namespace UnityEngine.Rendering.PostProcessing
             ShaderVariantCollection collection = null;
             try
             {
-                var shaders = new Dictionary<string, List<Shader>>(StringComparer.Ordinal);
-                foreach (var shader in global::UnityEngine.Resources.FindObjectsOfTypeAll<Shader>())
-                {
-                    if (!shader) continue;
-                    string name = shader.name;
-                    if (!shaders.TryGetValue(name, out var group)) shaders.Add(name, group = new List<Shader>());
-                    group.Add(shader);
-                }
-                var pending = new List<long>(8);
+                // A batch can include rows for different scenes. Rank each
+                // batch by its first relevant row before loading any assets.
+                var ranked = new List<int>[s_WarmRows.Length];
                 foreach (var batch in s_WarmGroups)
                 {
+                    foreach (int i in batch)
+                        if ((s_WarmMasks[i] & mask) != 0) { ranked[i] = batch; break; }
+                }
+                // Catalog IDs select exact assets even when names collide.
+                // Cache successes and failures only for the current load.
+                var shaders = new Dictionary<string, Shader>(StringComparer.Ordinal);
+                var pending = new List<long>(8);
+                foreach (var batch in ranked)
+                {
+                    if (batch == null) continue;
                     var first = s_WarmRows[batch[0]];
-                    if (!shaders.TryGetValue(first[2], out var group)) continue;
-                    // Duplicate names may have different passes. The builder includes
-                    // only combinations supported by all definitions of a name.
-                    foreach (var shader in group)
+                    string asset = first[5];
+                    if (!shaders.TryGetValue(asset, out var shader))
                     {
-                        uint id = (uint)shader.GetInstanceID();
-                        pending.Clear();
-                        foreach (int i in batch)
+                        if (s_WarmVariants >= limit || Time.realtimeSinceStartupAsDouble >= deadline)
                         {
-                            long key = ((long)i << 32) | id;
-                            if ((s_WarmMasks[i] & mask) != 0 && !s_WarmIds.Contains(key)) pending.Add(key);
+                            ++s_WarmLimited;
+                            return;
                         }
-                        // Stage loading can still block the caller. During a
-                        // transition check time again after every two variants.
-                        for (int j = 0; j < pending.Count; j += batchSize)
+                        try { shader = global::UnityEngine.Resources.Load<Shader>("foyshaderwarmup/" + asset); }
+                        catch (Exception) { shader = null; }
+                        if (!shader || shader.name != first[2])
                         {
-                            int remaining = limit - s_WarmVariants;
-                            if (remaining <= 0 || Time.realtimeSinceStartupAsDouble >= deadline)
-                            {
-                                ++s_WarmLimited;
-                                return;
-                            }
-                            if (!shader.isSupported) break;
-                            if (!collection) collection = new ShaderVariantCollection();
-                            int end = Math.Min(j + Math.Min(batchSize, remaining), pending.Count);
-                            WarmBatch(shader, collection, pending, j, end);
-                            if (end < pending.Count && end < j + batchSize)
-                            {
-                                ++s_WarmLimited;
-                                return;
-                            }
+                            shader = null;
+                            ++s_WarmFailed;
+                        }
+                        shaders.Add(asset, shader);
+                    }
+                    if (!shader) continue;
+                    uint id = (uint)shader.GetInstanceID();
+                    pending.Clear();
+                    foreach (int i in batch)
+                    {
+                        long key = ((long)i << 32) | id;
+                        if ((s_WarmMasks[i] & mask) != 0 && !s_WarmIds.Contains(key)) pending.Add(key);
+                    }
+                    // Time spent loading the shader counts against the same
+                    // deadline as submission. Recheck between every call.
+                    for (int j = 0; j < pending.Count; j += batchSize)
+                    {
+                        int remaining = limit - s_WarmVariants;
+                        if (remaining <= 0 || Time.realtimeSinceStartupAsDouble >= deadline)
+                        {
+                            ++s_WarmLimited;
+                            return;
+                        }
+                        if (!shader.isSupported) break;
+                        if (!collection) collection = new ShaderVariantCollection();
+                        int end = Math.Min(j + Math.Min(batchSize, remaining), pending.Count);
+                        WarmBatch(shader, collection, pending, j, end);
+                        if (end < pending.Count && end < j + batchSize)
+                        {
+                            ++s_WarmLimited;
+                            return;
                         }
                     }
                 }

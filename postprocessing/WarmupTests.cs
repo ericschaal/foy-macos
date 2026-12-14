@@ -1,8 +1,10 @@
 // Stand-ins for exercising the actual startup and scene-load code without a GPU.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using UnityEngine.SceneManagement;
 using UnityEngine.Experimental.Rendering;
+using Catalog = UnityEngine.Resources;
 
 namespace UnityEngine
 {
@@ -47,15 +49,21 @@ namespace UnityEngine
     static class Time { public static double realtimeSinceStartupAsDouble; }
     static class Resources
     {
-        public static Shader[] resident;
-        public static int loads;
-        public static T[] LoadAll<T>(string path)
+        public static readonly Dictionary<string, Shader> assets = new Dictionary<string, Shader>();
+        public static readonly List<string> requests = new List<string>();
+        public static double cost;
+        public static string throwing;
+        public static T Load<T>(string path)
         {
-            if (typeof(T) != typeof(Shader) || path != "foyshaderwarmup") throw new Exception();
-            ++loads;
-            return (T[])(object)resident;
+            const string prefix = "foyshaderwarmup/";
+            if (typeof(T) != typeof(Shader) || !path.StartsWith(prefix, StringComparison.Ordinal)) throw new Exception();
+            string key = path.Substring(prefix.Length);
+            requests.Add(key);
+            Time.realtimeSinceStartupAsDouble += cost;
+            if (key == throwing) throw new InvalidDataException();
+            assets.TryGetValue(key, out var shader);
+            return (T)(object)shader;
         }
-        public static T[] FindObjectsOfTypeAll<T>() => (T[])(object)resident;
     }
 }
 
@@ -111,6 +119,12 @@ namespace UnityEngine.Experimental.Rendering
 
 namespace UnityEngine.Rendering.PostProcessing
 {
+    public static partial class RuntimeUtilities
+    {
+        internal static int Failures => s_WarmFailed;
+        internal static int Limits => s_WarmLimited;
+    }
+
     static class Environment
     {
         internal static string[] command;
@@ -132,16 +146,20 @@ namespace UnityEngine.Rendering.PostProcessing
             Check(RuntimeUtilities.HasParallelWarmup(new[] { "app", "-" + jobs.ToUpperInvariant(), "2" }),
                   "honor explicit parallel job settings");
             const string enabled = "{\"version\":1,\"aa\":\"taa\",\"prewarm\":true}";
-            const string plan = "4\t4\tFirst\t0000030001010400\tLIGHT WIND\n" +
-                                "16\t8\tSecond\t00000300\t\n";
+            const string plan = "4\t4\tFirst\t0000030001010400\tLIGHT WIND\t0000\n" +
+                                "16\t8\tSecond\t00000300\t\t8191\n";
             string path = Path.Combine(app, "Resources/FOYWarmup.tsv");
             var first = new Shader { name = "First", id = 14 };
             var second = new Shader { name = "Second", id = 73 };
-            global::UnityEngine.Resources.resident = new[] { first };
+            Catalog.assets["0000"] = first;
+            var twin = new Shader { name = "First", id = 81 };
+            Catalog.assets["0012"] = twin;
+            string Requested() => string.Join(",", Catalog.requests);
             string Start(string value)
             {
                 RuntimeUtilities.Restart();
                 ShaderWarmup.calls = ShaderWarmup.entries = 0;
+                Catalog.requests.Clear();
                 Object.destroyed = 0;
                 File.WriteAllText(file, value);
                 return RuntimeUtilities.LocalAntialiasing();
@@ -159,36 +177,64 @@ namespace UnityEngine.Rendering.PostProcessing
                 "{\"version\":1,\"aa\":\"taa\",\"prewarm\":true,}"
             }) Check(Start(value) == "game" && ShaderWarmup.calls == 0, "reject malformed combined setting");
             Check(Start(Config("taa")) == "taa" && ShaderWarmup.calls == 0 &&
-                  global::UnityEngine.Resources.loads == 0, "no shader load when disabled or invalid");
+                  Catalog.requests.Count == 0, "no shader load when disabled or invalid");
             Check(Start("{\"prewarm\":false,\"aa\":\"taa\",\"version\":1}") == "taa" &&
                   ShaderWarmup.calls == 0, "explicit off keeps AA");
             Check(Start("{\"prew\\u0061rm\":true,\"aa\":\"game\",\"version\":1}") == "game" &&
                   ShaderWarmup.calls == 1, "warmup independent of AA override");
             Check(Start(enabled) == "taa" && ShaderWarmup.calls == 1 && Object.destroyed == 1,
-                  "one resident variant and temporary collection released");
+                  "one available variant and temporary collection released");
+            Check(Requested() == "0000,8191" && ShaderWarmup.variant.shader == first &&
+                  RuntimeUtilities.Failures == 1, "resolve precise catalog paths and count a missing shader");
             var decl = ShaderWarmup.last.vdecl;
             Check(decl.Length == 2 && decl[0].dimension == 3 && decl[1].attribute == VertexAttribute.Normal &&
                   decl[1].format == VertexAttributeFormat.Float16 && decl[1].stream == 0 &&
                   ShaderWarmup.variant.pass == PassType.ForwardBase && ShaderWarmup.variant.keywords.Length == 2,
                   "match layout, pass and keywords");
             RuntimeUtilities.LocalAntialiasing();
-            global::UnityEngine.Resources.resident = new[] { first, second };
+            Catalog.assets["8191"] = second;
+            Catalog.requests.Clear();
             SceneManager.Load(-1);
+            SceneManager.Load(3);
+            Check(Catalog.requests.Count == 0, "no lookups for unrelated scene masks");
             SceneManager.Load(2);
-            Check(ShaderWarmup.calls == 1, "no repeat or unrelated work");
+            Check(ShaderWarmup.calls == 1 && Requested() == "0000", "no repeat or unrelated work");
             SceneManager.Load(4);
             Check(ShaderWarmup.calls == 2 && ShaderWarmup.variant.keywords.Length == 0 &&
                   ShaderWarmup.variant.pass == PassType.ShadowCaster, "late arrival with empty keywords");
             second.id = 75;
             SceneManager.Load(4);
             Check(ShaderWarmup.calls == 3, "new instance after unload");
-            global::UnityEngine.Resources.resident = new[] { first, second, new Shader { name = "First", id = 81 } };
             SceneManager.Load(2);
+            Check(ShaderWarmup.calls == 3, "a different asset with the same name is never a fallback");
+            Catalog.assets["0000"] = new Shader { name = "First", id = -43 };
             SceneManager.Load(2);
-            Check(ShaderWarmup.calls == 4, "common variant on another live shader instance");
-            global::UnityEngine.Resources.resident = new[] { first, second };
+            Check(ShaderWarmup.calls == 4 && ShaderWarmup.variant.shader == Catalog.assets["0000"],
+                  "a new instance of the same catalog entry is eligible");
+            Catalog.assets["0000"] = first;
+            File.WriteAllText(path, plan + "4\t4\tFirst\t0000030001010400\tOTHER\t0012\n");
+            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 3 && ShaderWarmup.entries == 3 &&
+                  ShaderWarmup.variant.shader == twin && Requested() == "0000,8191,0012",
+                  "same-name assets with matching layouts require separate submissions");
+            File.WriteAllText(path, plan);
+            Catalog.assets["0000"] = new Shader { name = "first", id = 78 };
+            Check(Start(enabled) == "taa" && RuntimeUtilities.Failures == 1 && ShaderWarmup.entries == 1 &&
+                  ShaderWarmup.variant.shader == second, "require an ordinal name match at the exact catalog key");
+            Catalog.assets.Remove("0000");
+            Check(Start(enabled) == "taa" && RuntimeUtilities.Failures == 1 && ShaderWarmup.entries == 1 &&
+                  ShaderWarmup.variant.shader == second, "an unavailable exact key cannot fall back to another copy");
+            Catalog.assets["0000"] = first;
+            Catalog.throwing = "0000";
+            Check(Start(enabled) == "taa" && RuntimeUtilities.Failures == 1 && ShaderWarmup.entries == 1 &&
+                  ShaderWarmup.variant.shader == second, "one resource exception does not block another asset");
+            Catalog.throwing = null;
+            Catalog.cost = 2.5;
+            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 0 && Requested() == "0000" &&
+                  RuntimeUtilities.Limits == 1, "slow lookup can consume the startup budget");
+            Catalog.cost = 0;
             ShaderWarmup.cost = 2.5;
-            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 1, "limit cold work");
+            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 1 && Requested() == "0000",
+                  "limit cold work before resolving the next asset");
             ShaderWarmup.cost = 0;
             SystemInfo.graphicsDeviceType = GraphicsDeviceType.Other;
             Check(Start(enabled) == "taa" && ShaderWarmup.calls == 0, "skip non-Metal player");
@@ -198,34 +244,46 @@ namespace UnityEngine.Rendering.PostProcessing
             first.isSupported = true;
             string shared = "";
             for (int i = 0; i < 10; ++i)
-                shared += $"4\t4\tFirst\t00000300\tK{i}\n";
+                shared += $"4\t4\tFirst\t00000300\tK{i}\t0000\n";
             File.WriteAllText(path, shared + plan);
             Check(Start(enabled) == "taa" && ShaderWarmup.calls == 4 && ShaderWarmup.entries == 12,
                   "batch only variants for the same shader and declaration");
+            Check(Requested() == "0000,8191", "cache each lookup across batches and layouts");
             SceneManager.Load(2);
             Check(ShaderWarmup.entries == 12, "one submission per warmed row");
-            global::UnityEngine.Resources.resident = new[] { second };
-            shared += "16\t8\tFirst\t00000300\t\n";
+            Catalog.assets.Remove("0000");
+            shared += "16\t8\tFirst\t00000300\t\t0000\n";
             File.WriteAllText(path, shared + plan);
             Start(enabled);
-            global::UnityEngine.Resources.resident = new[] { first, second };
+            Check(Requested() == "0000,8191" && RuntimeUtilities.Failures == 1,
+                  "cache a missing key only within one invocation");
+            Catalog.assets["0000"] = first;
+            Catalog.requests.Clear();
             SceneManager.Load(2);
-            Check(ShaderWarmup.entries == 12, "ignore unrelated scene members of a batch");
+            Check(ShaderWarmup.entries == 12 && Requested() == "0000", "ignore unrelated scene members of a batch");
             Check(ShaderWarmup.calls == 7, "limit scene changes to two variants in flight");
             SceneManager.Load(4);
             Check(ShaderWarmup.entries == 13, "later scene still gets its own batch member");
-            File.WriteAllText(path, "4\t4\tFirst\t00000300\tREJECT\n4\t4\tFirst\t00000300\tINVALID\n" + shared);
+            File.WriteAllText(path, "4\t4\tFirst\t00000300\tREJECT\t0000\n4\t4\tFirst\t00000300\tINVALID\t0000\n" + shared);
             Check(Start(enabled) == "taa" && ShaderWarmup.entries == 11, "rejected variant cannot block its batch");
             SceneManager.Load(2);
             Check(ShaderWarmup.entries == 11, "rejected variant cannot force repeat submissions");
-            string ranked = "4\t4\tFirst\t00000300\tCOMMON\n";
+            string ranked = "4\t4\tFirst\t00000300\tCOMMON\t0000\n";
             for (int i = 0; i < 127; ++i)
-                ranked += $"4\t4\tUnloaded\t00000300\tK{i}\n";
-            File.WriteAllText(path, ranked + "4\t4\tFirst\t00000300\tRARE\n");
+                ranked += $"4\t4\tUnloaded\t00000300\tK{i}\t0200\n";
+            File.WriteAllText(path, ranked + "4\t4\tFirst\t00000300\tRARE\t0000\n");
             Check(Start(enabled) == "taa" && ShaderWarmup.entries == 2 && ShaderWarmup.calls == 2,
                   "do not promote rare variants into a highly ranked batch");
+            File.WriteAllText(path, plan + "16\t4\tFirst\t0000030001010400\tRARE\t0000\n");
+            Start(enabled);
+            Catalog.requests.Clear();
+            Catalog.cost = 0.3;
+            SceneManager.Load(4);
+            Check(Requested() == "8191" && RuntimeUtilities.Limits == 1,
+                  "an unrelated row cannot move a lower priority asset ahead of the first matching row");
+            Catalog.cost = 0;
             string many = "";
-            for (int i = 0; i < 2100; ++i) many += $"4\t4\tFirst\t00000300\tK{i}\n";
+            for (int i = 0; i < 2100; ++i) many += $"4\t4\tFirst\t00000300\tK{i}\t0000\n";
             File.WriteAllText(path, plan + many);
             Check(Start(enabled) == "taa" && ShaderWarmup.entries == 2048, "cap queued startup requests");
             SceneManager.Load(2);
@@ -235,9 +293,8 @@ namespace UnityEngine.Rendering.PostProcessing
             Check(ShaderWarmup.entries == 2102, "resume batches on the next eligible load");
             const string once = "-foy-prepare-shaders";
             Environment.command = new[] { "app", once, jobs, "0" };
-            int loads = global::UnityEngine.Resources.loads;
             Check(Start(enabled) == "taa" && ShaderWarmup.entries == 0 &&
-                  global::UnityEngine.Resources.loads == loads, "no forced fallback to dummy geometry");
+                  Catalog.requests.Count == 0, "no forced fallback to dummy geometry");
             Environment.command = new[] { "app", once, jobs, "1" };
             ShaderWarmup.cost = 2.5;
             Check(Start(Config("fxaa")) == "fxaa" && ShaderWarmup.entries == 2102,
@@ -248,13 +305,24 @@ namespace UnityEngine.Rendering.PostProcessing
             ShaderWarmup.cost = 0;
             Environment.command = null;
             Check(Start(Config("fxaa")) == "fxaa" && ShaderWarmup.entries == 0, "one launch only");
-            foreach (string invalid in new[] { "", "bad", plan + "1\t4\tWrong\t00000000\t\n",
+            foreach (string invalid in new[] { "", "bad", plan + "1\t4\tWrong\t00000000\t\t0033\n",
+                     plan + "1\t4\tWrong\t00000300\t\t0000\n",
+                     plan + "1\t4\tWrong\t00000300\t\n",
+                     plan + "1\t4\tWrong\t00000300\t\t0002\t0003\n",
                      plan.Replace("01010400", "01010401"),
                      plan.Replace("00000300", "00000304"), plan.Replace("00000300", "000c0300"),
                      plan.Replace("00000300", "00010300") })
             {
                 File.WriteAllText(path, invalid);
-                Check(Start(enabled) == "taa" && ShaderWarmup.calls == 0, "do not submit an invalid plan");
+                Check(Start(enabled) == "taa" && ShaderWarmup.calls == 0 && Catalog.requests.Count == 0,
+                      "validate the whole plan before loading any asset");
+            }
+            foreach (string key in new[] { "", "0", "000", "00000", "-001", "+001", "0/01", "0a01",
+                                            "000 ", "000\0", "00\u06601", "8192", "9999" })
+            {
+                File.WriteAllText(path, plan.Replace("8191", key));
+                Check(Start(enabled) == "taa" && Catalog.requests.Count == 0,
+                      "catalog IDs require exactly four ASCII digits in range");
             }
         }
     }
