@@ -1,0 +1,159 @@
+"""Synthetic self-sample reports. No game, developer tools or user logs needed."""
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from diagnostics import hangs
+
+
+HEADER = """FOY local hang report v1
+UTC 20260512-112233, game PID 54321, threshold 8000 ms
+Elapsed ms, main queue delay ms, cumulative process CPU ms, physical footprint MiB
+"""
+ROWS = """1000, 100, 1000, 1000
+2000, 200, 2000, 2100
+3000, 200, 3500, 1850
+4000, 995, 4700, 1010
+6000, 2995, 4900, 1020
+8000, 4995, 4950, 1030
+10000, 6995, 5000, 1040
+12000, 8995, 5100, 1050
+"""
+UNITY = "01234567-1111-2222-3333-444444444444"
+MONO = "99999999-AAAA-BBBB-CCCC-DDDDDDDDDDDD"
+STACK = f"""Sampling process 54321 for 2 seconds with 10 milliseconds of run time between samples
+Sampling completed, processing symbols...
+Analysis of sampling PrivateLabel (pid 54321) every 10 milliseconds
+Process:         PrivateLabel [54321]
+Path:            /Users/PrivateLabel/Hidden
+Code Type:       ARM64
+
+Call graph:
+    12 Thread_4321   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 12 PrivateLabel  (in UnityPlayer.dylib) + 2  [0x1004]
+    +   9 ???  (in UnityPlayer.dylib)  load address 0x1000 + 0x28  [0x1028]
+    +   ! 9 nanosleep  (in libsystem_c.dylib) + 1  [0xabcd]
+    +   3 ???  (in libmonobdwgc-2.0.dylib) + 10  [0x202c]
+    +     3 PrivateLabel  (in <unknown binary>)  [0xabcdef]
+    12 Thread_4322   PrivateLabel
+    + 12 PrivateLabel  (in UnityPlayer.dylib) + 10  [0x1038]
+Total number in stack (recursive counted multiple, when >=5):
+  10 PrivateLabel
+
+Binary Images:
+   0x1000 - 0x11ff +UnityPlayer.dylib (0) <{UNITY}> /Users/PrivateLabel/UnityPlayer.dylib
+   0x2000 - 0x21ff +libmonobdwgc-2.0.dylib (0) <{MONO}> /Users/PrivateLabel/libmonobdwgc-2.0.dylib
+Sample analysis of process 54321 written to file /dev/fd/1
+"""
+END = "\nFOY sample exit status 0\n"
+REPORT = HEADER + ROWS + STACK + END
+
+
+class HangReportTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.path = self.root / "PrivateLabel"
+        self.path.write_text(REPORT)
+        self.symbols = self.root / "symbols"
+        self.enterContext(patch.object(hangs, "DWARF", self.symbols))
+        self.enterContext(patch.object(Path, "home", return_value=self.root))
+
+    def local_symbols(self):
+        self.symbols.mkdir()
+        for module in hangs.IMAGES.values():
+            (self.symbols / module).touch()
+
+    def read(self, text):
+        self.path.write_text(text)
+        result = hangs.summarize(self.path)
+        self.assertNotRegex(json.dumps(result), r"PrivateLabel|54321|20260512|Thread_|/|0x[0-9a-f]")
+        return result
+
+    def test_numeric_history_and_separate_branches_without_tools(self):
+        result = self.read(REPORT)
+        self.assertEqual(result["main_delay_ms"], 8995)
+        self.assertEqual(result["physical_footprint_mib"], 1050)
+        self.assertEqual(result["recent_peak_mib"], 2100)
+        self.assertEqual(result["stall"], dict(cpu_percent=5, duration_ms=8000))
+        self.assertEqual(result["preceding"], dict(cpu_percent=125, duration_ms=2000))
+        sample = result["sample"]
+        self.assertTrue(sample["complete"])
+        self.assertEqual((sample["threads"], sample["main_samples"]), (2, 12))
+        self.assertEqual(sample["unknown_main_frame_nodes"], 1)
+        self.assertEqual(sample["symbols"], dict(unity="missing_dsym", mono="missing_dsym"))
+        self.assertEqual(sample["representative_main_stacks"], [
+            dict(samples=9, frames=["unity", "unity", "system!nanosleep"]),
+            dict(samples=3, frames=["unity", "mono", "unknown"])])
+
+    def test_only_matching_arm64_image_is_symbolicated(self):
+        self.local_symbols()
+
+        def run(tool, *args):
+            if tool == "dwarfdump":
+                if args[-1].endswith("UnityPlayer.dylib"):
+                    return [f"UUID: {UNITY} (arm64) /PrivateLabel"]
+                return [f"UUID: {MONO} (x86_64) /PrivateLabel", f"UUID: {UNITY} (arm64) /PrivateLabel"]
+            self.assertEqual((tool, *args), ("atos", "-arch", "arm64", "-o",
+                str(self.symbols / "UnityPlayer.dylib"), "-offset", "0x4", "0x28"))
+            return ["Loop::Update(float) (in UnityPlayer.dylib) (/PrivateLabel:100)",
+                    "0x1028 (in UnityPlayer.dylib)"]
+
+        with patch.object(hangs, "_tool", side_effect=run):
+            report = self.read(REPORT)["sample"]
+        self.assertEqual(report["symbols"], dict(unity="partial", mono="uuid_mismatch"))
+        self.assertEqual(report["representative_main_stacks"][0]["frames"],
+                         ["unity!Loop::Update", "unity", "system!nanosleep"])
+
+    def test_incomplete_capture_still_has_watchdog_history(self):
+        for body, reason in [("", "missing_footer"), (STACK, "missing_footer"),
+                             (STACK.split("Binary Images:")[0] + END, "incomplete_sample"),
+                             (STACK + "\nFOY sample exit status -1\n", "sampler_failed"),
+                             (STACK.replace("pid 54321", "pid 1") + END, "pid_mismatch")]:
+            with self.subTest(reason=reason):
+                result = self.read(HEADER + ROWS + body)
+                self.assertEqual(result["main_delay_ms"], 8995)
+                self.assertFalse(result["sample"]["complete"])
+                self.assertEqual(result["sample"]["status"], reason)
+                if reason == "pid_mismatch":
+                    self.assertFalse(result["sample"]["representative_main_stacks"])
+        self.assertIsNone(self.read(HEADER + "1000, 1")["main_delay_ms"])
+
+    def test_invalid_input_and_absent_tools_never_emit_private_fields(self):
+        for text in [STACK, REPORT.replace("v1", "v2"), REPORT.replace("game PID", "PID"),
+                     REPORT.replace("delay ms", "delay"), REPORT.replace("2000, 200", "999, 200")]:
+            with self.assertRaises(ValueError):
+                self.read(text)
+        self.local_symbols()
+        with patch.object(hangs, "_tool", side_effect=FileNotFoundError("/PrivateLabel")):
+            result = self.read(REPORT)
+        self.assertEqual(result["sample"]["symbols"]["unity"], "tool_unavailable")
+        with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            self.assertEqual(hangs.main([str(self.root / "PrivateLabel-missing")]), 2)
+        self.assertNotIn("PrivateLabel", stdout.getvalue())
+
+    def test_automatic_selection_reads_only_latest_regular_report(self):
+        folder = self.root / "Library/Logs/FOY"
+        folder.mkdir(parents=True)
+        old = folder / "Hang-a.sample.txt"
+        old.write_text("invalid")
+        os.utime(old, (10, 10))
+        (folder / "Hang-b.sample.txt").write_text(HEADER + ROWS)
+        (folder / "Hang-c.sample.txt").symlink_to(self.path)
+        (folder / "other.log").write_text("invalid")
+        report = hangs.summarize()
+        self.assertEqual(report["sample"]["status"], "missing_footer")
+        self.assertEqual(report["readings"], 8)
+
+    def test_no_cpu_estimate_across_suspension_or_counter_reset(self):
+        self.assertIsNone(self.read(HEADER + "1000, 1, 200, 1\n11000, 10001, 300, 1\n")["stall"])
+        self.assertIsNone(self.read(HEADER + "1000, 1, 200, 1\n2000, 1001, 100, 1\n")["stall"])
+
+
+if __name__ == "__main__":
+    unittest.main()

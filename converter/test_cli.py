@@ -37,6 +37,16 @@ class CommandTests(unittest.TestCase):
         self.assertIs(result["ok"], success)
         return result
 
+    def test_hang_summary_does_not_launch_or_require_an_install(self):
+        with patch("diagnostics.hangs.summarize", return_value={"main_delay_ms": 8500}) as summary:
+            self.assertEqual(self.invoke("hangs")["main_delay_ms"], 8500)
+            summary.assert_called_once_with(None)
+            sample = self.root / "private sample.txt"
+            self.invoke("hangs", str(sample))
+            summary.assert_called_with(sample)
+        self.assertNotIn(str(sample), self.invoke("hangs", str(sample), success=False)["error"])
+        self.assertFalse(self.out.exists())
+
     def test_outside_install_and_custom_output_are_independent(self):
         with patch.object(pipeline.source_check, "verify", return_value={"files": 228}), \
                 patch.object(pipeline, "Pipeline") as job:

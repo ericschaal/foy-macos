@@ -49,6 +49,7 @@ def parse(argv=None):
         ("test", "Run source tests without the game, Steam or a GPU"),
         ("fixes", "Read or change optional settings for the next launch"),
         ("play", "Open the Mac game directly or show its optional launcher"),
+        ("hangs", "Summarize a local hang report without starting the game"),
         ("rollback", "Swap in the most recent prior conversion"),
         ("recover", "Reverse an interrupted installation"),
         ("clean", "Preview removal of obsolete generated test copies"),
@@ -57,7 +58,9 @@ def parse(argv=None):
         cmd.add_argument("--json", action="store_true", help="Emit machine-readable output on stdout")
         if action in ("doctor", "convert", "verify"):
             cmd.add_argument("game", type=Path, nargs="?", help="Windows folder or .exe with its Data folder (default: game/)")
-        if action not in ("doctor", "clean", "test"):
+        if action == "hangs":
+            cmd.add_argument("report", type=Path, nargs="?", help="Report to read (default is the latest in ~/Library/Logs/FOY)")
+        if action not in ("doctor", "clean", "test", "hangs"):
             _output(cmd)
         if action in ("convert", "verify", "test"):
             cmd.add_argument("--offline", action="store_true", help="Use only locally cached dependencies")
@@ -131,6 +134,9 @@ def direct(args):
 
 
 def dispatch(args):
+    if args.command == "hangs":
+        from diagnostics.hangs import summarize
+        return summarize(args.report)
     if args.command == "doctor":
         result = environment.preflight()
         if args.game is not None or get_game().is_dir():
@@ -196,6 +202,9 @@ def main(argv=None):
         print(json.dumps(dict(ok=ok, **result), sort_keys=True))
     elif "error" in result:
         print(f"foy: {result['error']}", file=sys.stderr)
+    elif args.command == "hangs":
+        # Nested call paths need to remain legible on a terminal.
+        print(json.dumps(result, indent=2))
     else:
         for key, value in result.items():
             if isinstance(value, dict):

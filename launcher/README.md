@@ -99,6 +99,13 @@ UTC. Reports can include file paths, thread names and loaded library details.
 They stay local. Review them before sharing. Disabling the checkbox leaves
 existing files intact. Delete unneeded reports in Finder.
 
+For a local summary run `./foy hangs`. The [analyzer](../diagnostics/hangs.py)
+uses only the specified sample or the most recently modified report.
+It checks image identifiers before resolving native names with the Mac
+toolchain. The output excludes raw addresses, paths and thread labels.
+A complete sample means that macOS returned thread evidence. It does
+not prove that the busiest stack caused the hang.
+
 For co-op investigation, keep the incident time and whether this Mac hosted.
 The [host freeze notes](../diagnostics/ERRORS.md#host-freezes) explain the
 limits of this evidence.

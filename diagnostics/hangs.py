@@ -1,0 +1,250 @@
+"""Summarize an existing private FOY self-sample without starting a sampler.
+
+Run python -m diagnostics.hangs [report]. CPU is cumulative process time as
+a percentage of one logical CPU. The call graph aggregates observations made
+after the watchdog fired. Each branch has a count. No per-frame times are
+available. A missing footer can mean an unfinished write, force quit or
+truncation. It never proves which one occurred.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DWARF = (ROOT / ".build/runtime/module/TargetSupport.pkg.tmp/Payload/Variations"
+         / "macos_arm64_player_nondevelopment_mono/UnityPlayer.dSYM/Contents/Resources/DWARF")
+IMAGES = {"unity": "UnityPlayer.dylib", "mono": "libmonobdwgc-2.0.dylib"}
+MAX_BYTES = 16 * 1024 * 1024
+HEADER = re.compile(
+    r"FOY local hang report v1\nUTC [0-9]{8}-[0-9]{6}, game PID ([1-9][0-9]{0,9}), "
+    r"threshold ([1-9][0-9]{0,9}) ms\n"
+    r"Elapsed ms, main queue delay ms, cumulative process CPU ms, physical footprint MiB\n")
+READING = re.compile(r"([0-9]{1,20}), ([0-9]{1,20}), ([0-9]{1,20}), ([0-9]{1,20})\n")
+THREAD = re.compile(r"^ +([0-9]{1,9}) Thread_\w+\b")
+FRAME = re.compile(r"^([ +!:|\t]+)([0-9]{1,9}) (.+?) +\(in ([^)]+)\).*\[(0x[0-9a-fA-F]{1,16})\] *$")
+# Never copy arbitrary frame names, module names, paths or thread labels.
+SYSTEM = {
+    "libsystem_c.dylib": {"nanosleep", "sleep", "usleep"},
+    "libsystem_kernel.dylib": {"__semwait_signal", "semaphore_wait_trap", "semaphore_timedwait_trap",
+                               "__psynch_cvwait", "__psynch_mutexwait", "__ulock_wait", "__ulock_wait2",
+                               "mach_msg_trap", "mach_msg2_trap", "poll", "kevent"},
+    "libsystem_pthread.dylib": {"_pthread_cond_wait", "pthread_cond_wait", "pthread_mutex_lock"},
+    "libdispatch.dylib": {"_dispatch_semaphore_wait_slow", "dispatch_sync", "dispatch_group_wait"},
+}
+
+
+def _read(path):
+    try:
+        if path is None:
+            folder = Path.home() / "Library/Logs/FOY"
+            files = (p for p in folder.glob("Hang-*.sample.txt") if stat.S_ISREG(p.lstat().st_mode))
+            path = max(files, key=lambda p: (p.stat().st_mtime_ns, p.name), default=None)
+            if path is None:
+                raise ValueError("No local FOY hang report found")
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("Expected a regular hang report")
+            data = stream.read(MAX_BYTES + 1)
+    except OSError:
+        raise ValueError("Cannot read the local hang report") from None
+    return data[:MAX_BYTES].decode("utf-8", "replace"), len(data) > MAX_BYTES
+
+
+def _metrics(rows):
+    # The same elapsed-minus-delay means that the main heartbeat did not
+    # advance. Never bridge a gap the native watchdog treats as suspension.
+    start = len(rows) - 1
+    while start > 0:
+        t, delay, *_ = rows[start]
+        prev, old, *_ = rows[start - 1]
+        if t - prev > 3000 or t - delay != prev - old:
+            break
+        start -= 1
+
+    def window(points):
+        if len(points) < 2 or any(b[0] - a[0] > 3000 or b[2] < a[2] for a, b in zip(points, points[1:])):
+            return None
+        duration = points[-1][0] - points[0][0]
+        percent = 100 * (points[-1][2] - points[0][2]) / duration
+        return dict(duration_ms=duration, cpu_percent=round(percent, 2))
+
+    # Compare equal numbers of adjacent readings whenever available. Omit
+    # the interval straddling the last known heartbeat from both windows.
+    n = len(rows) - start
+    return dict(readings=len(rows), main_delay_ms=rows[-1][1] if rows else None,
+                physical_footprint_mib=rows[-1][3] if rows else None,
+                recent_peak_mib=max((r[3] for r in rows), default=None),
+                stall=window(rows[start:]), preceding=window(rows[max(0, start - n):start]))
+
+
+def _tool(*args):
+    run = subprocess.run(["/usr/bin/xcrun", *args], stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, check=True, timeout=10)
+    return run.stdout.decode("utf-8", "replace").splitlines()
+
+
+def _symbols(module, pcs, images):
+    """Use only the pinned file for this module and only after checking its UUID."""
+    if not pcs:
+        return "no_frames", {}
+    name = IMAGES[module]
+    path = DWARF / name
+    entries = re.findall(r"^ *(0x[0-9a-fA-F]{1,16}) +- +(0x[0-9a-fA-F]{1,16}) +\+?"
+                         + re.escape(name) + r" +[^<\n]*<([0-9A-Fa-f-]{36})>", images, re.M)
+    if len(entries) != 1:
+        return "missing_image" if not entries else "ambiguous_image", {}
+    low, high, uuid = entries[0]
+    base = int(low, 16)
+    if not path.is_file() or path.resolve() != path:
+        return "missing_dsym", {}
+    try:
+        ids = _tool("dwarfdump", "--uuid", str(path))
+        if not any(line.upper().startswith(f"UUID: {uuid} (ARM64) ".upper()) for line in ids):
+            return "uuid_mismatch", {}
+        valid = sorted(pc for pc in pcs if base <= pc <= int(high, 16))
+        if not valid:
+            return "outside_image", {}
+        # xcrun receives offsets and a trusted local dSYM, never a PID,
+        # executable path from the report or the report itself.
+        lines = _tool("atos", "-arch", "arm64", "-o", str(path), "-offset",
+                      *(hex(pc - base) for pc in valid))
+    except (OSError, subprocess.SubprocessError):
+        return "tool_unavailable", {}
+    if len(lines) != len(valid):
+        return "unexpected_symbol_output", {}
+    resolved = {}
+    for pc, line in zip(valid, lines):
+        label, matched, _ = line.partition(f" (in {name})")
+        label = label.replace("()::", "::").partition("(")[0].strip()
+        if (matched and re.fullmatch(r"[a-zA-Z_+\[-][a-zA-Z0-9_:.~+<>&* \[\],-]{0,159}", label)
+                and "0x" not in label.lower()):
+            resolved[pc] = label
+    return ("resolved" if len(resolved) == len(pcs) else "partial" if resolved else "unknown"), resolved
+
+
+def _stacks(graph, images):
+    # Show the most sampled leaf, plus the most sampled Unity and Mono
+    # leaves if different. Do not mix frames from independent branches.
+    threads = main_samples = unknown = 0
+    is_main = False
+    stack, best = [], {}
+
+    def record():
+        if not stack:
+            return
+        count = stack[-1][1]
+        branch = stack[-14:]
+        for key in ("all", *IMAGES):
+            if key != "all" and not any(m == key for _, _, m, _ in branch):
+                continue
+            if key not in best or count > best[key][-1][1]:
+                best[key] = branch
+
+    for line in graph.splitlines():
+        if match := THREAD.match(line):
+            threads += 1
+            if is_main:
+                record()
+                stack.clear()
+            is_main = bool(re.search(r"\bcom\.apple\.main-thread(?:\s|$)", line))
+            if is_main:
+                main_samples = int(match[1])
+        elif is_main and len(line) <= 8192 and (frame := FRAME.match(line)):
+            indent, count, label, name, address = frame.groups()
+            depth = len(indent)
+            if stack and stack[-1][0] >= depth:
+                record()
+            while stack and stack[-1][0] >= depth:
+                stack.pop()
+            module = next((k for k, v in IMAGES.items() if v == name), "other")
+            value = None
+            if module in IMAGES:
+                value = int(address, 16)
+            elif name == "<unknown binary>":
+                module = "unknown"
+                unknown += 1
+            elif label in SYSTEM.get(name, ()):
+                module, value = "system", label
+            stack.append((depth, int(count), module, value))
+    record()
+    statuses, names = {}, {}
+    for module in IMAGES:
+        pcs = {v for branch in best.values() for _, _, m, v in branch if m == module}
+        statuses[module], names[module] = _symbols(module, pcs, images)
+    branches = []
+    for path in best.values():
+        frames = []
+        for _, _, module, value in path:
+            if module == "other" and frames and frames[-1] == "other":
+                continue
+            label = value if module == "system" else names.get(module, {}).get(value)
+            frames.append(f"{module}!{label}" if label else module)
+        branch = dict(samples=path[-1][1], frames=frames)
+        if branch not in branches:
+            branches.append(branch)
+    return dict(threads=threads, main_samples=main_samples, unknown_main_frame_nodes=unknown,
+                symbols=statuses, representative_main_stacks=branches)
+
+
+def summarize(path=None):
+    """Read the selected report or the newest report and return a JSON-safe summary."""
+    text, limited = _read(path)
+    header = HEADER.match(text)
+    if not header:
+        raise ValueError("Expected a FOY local hang report v1")
+    pid, threshold = header.groups()
+    cursor, rows = header.end(), []
+    while m := READING.match(text, cursor):
+        point = tuple(map(int, m.groups()))
+        if len(rows) >= 30 or (rows and point[0] <= rows[-1][0]):
+            raise ValueError("Invalid hang report history")
+        rows.append(point)
+        cursor = m.end()
+    sample = text[cursor:]
+    end = re.search(r"^FOY sample exit status (-?[0-9]{1,10})\n?\Z", sample, re.M)
+    status = int(end[1]) if end else None
+    intro, _, trace = sample.partition("\nCall graph:\n")
+    graph, separator, images = trace.partition("\nBinary Images:\n")
+    graph = graph.partition("\nTotal number in stack")[0]
+    wrong_pid = any(p != pid for p in re.findall(
+        r"^(?:Sampling process |Analysis of sampling [^\n]+ \(pid |Process: +[^\n]+ \[)([0-9]+)\b",
+        intro, re.M))
+    data = _stacks("", "") if wrong_pid else _stacks(graph, images)
+    if limited:
+        reason = "size_limit"
+    elif wrong_pid:
+        reason = "pid_mismatch"
+    elif status is None:
+        reason = "missing_footer"
+    elif status:
+        reason = "sampler_failed"
+    elif not (data["threads"] and separator and re.search(r"^ *0x[0-9a-fA-F]+ +- +0x", images, re.M)
+              and "Sampling completed" in intro):
+        reason = "incomplete_sample"
+    else:
+        reason = "complete"
+    return dict(threshold_ms=int(threshold), **_metrics(rows),
+                sample=dict(complete=reason == "complete", status=reason, exit_status=status, **data))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path, nargs="?")
+    args = parser.parse_args(argv)
+    try:
+        report = summarize(args.report)
+    except ValueError as exc:
+        print(json.dumps({"error": str(exc)}))
+        return 2
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

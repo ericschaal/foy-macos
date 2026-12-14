@@ -136,6 +136,18 @@ keeps up to six private reports containing game thread stacks, library paths
 and recent CPU and memory measurements. It sends nothing. Check reports
 before sharing them. Turn it off with `./foy fixes --no-hang-reports`.
 
+```sh
+./foy hangs
+./foy hangs "/path/to/Hang-example.sample.txt" --json
+```
+
+`hangs` reads the most recent report or one you select. The summary
+includes timing, CPU use, footprint and representative main-thread stacks.
+When matching symbols are available locally it resolves native Unity and
+Mono frames. It leaves unidentified managed code anonymous. Check
+`sample.complete` as well as the command exit code. A partial report can
+still carry useful measurements.
+
 A report can capture a slow load. It can miss a frozen simulation while
 the main queue continues responding. It skips full shader preparation.
 For abrupt crashes, check macOS Diagnostic Reports separately. See the
