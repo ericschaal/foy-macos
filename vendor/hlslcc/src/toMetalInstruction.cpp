@@ -1248,6 +1248,14 @@ void ToMetal::TranslateDynamicComponentSelection(const ShaderVarType* psVarType,
     bcatcstr(glsl, "]");
 }
 
+// A D3D11 buffer has at most 2^27 elements independent of its stride
+// (D3D11_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP). Structured indices
+// are unsigned, so a negative LOD delta can never address a valid record.
+// The standalone Unity Metal ABI doesn't supply the actual view length.
+// Reject every index provably outside any D3D11 view, without changing
+// byte offsets, swizzles, or threadgroup memory behavior.
+static const char* const kStructuredIndexLimit = "0x08000000u";
+
 void ToMetal::TranslateShaderStorageStore(Instruction* psInst)
 {
     bstring glsl = *psContext->currentGLSLString;
@@ -1284,6 +1292,16 @@ void ToMetal::TranslateShaderStorageStore(Instruction* psInst)
     SHADER_VARIABLE_TYPE dstOffType = psDestByteOff->GetDataType(psContext);
     if (dstOffType == SVT_INT || dstOffType == SVT_INT16 || dstOffType == SVT_INT12)
         dstOffFlag = TO_FLAG_INTEGER;
+
+    const bool guard = psDestAddr && psDest->eType == OPERAND_TYPE_UNORDERED_ACCESS_VIEW;
+    if (guard)
+    {
+        psContext->AddIndentation();
+        bcatcstr(glsl, "if (uint(");
+        glsl << TranslateOperand(psDestAddr, TO_FLAG_INTEGER | TO_FLAG_UNSIGNED_INTEGER);
+        bformata(glsl, ") < %s) {\n", kStructuredIndexLimit);
+        ++psContext->indent;
+    }
 
     for (component = 0; component < 4; component++)
     {
@@ -1332,6 +1350,12 @@ void ToMetal::TranslateShaderStorageStore(Instruction* psInst)
             bformata(glsl, ";\n");
         }
     }
+    if (guard)
+    {
+        --psContext->indent;
+        psContext->AddIndentation();
+        bcatcstr(glsl, "}\n");
+    }
 }
 
 void ToMetal::TranslateShaderStorageLoad(Instruction* psInst)
@@ -1375,6 +1399,15 @@ void ToMetal::TranslateShaderStorageLoad(Instruction* psInst)
 
     psContext->AddIndentation();
     AddAssignToDest(psDest, destDataType, destCount, psInst->ui32PreciseMask, numParenthesis);
+    const bool guard = psSrcAddr && psSrc->eType != OPERAND_TYPE_THREAD_GROUP_SHARED_MEMORY;
+    if (guard)
+    {
+        // A conditional expression is essential here. A select() evaluates
+        // both operands and would still dereference the invalid pointer.
+        bcatcstr(glsl, "uint(");
+        glsl << TranslateOperand(psSrcAddr, TO_FLAG_UNSIGNED_INTEGER | TO_FLAG_INTEGER);
+        bformata(glsl, ") < %s ? ", kStructuredIndexLimit);
+    }
     if (destCount > 1)
     {
         bformata(glsl, "%s(", GetConstructorForTypeMetal(destDataType, destCount));
@@ -1432,6 +1465,15 @@ void ToMetal::TranslateShaderStorageLoad(Instruction* psInst)
 
         if (addedBitcast)
             bcatcstr(glsl, ")");
+    }
+    if (guard)
+    {
+        if (destCount > 1)
+        {
+            bcatcstr(glsl, ")");
+            --numParenthesis;
+        }
+        bformata(glsl, " : %s(0)", GetConstructorForTypeMetal(destDataType, destCount));
     }
     AddAssignPrologue(numParenthesis);
 }

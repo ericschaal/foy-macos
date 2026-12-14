@@ -4,9 +4,13 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <string>
 
 namespace {
 constexpr unsigned guard = 64, words = 4, capacity = 2 * guard + 2 * words;
+using Pixel = std::array<uint32_t, 4>;
+constexpr uint32_t one = 0x3f800000u;
+constexpr Pixel red{one, 0, 0, one}, green{0, one, 0, one}, blue{0, 0, one, one};
 
 id<MTLFunction> shader(id<MTLDevice> gpu, const char *path) {
     NSError *error = nil;
@@ -20,16 +24,21 @@ id<MTLFunction> shader(id<MTLDevice> gpu, const char *path) {
 }
 
 bool draw(id<MTLCommandQueue> queue, id<MTLRenderPipelineState> pipeline, id<MTLDepthStencilState> test,
-          unsigned width, unsigned height, unsigned index, bool visible) {
+          unsigned width, unsigned height, unsigned index, bool visible, bool load) {
     // Both records and the padding on either side start with distinct canaries.
     std::array<uint32_t, capacity> expected;
-    for (unsigned i = 0; i < capacity; ++i) expected[i] = 0xabcd0000u + i;
+    for (unsigned i = 0; i < capacity; ++i) expected[i] = 0x3f000000u + i;
+    if (load) {
+        std::copy(red.begin(), red.end(), expected.begin() + guard);
+        std::copy(green.begin(), green.end(), expected.begin() + guard + words);
+    }
     id<MTLBuffer> output = [queue.device newBufferWithBytes:expected.data() length:sizeof(expected)
                                                   options:MTLResourceStorageModeShared];
     const uint32_t cb0[words] = {index, 0x3f123456u, 0xbf654321u, 0x40120304u};
-    std::copy_n(cb0, words, expected.begin() + guard + index * words);
+    if (!load && index < 2)
+        std::copy_n(cb0, words, expected.begin() + guard + index * words);
 
-    auto texture = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+    auto texture = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
                                       width:width height:height mipmapped:NO];
     texture.usage = MTLTextureUsageRenderTarget;
     texture.storageMode = MTLStorageModeShared;
@@ -41,7 +50,8 @@ bool draw(id<MTLCommandQueue> queue, id<MTLRenderPipelineState> pipeline, id<MTL
 
     auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = color;
-    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+    // A discarded fragment must be distinguishable from a zero-valued read.
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 1, 1);
     pass.colorAttachments[0].loadAction = MTLLoadActionClear;
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
     pass.depthAttachment.texture = depth;
@@ -55,7 +65,7 @@ bool draw(id<MTLCommandQueue> queue, id<MTLRenderPipelineState> pipeline, id<MTL
     [encoder setRenderPipelineState:pipeline];
     [encoder setDepthStencilState:test];
     [encoder setFragmentBytes:cb0 length:sizeof(cb0) atIndex:0];
-    [encoder setFragmentBuffer:output offset:guard * sizeof(uint32_t) atIndex:3];
+    [encoder setFragmentBuffer:output offset:guard * sizeof(uint32_t) atIndex:(load ? 1 : 3)];
     [encoder drawPrimitives:MTLPrimitiveTypePoint vertexStart:0 vertexCount:1];
     [encoder endEncoding];
     [command commit];
@@ -68,32 +78,34 @@ bool draw(id<MTLCommandQueue> queue, id<MTLRenderPipelineState> pipeline, id<MTL
     // A late depth failure must preserve every storage write, even with no visible color.
     auto *data = static_cast<const uint32_t *>(output.contents);
     if (!std::equal(expected.begin(), expected.end(), data)) return false;
-    std::array<uint32_t, 9 * 9> pixels{};
-    [color getBytes:pixels.data() bytesPerRow:width * sizeof(uint32_t)
+    std::array<Pixel, 9 * 9> pixels{};
+    [color getBytes:pixels.data() bytesPerRow:width * sizeof(Pixel)
          fromRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0];
-    unsigned red = 0;
+    unsigned colored = 0;
+    const Pixel colorValue = !load || index == 0 ? red : index == 1 ? green : Pixel{};
     for (unsigned i = 0; i < width * height; ++i) {
-        if (!pixels[i]) continue;
+        if (pixels[i] == blue) continue;
         const unsigned x = i % width, y = i / width;
-        if (pixels[i] != 0xff0000ffu || x < (width - 1) / 2 || x > width / 2 ||
+        if (pixels[i] != colorValue || x < (width - 1) / 2 || x > width / 2 ||
             y < (height - 1) / 2 || y > height / 2) return false;
-        ++red;
+        ++colored;
     }
-    return red == unsigned(visible);
+    return colored == unsigned(visible);
 }
 }
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
-        if (!gpu || argc != 3) return 2;
+        if (!gpu || argc != 4) return 2;
+        const bool load = std::string(argv[3]) == "read";
         auto queue = [gpu newCommandQueue];
         auto descriptor = [MTLRenderPipelineDescriptor new];
         descriptor.vertexFunction = shader(gpu, argv[1]);
         descriptor.fragmentFunction = shader(gpu, argv[2]);
         if (!queue || !descriptor.vertexFunction || !descriptor.fragmentFunction) return 2;
         descriptor.inputPrimitiveTopology = MTLPrimitiveTopologyClassPoint;
-        descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+        descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
         descriptor.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
         NSError *error = nil;
         auto pipeline = [gpu newRenderPipelineStateWithDescriptor:descriptor error:&error];
@@ -102,15 +114,16 @@ int main(int argc, const char *argv[]) {
         depth.depthCompareFunction = MTLCompareFunctionLess;
         auto test = [gpu newDepthStencilStateWithDescriptor:depth];
         if (!test) return 2;
-        unsigned cases = 0, passed = 0;
+        unsigned cases = 0, passed = 0, writes = 0;
         for (unsigned width : {8u, 9u}) for (unsigned height : {8u, 9u})
-            for (unsigned index : {0u, 1u}) for (bool visible : {true, false}) {
+            for (unsigned index : {0u, 1u, 1u << 27, ~1u, ~0u}) for (bool visible : {true, false}) {
                 ++cases;
-                if (draw(queue, pipeline, test, width, height, index, visible)) ++passed;
+                if (!load && index < 2) ++writes;
+                if (draw(queue, pipeline, test, width, height, index, visible, load)) ++passed;
                 else fprintf(stderr, "Mismatch at %ux%u index %u visible %d\n", width, height, index, visible);
             }
         printf("{\"cases\":%u,\"passed\":%u,\"words\":%u,\"guards\":%u}\n",
-               cases, passed, cases * words, cases * (capacity - words));
+               cases, passed, writes * words, cases * capacity - writes * words);
         return cases == passed ? 0 : 1;
     }
 }

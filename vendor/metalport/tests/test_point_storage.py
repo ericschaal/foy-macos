@@ -46,6 +46,17 @@ def container(program, kind):
                               code=program, sourceMap=0, channels=[], tail=b""))
 
 
+def reader(kind=3, mask=15, offset=0, stride=16):
+    """Fetch a masked element from structured t1 using the bits of cb0.x."""
+    data = {b"ISGN": signature([]), b"OSGN": signature([(b"SV_Target", 0, kind, mask, 0)])}
+    target = 0x00102002 | (mask << 4)
+    return storage.compiler_input(data, 0x50, [
+        FLAGS, (0x04000059, 0x00208e46, 0, 1),
+        (0x040000a2, 0x00107000, 1, stride),
+        (0x03000065, target, 0),
+        (0x0a0000a7, target, 0, 0x0020800a, 0, 0, 0x4001, offset, 0x00107e46, 1), RET])
+
+
 def shader():
     v, f = synthetic()
     blobs = [container(v, 16), container(f, 18),
@@ -105,8 +116,22 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(table["groups"][1]["params"][0]["name"], "Counters")
         self.assertEqual(table["groups"][1]["params"][0]["type"], 1)
 
+    @unittest.skipUnless(H2M.is_file(), "Build the Metal compiler first")
+    def test_typed_zero_for_scalar_and_masked_reads(self):
+        for kind, mask, offset, result in [(2, 1, 16, "int"), (1, 3, 8, "uint2"), (3, 5, 4, "float2")]:
+            with self.subTest(result=result):
+                source = compile_program(reader(kind, mask, offset, 32)).source.decode()
+                write, = (line for line in source.splitlines() if "output.SV_Target0" in line)
+                guard, read = write.split(" ? ")
+                self.assertIn("uint(", guard)
+                self.assertIn(" < 0x08000000u", guard)
+                self.assertNotIn("buf1[", guard)
+                self.assertTrue(read.endswith(f" : {result}(0);"))
+                for lane in range(4):
+                    self.assertEqual(f".value[({offset:#x} >> 2) + {lane}]" in read, bool(mask & (1 << lane)))
+
     @unittest.skipUnless(os.environ.get("RUN_METAL_TESTS") == "1", "Optional Metal draw")
-    def test_fragment_stores_with_and_without_depth_pass(self):
+    def test_structured_reads_and_writes_with_and_without_depth_pass(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             exe = root / "storage_readback"
@@ -114,11 +139,18 @@ class StorageTests(unittest.TestCase):
                             "-framework", "Foundation", HERE / "storage_readback.mm", "-o", exe],
                            check=True)
             paths = [root / "vertex.metal", root / "fragment.metal"]
-            for path, code in zip(paths, storage.lower_pair(*synthetic()), strict=True):
-                path.write_bytes(compile_program(code).source)
-            env = dict(os.environ, MTL_DEBUG_LAYER="1", MTL_SHADER_VALIDATION="1",
-                       MTL_SHADER_VALIDATION_REPORT_TO_STDERR="1")
-            run = subprocess.run([exe, *paths], capture_output=True, timeout=60, env=env)
-            self.assertEqual(run.returncode, 0, run.stderr)
-            self.assertNotIn(b"Invalid Metal usage", run.stderr)
-            self.assertEqual(json.loads(run.stdout), dict(cases=16, passed=16, words=64, guards=2112))
+            vertex, writer = storage.lower_pair(*synthetic())
+            paths[0].write_bytes(compile_program(vertex).source)
+            from compatibility.metal_log import ENVIRONMENT, Validation
+            env = dict(os.environ, **ENVIRONMENT)
+            for mode, code, words in (("read", reader(), 0), ("write", writer, 64)):
+                paths[1].write_bytes(compile_program(code).source)
+                run = subprocess.run([exe, *paths, mode], capture_output=True, timeout=60, env=env)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                validation = Validation()
+                for line in run.stderr.decode(errors="replace").splitlines():
+                    validation.receive(line)
+                self.assertTrue(validation.active(), run.stderr)
+                self.assertFalse(validation.counts, run.stderr)
+                self.assertEqual(json.loads(run.stdout),
+                                 dict(cases=40, passed=40, words=words, guards=5440 - words))

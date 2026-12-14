@@ -212,6 +212,23 @@ conversion preserves the original keyword sets.
   The synthetic Metal regression checks indexed records, guard regions,
   even and odd targets, and depth rejection. Testing the converted game
   pair separately on the M5 Pro verified 21,168 words in 252 draws.
+* **Structured buffer indexing.** Metal validation caught reads at offsets
+  of −32 and −64 bytes when the ocean simulation changed detail levels
+  after a camera cut. D3D11 specifies a zero result for an out-of-range
+  [record load](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/ld-structured--sm5---asm-)
+  and discards an out-of-range [record store](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/store-structured--sm5---asm-).
+  The HLSLcc backend tests the unsigned index against the
+  [D3D11 maximum of 2²⁷ elements](https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-resources-limits).
+  The test covers negative indices and any other index that is invalid
+  for every D3D11 buffer. A conditional expression avoids dereferencing an
+  invalid address. The player supplies no view length in this interface.
+  An out-of-range positive index below that limit can still fail against
+  a shorter buffer. The guard does not change byte offsets within a record,
+  raw buffers, atomics or threadgroup storage.
+  The [Metal readback test](../vendor/metalport/tests/storage_readback.mm)
+  exercises records 0 and 1, −1, −2 and 2²⁷. It requires exact float bits
+  on all four channels and distinguishes a zero result from an absent
+  fragment. Guard words on both sides detect unintended writes.
 
 ## Measured coverage
 
@@ -224,7 +241,7 @@ three stripped shader tables and 51 compute shaders. The build produced
 
 On the same Mac, all 27,033 synthetic render pipelines linked successfully
 across 328 shader names, including one point pipeline and 27,032 triangle
-pipelines. All 63 MetalPort tests passed with
+pipelines. All 64 MetalPort tests passed with
 `RUN_METAL_TESTS=1`, including a synthetic pixel shader that reads one moved
 scalar twice through a mixed swizzle. The test verifies both neighboring
 registers and a separate buffer at the same offset retain their original reads.
