@@ -1,6 +1,8 @@
 """Build a self-contained, locally signed ARM64 macOS app from the verified overlays."""
 import argparse
+import gc
 import io
+from importlib.metadata import version
 import json
 from pathlib import Path
 import plistlib
@@ -11,11 +13,9 @@ import sys
 import tempfile
 
 import UnityPy
-from UnityPy.helpers import TypeTreeHelper
-from UnityPy.streams import EndianBinaryWriter
 
 from runtime import ROOT, PLAYER, PAYLOAD, LIBS, PATCH_SHA, PATCHED, digest
-from compatibility import cloth, gpui
+from compatibility import gpui, meshes
 
 NAME = "Survival Fountain of Youth"
 BUILD = ROOT / ".build"
@@ -50,16 +50,9 @@ def clone(source, destination):
     shutil.copyfile(source, destination)
 
 
-def serialize(obj, tree):
-    w = EndianBinaryWriter(endian=obj.reader.endian)
-    TypeTreeHelper.write_typetree(tree, obj._get_typetree_node(), w, obj.assets_file)
-    return w.bytes
-
-
-def settings(dest):
-    """Replace only the target fields in four fixed-length serialized objects."""
+def settings(dest, diagnostic=False):
+    """Configure the player through its serialized Unity settings."""
     src = DATA / "globalgamemanagers"
-    raw = bytearray(src.read_bytes())
     env = UnityPy.load(str(src))
     require(env.file.unity_version == "2022.3.7f1", "Unexpected Unity version")
     changes = {}
@@ -68,7 +61,7 @@ def settings(dest):
         if kind not in {"BuildSettings", "GraphicsSettings", "PlayerSettings", "QualitySettings"}:
             continue
         tree = obj.read_typetree()
-        require(serialize(obj, tree) == bytes(obj.get_raw_data()), f"Opaque data in {kind}")
+        require(obj.save_typetree(tree) == obj.get_raw_data(), f"Opaque data in {kind}")
         if kind == "BuildSettings":
             require(tree["m_GraphicsAPIs"] == [2], "Unexpected graphics API list")
             fields = tree
@@ -82,6 +75,8 @@ def settings(dest):
             fields = tree
             update = dict(defaultScreenWidth=1280, defaultScreenHeight=720, fullscreenMode=3,
                           defaultIsNativeResolution=False, resizableWindow=True, macRetinaSupport=False)
+            if diagnostic:
+                update.update(companyName="FOY Diagnostics", productName="FOY Network Test")
         else:
             require(len(tree["m_QualitySettings"]) == 1, "Unexpected quality settings")
             fields = tree["m_QualitySettings"][0]
@@ -89,11 +84,15 @@ def settings(dest):
             update = dict(streamingMipmapsMemoryBudget=1536.0, asyncUploadBufferSize=64)
         changes[kind] = {k: [fields[k], v] for k, v in update.items()}
         fields.update(update)
-        edited = serialize(obj, tree)
-        require(len(edited) == obj.byte_size, f"Size changed for {kind}")
-        raw[obj.byte_start:obj.byte_start+obj.byte_size] = edited
+        obj.save_typetree(tree)
     require(len(changes) == 4, "Missing player settings")
-    dest.write_bytes(raw)
+    with dest.open("xb") as f:
+        f.write(env.file.save())
+    check = UnityPy.load(str(dest)).file
+    require(env.file.objects.keys() == check.objects.keys(), "Settings object table changed")
+    for pid, obj in env.file.objects.items():
+        expected = obj.data if obj.data is not None else obj.get_raw_data()
+        require(check.objects[pid].get_raw_data() == expected, "Player settings readback failed")
     return changes
 
 
@@ -163,7 +162,16 @@ def build(app, work, diagnostic):
                   player="2022.3.7f1", arch="arm64", graphics=read_json(GRAPHICS / "coverage.json"),
                   steam=read_json(STEAM / "verification.json"))
     report["managed"] = managed(data / "Managed")
-    report["settings"] = settings(data / "globalgamemanagers")
+    report["settings"] = settings(data / "globalgamemanagers", diagnostic)
+    report["toolchain"] = {name: version(name) for name in
+                           ("UnityPy", "TypeTreeGeneratorAPI", "dnfile", "dncil", "pefile", "lz4")}
+    print("Resolving native and managed mesh consumers", flush=True)
+    graph = meshes.analyze(DATA)
+    pending = graph.changes()
+    report["meshes"] = graph.report()
+    converted = report["meshes"]["converted"] = {}
+    print(f"Mesh inventory: {len(graph.meshes):,} meshes, {report['meshes']['changed']} changes, "
+          f"{report['meshes']['inline_bytes']:,} bytes inlined", flush=True)
     patched = report["graphics"]["files"]
     print("Cloning local assets and verifying converted shader files", flush=True)
     for path in sorted(DATA.rglob("*")):
@@ -171,6 +179,9 @@ def build(app, work, diagnostic):
         if path.is_dir() or rel.parts[0] in ("Managed", "Plugins", "globalgamemanagers") or path.name.startswith("."):
             continue
         source = path
+        if diagnostic and rel.as_posix() == "app.info":
+            (data / rel).write_text("FOY Diagnostics\nFOY Network Test")
+            continue
         if str(rel) in patched:
             metadata = patched[str(rel)]
             source = GRAPHICS / "overlay" / rel
@@ -185,14 +196,19 @@ def build(app, work, diagnostic):
             # Data/Resources alone crashes Unity in InitializeDefaultMaterial.
             clone(source, resources / path.name)
             report["default_resources"] = digest(source)
-        if str(rel) == cloth.FILE:
-            report["cloth"] = cloth.convert(source, DATA / (cloth.FILE + ".resS"), data / rel)
+        if str(rel) in pending:
+            require(rel.parts[0] != "Resources", "A built-in mesh requires a native resource review")
+            converted[str(rel)] = meshes.convert(source, DATA, str(rel), data / rel, pending.pop(str(rel)))
+            gc.collect()
         else:
             clone(source, data / rel)
-        if str(rel) == "resources.assets":
-            report["gpu_instancer"] = gpui.patch(data / rel)
+    require(not pending, "Missing assets with planned mesh conversions")
+    report["gpu_instancer"] = gpui.patch(data)
     for rel in patched:
         require((data / rel).is_file(), f"Missing {rel}")
+    changed = set(converted) | {report["gpu_instancer"]["file"], "globalgamemanagers",
+                                "Resources/unity default resources"}
+    report["final_asset_sha256"] = {rel: digest(data / rel) for rel in sorted(set(patched) | changed)}
     report["omitted_windows_plugins"] = sorted(p.name for p in (DATA / "Plugins").rglob("*.dll"))
     shutil.copytree(PAYLOAD / "MonoBleedingEdge", contents / "MonoBleedingEdge")
     for path in (PLAYER / "Frameworks").glob("*.dylib"):
