@@ -16,6 +16,7 @@ namespace FoyDiagnostics
         readonly bool flickerTest = Environment.GetEnvironmentVariable("FOY_PROBE_FLICKER") == "1";
         readonly bool temporalTest = Environment.GetEnvironmentVariable("FOY_PROBE_TEMPORAL") == "1";
         readonly bool lightingTest = Environment.GetEnvironmentVariable("FOY_PROBE_LIGHTING") == "1";
+        readonly bool shadowTest = Environment.GetEnvironmentVariable("FOY_PROBE_LIGHTING") == "shadows";
         bool seriesStarted, seriesFinished, seriesFailed;
         AA? savedAA;
         LightingCapture lighting;
@@ -36,7 +37,7 @@ namespace FoyDiagnostics
 
         bool CheckFlicker()
         {
-            if ((!flickerTest && !temporalTest && !lightingTest) || !reload) return true;
+            if ((!flickerTest && !temporalTest && !lightingTest && !shadowTest) || !reload) return true;
             if (seriesFailed) { StopHost("flicker_capture"); return false; }
             if (!seriesStarted && Now - readySince >= 5)
             {
@@ -57,8 +58,8 @@ namespace FoyDiagnostics
                     yield break;
                 var start = camera.transform.position;
                 var angle = camera.transform.rotation;
-                if (lightingTest) lighting = new LightingCapture(camera);
-                var modes = lightingTest ? new[] { AA.FastApproximateAntialiasing } : temporalTest
+                if (lightingTest || shadowTest) lighting = new LightingCapture(camera, shadowTest);
+                var modes = lighting != null ? new[] { AA.FastApproximateAntialiasing } : temporalTest
                     ? new[] { AA.FastApproximateAntialiasing, AA.TemporalAntialiasing }
                     : new[] { AA.None, AA.FastApproximateAntialiasing, AA.SubpixelMorphologicalAntialiasing };
                 if (temporalTest)
@@ -71,7 +72,7 @@ namespace FoyDiagnostics
                     if (!supported) yield break;
                 }
                 foreach (var mode in modes)
-                for (int pass = 0; pass < (lightingTest ? LightingCapture.Cases.Length : temporalTest ? 2 : 1); ++pass)
+                for (int pass = 0; pass < (lighting?.Cases.Length ?? (temporalTest ? 2 : 1)); ++pass)
                 {
                     bool pan = temporalTest && pass == 1;
                     int frameCount = temporalTest && !pan ? 120 : 90;
@@ -80,15 +81,15 @@ namespace FoyDiagnostics
                     // No ApplySettings call, so the preference file stays unchanged.
                     Preferences.Antialiasing = mode;
                     if (mode == AA.TemporalAntialiasing) layer.ResetHistory();
-                    if (lightingTest) lighting.Apply(pass);
+                    lighting?.Apply(pass);
                     yield return new WaitForSecondsRealtime(2);
                     if (stopping || !layer || !layer.isActiveAndEnabled || layer.antialiasingMode != mode)
                         yield break;
                     int w = Screen.width, h = Screen.height;
                     if (!(w == 1280 && h == 720) && !(temporalTest && w == 1920 && h == 1080)) yield break;
-                    string folder = Path.Combine(directory, lightingTest ? LightingCapture.Cases[pass]
+                    string folder = Path.Combine(directory, lighting != null ? lighting.Cases[pass]
                         : (pan ? "pan-" : "aa-") + (int)mode);
-                    string settings = lightingTest ? lighting.State(pass) : "";
+                    string settings = lighting?.State(pass) ?? "";
                     Directory.CreateDirectory(folder);
                     var target = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
                     int completed = 0, jittered = 0, previousIndex = -1;
@@ -121,10 +122,16 @@ namespace FoyDiagnostics
                                     previousIndex = taa.sampleIndex;
                                 }
                                 float yaw = Mathf.DeltaAngle(angle.eulerAngles.y, camera.transform.eulerAngles.y);
+                                string sun = "";
+                                if (shadowTest && CloudsSettings.IsLoaded && CloudsSettings.Sun)
+                                {
+                                    var direction = CloudsSettings.Sun.transform.forward;
+                                    sun = FormattableString.Invariant($"\"sun\":[{direction.x:R},{direction.y:R},{direction.z:R}],");
+                                }
                                 int index = i;
                                 records.WriteLine($"{{\"event\":\"flicker_frame\",\"t\":{Number(Now)}," +
                                                   $"\"i\":{i},\"frame\":{Time.frameCount},\"yaw\":{Number(yaw)}," +
-                                                  $"\"width\":{w},\"height\":{h}}}");
+                                                  $"{sun}\"width\":{w},\"height\":{h}}}");
                                 ScreenCapture.CaptureScreenshotIntoRenderTexture(target);
                                 AsyncGPUReadback.Request(target, 0, TextureFormat.RGBA32, request =>
                                 {
@@ -154,8 +161,9 @@ namespace FoyDiagnostics
                         target.Release();
                         Destroy(target);
                     }
-                    if (lightingTest && settings != lighting.State(pass)) yield break;
-                    Emit(lightingTest ? "lighting" : pan ? "pan" : "flicker", settings +
+                    if (lighting != null && settings != lighting.State(pass)) yield break;
+                    if (shadowTest) ObserveCascades(lighting.Cases[pass], camera);
+                    Emit(shadowTest ? "shadow_study" : lightingTest ? "lighting" : pan ? "pan" : "flicker", settings +
                          $"\"aa\":{(int)mode},\"count\":{completed},\"seconds\":{Number(Now - began)}," +
                          $"\"jittered\":{jittered},\"return_angle\":{Number(Quaternion.Angle(angle, camera.transform.rotation))}," +
                          $"\"travel\":{Number(travel)},\"turn\":{Number(turn)}," +

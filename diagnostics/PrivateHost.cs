@@ -62,6 +62,8 @@ namespace FoyDiagnostics
         void StopHost(string reason)
         {
             if (hostStep == "stop") return;
+            EndControllers();
+            ReleaseCameraTest();
             pendingLook = false;
             CancelPerformance();
             RestoreAntialiasing();
@@ -122,6 +124,25 @@ namespace FoyDiagnostics
             if (hud) hud.HandleSingle(forward, 0, ActionBehaviour.Button);
         }
 
+        // Only the diagnostic HUD ignores player movement during scripted
+        // comparisons. Menus, the OS and the interactive game are untouched.
+        bool cameraTest;
+        void HoldCameraTest()
+        {
+            if (!reload || cameraTest || InputManager.SuppressMidLevelHandlers) return;
+            if (!temporalTest && !flickerTest && !lightingTest && !shadowTest &&
+                String.IsNullOrEmpty(performanceMode)) return;
+            InputManager.SuppressMidLevelHandlers = true;
+            cameraTest = true;
+        }
+
+        void ReleaseCameraTest()
+        {
+            if (!cameraTest) return;
+            InputManager.SuppressMidLevelHandlers = false;
+            cameraTest = false;
+        }
+
         // Exercise the same bound input path the keyboard uses. Movement is
         // measured from the player, never assigned by the test.
         void CheckMovement()
@@ -129,6 +150,7 @@ namespace FoyDiagnostics
             if (movementTested || Now - readySince < 2) return;
             if (!walking)
             {
+                CheckControllerLayouts();
                 var hud = UI.UIRoot.Instance.Hud;
                 forward = hud.InputAsset.GetEntryByAction("MoveY")?.MainPosID;
                 if (String.IsNullOrEmpty(forward)) { StopHost("missing_input"); return; }
@@ -222,15 +244,27 @@ namespace FoyDiagnostics
             if (hostStep == "stop" || Now < nextStep) return;
             if (hostStep == "world")
             {
-                if (!ReadyForPlay()) { CancelPerformance(); ReleaseMovement(); readySince = 0; return; }
+                if (!ReadyForPlay())
+                {
+                    CancelPerformance();
+                    ReleaseMovement();
+                    ReleaseCameraTest();
+                    readySince = 0;
+                    return;
+                }
                 if (readySince == 0)
                 {
                     readySince = Now;
+                    BeginControllers();
                     captureAfter = Now + 4;
                 }
+                HoldCameraTest();
                 CheckMovement();
-                if (!movementTested || !CheckFlicker() || !CheckView() || Now - readySince < playSeconds ||
+                StartPadTest();
+                if (!movementTested || !CompletedPadTest() || !CheckFlicker() || !CheckView() || Now - readySince < playSeconds ||
                     !CheckPerformance()) return;
+                ReleaseCameraTest();
+                EndControllers();
                 ReadDirectionalShadows();
                 Emit("display", $"\"width\":{Screen.width},\"height\":{Screen.height}," +
                     $"\"preset\":{Game.GraphicsSettings.CurrentPresetIndex},\"mip_limit\":{QualitySettings.globalTextureMipmapLimit}," +

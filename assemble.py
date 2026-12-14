@@ -53,7 +53,7 @@ def clone(source, destination):
     shutil.copyfile(source, destination)
 
 
-def settings(dest, diagnostic=False):
+def settings(dest, diagnostic=False, *, shadow32=False):
     """Configure the player through its serialized Unity settings."""
     src = DATA / "globalgamemanagers"
     env = UnityPy.load(str(src))
@@ -74,6 +74,13 @@ def settings(dest, diagnostic=False):
             require(len(platforms) == 1 and platforms[0]["shaderPlatform"] == 4,
                     "Unexpected shader compiler list")
             fields, update = platforms[0], {"shaderPlatform": 14}
+            if shadow32:
+                require(diagnostic, "Precision experiments require the isolated diagnostic player")
+                for tier in range(1, 4):
+                    key = f"m_TierSettings_Tier{tier}"
+                    require(tree[key]["prefer32BitShadowMaps"] is False, "Unexpected input shadow precision")
+                    tree[key]["prefer32BitShadowMaps"] = True
+                    changes[key] = {"prefer32BitShadowMaps": [False, True]}
         elif kind == "PlayerSettings":
             fields = tree
             update = dict(defaultScreenWidth=1920, defaultScreenHeight=1080, fullscreenMode=3,
@@ -88,7 +95,8 @@ def settings(dest, diagnostic=False):
         changes[kind] = {k: [fields[k], v] for k, v in update.items()}
         fields.update(update)
         obj.save_typetree(tree)
-    require(len(changes) == 4, "Missing player settings")
+    require({"BuildSettings", "GraphicsSettings", "PlayerSettings", "QualitySettings"} <= changes.keys(),
+            "Missing player settings")
     with dest.open("xb") as f:
         f.write(env.file.save())
     check = UnityPy.load(str(dest)).file
@@ -171,7 +179,7 @@ def managed(dest):
     return sources
 
 
-def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False):
+def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, shadow32=False):
     contents = app / "Contents"
     resources = contents / "Resources"
     data = resources / "Data"
@@ -185,7 +193,7 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False):
     report["managed"] = managed(data / "Managed")
     require(report["managed"][TEXT_DLL]["sha256"] == report["text"]["sha256"],
             "The text library changed during assembly")
-    report["settings"] = settings(data / "globalgamemanagers", diagnostic)
+    report["settings"] = settings(data / "globalgamemanagers", diagnostic, shadow32=shadow32)
     report["toolchain"] = {name: version(name) for name in
                            ("UnityPy", "TypeTreeGeneratorAPI", "dnfile", "dncil", "pefile", "lz4")}
     print("Resolving native and managed mesh consumers", flush=True)
@@ -276,11 +284,12 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--diagnostic", action="store_true", help="Build a separate instrumented test app")
+    parser.add_argument("--shadow32", action="store_true", help="Request 32-bit shadow maps in the test player")
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument("--fresh-profile", action="store_true", help="Use a new private host test save root")
     profile.add_argument("--reuse-profile", action="store_true", help="Keep the last signed private test profile")
     args = parser.parse_args()
-    if (args.fresh_profile or args.reuse_profile) and not args.diagnostic:
+    if (args.fresh_profile or args.reuse_profile or args.shadow32) and not args.diagnostic:
         parser.error("Test profile options require --diagnostic")
     app = PROBE if args.diagnostic else APP
     app.parent.mkdir(parents=True, exist_ok=True)
@@ -295,7 +304,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as d:
         work = Path(d)
         new = work / app.name
-        report = build(new, work, args.diagnostic, args.fresh_profile, args.reuse_profile)
+        report = build(new, work, args.diagnostic, args.fresh_profile, args.reuse_profile, shadow32=args.shadow32)
         if app.exists():
             old_info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
             require(old_info.get("CFBundleIdentifier", "").startswith("local.foy.prototype"),

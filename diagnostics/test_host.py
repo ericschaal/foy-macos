@@ -5,8 +5,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from .host import (LOW_SETTINGS, check_flicker, check_lighting, check_temporal, evaluate, gameplay_metrics, memory_report,
-                   phase_counts, prepare_low_memory, verify_profile)
+from .host import (LOW_SETTINGS, check_flicker, check_lighting, check_shadow_study, check_temporal,
+                   controller_report, evaluate, gameplay_metrics, memory_report, pad_report, phase_counts,
+                   prepare_low_memory, verify_profile)
 from compatibility.metal_log import Validation
 
 
@@ -116,6 +117,58 @@ class PrivateProfileTests(unittest.TestCase):
             modified = rows.copy()
             modified[i] = dict(rows[i], **change)
             self.assertFalse(check_lighting(modified))
+
+    def test_shadow_controls_require_original_and_scaled_cascade_distances(self):
+        baseline = dict(event="shadow_study", aa=1, count=90, travel=0, turn=0, width=1280, height=720,
+                        mip_limit=2, fog_active=True, volume=2, blur_scattering=True, blur_light=False,
+                        occlusion_active=True, occlusion=2, resolution=1, shadow=2, shadows=2, filter=0,
+                        projection=1, cascades=4, probes=True, distance=500, split_m=[10, 30, 75],
+                        cloud_shadows=True)
+        rows = [dict(baseline, case="reference"), dict(baseline, case="hard", shadows=1),
+                dict(baseline, case="near", distance=200, split_m=[4, 12, 30]),
+                dict(baseline, case="near-fixed", distance=200),
+                dict(baseline, case="projection", projection=0), dict(baseline, case="two-cascades", cascades=2),
+                dict(baseline, case="probes-off", probes=False),
+                dict(baseline, case="clouds-off", cloud_shadows=False),
+                dict(baseline, case="shadowless", shadows=0), dict(baseline, case="repeat")]
+        self.assertTrue(check_shadow_study(rows))
+        for i, change in [(1, dict(shadows=0)), (2, dict(split_m=[10, 30, 75])),
+                          (3, dict(split_m=[4, 12, 30])), (5, dict(cascades=4)),
+                          (6, dict(probes=True)), (7, dict(cloud_shadows=True)),
+                          (8, dict(shadows=2)), (9, dict(turn=.15))]:
+            modified = rows.copy()
+            modified[i] = dict(rows[i], **change)
+            self.assertFalse(check_shadow_study(modified))
+
+    def test_steam_input_enumeration_is_separate_from_controller_support(self):
+        events = [dict(event="controllers_begin", licensed=True, initialized=True),
+                  dict(event="controllers", mac_xbox_layout=False, windows_xbox_layout=True,
+                       dualshock_layout=True, dualsense_layout=True, xbox_paths=0, playstation_paths=0,
+                       other_paths=0, unity_gamepads=0, unity_joysticks=0, steam_sampled=True,
+                       steam_connected=0, steam_emulated=0, steam_slots=0, private_value="ignored"),
+                  dict(event="controllers_end", shutdown=True)]
+        result = controller_report(events)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["steam_emulated"], 0)
+        self.assertNotIn("private_value", result)
+        self.assertFalse(controller_report(events[:-1])["ok"])
+        events[1].update(steam_connected=1, steam_emulated=1, steam_slots=1)
+        self.assertTrue(controller_report(events)["ok"])
+        for i, change in [(0, dict(licensed=False)), (1, dict(steam_sampled=False)),
+                          (1, dict(steam_connected=0)), (1, dict(steam_slots=5)),
+                          (1, dict(xbox_paths=1)), (2, dict(shutdown=False))]:
+            modified = events.copy()
+            modified[i] = dict(events[i], **change)
+            self.assertFalse(controller_report(modified)["ok"])
+
+    def test_live_stick_test_requires_effective_gameplay_input(self):
+        begin = dict(event="pad_ready")
+        play = dict(event="pad_play", playstation=True, xbox=False, movement=True, camera=True)
+        self.assertTrue(pad_report([begin, play])["ok"])
+        self.assertTrue(pad_report([begin, dict(play, playstation=False, xbox=True)])["ok"])
+        for field in ("playstation", "camera", "movement"):
+            self.assertFalse(pad_report([begin, dict(play, **{field: False})])["ok"])
+        self.assertFalse(pad_report([play])["ok"])
 
     def test_memory_report_tracks_only_measured_bytes(self):
         self.assertEqual(memory_report("  1234  maximum resident set size\n"

@@ -194,8 +194,65 @@ def check_lighting(events):
                for r, (_, change) in zip(rows, variants, strict=True))
 
 
+def check_shadow_study(events):
+    rows = [e for e in events if e["event"] == "shadow_study"]
+    variants = [
+        ("reference", {}), ("hard", dict(shadows=1)), ("near", dict(distance=200)),
+        ("near-fixed", dict(distance=200)), ("projection", dict(projection=0)),
+        ("two-cascades", dict(cascades=2)), ("probes-off", dict(probes=False)),
+        ("clouds-off", dict(cloud_shadows=False)), ("shadowless", dict(shadows=0)), ("repeat", {}),
+    ]
+    if [r["case"] for r in rows] != [name for name, _ in variants]:
+        return False
+    expected = dict(aa=1, count=90, width=1280, height=720, mip_limit=2, volume=2,
+                    fog_active=True, blur_light=False, blur_scattering=True,
+                    occlusion_active=True, occlusion=2, resolution=1, shadows=2, shadow=2,
+                    projection=1, filter=0, cascades=4, probes=True, distance=500, cloud_shadows=True)
+    original = rows[0]["split_m"]
+    if len(original) != 3 or not 0 < original[0] < original[1] < original[2] < 200:
+        return False
+    for r, (name, change) in zip(rows, variants, strict=True):
+        scale = .4 if name == "near" else 1
+        if (not (expected | change).items() <= r.items()
+                or not (0 <= r["travel"] < .05 and 0 <= r["turn"] < .1)
+                or len(r["split_m"]) != 3 or not all(abs(s * scale - v) < .002
+                                                       for s, v in zip(original, r["split_m"]))):
+            return False
+    return True
+
+
+def controller_report(events):
+    """Distinguish a successful Steam Input query from a working physical pad."""
+    rows = [r for r in events if r["event"].startswith("controllers")]
+    if [r["event"] for r in rows] != ["controllers_begin", "controllers", "controllers_end"]:
+        return dict(ok=False, reason="Controller query did not finish")
+    start, devices, end = rows
+    if not (start.get("licensed") and start.get("initialized")
+            and devices.get("steam_sampled") and end.get("shutdown")):
+        return dict(ok=False, reason="Steam Input was unavailable or failed to close")
+    fields = ("unity_gamepads", "unity_joysticks", "xbox_paths", "playstation_paths",
+              "other_paths", "steam_connected", "steam_emulated", "steam_slots")
+    layouts = ("mac_xbox_layout", "windows_xbox_layout", "dualshock_layout", "dualsense_layout")
+    if (not all(type(devices.get(k)) is int and devices[k] >= 0 for k in fields)
+            or not all(type(devices.get(k)) is bool for k in layouts)
+            or devices["unity_gamepads"] != sum(devices[k] for k in fields[2:5])
+            or devices["steam_emulated"] > devices["steam_connected"]
+            or not devices["steam_emulated"] <= devices["steam_slots"] <= 4):
+        return dict(ok=False, reason="Inconsistent controller counts")
+    return dict(ok=True, **{k: devices[k] for k in fields + layouts})
+
+
+def pad_report(events):
+    rows = [r for r in events if r["event"] in ("pad_ready", "pad_play")]
+    if [r["event"] for r in rows] != ["pad_ready", "pad_play"]:
+        return dict(ok=False, reason="Interactive controller check did not finish")
+    response = {k: rows[1].get(k) is True for k in ("playstation", "xbox", "movement", "camera")}
+    passed = (response["playstation"] or response["xbox"]) and response["movement"] and response["camera"]
+    return dict(ok=passed, **response)
+
+
 def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12, flicker=False,
-        performance=None, temporal=False, lighting=False):
+        performance=None, temporal=False, lighting=False, shadow_study=False, controllers=False, pad_test=False):
     exe, version, identifier = check_bundle(host=True)
     if subprocess.run(["/usr/bin/pgrep", "-x", exe.name], stdout=subprocess.DEVNULL).returncode != 1:
         raise RuntimeError("Cannot confirm that the game is closed. Skipping the private host test.")
@@ -212,7 +269,9 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                FOY_PROBE_LOOK="1" if look else "0",
                FOY_PROBE_FLICKER="1" if flicker else "0",
                FOY_PROBE_TEMPORAL="1" if temporal else "0",
-               FOY_PROBE_LIGHTING="1" if lighting else "0",
+               FOY_PROBE_LIGHTING="shadows" if shadow_study else "1" if lighting else "0",
+               FOY_PROBE_CONTROLLERS="1" if controllers else "0",
+               FOY_PROBE_PAD_TEST="1" if pad_test else "0",
                FOY_PROBE_PERFORMANCE=("1" if performance == "single" else performance or ""),
                FOY_PROBE_PLAY_SECONDS=str(play_seconds),
                FOY_PROBE_SCREENSHOTS="1" if capture else "0")
@@ -243,6 +302,14 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
         tests["temporal"] = check_temporal(events, width, height)
     if lighting:
         tests["lighting"] = check_lighting(events)
+    if shadow_study:
+        tests["shadow_study"] = check_shadow_study(events)
+    if controllers:
+        devices = controller_report(events)
+        tests["controller_query"] = devices["ok"]
+    if pad_test:
+        pad = pad_report(events)
+        tests["controller_play"] = pad["ok"]
     kinds = Counter(e["category"] for e in events if e["event"] == "unity_log" and e["severity"] != "Warning")
     errors = max([int(r.get("errors", 0)) for r in events] + [sum(kinds.values())])
     report = dict(checks=tests, version=version, reload=reload, return_code=result.returncode,
@@ -253,6 +320,10 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                   ok=all(tests.values()) and result.returncode == 0 and not errors)
     if stats.is_file():
         report.update(memory_report(stats.read_text()))
+    if controllers:
+        report["controllers"] = devices
+    if pad_test:
+        report["controller_play"] = pad
     if performance:
         from diagnostics.performance import performance_report
         comparison = performance_report(events, compare=performance == "compare", matrix=performance == "matrix",
@@ -281,9 +352,17 @@ if __name__ == "__main__":
     parser.add_argument("--flicker", action="store_true", help="Record 90 private game frames at each AA mode")
     parser.add_argument("--temporal", action="store_true", help="Compare FXAA and TAA at rest and during a pan")
     parser.add_argument("--lighting", action="store_true", help="Compare lighting, shadows and filtering at fixed FXAA")
+    parser.add_argument("--shadow-study", action="store_true", help="Compare shadow settings at fixed FXAA")
+    parser.add_argument("--controllers", action="store_true", help="Count Steam Input slots and Unity controller layouts")
+    parser.add_argument("--pad-test", action="store_true", help="Prompt for two live controller stick movements")
     parser.add_argument("--performance", choices=("single", "compare", "matrix", "temporal"),
                         help="Time uncapped private gameplay")
     args = parser.parse_args()
+    if args.pad_test:
+        if any((args.look, args.temporal, args.flicker, args.performance, args.shadow_study, args.lighting,
+                args.capture, args.validate)):
+            parser.error("--pad-test runs on its own in a reloaded private world")
+        args.controllers = True
     if not 60 <= args.seconds <= 600:
         parser.error("Use a timeout from 60 through 600 seconds")
     if args.look and not args.reload:
@@ -292,12 +371,15 @@ if __name__ == "__main__":
         parser.error("--flicker uses --reload --low-memory without --look or --capture")
     if args.temporal and (not args.reload or args.flicker or args.performance or args.look or args.capture):
         parser.error("--temporal requires --reload without other capture or timing modes")
-    if args.lighting and (not args.reload or not args.low_memory or args.flicker or args.temporal or
-                          args.performance or args.look or args.capture):
-        parser.error("--lighting requires --reload --low-memory without other capture or timing modes")
+    if args.controllers and (not args.reload or args.performance):
+        parser.error("--controllers requires --reload without performance timing")
+    if (args.lighting or args.shadow_study) and (not args.reload or not args.low_memory or args.flicker
+            or args.temporal or args.performance or args.look or args.capture or args.lighting and args.shadow_study):
+        parser.error("Choose one lighting or shadow study with --reload --low-memory and no other capture or timing modes")
     if args.performance and (not args.reload or args.validate or args.flicker or args.look or args.capture):
         parser.error("--performance measures a reloaded world without validation, view changes or captures")
     if not 12 <= args.play_seconds <= 180 or args.play_seconds >= args.seconds:
         parser.error("Use 12 to 180 seconds of play and leave time for loading and exit")
     raise SystemExit(run(args.seconds, args.reload, args.capture, args.validate, args.look,
-                         args.low_memory, args.play_seconds, args.flicker, args.performance, args.temporal, args.lighting))
+                         args.low_memory, args.play_seconds, args.flicker, args.performance, args.temporal,
+                         args.lighting, args.shadow_study, args.controllers, args.pad_test))

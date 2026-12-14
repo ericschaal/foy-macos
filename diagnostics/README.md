@@ -145,6 +145,29 @@ On Metal, the CPU and GPU can be busy on different frames at the same time.
 Do not add their durations. Check focus, sync interval, the number of GPU
 samples and the 95th and 99th percentiles alongside the average frame rate.
 
+### Testing controller input
+
+Start with a signed, isolated test player and its private save.
+
+```sh
+python diagnostics/host.py --reload --low-memory --controllers --seconds 360
+python diagnostics/host.py --reload --low-memory --pad-test --seconds 360
+```
+
+The first command waits for the game's own Steam login, then compares
+[Steam Input's connected handles and emulated slots](https://partner.steamgames.com/doc/api/ISteamInput#GetConnectedControllers)
+with the registered Unity layouts and recognized controller paths. A
+successful query with zero controllers means enumeration worked. A direct
+PlayStation connection can work independently of Steam Input. The probe
+never changes Steam's configuration or records handles or device names.
+
+The second command requires a person at the controller. After the initial
+automated walk, focus the window and follow the prompts to move the camera
+with the right stick and walk briefly with the left. The observer checks
+the game's active input method and a corresponding change on screen. Only
+success flags are recorded for the sticks. This check is separate from all
+graphics tests. The diagnostic exits after success or a 60-second timeout.
+
 ### Measuring foliage shimmer
 
 Use `python diagnostics/host.py --reload --low-memory --flicker --seconds 360`
@@ -210,6 +233,15 @@ ten sets of 90 frames at fixed FXAA. It changes one setting at a time,
 including temporary isolation of shadows, volumetric lighting and ambient
 occlusion. It repeats the control at the end. Allow about 3.1 GiB for the
 uncompressed frames. Settings are restored in memory on completion or exit.
+
+The `--shadow-study` variant measures hard and soft shadows, changes to
+the far distance with and without matching the three inner splits, Close
+Fit, two cascades, reflection probes, cloud shadows and a control without
+shadows. It checks all ten views for a stable camera and records the
+light direction each frame. To test depth precision separately, assemble
+with `--diagnostic --reuse-profile --shadow32`. The observer reads each
+cascade in camera space after the timed interval. An unknown atlas format
+means the engine's temporary texture was no longer exposed to the observer.
 
 ### Interpreting errors
 

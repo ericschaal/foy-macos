@@ -197,6 +197,11 @@ namespace FoyDiagnostics
         void Update()
         {
             if (stopping) return;
+            if (padReady && !padReport)
+            {
+                try { ObservePad(); }
+                catch (Exception) { StopHost("controller_observer"); return; }
+            }
             try { TickPerformance(); }
             catch (Exception) { CancelPerformance(); StopHost("performance_exception"); }
             double t = Now;
@@ -223,6 +228,8 @@ namespace FoyDiagnostics
             if (timeout > 0 && t >= timeout && !(hostTest && IsWritingSave()))
             {
                 stopping = true;
+                EndControllers();
+                ReleaseCameraTest();
                 CancelPerformance();
                 RestoreAntialiasing();
                 ReleaseMovement();
@@ -273,6 +280,8 @@ namespace FoyDiagnostics
         void OnApplicationQuit()
         {
             stopping = true;
+            EndControllers();
+            ReleaseCameraTest();
             CancelPerformance();
             RestoreAntialiasing();
             ReleaseMovement();
@@ -281,6 +290,8 @@ namespace FoyDiagnostics
 
         void OnDestroy()
         {
+            EndControllers();
+            ReleaseCameraTest();
             CancelPerformance();
             Application.logMessageReceived -= OnLog;
             SceneManager.sceneLoaded -= Loaded;
