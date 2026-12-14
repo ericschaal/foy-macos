@@ -47,6 +47,17 @@ Metal API and GPU diagnostics inside the live game. This requires the
 signed-in client again. Validation slows down rendering and compilation.
 Keep those measurements separate from normal gameplay timing.
 
+On the default Very High preset, `--validate` also reads the live GPU
+shadow data for each active shadow-casting directional light. It checks
+the record stride and requires a finite transform with three nonempty axes
+for every cascade. Multiple cascades require positive finite split radii.
+Both Apple validation layers must report that they are enabled.
+
+Use `--reload --look` to exercise the camera. The observer sends a
+quarter-turn through the normal HUD input handler, measures the camera's
+heading after it settles and repeats until it returns to its starting
+heading. The tolerance is four degrees. Add `--capture` for screenshots.
+
 Each fresh build creates a random diagnostic bundle identifier. The host
 runner checks the app signature and rejects linked paths, existing saves and
 profiles outside that identifier. The observer checks the actual Unity save
@@ -68,7 +79,38 @@ functional progress from a clean run. Any logged Unity error, unexpected
 termination or failed check makes the final status nonzero. A completed
 quicksave can still be tested with `--reload` after a logged error. These
 single-client observations do not test another player's ability to join,
-see the same world state or restore their character.
+see the same world state or restore their character. Follow the
+[two-player checklist](CROSSPLAY.md) when a Windows peer is available.
+
+### Interpreting errors
+
+The summary counts reported errors separately during loading, controllable
+gameplay, saving and exit. It also reports Metal diagnostics separately.
+An error in any phase still fails the run. The GPU validation run on
+14 December 2026 after the [text package rebuild](../text/README.md)
+restored the character, measured 2.29 m of motion at 1920 × 1080 and
+confirmed all four shadow cascades. Both validation layers were active
+and reported no errors. Unity reported 11 errors before play, zero while
+playing and nine on exit. A second run with `--look` and the structured
+buffer index guard passed all 15 functional checks, including all four
+turns. Both Metal layers stayed clean. Unity reported ten errors before
+play, zero while playing and nine on exit.
+
+* The shipped host first attempts to rejoin a room by name. One
+  room-not-found response produced two errors before successful creation.
+* The player checked ground placement before island loading. The menu
+  queried the level during initialization. Ocean collision requests also
+  ran before the first asynchronous GPU results were available. These
+  errors stopped before control was available.
+* The original island scene contains two active physics followers with
+  missing rigidbodies and one with interpolation off. The scene bytes
+  match in both installations.
+* The game logged nine missing player-controller messages while leaving
+  the island. Its network cleanup destroys objects before scene unload
+  completes. The exact callers of the remaining queries are unconfirmed.
+
+These observations describe one Mac test sequence. A Windows comparison
+is still needed to determine which messages occur there as well.
 
 ## Observer
 
@@ -77,7 +119,7 @@ This observer is for **disposable test copies**. Leave it out of the playable bu
 1. After copying the Mac assemblies, run `python3 diagnostics/install.py "/absolute/path/Disposable.app"`. The helper compiles against the app's managed references and atomically replaces each of two registration manifests and the observer DLL. Sign the app after this step.
 2. Set `FOY_PROBE_DIR` to an absolute, private, writable directory for each run. Without this variable the observer stays dormant. Use a fresh folder because `events.jsonl` is appended and PNG names restart at 01.
 3. Optionally set `FOY_PROBE_SECONDS=65` to request Unity's normal quit after 65 seconds of player time. Without a timeout the game continues running. A startup hang that prevents frame updates also prevents this timeout.
-4. Set `FOY_PROBE_SCREENSHOTS=0` for telemetry alone. Otherwise, when Unity is rendering interactively, it takes game-frame PNGs at roughly 5, 15, 30 and 60 seconds and three seconds after a scene change. It coalesces rapid changes and caps output at 12 images at the actual render resolution. Images can include any visible game UI, such as a username or invite code. Keep them private.
+4. Set `FOY_PROBE_SCREENSHOTS=0` for telemetry alone. Otherwise, when Unity is rendering interactively, it takes game-frame PNGs at roughly 5, 15, 30 and 60 seconds and three seconds after a scene change. It coalesces rapid changes and caps output at 12 images, or 16 with `--look`, at the actual render resolution. Images can include any visible game UI, such as a username or invite code. Keep them private.
 
 Each JSON line records elapsed seconds and an event. Scene changes and five-second FPS windows show forward progress. Each error and the first warning in each category are recorded, with cumulative counts in frame reports. Raw messages, addresses, stack traces, IDs, player names and room codes are never logged by the observer. The game's own Unity log is independent and may include private data.
 

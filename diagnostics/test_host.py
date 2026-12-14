@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from .host import evaluate, verify_profile
+from .host import evaluate, phase_counts, verify_profile
 from compatibility.metal_log import Validation
 
 
@@ -95,6 +95,38 @@ class HostTests(unittest.TestCase):
         self.events.pop(7)
         self.assertTrue(all(evaluate(self.events, self.version, True).values()))
         self.assertFalse(all(evaluate(self.events, self.version, False).values()))
+
+    def test_require_complete_directional_shadow_data_only_on_validation_runs(self):
+        shadow = dict(event="shadows", lights=2, cascades=4, valid=8)
+        self.assertNotIn("shadow_data", evaluate(self.events, self.version, False))
+        def result(*rows):
+            return evaluate(self.events + list(rows), self.version, False, validate=True)["shadow_data"]
+        self.assertTrue(result(shadow))
+        self.assertFalse(result())
+        self.assertFalse(result(shadow, shadow))
+        self.assertFalse(result(dict(shadow, valid=7)))
+        self.assertFalse(result(dict(shadow, lights=0, valid=0)))
+        self.assertFalse(result(dict(shadow, cascades=3, valid=6)))
+
+    def test_error_counts_follow_actual_playability_and_menu_transitions(self):
+        error = dict(event="unity_log", severity="Error")
+        series = [error, self.events[4], error, error, dict(error, severity="Warning"),
+                  dict(event="host", stage="save_menu"), error,
+                  dict(event="host", stage="quit_menu"), error, dict(error, severity="Exception")]
+        self.assertEqual(phase_counts(series, False), dict(loading=1, gameplay=2, saving=1, exit=2))
+        self.assertEqual(phase_counts(series, True), dict(loading=3, gameplay=0, saving=1, exit=2))
+
+    def test_require_four_ordered_camera_turns(self):
+        turns = [dict(event="look", turn=i, ok=True) for i in range(1, 5)]
+        def result(rows):
+            return evaluate(self.events + rows, self.version, True, look=True)["look"]
+        self.assertTrue(result(turns))
+        self.assertFalse(result([]))
+        self.assertFalse(result(turns[:-1]))
+        self.assertFalse(result(turns[::-1]))
+        self.assertFalse(result([dict(turns[0], ok=False), *turns]))
+        self.assertFalse(result([*turns[:-1], dict(turns[-1], ok=False)]))
+        self.assertFalse(evaluate(self.events + turns, self.version, False, look=True)["look"])
 
     def test_requires_full_flow_without_a_guest(self):
         for i in range(len(self.events)):

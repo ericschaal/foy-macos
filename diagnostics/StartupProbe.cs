@@ -228,7 +228,7 @@ namespace FoyDiagnostics
                 else Application.Quit();
                 return;
             }
-            if (!screenshots || capturing || images >= 12 || t - lastCapture < 2) return;
+            if (!screenshots || capturing || images >= (lookTest ? 16 : 12) || t - lastCapture < 2) return;
             if (t < captureAfter && (captureIndex == CaptureTimes.Length || t < CaptureTimes[captureIndex])) return;
             while (captureIndex < CaptureTimes.Length && t >= CaptureTimes[captureIndex]) ++captureIndex;
             if (t >= captureAfter) captureAfter = double.PositiveInfinity;

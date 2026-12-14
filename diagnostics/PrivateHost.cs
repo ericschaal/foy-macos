@@ -19,6 +19,11 @@ namespace FoyDiagnostics
         string forward;
         Vector3 startPosition;
         double pressedAt;
+        readonly bool lookTest = Environment.GetEnvironmentVariable("FOY_PROBE_LOOK") == "1";
+        int turns, checkedTurns;
+        float initialYaw;
+        bool pendingLook;
+        double nextTurn;
         ServerSettingsWindow settings;
         string hostStep = "lobby", lastWorldState, sceneName;
         double nextStep, readySince, videoAt;
@@ -54,10 +59,49 @@ namespace FoyDiagnostics
         void StopHost(string reason)
         {
             if (hostStep == "stop") return;
+            pendingLook = false;
             ReleaseMovement();
             Emit("host_stop", $"\"reason\":\"{reason}\"");
             hostStep = "stop";
             timeout = Now + 1;
+        }
+
+        // The player resets relative mouse deltas at the start of LateUpdate.
+        // Queue one input for the next update, then observe the real camera.
+        void LateUpdate()
+        {
+            if (!pendingLook || stopping) return;
+            pendingLook = false;
+            var hud = UI.UIRoot.Instance.Hud;
+            float scale = GameInputState.ModifyLookXPC(1f);
+            if (!hud || !(scale > 0) || !InputManager.IsMidLevelHandler(hud)
+                || !hud.HandleInputAction(new Game.InputV2.InputAction {
+                    Name = "LookX", Mode = InputMethod.PC, Value = 90f / scale }))
+                StopHost("look_declined");
+        }
+
+        bool CheckView()
+        {
+            if (!lookTest || !reload) return true;
+            if (Now - readySince < 5 || Now < nextTurn || pendingLook) return false;
+            float yaw = Game.PlayerController.Instance.MainCamera.transform.eulerAngles.y;
+            if (turns == 0) initialYaw = yaw;
+            if (turns > checkedTurns)
+            {
+                float deviation = Mathf.Abs(Mathf.DeltaAngle(initialYaw + 90 * turns, yaw));
+                bool ok = deviation < 4f;
+                Emit("look", $"\"turn\":{turns},\"ok\":{Bool(ok)}");
+                if (!ok) { StopHost("look_mismatch"); return false; }
+                checkedTurns = turns;
+                captureAfter = Now + .25;
+                nextTurn = Now + 2.5;
+                return false;
+            }
+            if (turns == 4) return true;
+            pendingLook = true;
+            ++turns;
+            nextTurn = Now + 1;
+            return false;
         }
 
         void ReleaseMovement()
@@ -174,7 +218,8 @@ namespace FoyDiagnostics
                     captureAfter = Now + 4;
                 }
                 CheckMovement();
-                if (Now - readySince < 12 || !movementTested) return;
+                if (!movementTested || !CheckView() || Now - readySince < 12) return;
+                ReadDirectionalShadows();
                 Emit("display", $"\"width\":{Screen.width},\"height\":{Screen.height}," +
                     $"\"preset\":{Game.GraphicsSettings.CurrentPresetIndex},\"mip_limit\":{QualitySettings.globalTextureMipmapLimit}," +
                     $"\"shadows_m\":{Number(QualitySettings.shadowDistance)},\"textures\":{Texture.currentTextureMemory}");
