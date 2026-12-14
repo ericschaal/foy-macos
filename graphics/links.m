@@ -1,6 +1,7 @@
 // Link synthetic point and triangle pipelines with real packaged MSL. No draw commands.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import "../vendor/metalport/tools/metal_entry.h"
 
 static id<MTLFunction> function(id<MTLDevice> device, MTLCompileOptions *options,
                                 NSString *sha, NSError **error) {
@@ -8,7 +9,8 @@ static id<MTLFunction> function(id<MTLDevice> device, MTLCompileOptions *options
     NSString *source = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:error];
     if (!source) return nil;
     id<MTLLibrary> lib = [device newLibraryWithSource:source options:options error:error];
-    return [lib newFunctionWithName:@"xlatMtlMain"];
+    NSString *entry = graphicsEntry(source);
+    return entry ? [lib newFunctionWithName:entry] : nil;
 }
 
 static NSString *linkPair(id<MTLDevice> device, MTLCompileOptions *options, NSArray *request) {

@@ -16,6 +16,30 @@ def prefix(msl, *, point_size):
 VS_TYPES = {15, 16}; PS_TYPES = {17, 18}          # DX11 VS/PS SM4/SM5 (UnityPy numbering)
 METAL = {'VS': 23, 'PS': 24}
 
+# Keep Unity's entry string at its original 12 bytes, including the NUL.
+# Give Apple's shader diagnostics a stable symbol even when the Unity
+# pipeline label is absent. The MSL preprocessor consumes the definition
+# before compiling the function, with no change to the shader operations.
+ENTRY = b'xlatMtlMain'
+DEFINE = b'#define ' + ENTRY + b' '
+
+
+def named_source(msl, vertex):
+    if msl.count(ENTRY + b'(') != 1 or msl.startswith(DEFINE):
+        raise ValueError('Expected a single unnamed graphics source')
+    name = (b'v' if vertex else b'f') + hashlib.sha256(msl).hexdigest()[:10].encode('ascii')
+    return DEFINE + name + b'\n' + msl
+
+
+def entry_name(msl, vertex):
+    if not msl.startswith(DEFINE):
+        return ENTRY
+    header, _, source = msl.partition(b'\n')
+    if named_source(source, vertex) != msl:
+        raise ValueError('Incorrect Metal symbol, stage or source digest')
+    return header[len(DEFINE):]
+
+
 def split(sp):
     """Parse a program sub-blob -> (type, header_bytes_before_size, data, tail_ints)."""
     ver, ty = struct.unpack_from('<II', sp, 0)
@@ -44,7 +68,8 @@ def build_metal_sub(sp, msl, *, point_size):
     mty = METAL['VS'] if ty in VS_TYPES else METAL['PS']
     if point_size and ty not in VS_TYPES:
         raise ValueError("Point size requires a vertex program")
-    body = prefix(msl, point_size=point_size) + b'xlatMtlMain\0' + msl + b'\0'
+    entry = entry_name(msl, ty in VS_TYPES)
+    body = prefix(msl, point_size=point_size) + entry + b'\0' + msl + b'\0'
     out = struct.pack('<II4I', ver, mty, 0, 0, 0, 0) + hdr + struct.pack('<I', len(body)) + body
     out += b'\0' * (-len(out) % 4)
     return out + struct.pack('<%dI' % len(tail_for_metal(ty, tail)), *tail_for_metal(ty, tail))

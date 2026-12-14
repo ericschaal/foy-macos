@@ -2,6 +2,7 @@
 // The full license is in shaderconv-LICENSE.txt.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import "metal_entry.h"
 
 static void emit(NSDictionary *result) {
     NSData *json = [NSJSONSerialization dataWithJSONObject:result options:0 error:NULL];
@@ -24,8 +25,9 @@ int main(int argc, const char **argv) {
                 NSError *error = nil;
                 NSString *source = [NSString stringWithContentsOfFile:@(argv[i]) encoding:NSUTF8StringEncoding error:&error];
                 id<MTLLibrary> library = source ? [device newLibraryWithSource:source options:options error:&error] : nil;
-                BOOL ok = library && ([library newFunctionWithName:@"xlatMtlMain"] || [library newFunctionWithName:@"computeMain"]);
-                emit(@{@"path": @(argv[i]), @"ok": @(ok), @"error": ok ? @"" : (error.localizedDescription ?: @"No xlatMtlMain or computeMain entry point")});
+                NSString *entry = graphicsEntry(source);
+                BOOL ok = library && entry && ([library newFunctionWithName:entry] || [library newFunctionWithName:@"computeMain"]);
+                emit(@{@"path": @(argv[i]), @"ok": @(ok), @"error": ok ? @"" : (error.localizedDescription ?: @"Missing Metal entry point")});
                 if (!ok) ++failures;
             }
         }

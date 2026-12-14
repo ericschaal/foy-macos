@@ -30,7 +30,8 @@ def atomic_write(path, data):
 
 def checker():
     source = HERE / 'mslcheck.m'
-    identity = hashlib.sha256(source.read_bytes() + Path(__file__).read_bytes() + platform.platform().encode()).hexdigest()
+    identity = hashlib.sha256(source.read_bytes() + (HERE / 'metal_entry.h').read_bytes() +
+                              Path(__file__).read_bytes() + platform.platform().encode()).hexdigest()
     binary = CACHE / identity / 'mslcheck'
     if not binary.is_file():
         binary.parent.mkdir(parents=True, exist_ok=True)

@@ -70,8 +70,9 @@ def packed_programs(obj, sources, stats):
             if tag not in (23, 24):
                 continue
             _, _, body, _, _ = metalsub.split(blob)
-            if (not body.startswith(struct.pack("<I", 0xf00dcafe)) or
-                    body[48:60] != b"xlatMtlMain\x00" or body[-1:] != b"\x00"):
+            entry = metalsub.entry_name(body[60:-1], tag == 23)
+            if (not body.startswith(struct.pack("<I", 0xf00dcafe)) or entry == metalsub.ENTRY or
+                    body[48:60] != entry + b"\x00" or body[-1:] != b"\x00"):
                 raise ValueError(f"Incorrect Metal code header on {obj.path_id}")
             hashes.append(register(sources, body[60:-1], "vertex" if tag == 23 else "fragment"))
         stats["graphics_assets"] += 1
@@ -102,7 +103,8 @@ def append_asset(path, index, sources, pool):
         if row["kind"] == "Shader":
             if not row["programs"]:
                 bindings.patch_empty(tree)
-            elif not inject.patch_shader(tree, stats, validate=schedule_validation, map_programs=pool.map):
+            elif not inject.patch_shader(tree, stats, validate=schedule_validation, map_programs=pool.map,
+                                         symbols=True):
                 raise RuntimeError(f"{path}, {pid}, {row['name']} incomplete. Stats {stats}")
             if row.get("alternatives"):
                 preserved[pid] = row["alternatives"]
@@ -154,6 +156,21 @@ def main():
             print("Staging", path, flush=True)
             files[path] = append_asset(path, rows, sources, pool)
             gc.collect()
+    symbols = {}
+    for path, meta in files.items():
+        for pid, programs in meta["programs"].items():
+            for digest in set(programs):
+                if sources[digest] == "compute":
+                    continue
+                with (MSL / (digest + ".metal")).open("rb") as stream:
+                    symbol = stream.readline().split()[-1].decode("ascii")
+                record = symbols.setdefault(symbol, dict(sha256=digest, shaders=[]))
+                if record["sha256"] != digest:
+                    raise ValueError(f"Metal entry point collision for {symbol}")
+                name = meta["modified"][pid]
+                if name not in record["shaders"]:
+                    record["shaders"].append(name)
+    atomic_write(BUILD / "symbols.json", json.dumps(symbols, sort_keys=True, indent=2).encode())
     atomic_write(BUILD / "staging.json", json.dumps(files, indent=2).encode())
     atomic_write(MSL / "sources.json", json.dumps(sources, indent=2).encode())
     print("Distinct packed sources", collections.Counter(sources.values()))

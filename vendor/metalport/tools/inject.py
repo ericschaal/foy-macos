@@ -11,7 +11,7 @@ import capabilities
 import point_storage
 from compute_shader.unityblob import VERSION, parse_params, write_params
 from metal_check import require_valid
-from metalsub import METAL, PS_TYPES, VS_TYPES, build_metal_sub
+from metalsub import METAL, PS_TYPES, VS_TYPES, build_metal_sub, named_source
 from xlate_all import compile_program
 
 
@@ -100,7 +100,7 @@ def sampler_variants(subs, users):
     return variants, uses
 
 
-def patch_shader(tt, stats, *, validate=None, map_programs=map):
+def patch_shader(tt, stats, *, validate=None, map_programs=map, symbols=False):
     """Translate a shader using each program's constant layout and sampler variants."""
     plats = tt["platforms"]
     if plats != [4]:
@@ -152,12 +152,14 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map):
         return i, result
 
     compiled = dict(map_programs(translate, variants))
-    (validate or require_valid)(p.source for p in compiled.values())
+    sources = {i: (named_source(p.source, types[variants[i][0]] in VS_TYPES) if symbols else p.source)
+               for i, p in compiled.items()}
+    (validate or require_valid)(sources.values())
     new = [params.get(i, s) for i, s in enumerate(subs)]
     new.extend([None] * (len(variants) - len(ids)))
     for i, result in compiled.items():
         source, _ = variants[i]
-        new[i] = build_metal_sub(subs[source], result.source, point_size=result.point_size)
+        new[i] = build_metal_sub(subs[source], sources[i], point_size=result.point_size)
     metal_params = {}
     for pidx, programs in users.items():
         for program in programs:

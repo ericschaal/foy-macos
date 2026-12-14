@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "vendor/metalport/tools"))
 from compute_shader.unityblob import VERSION, parse_program, write_program
 from dxbc_rdef import add_rdef
 from metal_check import require_valid
-from metalsub import build_metal_sub, prefix
+from metalsub import build_metal_sub, entry_name, named_source, prefix
 from xlate_all import unpack
 
 H2M = Path(os.environ.get("H2M", ROOT / ".build/graphics/bin/h2m"))
@@ -68,6 +68,19 @@ class PointMetadataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             unpack(b"[]\nxlatMtlMain")
 
+    def test_graphics_symbols_identify_stage_and_exact_body(self):
+        body = b"vertex float4 xlatMtlMain() { return float4(1); }"
+        named = named_source(body, True)
+        name = entry_name(named, True)
+        self.assertRegex(name, rb"^v[0-9a-f]{10}$")
+        self.assertEqual(named, named_source(body, True))
+        self.assertEqual(named.partition(b"\n")[2], body)
+        for data, vertex in [(named, False), (named + b"\n", True)]:
+            with self.assertRaises(ValueError):
+                entry_name(data, vertex)
+        with self.assertRaises(ValueError):
+            named_source(named, True)
+
 
 @unittest.skipUnless(H2M.is_file() or "H2M" in os.environ, "Build h2m or set H2M")
 class MetalPointTests(unittest.TestCase):
@@ -82,6 +95,13 @@ class MetalPointTests(unittest.TestCase):
         original = write_program(dict(version=VERSION, type=16, stats=[0] * 4, keywords=[],
                                       code=code, sourceMap=0, channels=[], tail=b""))
         packed = build_metal_sub(original, program.source, point_size=program.point_size)
+        named = named_source(program.source, True)
+        if os.environ.get("RUN_METAL_TESTS") == "1":
+            require_valid([named])
+        symbolic = build_metal_sub(original, named, point_size=program.point_size)
+        data = parse_program(symbolic)["code"]
+        self.assertEqual(data[48:60], entry_name(named, True) + b"\0")
+        self.assertEqual(data[60:-1], named)
         body = parse_program(packed)["code"]
         self.assertEqual(program.point_size, not (struct.unpack_from("<I", body, 36)[0] & 1))
         self.assertEqual(body[60:-1], program.source)

@@ -109,6 +109,16 @@ The coverage report records the geometry and direct vertex pass coordinates
 for each alternative. A later build may leave cached
 programs in `msl/`. Only the manifest identifies the current set.
 
+The [MetalPort packer](../vendor/metalport/tools/metalsub.py) assigns a
+stable Metal function name to each distinct vertex and fragment program.
+The first letter identifies the stage. Ten hex digits come from the SHA-256
+digest of the translated source before the entry definition. The build
+checks for collisions, verifies the Unity header against the source and
+resolves the symbol on the GPU. Shader operations stay unchanged. Look up
+the name from an Apple validation report in `.build/graphics/symbols.json`
+to find the full compiled source digest and every shader sharing that code.
+This works even when the pipeline label is empty.
+
 ## Optional pipeline linking
 
 After building the overlay, run `python graphics/links.py` with the graphics
@@ -241,11 +251,11 @@ three stripped shader tables and 51 compute shaders. The build produced
 
 On the same Mac, all 27,033 synthetic render pipelines linked successfully
 across 328 shader names, including one point pipeline and 27,032 triangle
-pipelines. All 64 MetalPort tests passed with
+pipelines. All 65 MetalPort tests passed with
 `RUN_METAL_TESTS=1`, including a synthetic pixel shader that reads one moved
 scalar twice through a mixed swizzle. The test verifies both neighboring
 registers and a separate buffer at the same offset retain their original reads.
-The seven staged-asset tests also check point-size declarations and header
+The eight staged-asset tests also check point-size declarations and header
 flags against vertex signatures, validate inline sampler declarations and
 confirm that texture-bound sampler indices match the compiled Metal slots.
 

@@ -3,6 +3,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <CommonCrypto/CommonDigest.h>
+#import "../vendor/metalport/tools/metal_entry.h"
 
 static NSString *validate(id<MTLDevice> device, MTLCompileOptions *options,
                           NSString *key, NSString *stage) {
@@ -22,7 +23,9 @@ static NSString *validate(id<MTLDevice> device, MTLCompileOptions *options,
     id<MTLLibrary> library = [device newLibraryWithSource:source options:options error:&error];
     if (!library) return error.localizedDescription ?: @"Metal compile failed";
     BOOL compute = [stage isEqualToString:@"compute"];
-    id<MTLFunction> fn = [library newFunctionWithName:(compute ? @"computeMain" : @"xlatMtlMain")];
+    NSString *entry = compute ? @"computeMain" : graphicsEntry(source);
+    if (!entry) return @"Malformed entry point";
+    id<MTLFunction> fn = [library newFunctionWithName:entry];
     if (!fn) return @"Entry point missing";
     if (compute) {
         id<MTLComputePipelineState> pipeline = [device newComputePipelineStateWithFunction:fn

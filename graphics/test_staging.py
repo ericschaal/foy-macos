@@ -12,6 +12,7 @@ import capabilities
 import compute_support
 import inject
 import links
+import metalsub
 import point_storage
 from compute_shader.rdef import params_from_common, merge
 from compute_shader.unityblob import parse_params, parse_program
@@ -27,6 +28,20 @@ def programs(tree, platform):
 
 
 class StagingTest(unittest.TestCase):
+    def test_graphics_symbols_resolve_to_the_complete_source_set(self):
+        root = BUILD / "msl"
+        manifest = json.loads((root / "sources.json").read_text())
+        symbols = json.loads((BUILD / "symbols.json").read_text())
+        graphics = {key for key, stage in manifest.items() if stage in ("vertex", "fragment")}
+        self.assertEqual(len(symbols), len(graphics))
+        self.assertEqual({row["sha256"] for row in symbols.values()}, graphics)
+        for symbol, row in symbols.items():
+            digest = row["sha256"]
+            payload = (root / (digest + ".metal")).read_bytes()
+            self.assertTrue(row["shaders"])
+            self.assertEqual(symbol.encode(), metalsub.entry_name(payload, manifest[digest] == "vertex"))
+            self.assertRegex(symbol, r"^[vf][0-9a-f]{10}$")
+
     def test_apple7_slots(self):
         # Apple's Metal Feature Set Tables, Apple7 function argument limits.
         limits = {b"buffer": 31, b"attribute": 31, b"texture": 128, b"sampler": 16}
