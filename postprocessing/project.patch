@@ -1,0 +1,19 @@
+--- a/Effects/AmbientOcclusion.cs
++++ b/Effects/AmbientOcclusion.cs
+@@ -164,2 +164,5 @@
+         {
++#if EXTERNAL_AMBIENT_OCCLUSION
++            return false;
++#else
+             bool state = enabled.value
+@@ -197,2 +200,3 @@
+             return state;
++#endif
+         }
+--- a/PostProcessLayer.cs
++++ b/PostProcessLayer.cs
+@@ -249,3 +249,3 @@
+             m_Camera.AddCommandBuffer(CameraEvent.BeforeLighting, m_LegacyCmdBufferBeforeLighting);
+-            m_Camera.AddCommandBuffer(CameraEvent.BeforeImageEffectsOpaque, m_LegacyCmdBufferOpaque);
++            m_Camera.AddCommandBuffer(CameraEvent.BeforeForwardAlpha, m_LegacyCmdBufferOpaque);
+             m_Camera.AddCommandBuffer(CameraEvent.BeforeImageEffects, m_LegacyCmdBuffer);
