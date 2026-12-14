@@ -15,11 +15,18 @@ namespace FoyDiagnostics
     {
         readonly bool flickerTest = Environment.GetEnvironmentVariable("FOY_PROBE_FLICKER") == "1";
         readonly bool temporalTest = Environment.GetEnvironmentVariable("FOY_PROBE_TEMPORAL") == "1";
+        readonly bool lightingTest = Environment.GetEnvironmentVariable("FOY_PROBE_LIGHTING") == "1";
         bool seriesStarted, seriesFinished, seriesFailed;
         AA? savedAA;
+        LightingCapture lighting;
 
         void RestoreAntialiasing()
         {
+            if (lighting != null)
+            {
+                lighting.Restore();
+                lighting = null;
+            }
             if (savedAA.HasValue)
             {
                 Preferences.Antialiasing = savedAA.Value;
@@ -29,7 +36,7 @@ namespace FoyDiagnostics
 
         bool CheckFlicker()
         {
-            if ((!flickerTest && !temporalTest) || !reload) return true;
+            if ((!flickerTest && !temporalTest && !lightingTest) || !reload) return true;
             if (seriesFailed) { StopHost("flicker_capture"); return false; }
             if (!seriesStarted && Now - readySince >= 5)
             {
@@ -50,7 +57,8 @@ namespace FoyDiagnostics
                     yield break;
                 var start = camera.transform.position;
                 var angle = camera.transform.rotation;
-                var modes = temporalTest
+                if (lightingTest) lighting = new LightingCapture(camera);
+                var modes = lightingTest ? new[] { AA.FastApproximateAntialiasing } : temporalTest
                     ? new[] { AA.FastApproximateAntialiasing, AA.TemporalAntialiasing }
                     : new[] { AA.None, AA.FastApproximateAntialiasing, AA.SubpixelMorphologicalAntialiasing };
                 if (temporalTest)
@@ -63,21 +71,24 @@ namespace FoyDiagnostics
                     if (!supported) yield break;
                 }
                 foreach (var mode in modes)
-                for (int pass = 0; pass < (temporalTest ? 2 : 1); ++pass)
+                for (int pass = 0; pass < (lightingTest ? LightingCapture.Cases.Length : temporalTest ? 2 : 1); ++pass)
                 {
-                    bool pan = pass == 1;
+                    bool pan = temporalTest && pass == 1;
                     int frameCount = temporalTest && !pan ? 120 : 90;
                     if (stopping || hostStep != "world" || readySince == 0) yield break;
                     // The game's PostEffectsQualityController applies the normal public setting.
                     // No ApplySettings call, so the preference file stays unchanged.
                     Preferences.Antialiasing = mode;
                     if (mode == AA.TemporalAntialiasing) layer.ResetHistory();
+                    if (lightingTest) lighting.Apply(pass);
                     yield return new WaitForSecondsRealtime(2);
                     if (stopping || !layer || !layer.isActiveAndEnabled || layer.antialiasingMode != mode)
                         yield break;
                     int w = Screen.width, h = Screen.height;
                     if (!(w == 1280 && h == 720) && !(temporalTest && w == 1920 && h == 1080)) yield break;
-                    string folder = Path.Combine(directory, (pan ? "pan-" : "aa-") + (int)mode);
+                    string folder = Path.Combine(directory, lightingTest ? LightingCapture.Cases[pass]
+                        : (pan ? "pan-" : "aa-") + (int)mode);
+                    string settings = lightingTest ? lighting.State(pass) : "";
                     Directory.CreateDirectory(folder);
                     var target = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
                     int completed = 0, jittered = 0, previousIndex = -1;
@@ -143,7 +154,9 @@ namespace FoyDiagnostics
                         target.Release();
                         Destroy(target);
                     }
-                    Emit(pan ? "pan" : "flicker", $"\"aa\":{(int)mode},\"count\":{completed},\"seconds\":{Number(Now - began)}," +
+                    if (lightingTest && settings != lighting.State(pass)) yield break;
+                    Emit(lightingTest ? "lighting" : pan ? "pan" : "flicker", settings +
+                         $"\"aa\":{(int)mode},\"count\":{completed},\"seconds\":{Number(Now - began)}," +
                          $"\"jittered\":{jittered},\"return_angle\":{Number(Quaternion.Angle(angle, camera.transform.rotation))}," +
                          $"\"travel\":{Number(travel)},\"turn\":{Number(turn)}," +
                          $"\"mip_limit\":{QualitySettings.globalTextureMipmapLimit},\"width\":{w},\"height\":{h}");

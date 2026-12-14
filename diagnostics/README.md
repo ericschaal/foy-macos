@@ -134,6 +134,11 @@ comparison. The observer checks that the original settings are restored.
 Use `--performance single` to retain one resolution and AA setting or
 `--performance compare` to vary only resolution.
 
+Use `--performance temporal` to compare FXAA with temporal AA at one
+resolution. FXAA runs first to avoid inheriting the temporal history and
+motion-vector workload. The report checks camera and display state, counts
+frames with active jitter and checks that the original settings returned.
+
 The [timing report](performance.py) separates observed frame intervals
 from the [Unity frame timing counters](https://docs.unity3d.com/2022.3/Documentation/Manual/frame-timing-manager.html).
 On Metal, the CPU and GPU can be busy on different frames at the same time.
@@ -177,6 +182,34 @@ sampling, motion-vector requests, camera displacement and return angle.
 The stationary and pan files are separate. Allow about 1.5 GiB at 720p
 or 3.3 GiB at 1080p. Keep the game window unchanged and avoid input until
 the diagnostic exits. The normal player contains no capture code.
+
+Run `python diagnostics/pan.py DIR` to compare the two recorded pans.
+It uses the intersection of steady, high-contrast points in both modes.
+The first returned frame is the first settled zero-yaw frame after the turn.
+The signed retention estimate describes residual contrast from the previous
+view after removing any global brightness offset.
+
+The M5 Pro results below used the Low preset and a 30 FPS cap. The
+captures were consecutive runs of the same view in a private host world.
+Wind and weather can change between runs. Both modes stayed near 29 FPS
+at this cap. These measurements do not establish maximum frame rate.
+
+| Render size | FXAA 6–14 Hz RMS | TAA 6–14 Hz RMS | Reduction | First returned frame, TAA retention |
+| --- | ---: | ---: | ---: | ---: |
+| 1280 × 720 | 2.082 | 0.707 | 66.0% | 0.68% |
+| 1920 × 1080 | 2.130 | 0.674 | 68.4% | 0.50% |
+
+Both stationary segments had no measured camera displacement or rotation.
+The camera rotated 7.2° and returned to its starting angle in both pans.
+All 210 frames in each TAA run used active temporal sampling. The comparison
+measures visible stability. The cause of any pulsing needs an independent
+test with temporal filtering disabled.
+
+For that check, `--reload --low-memory --lighting --seconds 360` captures
+ten sets of 90 frames at fixed FXAA. It changes one setting at a time,
+including temporary isolation of shadows, volumetric lighting and ambient
+occlusion. It repeats the control at the end. Allow about 3.1 GiB for the
+uncompressed frames. Settings are restored in memory on completion or exit.
 
 ### Interpreting errors
 

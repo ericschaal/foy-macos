@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from .host import (LOW_SETTINGS, check_flicker, check_temporal, evaluate, gameplay_metrics, memory_report,
+from .host import (LOW_SETTINGS, check_flicker, check_lighting, check_temporal, evaluate, gameplay_metrics, memory_report,
                    phase_counts, prepare_low_memory, verify_profile)
 from compatibility.metal_log import Validation
 
@@ -93,6 +93,29 @@ class PrivateProfileTests(unittest.TestCase):
             modified = rows.copy()
             modified[index] = dict(rows[index], **change)
             self.assertFalse(verify(modified))
+
+    def test_isolated_lighting_cases_need_fixed_aa_and_a_repeat_control(self):
+        baseline = dict(event="lighting", aa=1, count=90, travel=0, turn=0, width=1280, height=720,
+                        mip_limit=2, fog_active=True, volume=2, blur_scattering=True, blur_light=False,
+                        occlusion_active=True, occlusion=2, resolution=1, shadow=1, shadows=2, filter=0)
+        rows = [dict(baseline, case="reference"),
+                dict(baseline, case="scattering", volume=1, blur_scattering=False),
+                dict(baseline, case="lighting", volume=3, blur_light=True),
+                dict(baseline, case="ambient", occlusion=3, resolution=0),
+                dict(baseline, case="shadow", shadow=3),
+                dict(baseline, case="filter", filter=2),
+                dict(baseline, case="shadowless", shadows=0),
+                dict(baseline, case="volume-off", fog_active=False),
+                dict(baseline, case="ambient-off", occlusion_active=False),
+                dict(baseline, case="repeat")]
+        self.assertTrue(check_lighting(rows))
+        self.assertFalse(check_lighting(rows[:-1]))
+        for i, change in [(0, dict(filter=2)), (1, dict(blur_scattering=True)), (2, dict(aa=3)),
+                          (3, dict(resolution=1)), (4, dict(occlusion=3)), (6, dict(shadows=2)),
+                          (7, dict(fog_active=True)), (8, dict(turn=.2)), (9, dict(travel=.05))]:
+            modified = rows.copy()
+            modified[i] = dict(rows[i], **change)
+            self.assertFalse(check_lighting(modified))
 
     def test_memory_report_tracks_only_measured_bytes(self):
         self.assertEqual(memory_report("  1234  maximum resident set size\n"

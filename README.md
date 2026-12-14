@@ -26,6 +26,29 @@ For a smaller unified memory budget, try 1280 × 720, Low or Medium and a
 open "out/Survival Fountain of Youth.app" --args -screen-fullscreen 0 -screen-width 1280 -screen-height 720
 ```
 
+### Temporal anti-aliasing
+
+The game includes temporal anti-aliasing (TAA), but the original graphics
+menu offers only Off, FXAA and SMAA. With the game closed, use the local
+settings command from this folder to check or change the selection.
+
+```sh
+python3 mac_settings.py --status
+python3 mac_settings.py --aa taa
+```
+
+Only the saved `Antialiasing` setting changes. Use `python3 mac_settings.py
+--restore` to return to the original setting. While TAA is active the menu
+displays Off. Applying graphics changes there can reset TAA. If that
+happens, quit the game and run the TAA command again.
+
+On the M5 Pro, TAA reduced rapid brightness variation in a stationary
+foliage crop by 66% at 720p and 68% at 1080p compared with FXAA on Low.
+It left a small trail after a sudden camera turn. See the [measurements
+and limitations](diagnostics/README.md#measuring-foliage-shimmer).
+
+### Online co-op
+
 Use the in-game Multiplayer menu with the same region and game version on
 both computers. The matching Photon version is `Coop_1842`. A private Mac
 host has connected to the online service, entered the Island of Hope, saved

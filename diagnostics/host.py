@@ -169,8 +169,33 @@ def check_temporal(events, width, height):
                for r in rows)
 
 
+def check_lighting(events):
+    rows = [e for e in events if e["event"] == "lighting"]
+    variants = [
+        ("reference", {}),
+        ("scattering", dict(volume=1, blur_scattering=False)),
+        ("lighting", dict(volume=3, blur_light=True)),
+        ("ambient", dict(occlusion=3, resolution=0)),
+        ("shadow", dict(shadow=3)),
+        ("filter", dict(filter=2)),
+        ("shadowless", dict(shadows=0)),
+        ("volume-off", dict(fog_active=False)),
+        ("ambient-off", dict(occlusion_active=False)),
+        ("repeat", {}),
+    ]
+    if [r["case"] for r in rows] != [name for name, _ in variants]:
+        return False
+    expected = dict(aa=1, count=90, width=1280, height=720, mip_limit=2, volume=2,
+                    fog_active=True, blur_light=False, blur_scattering=True,
+                    occlusion_active=True, occlusion=2, resolution=1,
+                    shadow=rows[0]["shadow"], filter=rows[0]["filter"], shadows=rows[0]["shadows"])
+    return all((expected | change).items() <= r.items() and (not change or (expected | change) != expected)
+               and 0 <= r["travel"] < .05 and 0 <= r["turn"] < .1
+               for r, (_, change) in zip(rows, variants, strict=True))
+
+
 def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12, flicker=False,
-        performance=None, temporal=False):
+        performance=None, temporal=False, lighting=False):
     exe, version, identifier = check_bundle(host=True)
     if subprocess.run(["/usr/bin/pgrep", "-x", exe.name], stdout=subprocess.DEVNULL).returncode != 1:
         raise RuntimeError("Cannot confirm that the game is closed. Skipping the private host test.")
@@ -187,6 +212,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                FOY_PROBE_LOOK="1" if look else "0",
                FOY_PROBE_FLICKER="1" if flicker else "0",
                FOY_PROBE_TEMPORAL="1" if temporal else "0",
+               FOY_PROBE_LIGHTING="1" if lighting else "0",
                FOY_PROBE_PERFORMANCE=("1" if performance == "single" else performance or ""),
                FOY_PROBE_PLAY_SECONDS=str(play_seconds),
                FOY_PROBE_SCREENSHOTS="1" if capture else "0")
@@ -215,6 +241,8 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
         tests["flicker"] = check_flicker(events)
     if temporal:
         tests["temporal"] = check_temporal(events, width, height)
+    if lighting:
+        tests["lighting"] = check_lighting(events)
     kinds = Counter(e["category"] for e in events if e["event"] == "unity_log" and e["severity"] != "Warning")
     errors = max([int(r.get("errors", 0)) for r in events] + [sum(kinds.values())])
     report = dict(checks=tests, version=version, reload=reload, return_code=result.returncode,
@@ -227,7 +255,8 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
         report.update(memory_report(stats.read_text()))
     if performance:
         from diagnostics.performance import performance_report
-        comparison = performance_report(events, compare=performance == "compare", matrix=performance == "matrix")
+        comparison = performance_report(events, compare=performance == "compare", matrix=performance == "matrix",
+                                        temporal=performance == "temporal")
         report["performance"] = comparison
         tests["performance"] = comparison["ok"]
         report["ok"] &= comparison["ok"]
@@ -251,7 +280,9 @@ if __name__ == "__main__":
     parser.add_argument("--play-seconds", type=int, default=12, help="Require 12 to 180 seconds of control")
     parser.add_argument("--flicker", action="store_true", help="Record 90 private game frames at each AA mode")
     parser.add_argument("--temporal", action="store_true", help="Compare FXAA and TAA at rest and during a pan")
-    parser.add_argument("--performance", choices=("single", "compare", "matrix"), help="Time uncapped private gameplay")
+    parser.add_argument("--lighting", action="store_true", help="Compare lighting, shadows and filtering at fixed FXAA")
+    parser.add_argument("--performance", choices=("single", "compare", "matrix", "temporal"),
+                        help="Time uncapped private gameplay")
     args = parser.parse_args()
     if not 60 <= args.seconds <= 600:
         parser.error("Use a timeout from 60 through 600 seconds")
@@ -261,9 +292,12 @@ if __name__ == "__main__":
         parser.error("--flicker uses --reload --low-memory without --look or --capture")
     if args.temporal and (not args.reload or args.flicker or args.performance or args.look or args.capture):
         parser.error("--temporal requires --reload without other capture or timing modes")
+    if args.lighting and (not args.reload or not args.low_memory or args.flicker or args.temporal or
+                          args.performance or args.look or args.capture):
+        parser.error("--lighting requires --reload --low-memory without other capture or timing modes")
     if args.performance and (not args.reload or args.validate or args.flicker or args.look or args.capture):
         parser.error("--performance measures a reloaded world without validation, view changes or captures")
     if not 12 <= args.play_seconds <= 180 or args.play_seconds >= args.seconds:
         parser.error("Use 12 to 180 seconds of play and leave time for loading and exit")
     raise SystemExit(run(args.seconds, args.reload, args.capture, args.validate, args.look,
-                         args.low_memory, args.play_seconds, args.flicker, args.performance, args.temporal))
+                         args.low_memory, args.play_seconds, args.flicker, args.performance, args.temporal, args.lighting))
