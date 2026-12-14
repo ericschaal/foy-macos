@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import dnfile
 
@@ -46,6 +47,24 @@ class PostProcessingTests(unittest.TestCase):
         self.assertLess(calls.index("SetAntialiasing"), calls.index("SetLegacyCameraFlags"))
         self.assertEqual(image.new_fields, set.union(*verify.FIELDS.values()))
         self.assertEqual(set(image.additions), set.union(*verify.HELPERS.values()))
+
+    def test_native_imports_only_use_the_exact_integer_bridge(self):
+        tables = self.port.net.mdtables
+        verify.check_native(self.original.net.mdtables, False)
+        verify.check_native(tables, True)
+        self.assertEqual({str(row.ImportName) for row in tables.ImplMap},
+                         {"FOYBeginShaderPreparation", "FOYShaderPreparationProgress", "FOYEndShaderPreparation"})
+        begin, = [r for r in tables.ImplMap if str(r.ImportName) == "FOYBeginShaderPreparation"]
+        method = begin.MemberForwarded.row
+        # Change only parsed metadata, never the staged DLL.
+        for target, attr, value in ((begin.ImportScope.row, "Name", "external"),
+                                    (begin, "ImportName", "FOYEndShaderPreparation"),
+                                    (begin.struct, "MappingFlags", 0x200),
+                                    (method.Signature, "value", bytes.fromhex("00 03 01 08 08 08")),
+                                    (method.struct, "Flags", 0x2096),
+                                    (method.struct, "ImplFlags", 0)):
+            with self.subTest(field=attr), patch.object(target, attr, value), self.assertRaises(ValueError):
+                verify.check_native(tables, True)
 
     def test_policy_with_camera_stand_ins(self):
         build.runtime.check_compiler()

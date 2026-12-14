@@ -13,6 +13,7 @@ namespace UnityEngine.Rendering.PostProcessing
     {
         public static RuntimePlatform platform;
         public static string dataPath;
+        public static bool isBatchMode;
     }
 
     class Resource
@@ -62,7 +63,7 @@ namespace UnityEngine.Rendering.PostProcessing
         {
             s_LocalAA = null;
             s_Prewarm = false;
-            s_WarmFull = false;
+            s_WarmFull = s_WarmAutomatic = false;
             s_WarmRows = null;
             s_WarmGroups = null;
             s_WarmVariants = 0;

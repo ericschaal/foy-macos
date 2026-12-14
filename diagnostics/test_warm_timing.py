@@ -115,6 +115,14 @@ class TimingOptions(unittest.TestCase):
         joined = dict(event="status", photon_state="JoinedLobby")
         self.assertFalse(warmup_report([joined] + full, enabled=True, prepare=True)["ok"])
         self.assertFalse(warmup_report(full, enabled=True)["ok"])
+        automatic = [dict(r, automatic=True) if r is not click else click for r in full]
+        report = warmup_report(automatic, enabled=True)
+        self.assertTrue(report["ok"] and report["automatic"] and report["prepare"])
+        self.assertFalse(warmup_report(automatic, enabled=True, prepare=True)["ok"])
+        self.assertFalse(warmup_report([joined] + automatic, enabled=True)["ok"])
+        for field in (dict(automatic=False), dict(startup=1), dict(limited=1), dict(variants=41),
+                      dict(submitted_rows=39), dict(automatic=1), dict(prepare=False)):
+            self.assertFalse(warmup_report([dict(automatic[0], **field)] + automatic[1:], enabled=True)["ok"])
         for n in (39, 41, None):
             full[0]["submitted_rows"] = n
             self.assertFalse(warmup_report(full, enabled=True, prepare=True)["ok"])

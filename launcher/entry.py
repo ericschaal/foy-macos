@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 import tempfile
 
@@ -12,12 +13,48 @@ from .build import HERE, ROOT, TARGET, compiler
 
 UNITY = "@executable_path/../Frameworks/UnityPlayer.dylib"
 OPTION = "-max-async-pso-job-count"
-SOURCES = ("ReadSettings.h", "ReadSettings.m", "PlayerEntry.mm")
+SOURCES = ("ReadSettings.h", "ReadSettings.m", "PlayerEntry.mm", "Preparation.m",
+           "PreparationStore.h", "PreparationStore.m", "ShaderProgress.m")
+BRIDGE = {"_FOYBeginShaderPreparation", "_FOYShaderPreparationProgress", "_FOYEndShaderPreparation"}
 
 
 def _compile(output, player):
     subprocess.run([*compiler(), HERE / "ReadSettings.m", HERE / "PlayerEntry.mm",
-                    player, "-lc++", "-framework", "Foundation", "-o", output], check=True)
+                    HERE / "Preparation.m", HERE / "PreparationStore.m", player, "-lc++",
+                    "-Wl,-export_dynamic", "-framework", "Foundation", "-framework", "Metal",
+                    "-o", output], check=True)
+    symbols = subprocess.check_output(["xcrun", "nm", "-gU", output], text=True)
+    if not BRIDGE <= {line.split()[-1] for line in symbols.splitlines() if line.strip()}:
+        raise ValueError("Missing Unity startup preparation exports")
+
+
+def _helper(contents, work):
+    """Test the cache and pipe protocol without opening AppKit during conversion."""
+    appkit = ["-framework", "AppKit", "-framework", "Foundation"]
+    store = work / "CheckStore"
+    subprocess.run([*compiler(), HERE / "PreparationStore.m", HERE / "StoreTests.m",
+                    "-framework", "Foundation", "-framework", "Metal", "-o", store], check=True)
+    subprocess.run([store, work], check=True, timeout=15)
+    checks = work / "CheckProgress"
+    subprocess.run([*compiler(), HERE / "ProgressTests.m", *appkit, "-o", checks], check=True)
+    subprocess.run([checks], check=True, timeout=10)
+    # Test the helper in isolation. Starting code from inside a partially
+    # assembled Unity bundle can block on assessment of its large resources.
+    helper = work / "FOYShaderProgress"
+    subprocess.run([*compiler(), HERE / "ShaderProgress.m", *appkit, "-o", helper], check=True)
+    subprocess.run(["codesign", "--force", "--timestamp=none", "-s", "-", helper], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", helper], check=True)
+    read, write = os.pipe()
+    with os.fdopen(read, "rb") as stream:
+        with os.fdopen(write, "wb") as producer:
+            producer.write(b"0\n4\n12\n")
+        subprocess.run([helper, "12"], stdin=stream, timeout=15, check=True)
+    target = contents / "Helpers" / helper.name
+    target.parent.mkdir()
+    shutil.copyfile(helper, target)
+    target.chmod(0o755)
+    subprocess.run(["codesign", "--verify", "--strict", target], check=True)
+    return hashlib.sha256(target.read_bytes()).hexdigest()
 
 
 def _fixture(work):
@@ -81,6 +118,7 @@ def build(executable: Path, unity: Path) -> dict:
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=scratch, prefix="entry-") as work:
         cases = _fixture(Path(work))
+        helper_digest = _helper(executable.parent.parent, Path(work))
     with tempfile.TemporaryDirectory(dir=executable.parent, prefix=".entry-") as work:
         binary = Path(work) / executable.name
         _compile(binary, unity)
@@ -91,4 +129,5 @@ def build(executable: Path, unity: Path) -> dict:
         binary.chmod(0o755)
         move_exclusive(binary, executable)
     return dict(target=TARGET, unity=UNITY, option=OPTION, value="1", fixture_cases=cases,
+                progress_helper_sha256=helper_digest,
                 sources={name: hashlib.sha256((HERE / name).read_bytes()).hexdigest() for name in SOURCES})

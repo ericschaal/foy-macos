@@ -1,5 +1,6 @@
 """Build a scene-only ARM64 graphics test without game or platform initialization."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import plistlib
@@ -123,6 +124,8 @@ def build(bundle, scenes, linked_test=False, *, player=APP, warmup_lab=False):
     for directory in ("Frameworks", "MacOS", "MonoBleedingEdge", "Resources/MainMenu.nib",
                       "Resources/Data/Resources"):
         shutil.copytree(src / directory, root / directory)
+    if warmup_lab and (src / "Helpers").is_dir():
+        shutil.copytree(src / "Helpers", root / "Helpers")
     for file in ("PlayerIcon.icns", "unity default resources", "Data/boot.config"):
         clone(src / "Resources" / file, resources / file)
     # Interactive releases are fully self-contained. Fast lab runs can reuse
@@ -151,6 +154,13 @@ def build(bundle, scenes, linked_test=False, *, player=APP, warmup_lab=False):
         (resources / "FOYWarmup.tsv").write_bytes(for_islands(payload, receipt, tuple(scenes)))
     managed(source, data)
     info = plistlib.loads((src / "Info.plist").read_bytes())
+    if warmup_lab and "FOYShaderWarmupKey" in info:
+        # A lab route can remap the masks. Keep it separate from the playable app.
+        info["FOYShaderWarmupKey"] = hashlib.sha256(
+            bytes.fromhex(info["FOYShaderWarmupKey"]) + (resources / "FOYWarmup.tsv").read_bytes()).hexdigest()
+    else:
+        info.pop("FOYShaderWarmupKey", None)
+        info.pop("FOYShaderWarmupRows", None)
     info.update(CFBundleName=TITLE, CFBundleDisplayName=TITLE, CFBundleIdentifier=IDENTIFIER,
                 CFBundleExecutable="IslandView", CFBundleGetInfoString=TITLE, NSHighResolutionCapable=True)
     (root / "MacOS" / EXE).rename(root / "MacOS/IslandView")

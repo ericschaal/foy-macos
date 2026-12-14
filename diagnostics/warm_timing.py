@@ -23,14 +23,17 @@ def warmup_report(events, *, enabled, prepare=False):
         rows = [r for r in events if r.get("event") == "shader_warmup"]
         _check([r.get("stage") for r in rows] == ["title", "control", "playable"])
         last = rows[-1]
+        automatic = rows[0].get("automatic", False)
+        _check(type(automatic) is bool and (not automatic or enabled and not prepare))
+        full = prepare or automatic
         fields = ("rows", "startup", "calls", "variants", "failed", "limited")
         for r in rows:
             _check(all(type(r[k]) is int and r[k] >= 0 for k in fields))
             _check(all(type(r[k]) in (float, int) and math.isfinite(r[k]) for k in ("total_ms", "longest_ms")))
             _check(0 <= r["longest_ms"] <= r["total_ms"] and r["startup"] <= r["calls"])
             _check(r["calls"] <= r["variants"] <= 8 * r["calls"])
-            _check(r.get("prepare", False) is prepare)
-            if prepare or "submitted_rows" in r:
+            _check(r.get("prepare", False) is full and r.get("automatic", False) is automatic)
+            if full or "submitted_rows" in r:
                 _check(type(r["submitted_rows"]) is int and
                        0 <= r["submitted_rows"] <= min(r["rows"], r["variants"]))
         timing = {k: last[k] for k in (*fields, "total_ms", "longest_ms")}
@@ -40,20 +43,21 @@ def warmup_report(events, *, enabled, prepare=False):
         deferred = enabled and rows[0]["startup"] == 0 and rows[0]["limited"] > 0
         if enabled:
             ok &= (last["rows"] > 0 and last["calls"] > 0
-                   and (rows[0]["startup"] > 0 or deferred and not prepare))
+                   and (rows[0]["startup"] > 0 or deferred and not full))
         else:
             ok &= all(not r[k] for r in rows for k in timing)
-        if prepare:
+        if full:
             # Only the observation before the first multiplayer click can
             # establish coverage before joining. Older probes sampled later.
             click = next((i for i, e in enumerate(events)
                           if e.get("event") == "action" and e.get("menu") == "coop"), -1)
-            ok &= (enabled and events.index(rows[0]) < click
+            ok &= (enabled and rows[0]["startup"] == rows[0]["calls"] and not rows[0]["limited"]
+                   and rows[0]["variants"] == last["rows"] and events.index(rows[0]) < click
                    and not any(e.get("event") == "status" and
                                (e.get("photon_state") == "JoinedLobby" or e.get("in_room"))
                                for e in events[:click])
                    and all(r["submitted_rows"] == last["rows"] for r in rows))
-        return dict(ok=ok, requested=enabled, prepare=prepare, title_calls=rows[0]["calls"],
+        return dict(ok=ok, requested=enabled, prepare=full, automatic=automatic, title_calls=rows[0]["calls"],
                     startup_budget_exhausted_before_first_call=deferred,
                     title_rows=rows[0].get("submitted_rows"), submitted_rows=last.get("submitted_rows"), **timing)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):

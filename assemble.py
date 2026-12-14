@@ -20,6 +20,7 @@ from runtime import ROOT, PLAYER, PAYLOAD, LIBS, PATCHED, COMPILER_FILES, check_
 from steam import build as steam_package
 import source_check
 from compatibility import gpui, meshes
+from converter import preparation
 from input import build as input_package
 
 BUILD = ROOT / ".build"
@@ -240,6 +241,7 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
     report["input"] = read_json(input_package.BUILD / "verification.json")
     package = None
     if fixes:
+        report["fixes"]["controls"].append(preparation.CAPABILITY)
         from postprocessing import build as post
         package = post.verify_stage()
         report["postprocessing"] = read_json(post.BUILD / "verification.json")
@@ -336,6 +338,9 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
                 CFBundleVersion=report["steam_build"], CFBundleShortVersionString="1.0",
                 LSMinimumSystemVersion="11.0", LSApplicationCategoryType="public.app-category.games",
                 NSAppSleepDisabled=True, NSHighResolutionCapable=True)
+    if fixes:
+        info.update(FOYShaderWarmupKey=preparation.build_key(report),
+                    FOYShaderWarmupRows=report["warmup"]["rows"])
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     if fixes:
         # Unity's Metal job count is a startup option. This tiny native

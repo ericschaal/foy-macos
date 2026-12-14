@@ -15,13 +15,20 @@ CHANGES = {
     "PostProcessLayer.RenderFinalPass": 2,
     "RuntimeUtilities.IsTemporalAntialiasingActive": 1,
 }
+# ECMA-335 method signatures. All arguments are int32. Only Begin returns int32.
+NATIVE = {
+    "FOYBeginShaderPreparation": bytes.fromhex("00 03 08 08 08 08"),
+    "FOYShaderPreparationProgress": bytes.fromhex("00 01 01 08"),
+    "FOYEndShaderPreparation": bytes.fromhex("00 01 01 08"),
+}
 HELPERS = {
     LAYER: {"EffectiveAntialiasing", "SetAntialiasing", "TryLocalAntialiasing"},
     UTIL: {"LocalAntialiasing", "ParseLocalAntialiasing", "ReadLocalAntialiasing", "GameBundle",
-           "HasParallelWarmup", "BeginWarmup", "WarmLayout", "WarmScene", "WarmResident", "WarmBatch"},
+           "HasParallelWarmup", "BeginWarmup", "WarmLayout", "WarmScene", "WarmResident", "WarmBatch",
+           "WarmRequests", "WarmComplete", *NATIVE},
 }
 FIELDS = {LAYER: {"m_HasLocalAA", "m_LocalAA"},
-          UTIL: {"s_LocalAA", "s_Prewarm", "s_WarmFull", "s_WarmRows", "s_WarmMasks", "s_WarmLayouts",
+          UTIL: {"s_LocalAA", "s_Prewarm", "s_WarmFull", "s_WarmAutomatic", "s_WarmRows", "s_WarmMasks", "s_WarmLayouts",
                  "s_WarmIds", "s_WarmGroups", "s_WarmCalls", "s_WarmVariants", "s_WarmStartup",
                  "s_WarmFailed", "s_WarmLimited", "s_WarmTime", "s_WarmMax"}}
 
@@ -29,6 +36,28 @@ FIELDS = {LAYER: {"m_HasLocalAA", "m_LocalAA"},
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def check_native(t, policy):
+    """Only private static imports from the main executable may extend the renderer."""
+    expected = NATIVE if policy else {}
+    modules = [str(m.Name) for m in t.ModuleRef or ()]
+    require(modules == (["__Internal"] if policy else []) and not t.FieldMarshal, "Unexpected native module or marshal")
+    methods = {i for i, method in enumerate(t.MethodDef, 1) if method.Flags.mdPinvokeImpl}
+    actual = {}
+    for row in t.ImplMap or ():
+        target = row.MemberForwarded
+        name = str(row.ImportName)
+        require(row.ImportScope.row_index == 1 and row.struct.MappingFlags == 0x100
+                and target.table.number == 6 and target.row_index in methods and name not in actual,
+                "Unexpected native binding")
+        method = target.row
+        # PinvokeImpl | HideBySig | Static | Private, with PreserveSig and no body.
+        require(str(method.Name) == name and method.struct.Flags == 0x2091
+                and method.struct.ImplFlags == 0x80 and not method.Rva, "Unexpected native method")
+        methods.remove(target.row_index)
+        actual[name] = method.Signature.value
+    require(not methods and actual == expected, "Unexpected native imports or signatures")
 
 
 def signature(blob, refs, *, type_spec=False):
@@ -88,6 +117,7 @@ class Image:
     def __init__(self, pe, *, forwarded=None, policy=False):
         self.pe = pe
         t = pe.net.mdtables
+        check_native(t, policy)
         self.tokens = {}
         self.methods = {}
         self.additions = {}
@@ -134,6 +164,7 @@ class Image:
                     params.append((p.row.Sequence, str(p.row.Name), p.row.struct.Flags))
                 if policy and name in HELPERS.get(owner, ()):
                     require(r.Flags.mdPrivate or r.Flags.mdAssem, f"Public policy method {name}")
+                    require(name not in self.additions, f"Duplicate policy method {name}")
                     self.additions[name] = key
                 else:
                     self.api[key] = (r.struct.Flags, r.struct.ImplFlags, params)

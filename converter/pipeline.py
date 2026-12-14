@@ -10,13 +10,13 @@ import tempfile
 
 from paths import APP_NAME, ROOT
 import source_check
-from . import environment, publish, settings
+from . import environment, preparation, publish, settings
 
 
 BUILD = environment.BUILD
 TESTS = (
     "test_runtime", "test_source_check", "test_mac_settings", "test_maintenance", "test_assembly",
-    "converter.test_settings", "converter.test_publish", "converter.test_cli",
+    "converter.test_settings", "converter.test_publish", "converter.test_cli", "converter.test_preparation",
     "compatibility.test_audit", "compatibility.test_mesh_access", "compatibility.test_managed_mesh",
     "compatibility.test_gpui", "diagnostics.test_lobby", "diagnostics.test_host",
     "diagnostics.test_crossplay", "diagnostics.test_errors", "diagnostics.test_flicker", "diagnostics.test_pan",
@@ -88,7 +88,8 @@ def _warmup(directory, manifest, *, scenes):
     if not isinstance(controls, list) or not all(isinstance(c, str) for c in controls):
         raise ValueError("Invalid Metal warmup capabilities")
     catalog = "prepare-shaders" in controls
-    if not catalog and "prewarm" not in controls and "warmup" not in manifest and not os.path.lexists(plan):
+    if (not catalog and "prewarm" not in controls and preparation.CAPABILITY not in controls
+            and "warmup" not in manifest and not os.path.lexists(plan)):
         return None  # Older conversions have no plan.
     meta = manifest.get("warmup")
     if ("prewarm" not in controls or not isinstance(meta, dict) or not plan.is_file()
@@ -155,6 +156,7 @@ def _warmup(directory, manifest, *, scenes):
             raise ValueError("Metal warmup shader catalog differs from the plan")
         if indexed:
             _check_shader_catalog(refs, by_index)
+    preparation.verify(directory / APP_NAME / "Contents", manifest, len(rows))
     return dict(backend=meta["backend"], rows=len(rows), scenes=scenes, shader_names=len(names),
                 covered_references=covered, references=total)
 

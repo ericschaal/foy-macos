@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.SceneManagement;
@@ -19,8 +20,17 @@ namespace UnityEngine.Rendering.PostProcessing
         static Dictionary<string, VertexAttributeDescriptor[]> s_WarmLayouts;
         // Passive counters are read only by the separate diagnostic host.
         static int s_WarmCalls, s_WarmVariants, s_WarmStartup, s_WarmFailed, s_WarmLimited;
-        static bool s_WarmFull;
+        static bool s_WarmFull, s_WarmAutomatic;
         static double s_WarmTime, s_WarmMax;
+
+#if UNITY_STANDALONE_OSX
+        [DllImport("__Internal")]
+        private static extern int FOYBeginShaderPreparation(int total, int force, int batch);
+        [DllImport("__Internal")]
+        private static extern void FOYShaderPreparationProgress(int submitted);
+        [DllImport("__Internal")]
+        private static extern void FOYEndShaderPreparation(int success);
+#endif
 
         // Without positive parallel PSO jobs this player can run the actual
         // vertex programs on zero-filled dummy geometry. Never take that path.
@@ -45,8 +55,8 @@ namespace UnityEngine.Rendering.PostProcessing
             try
             {
                 string[] args = Environment.GetCommandLineArgs();
-                s_WarmFull = Array.IndexOf(args, "-foy-prepare-shaders") > 0;
-                if (!s_Prewarm && !s_WarmFull) return;
+                bool force = Array.IndexOf(args, "-foy-prepare-shaders") > 0;
+                if (!s_Prewarm && !force) return;
                 if (!HasParallelWarmup(args) || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal) return;
                 double start = Time.realtimeSinceStartupAsDouble;
                 var bundle = GameBundle(dataPath);
@@ -60,6 +70,7 @@ namespace UnityEngine.Rendering.PostProcessing
                 var masks = new long[lines.Length];
                 var layouts = new Dictionary<string, VertexAttributeDescriptor[]>(StringComparer.Ordinal);
                 var names = new Dictionary<string, string>(StringComparer.Ordinal);
+                var requests = new HashSet<string>(StringComparer.Ordinal);
                 var batches = new List<List<int>>();
                 var open = new Dictionary<string, List<int>>(StringComparer.Ordinal);
                 for (int i = 0; i < lines.Length; ++i)
@@ -73,6 +84,8 @@ namespace UnityEngine.Rendering.PostProcessing
                     if (asset.Length != 4 || string.CompareOrdinal(asset, "8191") > 0) return;
                     foreach (char c in asset) if (c < '0' || c > '9') return;
                     if (names.TryGetValue(asset, out var name) && name != row[2]) return;
+                    // A request used by several scenes has one combined mask.
+                    if (!requests.Add(lines[i].Substring(row[0].Length + 1))) return;
                     names[asset] = row[2];
                     if (!layouts.ContainsKey(row[3]))
                     {
@@ -99,14 +112,48 @@ namespace UnityEngine.Rendering.PostProcessing
                 s_WarmLayouts = layouts;
                 s_WarmIds = new HashSet<long>();
                 SceneManager.sceneLoaded += WarmScene;
-                WarmResident(-1, start);
-                s_WarmStartup = s_WarmCalls;
+                bool native = false;
+                try { native = FOYBeginShaderPreparation(rows.Length, force ? 1 : 0, Application.isBatchMode ? 1 : 0) == 1; }
+                catch (Exception) { } // Older entries can still use the launch flag.
+                s_WarmAutomatic = native && !force;
+                s_WarmFull = force || native;
+                bool complete = false;
+                try
+                {
+                    WarmRequests(-1, start, s_WarmFull, native);
+                    s_WarmStartup = s_WarmCalls;
+                    complete = s_WarmFull && WarmComplete();
+                }
+                finally
+                {
+                    if (s_WarmFull)
+                    {
+                        try { FOYEndShaderPreparation(complete ? 1 : 0); }
+                        catch (Exception) { } // Completion tracking must never prevent play.
+                    }
+                }
             }
             catch (Exception)
             {
                 // Optional optimization. Keep AA and the ordinary rendering path.
                 ++s_WarmFailed;
             }
+        }
+
+        static bool WarmComplete()
+        {
+            int total = s_WarmRows.Length;
+            if (s_WarmFailed != 0 || s_WarmLimited != 0 || s_WarmVariants != total || s_WarmIds.Count != total)
+                return false;
+            // Count each planned row exactly once, even if a shader instance changed.
+            var seen = new bool[total];
+            foreach (long key in s_WarmIds)
+            {
+                int row = (int)(key >> 32);
+                if ((uint)row >= (uint)total || seen[row]) return false;
+                seen[row] = true;
+            }
+            return true;
         }
 
         static VertexAttributeDescriptor[] WarmLayout(string hex)
@@ -179,12 +226,12 @@ namespace UnityEngine.Rendering.PostProcessing
             s_WarmVariants += accepted;
         }
 
-        static void WarmResident(long mask, double start)
+        // Scene callbacks and the lab's later scans never report startup progress.
+        static void WarmResident(long mask, double start) => WarmRequests(mask, start, false, false);
+
+        static void WarmRequests(long mask, double start, bool full, bool progress)
         {
             // No renderer traversal, no material clones, no graphics state changes.
-            // Only an explicit, one-launch preparation can wait through
-            // the entire cold list. Scene callbacks always stay bounded.
-            bool full = mask == -1 && s_WarmFull;
             double deadline = full ? double.PositiveInfinity : start + (mask == -1 ? 2.0 : 0.25);
             int batchSize = mask == -1 ? 8 : 2;
             // A fast submitter can enqueue more work than the driver can
@@ -247,7 +294,13 @@ namespace UnityEngine.Rendering.PostProcessing
                         if (!shader.isSupported) break;
                         if (!collection) collection = new ShaderVariantCollection();
                         int end = Math.Min(j + Math.Min(batchSize, remaining), pending.Count);
+                        int before = s_WarmVariants;
                         WarmBatch(shader, collection, pending, j, end);
+                        if (progress && s_WarmVariants > before)
+                        {
+                            try { FOYShaderPreparationProgress(s_WarmVariants); }
+                            catch (Exception) { progress = false; ++s_WarmFailed; }
+                        }
                         if (end < pending.Count && end < j + batchSize)
                         {
                             ++s_WarmLimited;

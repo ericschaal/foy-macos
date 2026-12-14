@@ -42,7 +42,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     _prewarm.enabled = enabled && _store.supportsPrewarm;
     _warmupHint.stringValue = enabled && !_store.supportsPrewarm ?
         @"Update the game with the converter to enable this option." :
-        @"May reduce stutter. Loading may take longer.";
+        @"First launch shows progress and may take a few minutes.";
     _save.title = _store && !_store.values ? @"Retry" : @"Save";
     _save.enabled = !_preview && (!_store.values || ![_store.values isEqual:self.selected]);
     _reset.enabled = enabled && ![self.selected isEqual:FOYDefaults()];
