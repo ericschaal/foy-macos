@@ -60,15 +60,23 @@ materials, changes camera settings or forces a graphics preset. It retains
 only the plan and the combinations already requested for each live shader
 instance. Temporary variant collections are destroyed after use.
 
-Each synchronous submission groups up to eight variants at startup and
+The [native entry point](../launcher/README.md) selects Unity's parallel
+pipeline creation path at launch. The package checks for a positive
+worker count before calling Unity. An absent, malformed, duplicate or
+nonpositive option prevents warmup and leaves the AA policy unchanged.
+See the [Metal validation results](../graphics/README.md#optional-startup-and-scene-warmup)
+for the reason.
+
+Each submission groups up to eight variants at startup and
 two on scene changes. The shader and vertex layout must match. Only nearby
 entries in the ranked plan can share
 a batch. This keeps frequently referenced passes near the front even when
 less common variants use the same shader. If Unity rejects one entry,
 other valid entries can still proceed. On the first post-processing
-context the player stops starting new batches after two seconds. Later
-scene callbacks use 250 ms each. These are soft limits. A call in progress
-can finish later. There is no per-frame warmup loop.
+context the player stops starting new batches after two seconds or 128
+requests. Later scene callbacks use 250 ms or 24 requests each. A call
+in progress can run past its time limit and the driver can finish work
+later. There is no per-frame warmup loop.
 
 The renderer keeps its deduplication set in memory for the current process.
 The [signed plan and Metal cache](../graphics/README.md#what-is-compiled-and-cached)

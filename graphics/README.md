@@ -36,18 +36,18 @@ explains why a warmup with different render state can still miss a pipeline.
 
 The [plan builder](warmup.py) scans all 17 scenes at conversion. It matches
 the first compatible Metal subshader and same-tier vertex and fragment
-programs against material keywords, shadow settings, scene lights, GPU
-Instancer bindings and serialized mesh channels. Duplicate shader names
+programs against material keywords, shadow settings, scene lights and
+serialized mesh channels. Duplicate shader names
 require an exact common pass, keyword set and vertex input mapping.
 Rows are ordered by the number of references. A scene mask allows the
 player to retry relevant rows when an island makes more shaders available.
 
 For Steam build 26728037 two independent builds produced the same
-169,073-byte file. It has 1,582 rows, including 173 procedural instancing
-rows and 43 common to duplicate shader names. It covers 178,385 of the
+157,180-byte file. It has 1,496 rows across 50 shader names, with 43 rows
+common to duplicate shader names. It covers 178,373 of the
 201,227 material slots on 183,975 serialized mesh renderers. Each covered
 slot has at least one candidate. A slot can have many passes and a draw
-can use different keywords. **88.65% describes stored slots only.**
+can use different keywords. **88.64% describes stored slots only.**
 
 Inspect `warmup` in the output manifest for the plan digest, per-scene
 counts, exclusions and pass breakdown. Run the
@@ -61,9 +61,10 @@ for actual menu and gameplay measurements.
 | Disabled renderer | 7,030 |
 | Ambiguous shader definitions | 1,340 |
 | Unassigned material or mesh | 758 |
+| Additional vertex stream with an unsupported stride | 12 |
 | Missing shader | 2 |
 
-**Per-instance lighting.** The first offscreen validation generated two
+**Why use parallel PSO creation?** The first offscreen validation generated two
 nonfinite `TEXCOORD5` reports from instanced warmup draws. Repeating with
 warmup disabled was clean. Re-enabling it reproduced both reports. The
 affected vertex programs use the same normal transformation and spherical
@@ -71,12 +72,18 @@ harmonic calculations as the Windows bytecode. Unity zero-fills the
 temporary vertex buffer used for warmup. Normalizing the resulting zero
 normal can produce a nonfinite value in those lighting calculations.
 
-The plan therefore omits 99 combinations of `INSTANCING_ON` with
-`LIGHTPROBE_SH`. These read per-instance lighting data. The 26 procedural
-instancing combinations with that probe keyword read a separate global
-lighting buffer and remain eligible. The rule only affects the warmup
-list. Every shader remains available for regular draws. All 178,385
-previously covered slots still have at least one other eligible variant.
+Excluding instanced probe lighting fixed the short test. An expanded run
+across all 1,451 island entries in that experimental list still produced
+30 nonfinite interpolants. The player now requires Unity's
+[parallel pipeline option](https://docs.unity3d.com/2022.3/Documentation/Manual/PlayerCommandLineArguments.html).
+On this player it avoids the dummy draw. This lets the plan include all
+99 instanced probe combinations without changing the translated code.
+
+The pinned player skips pipeline creation for procedural and DOTS
+instancing. Its parallel path uses the authored stride for stream zero
+and assumes a default buffer for a second stream. The plan excludes
+those cases. Normal draws still use the original shader variants, GPU
+Instancer bindings and vertex data.
 
 This is a mesh renderer plan. Skinned meshes, particles, scripts that
 create materials, weather changes, UI, post effects and compute dispatches

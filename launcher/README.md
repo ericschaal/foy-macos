@@ -15,8 +15,8 @@ active, the menu can still show the game's saved value.
 and increase loading time. You can try it with any anti-aliasing choice.
 If the checkbox is unavailable, update the game with the converter.
 
-**Play** saves both settings and opens the local game with no launch
-arguments. **Save** records them without starting the game.
+**Play** saves both settings and opens the local game through Launch
+Services. **Save** records them without starting the game.
 **Restore Defaults** saves **Use game setting** and turns off shader
 warm-up. The game controls graphics presets, resolution and window mode.
 
@@ -35,11 +35,26 @@ or setting it to `false` turns warm-up off. Use a regular UTF-8 file
 up to 4 KiB. Rerun the converter to migrate an older
 installation. The launcher never writes inside a game bundle or profile.
 
+The converter builds a small [native player entry point](PlayerEntry.mm)
+against the bundled Unity library. It uses the same [settings reader](ReadSettings.m)
+as the launcher. With warmup enabled, it requests Unity's
+[`-max-async-pso-job-count 1`](https://docs.unity3d.com/2022.3/Documentation/Manual/PlayerCommandLineArguments.html)
+before entering the engine. This works from Finder and the CLI too.
+Existing arguments pass through unchanged. An explicit job count takes
+precedence. The renderer skips warmup if it cannot confirm a positive
+count. It never falls back to running shaders on dummy geometry.
+
 If another writer changed the file, reopen the launcher to load its latest
 contents. If an upgrade was interrupted, use the converter's recovery command
 (`./foy recover` with the same output directory) before saving or playing.
 
 ## Developer checks
+
+The game [entry builder](entry.py) runs 21 checks with a
+[stand-in for PlayerMain](EntryFixture.cpp). They cover the app folder,
+missing or invalid settings, argument preservation, explicit overrides
+and return codes. The converter records a digest of the signed executable
+and checks it when verifying the warmup plan.
 
 Build in a fresh staging directory on Apple silicon with Xcode selected.
 
