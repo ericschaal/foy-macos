@@ -1,0 +1,100 @@
+"""Synthetic data only. No Unity, graphics API, profiles or game installation."""
+from copy import deepcopy
+from contextlib import redirect_stderr
+from io import StringIO
+import unittest
+
+from .host import parse_args
+from .warm_timing import CAPACITY, warm_timing_report
+
+
+def events(reload=False):
+    title = [10000, 50000, 50001, 100000, 100001]
+    load = [20000] * 95 + [33000] * 3 + [99000, 350000]
+    play = [33000] * 400
+    a = .42
+    b = a + sum(title) / 1e6
+    c = b + sum(load) / 1e6
+    d = c + sum(play) / 1e6
+    phases = [dict(frames=len(v), focused=len(v), memory_samples=1, unity_bytes=120,
+                   texture_bytes=100, markers=[None, [len(v), 0, 0, 0, 0, 0, 0], None])
+              for v in (title, load, play)]
+    phases[1]["markers"][0] = [99, 2, 4, 6000000, 5000000, 2, 1]
+    return [
+        dict(event="profile", host_test=True, isolated=True),
+        dict(event="started", renderer="Metal", screenshots=False),
+        dict(event="host", t=round(b + .01, 3), stage="world", reload=reload),
+        dict(event="playable", t=round(d, 3), seconds=round(d - c, 3), restored=reload),
+        dict(event="warm_timing", t=round(d, 3), first_ms=1000*a, last_ms=round(1000*d, 3),
+             reload=reload, version=1, incomplete=False, phases=phases, us=title + load + play),
+    ]
+
+
+class WarmTimingTests(unittest.TestCase):
+    def test_exact_thresholds_and_nearest_rank_on_fresh_and_reload(self):
+        for reload in (True, False):
+            rows = events(reload)
+            report = warm_timing_report(rows, reload=reload)
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["first_update_ms"], 420)
+            title, loading, control = report["phases"].values()
+            self.assertEqual((title["over_50_ms"], title["over_100_ms"]), (3, 1))
+            self.assertEqual((loading["p95_ms"], loading["p99_ms"], loading["worst_ms"]), (20, 99, 350))
+            self.assertEqual(loading["worst_start_ms"], 2098)
+            self.assertEqual(control["seconds"], 13.2)
+            self.assertFalse(warm_timing_report(rows, reload=not reload)["ok"])
+
+    def test_missing_and_zero_counters_are_distinct(self):
+        rows = events()
+        rows[-1]["phases"][2].update(texture_bytes=0, focused=380)
+        rows[-1]["private"] = "unused"
+        report = warm_timing_report(rows, reload=False)
+        self.assertNotIn("unused", str(report))
+        markers = report["phases"]["loading"]["markers"]
+        self.assertIsNone(markers["async_pipeline"])
+        self.assertEqual(markers["program_compile"]["active_frames"], 0)
+        self.assertEqual(markers["program_create"]["calls"], 4)
+        self.assertEqual(markers["program_create"]["total_ms"], 6)
+        self.assertEqual(markers["program_create"]["coincident_over_100_ms"], 1)
+        control = report["phases"]["control"]
+        self.assertEqual(control["focused_frames"], 380)
+        self.assertIsNone(control["peak_sampled_texture_bytes"])
+
+    def test_reject_incomplete_or_inconsistent_runs(self):
+        original = events()
+        for i in range(len(original)):
+            self.assertFalse(warm_timing_report(original[:i] + original[i+1:], reload=False)["ok"])
+            self.assertFalse(warm_timing_report(original + [original[i]], reload=False)["ok"])
+        for index, change in [(0, dict(isolated=False)), (1, dict(screenshots=True)), (2, dict(t=1.5)),
+                              (3, dict(seconds=1)), (-1, dict(version=True)), (-1, dict(incomplete=True)),
+                              (-1, dict(us=[1] * (CAPACITY+1))), (-1, dict(first_ms=float("nan"))),
+                              (-1, dict(last_ms=1000)), (-1, dict(phases=[]))]:
+            rows = deepcopy(original)
+            rows[index].update(change)
+            self.assertFalse(warm_timing_report(rows, reload=False)["ok"])
+        for v in (False, 0, -1, 200000, float("inf")):
+            rows = events()
+            rows[-1]["us"][1] = v
+            self.assertFalse(warm_timing_report(rows, reload=False)["ok"])
+
+    def test_reject_invalid_phase_and_counter_coverage(self):
+        for change in (dict(frames=99), dict(focused=101), dict(memory_samples=0), dict(unity_bytes=-1),
+                       dict(markers=[None]), dict(markers=[[101,1,1,1,1,0,0], None, None]),
+                       dict(markers=[[10,4,1,1,1,0,0], None, None]),
+                       dict(markers=[[12,3,3,5,4,3,2], None, None])):
+            rows = events()
+            rows[-1]["phases"][1].update(change)
+            self.assertFalse(warm_timing_report(rows, reload=False)["ok"])
+
+
+class TimingOptions(unittest.TestCase):
+    def test_isolated_measurement(self):
+        self.assertFalse(parse_args([]).warm_timing)
+        self.assertTrue(parse_args(["--warm-timing", "--reload", "--low-memory"]).warm_timing)
+        for flag in ("--capture", "--validate", "--look", "--trace-errors"):
+            with self.subTest(flag=flag), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                parse_args(["--warm-timing", "--reload", flag])
+
+
+if __name__ == "__main__":
+    unittest.main()

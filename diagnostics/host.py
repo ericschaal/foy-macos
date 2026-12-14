@@ -433,7 +433,7 @@ def pad_report(events):
 
 def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12, flicker=False,
         performance=None, temporal=False, lighting=False, shadow_study=False, controllers=False, pad_test=False,
-        shadow_trace=False, check_taa=None, trace_errors=False):
+        shadow_trace=False, check_taa=None, trace_errors=False, warm_timing=False):
     if not valid_override_mode(**locals()):
         raise ValueError("--check-taa requires --reload --low-memory without other tests or captures")
     exe, version, identifier = check_bundle(host=True)
@@ -454,6 +454,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                FOY_PROBE_LOOK="1" if look else "0",
                FOY_PROBE_CHECK_TAA=check_taa or "",
                FOY_PROBE_TRACE_ERRORS="1" if trace_errors else "0",
+               FOY_PROBE_WARM_TIMING="1" if warm_timing else "0",
                FOY_PROBE_FLICKER="1" if flicker else "0",
                FOY_PROBE_TEMPORAL="1" if temporal else "0",
                FOY_PROBE_LIGHTING="trace" if shadow_trace else "shadows" if shadow_study else "1" if lighting else "0",
@@ -528,6 +529,12 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
         report["controllers"] = devices
     if pad_test:
         report["controller_play"] = pad
+    if warm_timing:
+        from diagnostics.warm_timing import warm_timing_report
+        timing = warm_timing_report(events, reload=reload)
+        report["warm_timing"] = timing
+        tests["warm_timing"] = timing["ok"]
+        report["ok"] &= timing["ok"]
     if performance:
         from diagnostics.performance import performance_report
         comparison = performance_report(events, compare=performance == "compare", matrix=performance == "matrix",
@@ -551,6 +558,8 @@ def parse_args(argv=None):
     parser.add_argument("--capture", action="store_true", help="Keep local game frames in the private logs directory")
     parser.add_argument("--trace-errors", action="store_true",
                         help="Observe managed error callers, ocean readiness and controller lifetime")
+    parser.add_argument("--warm-timing", action="store_true",
+                        help="Measure private-host frame times during startup, loading and control")
     parser.add_argument("--validate", action="store_true", help="Require Apple Metal API and shader validation")
     parser.add_argument("--look", action="store_true", help="Verify four camera turns in a reloaded test world")
     parser.add_argument("--low-memory", action="store_true", help="Use a dedicated Low world at 720p and 30 FPS")
@@ -567,6 +576,10 @@ def parse_args(argv=None):
     parser.add_argument("--performance", choices=("single", "compare", "matrix", "temporal"),
                         help="Time uncapped private gameplay")
     args = parser.parse_args(argv)
+    if args.warm_timing and any((args.capture, args.validate, args.trace_errors, args.performance, args.check_taa,
+                                 args.temporal, args.flicker, args.look, args.controllers, args.pad_test, args.lighting,
+                                 args.shadow_study, args.shadow_trace)):
+        parser.error("--warm-timing requires a private host run without other measurements")
     if not valid_override_mode(**vars(args)):
         parser.error("--check-taa requires --reload --low-memory without other tests or captures")
     if args.pad_test:

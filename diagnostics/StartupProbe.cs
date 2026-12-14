@@ -90,6 +90,7 @@ namespace FoyDiagnostics
             screenshots = Environment.GetEnvironmentVariable("FOY_PROBE_SCREENSHOTS") != "0"
                           && !Application.isBatchMode;
             traceErrors = isolated && hostTest && Environment.GetEnvironmentVariable("FOY_PROBE_TRACE_ERRORS") == "1";
+            BeginWarmTiming(isolated);
             double.TryParse(Environment.GetEnvironmentVariable("FOY_PROBE_SECONDS"),
                             NumberStyles.AllowDecimalPoint, Inv, out timeout);
             Application.SetStackTraceLogType(LogType.Error, StackTraceLogType.ScriptOnly);
@@ -207,6 +208,7 @@ namespace FoyDiagnostics
             try { TickPerformance(); }
             catch (Exception) { CancelPerformance(); StopHost("performance_exception"); }
             double t = Now;
+            TickWarmTiming(t);
             ++frames;
             if (t >= nextStatus)
             {
@@ -292,6 +294,7 @@ namespace FoyDiagnostics
 
         void OnDestroy()
         {
+            EndWarmTiming();
             EndControllers();
             ReleaseCameraTest();
             CancelPerformance();

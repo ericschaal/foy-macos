@@ -279,6 +279,7 @@ namespace FoyDiagnostics
                     $"\"vsync\":{QualitySettings.vSyncCount},\"target_fps\":{Application.targetFrameRate}," +
                     $"\"shadows_m\":{Number(QualitySettings.shadowDistance)},\"textures\":{Texture.currentTextureMemory}");
                 Emit("playable", $"\"restored\":{Bool(restored)},\"seconds\":{Number(Now - readySince)}");
+                EndWarmTiming();
                 if (traceErrors && reload) CheckStoredChildren();
                 TracePlayer();
                 if (!reload) sceneName = LoadManager.Instance.GetLastLoadedSceneName();
