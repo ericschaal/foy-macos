@@ -77,13 +77,17 @@ namespace FoyDiagnostics
         {
             if (!pendingLook || stopping) return;
             pendingLook = false;
-            var hud = UI.UIRoot.Instance.Hud;
             beforeYaw = Game.PlayerController.Instance.MainCamera.transform.eulerAngles.y;
+            if (!SendLook(90f)) StopHost("look_declined");
+        }
+
+        static bool SendLook(float degrees)
+        {
+            var hud = UI.UIRoot.Instance.Hud;
             float scale = GameInputState.ModifyLookXPC(1f);
-            if (!hud || !(scale > 0) || !InputManager.IsMidLevelHandler(hud)
-                || !hud.HandleInputAction(new Game.InputV2.InputAction {
-                    Name = "LookX", Mode = InputMethod.PC, Value = 90f / scale }))
-                StopHost("look_declined");
+            return hud && scale > 0 && InputManager.IsMidLevelHandler(hud)
+                && hud.HandleInputAction(new Game.InputV2.InputAction {
+                    Name = "LookX", Mode = InputMethod.PC, Value = degrees / scale });
         }
 
         bool CheckView()

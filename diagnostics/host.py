@@ -149,9 +149,31 @@ def check_flicker(events):
                     and r["travel"] < .05 and r["turn"] < .1 for r in rows))
 
 
+def check_temporal(events, width, height):
+    """Require actual temporal sampling and the same camera path at both settings."""
+    support = [e for e in events if e["event"] == "temporal"]
+    if len(support) != 1:
+        return False
+    info = support[0]
+    if not (info["supported"] and info["motion_vectors"] and info["targets"] >= 2
+            and info["shader"] and info["passes"] >= 2):
+        return False
+    rows = [e for e in events if e["event"] in ("flicker", "pan")]
+    expected = [(event, aa, count) for aa in (1, 3) for event, count in (("flicker", 120), ("pan", 90))]
+    if [(r["event"], r["aa"], r["count"]) for r in rows] != expected:
+        return False
+    return all((r["width"], r["height"], r["mip_limit"]) == (width, height, rows[0]["mip_limit"])
+               and r["jittered"] == (r["count"] if r["aa"] == 3 else 0)
+               and 0 <= r["travel"] < .05 and 0 <= r["return_angle"] < .1
+               and (0 <= r["turn"] < .1 if r["event"] == "flicker" else abs(r["turn"] - 7.2) < .1)
+               for r in rows)
+
+
 def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12, flicker=False,
-        performance=None):
+        performance=None, temporal=False):
     exe, version, identifier = check_bundle(host=True)
+    if subprocess.run(["/usr/bin/pgrep", "-x", exe.name], stdout=subprocess.DEVNULL).returncode != 1:
+        raise RuntimeError("Cannot confirm that the game is closed. Skipping the private host test.")
     root = Path.home() / "Library/Application Support" / identifier
     verify_profile(root, reload)
     if low_memory:
@@ -164,6 +186,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                FOY_PROBE_MENU="private-reload" if reload else "private-host",
                FOY_PROBE_LOOK="1" if look else "0",
                FOY_PROBE_FLICKER="1" if flicker else "0",
+               FOY_PROBE_TEMPORAL="1" if temporal else "0",
                FOY_PROBE_PERFORMANCE=("1" if performance == "single" else performance or ""),
                FOY_PROBE_PLAY_SECONDS=str(play_seconds),
                FOY_PROBE_SCREENSHOTS="1" if capture else "0")
@@ -190,6 +213,8 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
         tests["low_memory"] = len(display) == 1 and requested.items() <= display[0].items()
     if flicker:
         tests["flicker"] = check_flicker(events)
+    if temporal:
+        tests["temporal"] = check_temporal(events, width, height)
     kinds = Counter(e["category"] for e in events if e["event"] == "unity_log" and e["severity"] != "Warning")
     errors = max([int(r.get("errors", 0)) for r in events] + [sum(kinds.values())])
     report = dict(checks=tests, version=version, reload=reload, return_code=result.returncode,
@@ -225,6 +250,7 @@ if __name__ == "__main__":
     parser.add_argument("--low-memory", action="store_true", help="Use a dedicated Low world at 720p and 30 FPS")
     parser.add_argument("--play-seconds", type=int, default=12, help="Require 12 to 180 seconds of control")
     parser.add_argument("--flicker", action="store_true", help="Record 90 private game frames at each AA mode")
+    parser.add_argument("--temporal", action="store_true", help="Compare FXAA and TAA at rest and during a pan")
     parser.add_argument("--performance", choices=("single", "compare", "matrix"), help="Time uncapped private gameplay")
     args = parser.parse_args()
     if not 60 <= args.seconds <= 600:
@@ -233,9 +259,11 @@ if __name__ == "__main__":
         parser.error("--look requires --reload")
     if args.flicker and (not args.reload or not args.low_memory or args.look or args.capture):
         parser.error("--flicker uses --reload --low-memory without --look or --capture")
+    if args.temporal and (not args.reload or args.flicker or args.performance or args.look or args.capture):
+        parser.error("--temporal requires --reload without other capture or timing modes")
     if args.performance and (not args.reload or args.validate or args.flicker or args.look or args.capture):
         parser.error("--performance measures a reloaded world without validation, view changes or captures")
     if not 12 <= args.play_seconds <= 180 or args.play_seconds >= args.seconds:
         parser.error("Use 12 to 180 seconds of play and leave time for loading and exit")
     raise SystemExit(run(args.seconds, args.reload, args.capture, args.validate, args.look,
-                         args.low_memory, args.play_seconds, args.flicker, args.performance))
+                         args.low_memory, args.play_seconds, args.flicker, args.performance, args.temporal))

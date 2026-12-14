@@ -1,4 +1,4 @@
-// Capture the same camera at each of the game's three menu AA choices.
+// Compare the game menu's AA choices, or compare FXAA with Unity temporal AA.
 // Only the isolated reload test can start this sequence.
 using System;
 using System.Collections;
@@ -13,8 +13,8 @@ namespace FoyDiagnostics
 {
     public sealed partial class StartupProbe
     {
-        const int SeriesFrames = 90;
         readonly bool flickerTest = Environment.GetEnvironmentVariable("FOY_PROBE_FLICKER") == "1";
+        readonly bool temporalTest = Environment.GetEnvironmentVariable("FOY_PROBE_TEMPORAL") == "1";
         bool seriesStarted, seriesFinished, seriesFailed;
         AA? savedAA;
 
@@ -29,7 +29,7 @@ namespace FoyDiagnostics
 
         bool CheckFlicker()
         {
-            if (!flickerTest || !reload) return true;
+            if ((!flickerTest && !temporalTest) || !reload) return true;
             if (seriesFailed) { StopHost("flicker_capture"); return false; }
             if (!seriesStarted && Now - readySince >= 5)
             {
@@ -50,22 +50,37 @@ namespace FoyDiagnostics
                     yield break;
                 var start = camera.transform.position;
                 var angle = camera.transform.rotation;
-                foreach (var mode in new[] { AA.None, AA.FastApproximateAntialiasing,
-                                             AA.SubpixelMorphologicalAntialiasing })
+                var modes = temporalTest
+                    ? new[] { AA.FastApproximateAntialiasing, AA.TemporalAntialiasing }
+                    : new[] { AA.None, AA.FastApproximateAntialiasing, AA.SubpixelMorphologicalAntialiasing };
+                if (temporalTest)
                 {
+                    var shader = Shader.Find("Hidden/PostProcessing/TemporalAntialiasing");
+                    bool supported = layer.temporalAntialiasing.IsSupported();
+                    Emit("temporal", $"\"supported\":{Bool(supported)},\"motion_vectors\":{Bool(SystemInfo.supportsMotionVectors)}," +
+                         $"\"targets\":{SystemInfo.supportedRenderTargetCount},\"passes\":{(shader ? shader.passCount : 0)}," +
+                         $"\"shader\":{Bool(shader && shader.isSupported)}");
+                    if (!supported) yield break;
+                }
+                foreach (var mode in modes)
+                for (int pass = 0; pass < (temporalTest ? 2 : 1); ++pass)
+                {
+                    bool pan = pass == 1;
+                    int frameCount = temporalTest && !pan ? 120 : 90;
                     if (stopping || hostStep != "world" || readySince == 0) yield break;
                     // The game's PostEffectsQualityController applies the normal public setting.
                     // No ApplySettings call, so the preference file stays unchanged.
                     Preferences.Antialiasing = mode;
+                    if (mode == AA.TemporalAntialiasing) layer.ResetHistory();
                     yield return new WaitForSecondsRealtime(2);
                     if (stopping || !layer || !layer.isActiveAndEnabled || layer.antialiasingMode != mode)
                         yield break;
                     int w = Screen.width, h = Screen.height;
-                    if (w != 1280 || h != 720) yield break;
-                    string folder = Path.Combine(directory, "aa-" + (int)mode);
+                    if (!(w == 1280 && h == 720) && !(temporalTest && w == 1920 && h == 1080)) yield break;
+                    string folder = Path.Combine(directory, (pan ? "pan-" : "aa-") + (int)mode);
                     Directory.CreateDirectory(folder);
                     var target = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
-                    int completed = 0;
+                    int completed = 0, jittered = 0, previousIndex = -1;
                     float travel = 0, turn = 0;
                     double began = Now;
                     try
@@ -77,7 +92,7 @@ namespace FoyDiagnostics
                         using (var records = new StreamWriter(Path.Combine(folder, "events.jsonl")))
                         {
                             var end = new WaitForEndOfFrame();
-                            for (int i = 0; i < SeriesFrames; ++i)
+                            for (int i = 0; i < frameCount; ++i)
                             {
                                 yield return end;
                                 if (seriesFailed || stopping || hostStep != "world" || readySince == 0 ||
@@ -85,9 +100,20 @@ namespace FoyDiagnostics
                                     layer.antialiasingMode != mode) yield break;
                                 travel = Mathf.Max(travel, Vector3.Distance(start, camera.transform.position));
                                 turn = Mathf.Max(turn, Quaternion.Angle(angle, camera.transform.rotation));
+                                if (mode == AA.TemporalAntialiasing)
+                                {
+                                    var taa = layer.temporalAntialiasing;
+                                    var flags = DepthTextureMode.Depth | DepthTextureMode.MotionVectors;
+                                    if (RuntimeUtilities.IsTemporalAntialiasingActive(layer) &&
+                                        (layer.cameraDepthFlags & flags) == flags && taa.jitter.sqrMagnitude > 0 &&
+                                        (previousIndex < 0 || taa.sampleIndex == (previousIndex + 1) % 8)) ++jittered;
+                                    previousIndex = taa.sampleIndex;
+                                }
+                                float yaw = Mathf.DeltaAngle(angle.eulerAngles.y, camera.transform.eulerAngles.y);
                                 int index = i;
                                 records.WriteLine($"{{\"event\":\"flicker_frame\",\"t\":{Number(Now)}," +
-                                                  $"\"i\":{i},\"frame\":{Time.frameCount},\"width\":{w},\"height\":{h}}}");
+                                                  $"\"i\":{i},\"frame\":{Time.frameCount},\"yaw\":{Number(yaw)}," +
+                                                  $"\"width\":{w},\"height\":{h}}}");
                                 ScreenCapture.CaptureScreenshotIntoRenderTexture(target);
                                 AsyncGPUReadback.Request(target, 0, TextureFormat.RGBA32, request =>
                                 {
@@ -102,11 +128,14 @@ namespace FoyDiagnostics
                                     }
                                     catch (Exception) { seriesFailed = true; }
                                 });
+                                // Smooth pan, hold, then apply one return input to measure history trails.
+                                if (pan && i >= 12 && i < 30 && !SendLook(.4f)) yield break;
+                                if (pan && i == 54 && !SendLook(-7.2f)) yield break;
                             }
                             double deadline = Now + 10;
-                            while (completed < SeriesFrames && !seriesFailed && !stopping && Now < deadline)
+                            while (completed < frameCount && !seriesFailed && !stopping && Now < deadline)
                                 yield return null;
-                            if (seriesFailed || completed != SeriesFrames) yield break;
+                            if (seriesFailed || completed != frameCount) yield break;
                         }
                     }
                     finally
@@ -114,7 +143,8 @@ namespace FoyDiagnostics
                         target.Release();
                         Destroy(target);
                     }
-                    Emit("flicker", $"\"aa\":{(int)mode},\"count\":{completed},\"seconds\":{Number(Now - began)}," +
+                    Emit(pan ? "pan" : "flicker", $"\"aa\":{(int)mode},\"count\":{completed},\"seconds\":{Number(Now - began)}," +
+                         $"\"jittered\":{jittered},\"return_angle\":{Number(Quaternion.Angle(angle, camera.transform.rotation))}," +
                          $"\"travel\":{Number(travel)},\"turn\":{Number(turn)}," +
                          $"\"mip_limit\":{QualitySettings.globalTextureMipmapLimit},\"width\":{w},\"height\":{h}");
                 }

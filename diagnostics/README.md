@@ -157,6 +157,27 @@ or duplicated frame. It distinguishes large flashes from smaller changes
 on thin moving edges. A reduction in large changes does not guarantee
 stability at lower contrast.
 
+For the temporal comparison, keep the same private save and run
+
+```sh
+python diagnostics/host.py --reload --low-memory --temporal --seconds 360
+python diagnostics/flicker.py DIR/aa-1 --expected 120 --region 114 57 148 106
+python diagnostics/flicker.py DIR/aa-3 --expected 120 --region 114 57 148 106
+```
+
+The last two commands measure a 148 × 106 foliage crop in the original
+720p test view. Choose the region from the current save before comparing.
+The `spectrum` section reports per-pixel RMS brightness modulation in
+8-bit luma units. Compare `high_rms` over 6–14 Hz only when both runs cover
+the whole band. `mean_high_rms` measures changes in the region average.
+
+The test captures 120 stationary frames and 90 frames of a small camera
+pan, a hold and a quick return in each mode. It checks active temporal
+sampling, motion-vector requests, camera displacement and return angle.
+The stationary and pan files are separate. Allow about 1.5 GiB at 720p
+or 3.3 GiB at 1080p. Keep the game window unchanged and avoid input until
+the diagnostic exits. The normal player contains no capture code.
+
 ### Interpreting errors
 
 The summary counts reported errors separately during loading, controllable

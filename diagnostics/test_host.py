@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from .host import (LOW_SETTINGS, check_flicker, evaluate, gameplay_metrics, memory_report,
+from .host import (LOW_SETTINGS, check_flicker, check_temporal, evaluate, gameplay_metrics, memory_report,
                    phase_counts, prepare_low_memory, verify_profile)
 from compatibility.metal_log import Validation
 
@@ -71,6 +71,28 @@ class PrivateProfileTests(unittest.TestCase):
         self.assertFalse(check_flicker(rows[1:]))
         for change in (dict(aa=0), dict(travel=.6), dict(turn=1), dict(count=30), dict(mip_limit=0)):
             self.assertFalse(check_flicker([*rows[:-1], dict(rows[-1], **change)]))
+
+    def test_temporal_requires_active_sampling_and_two_matching_pans(self):
+        support = dict(event="temporal", supported=True, shader=True, passes=2, motion_vectors=True, targets=8)
+        rows = [support]
+        for aa in (1, 3):
+            for event, count, turn in (("flicker", 120, 0), ("pan", 90, 7.2)):
+                rows.append(dict(event=event, aa=aa, count=count, turn=turn, return_angle=0,
+                                 travel=.002, jittered=count if aa == 3 else 0,
+                                 width=1280, height=720, mip_limit=2))
+        def verify(events):
+            return check_temporal(events, 1280, 720)
+        self.assertTrue(verify(rows))
+        self.assertFalse(verify(rows[1:]))
+        self.assertFalse(verify(rows[:-1]))
+        self.assertFalse(check_temporal(rows, 1920, 1080))
+        for index, change in [(0, dict(shader=False)), (0, dict(motion_vectors=False)), (0, dict(passes=1)),
+                              (1, dict(jittered=1)), (2, dict(turn=1)), (2, dict(return_angle=2)),
+                              (3, dict(jittered=119)), (3, dict(turn=7.2)), (4, dict(aa=1)),
+                              (4, dict(mip_limit=0)), (4, dict(width=1920)), (4, dict(travel=.2))]:
+            modified = rows.copy()
+            modified[index] = dict(rows[index], **change)
+            self.assertFalse(verify(modified))
 
     def test_memory_report_tracks_only_measured_bytes(self):
         self.assertEqual(memory_report("  1234  maximum resident set size\n"
