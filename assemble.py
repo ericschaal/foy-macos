@@ -241,7 +241,7 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
     report["input"] = read_json(input_package.BUILD / "verification.json")
     package = None
     if fixes:
-        report["fixes"]["controls"].append(preparation.CAPABILITY)
+        report["fixes"]["controls"].extend((preparation.CAPABILITY, "hang-reports"))
         from postprocessing import build as post
         package = post.verify_stage()
         report["postprocessing"] = read_json(post.BUILD / "verification.json")

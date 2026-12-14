@@ -37,7 +37,8 @@ namespace FoyDiagnostics
         double lastCapture = -100;
         int frames, captureIndex, images, errors, warnings;
         bool capturing, stopping, screenshots;
-        bool lobbyTest, submitted, opened;
+        bool lobbyTest, submitted, opened, stallTest;
+        double stallAfter;
         double menuAfter;
         string previousStatus;
 
@@ -87,6 +88,7 @@ namespace FoyDiagnostics
                 Application.Quit(2);
                 return;
             }
+            stallTest = isolated && requested == "test-hang" && !Application.isBatchMode;
             screenshots = Environment.GetEnvironmentVariable("FOY_PROBE_SCREENSHOTS") != "0"
                           && !Application.isBatchMode;
             traceErrors = isolated && hostTest && Environment.GetEnvironmentVariable("FOY_PROBE_TRACE_ERRORS") == "1";
@@ -212,6 +214,22 @@ namespace FoyDiagnostics
             catch (Exception) { CancelPerformance(); StopHost("performance_exception"); }
             double t = Now;
             TickWarmTiming(t);
+            // The disposable player can test the native watchdog at the title.
+            // Never join a lobby or interrupt a world, a load, or a save.
+            if (stallTest && !lobbyTest && !IsWritingSave() &&
+                FindFirstObjectByType<JoinWindow>() is JoinWindow join && join.isActiveAndEnabled)
+            {
+                if (stallAfter == 0) stallAfter = t + 7;
+                if (t >= stallAfter)
+                {
+                    stallTest = false;
+                    Emit("stall_test", "\"stage\":\"begin\"");
+                    System.Threading.Thread.Sleep(13000);
+                    t = Now;
+                    Emit("stall_test", "\"stage\":\"end\"");
+                    timeout = t + 4;
+                }
+            }
             ++frames;
             if (t >= nextStatus)
             {

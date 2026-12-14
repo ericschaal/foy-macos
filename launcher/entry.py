@@ -14,13 +14,13 @@ from .build import HERE, ROOT, TARGET, compiler
 UNITY = "@executable_path/../Frameworks/UnityPlayer.dylib"
 OPTION = "-max-async-pso-job-count"
 SOURCES = ("ReadSettings.h", "ReadSettings.m", "PlayerEntry.mm", "Preparation.m",
-           "PreparationStore.h", "PreparationStore.m", "ShaderProgress.m")
+           "PreparationStore.h", "PreparationStore.m", "ShaderProgress.m", "HangReports.h", "HangReports.m")
 BRIDGE = {"_FOYBeginShaderPreparation", "_FOYShaderPreparationProgress", "_FOYEndShaderPreparation"}
 
 
 def _compile(output, player):
     subprocess.run([*compiler(), HERE / "ReadSettings.m", HERE / "PlayerEntry.mm",
-                    HERE / "Preparation.m", HERE / "PreparationStore.m", player, "-lc++",
+                    HERE / "Preparation.m", HERE / "PreparationStore.m", HERE / "HangReports.m", player, "-lc++",
                     "-Wl,-export_dynamic", "-framework", "Foundation", "-framework", "Metal",
                     "-o", output], check=True)
     symbols = subprocess.check_output(["xcrun", "nm", "-gU", output], text=True)
@@ -31,6 +31,11 @@ def _compile(output, player):
 def _helper(contents, work):
     """Test the cache and pipe protocol without opening AppKit during conversion."""
     appkit = ["-framework", "AppKit", "-framework", "Foundation"]
+    recorder = work / "CheckHangReports"
+    subprocess.run([*compiler(), HERE / "HangTests.m", "-o", recorder], check=True)
+    home = work / "fixture-home"
+    home.mkdir(mode=0o700)
+    subprocess.run([recorder, home], check=True, timeout=10)
     store = work / "CheckStore"
     subprocess.run([*compiler(), HERE / "PreparationStore.m", HERE / "StoreTests.m",
                     "-framework", "Foundation", "-framework", "Metal", "-o", store], check=True)
@@ -102,6 +107,10 @@ def _fixture(work):
     check(False, "-" + OPTION.upper(), "7")
     check(False, OPTION.upper())
     check(False, "-" + OPTION + "=0")
+    sidecar.write_bytes(b'{"prewarm":true,"aa":"taa","version":1,"hang_reports":true}')
+    check(True)
+    sidecar.write_bytes(b'{"version":1,"aa":"taa","hang_reports":true}')
+    check(False)
     sidecar.write_bytes(b'{"prewarm":true,"aa":"taa","version":1}'.ljust(4096))
     check(True, "-screen-width", "1280")
     return checks

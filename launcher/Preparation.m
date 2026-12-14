@@ -5,12 +5,20 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <stdatomic.h>
 #include <unistd.h>
 
 static FOYPreparationStore *store;
 static NSFileHandle *writer;
 static NSTask *task;
 static int total, submitted;
+static _Atomic unsigned preparationSequence;
+
+// Odd while the main thread is intentionally busy preparing the full catalog.
+// Reading the sequence never needs to take a Unity or Objective-C lock.
+unsigned FOYShaderPreparationSequence(void) {
+    return atomic_load(&preparationSequence);
+}
 
 static void ClosePanel(void) {
     [writer closeAndReturnError:nil];
@@ -62,6 +70,7 @@ int FOYBeginShaderPreparation(int count, int force, int batch) {
             store = nil;
             if (!force) return 0;
         }
+        atomic_fetch_add(&preparationSequence, 1);
         total = count;
         submitted = 0;
         return 1;
@@ -91,5 +100,6 @@ void FOYEndShaderPreparation(int success) {
         }
         store = nil;
         total = submitted = 0;
+        atomic_fetch_add(&preparationSequence, 1);
     }
 }

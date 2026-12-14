@@ -1,5 +1,6 @@
 // The Unity player takes its startup options before managed code runs.
 #import "ReadSettings.h"
+#import "HangReports.h"
 #include <climits>
 #include <fcntl.h>
 #include <memory>
@@ -22,7 +23,7 @@ static bool HasJobLimit(int argc, const char *argv[]) {
     return false;
 }
 
-static bool PrewarmEnabled() {
+static bool LoadOptions() {
     @autoreleasepool {
         NSURL *app = NSBundle.mainBundle.bundleURL;
         if (![app.pathExtension.lowercaseString isEqualToString:@"app"]) return false;
@@ -30,12 +31,19 @@ static bool PrewarmEnabled() {
         if (dir < 0) return false;
         NSData *bytes = FOYReadFile(dir, FOYSettingsFile, FOYSettingsLimit, NULL);
         close(dir);
-        return FOYDecodeSettings(bytes)[@"prewarm"] == (__bridge id)kCFBooleanTrue;
+        NSDictionary *options = FOYDecodeSettings(bytes);
+        if (options[@"hang_reports"] == (__bridge id)kCFBooleanTrue &&
+            [NSBundle.mainBundle.executableURL.lastPathComponent isEqualToString:@"FountainOfYouth"]) {
+            FOYStartHangReports(NSHomeDirectory().fileSystemRepresentation);
+        }
+        return options[@"prewarm"] == (__bridge id)kCFBooleanTrue;
     }
 }
 
 int main(int argc, const char *argv[]) {
-    if (argc < 1 || argc > INT_MAX - 2 || HasJobLimit(argc, argv) || !PrewarmEnabled())
+    bool prewarm = LoadOptions();
+    struct StopMonitor { ~StopMonitor() { FOYStopHangReports(); } } stop;
+    if (!prewarm || argc < 1 || argc > INT_MAX - 2 || HasJobLimit(argc, argv))
         return PlayerMain(argc, argv);
 
     // Keep every original pointer, including argv[0]. The extended vector
