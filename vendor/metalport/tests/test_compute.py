@@ -1,12 +1,10 @@
 import copy
 import struct
-import os
 import collections
 import tempfile
 import sys
 from pathlib import Path
 import unittest
-from unittest.mock import patch
 from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 import compute_support as C
@@ -31,10 +29,16 @@ def tree(layout='uniqueVariants', cb=False):
 
 
 class ComputeChecks(unittest.TestCase):
-    def converted(self, original, translations=None):
-        translations=translations or [('kernel void computeMain() {}',[])]
-        with patch.object(C.C,'fixed_dxbc',return_value=b'fixture'), patch.object(C,'translate',side_effect=translations), patch.object(C,'require_valid'):
-            return C.convert(original)
+    def converted(self, original, translations=None, validate=None):
+        outputs = iter(translations or [('kernel void computeMain() {}', [])])
+
+        def compiler(variant, descriptor):
+            output = next(outputs)
+            if isinstance(output, Exception):
+                raise output
+            return output
+
+        return C.convert(original, compiler=compiler, validate=validate or self.assertTrue)
 
     def test_2022_keywords_indices_and_original_platforms_are_preserved(self):
         original=tree(); before=copy.deepcopy(original)
@@ -64,14 +68,13 @@ class ComputeChecks(unittest.TestCase):
             path.parent.mkdir(); path.write_bytes(b'fixture')
             self.assertIn(path.resolve(),list(asset_files(directory)))
 
-    def test_explicit_compute_exclusion_preserves_source(self):
-        original=tree(); before=copy.deepcopy(original)
-        with patch.dict(os.environ,{'SKIP_SHADER':'Fixture'}), patch.object(C,'convert') as convert:
-            stats=collections.Counter()
-            self.assertFalse(C.patch_compute(original,stats))
-            convert.assert_not_called()
-            self.assertEqual(stats['compute_excluded'],1)
-        self.assertEqual(original,before)
+    def test_compatible_metal_asset_preserves_source(self):
+        original = self.converted(tree())
+        before = copy.deepcopy(original)
+        stats = collections.Counter()
+        self.assertFalse(C.patch_compute(original, stats))
+        self.assertEqual(stats['compute_has_metal'], 1)
+        self.assertEqual(original, before)
 
     def test_bad_keyword_index_is_rejected(self):
         original=tree(); original['variants'][0]['kernels'][0]['variantIndices'][0][1]=4
@@ -104,15 +107,17 @@ class ComputeChecks(unittest.TestCase):
     def test_failure_in_later_kernel_leaves_whole_compute_unchanged(self):
         original=tree(); original['variants'][0]['kernels'].append(copy.deepcopy(original['variants'][0]['kernels'][0]))
         before=copy.deepcopy(original)
-        with patch.object(C.C,'fixed_dxbc',return_value=b'fixture'), patch.object(C,'translate',side_effect=[('kernel void computeMain() {}',[]), ValueError('unsupported instruction')]), patch.object(C,'require_valid'):
-            with self.assertRaisesRegex(ValueError,'unsupported instruction'): C.convert(original)
+        with self.assertRaisesRegex(ValueError, 'unsupported instruction'):
+            self.converted(original, [('kernel void computeMain() {}', []), ValueError('unsupported instruction')])
         self.assertEqual(original,before)
         self.assertEqual(len(original['variants']),1)
 
     def test_rejected_msl_does_not_add_metal_renderer(self):
         original=tree(); before=copy.deepcopy(original)
-        with patch.object(C.C,'fixed_dxbc',return_value=b'fixture'), patch.object(C,'translate',return_value=('invalid',[])), patch.object(C,'require_valid',side_effect=ValueError('compiler error')):
-            with self.assertRaisesRegex(ValueError,'compiler error'): C.convert(original)
+        def reject(sources):
+            raise ValueError('compiler error')
+        with self.assertRaisesRegex(ValueError, 'compiler error'):
+            self.converted(original, [('invalid', [])], reject)
         self.assertEqual(original,before)
 
     def test_mislabeled_native_metal_payload_is_not_accepted(self):
@@ -137,9 +142,8 @@ class ComputeChecks(unittest.TestCase):
         objects=[SimpleNamespace(type=SimpleNamespace(name='ComputeShader'),path_id=1,read_typetree=lambda t=t:t) for t in (first,second)]
         rows=[{'kind':'ComputeShader','path_id':1,'name':t['m_Name'],'issues':[],'compute':{'metal':False}} for t in (first,second)]
         report={'files':[{'path':'fixture.bundle','shaders':rows}],'issues':[]}
-        import UnityPy
-        with patch.object(UnityPy,'load',return_value=SimpleNamespace(objects=objects)), patch.object(C,'convert',side_effect=lambda t:outputs[t['m_Name']]):
-            C.preflight(report)
+        C.preflight(report, loader=lambda path: SimpleNamespace(objects=objects),
+                    converter=lambda t: outputs[t['m_Name']])
         self.assertEqual(report['compute_translation']['objects'],2)
         self.assertTrue(all(r['compute']['validated_kernel_variants']==1 for r in rows))
 

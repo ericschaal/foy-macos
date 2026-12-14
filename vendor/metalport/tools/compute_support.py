@@ -3,7 +3,6 @@ import collections
 import copy
 import hashlib
 import json
-import os
 from pathlib import Path
 import struct
 import subprocess
@@ -120,7 +119,11 @@ def translate(dxbc):
     return msl_path.read_text(), json.loads(reflection_path.read_text())
 
 
-def convert(tree, *, validate=None):
+def compile_variant(variant, descriptor):
+    return translate(C.fixed_dxbc(variant, descriptor))
+
+
+def convert(tree, *, validate=None, compiler=compile_variant):
     """Append Metal renderer variants only after every kernel has valid code and bindings."""
     if info(tree)['metal']:
         return None
@@ -133,7 +136,7 @@ def convert(tree, *, validate=None):
         dxbc = bytes(kv['code'])
         if len(dxbc) < 32 or dxbc[:4] != b'DXBC' or struct.unpack_from('<I', dxbc, 24)[0] != len(dxbc):
             raise ValueError('Invalid compute DXBC payload')
-        msl, reflection = translate(C.fixed_dxbc(variant, kv))
+        msl, reflection = compiler(variant, kv)
         result = C.metal_kernel(kv, msl, reflection)
         # Validate exactly the MSL embedded into Unity's compute payload, after minification.
         sources.append(result['code'][20:])
@@ -169,9 +172,6 @@ def convert(tree, *, validate=None):
 
 
 def patch_compute(tree, stats):
-    if tree.get('m_Name') in set(filter(None, os.environ.get('SKIP_SHADER', '').split(','))):
-        stats['compute_excluded'] += 1
-        return False
     try:
         output = convert(tree)
         count = info(output)['kernels'] if output is not None else 0
@@ -189,15 +189,17 @@ def patch_compute(tree, stats):
     return True
 
 
-def preflight(report):
+def preflight(report, *, loader=None, converter=convert):
     """Compile compute objects found by the shared inventory, without editing assets."""
     import UnityPy
+    if loader is None:
+        loader = UnityPy.load
     summary = {'objects': 0, 'kernel_variants': 0}
     for item in report['files']:
         rows = [row for row in item['shaders'] if row['kind'] == 'ComputeShader']
         if not any(not row['issues'] and not row.get('compute', {}).get('metal') for row in rows):
             continue
-        objects = [obj for obj in UnityPy.load(item['path']).objects if obj.type.name == 'ComputeShader']
+        objects = [obj for obj in loader(item['path']).objects if obj.type.name == 'ComputeShader']
         if len(rows) != len(objects):
             raise ComputeToolUnavailable('Compute object inventory changed during preflight')
         for obj, row in zip(objects, rows):
@@ -206,7 +208,7 @@ def preflight(report):
             if row['issues'] or row.get('compute', {}).get('metal'):
                 continue
             try:
-                output = convert(obj.read_typetree())
+                output = converter(obj.read_typetree())
                 if output is not None:
                     count = info(output)['kernels']
                     row['compute']['validated_kernel_variants'] = count
