@@ -21,6 +21,10 @@ and lz4 4.4.5. For an offline build, set `PYTHON` to the absolute path of an
 interpreter with these packages already installed. No external shader
 disassembler is required.
 
+The build rejects symlinks and hard-linked files in the generated shader
+trees. Run `python3.13 -B -m unittest graphics.test_cache` to test these
+checks with temporary files, without a game installation or GPU.
+
 The script runs the MetalPort unit tests and always compiles the final
 packaged shaders on the local GPU. Set `RUN_METAL_TESTS=1` to also translate
 synthetic DXBC fixtures, compile their Metal output and check rendered pixels

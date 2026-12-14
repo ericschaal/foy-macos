@@ -21,6 +21,8 @@ def digest(path):
 def publish(build, data, *, validate=False):
     check_cache(build, ("staged", "overlay", "msl", "bin"))
     files = json.loads((build / "staging.json").read_text())
+    for path in files:
+        asset_name(path)
     sources = json.loads((build / "msl" / "sources.json").read_text())
     if validate:
         run_report(build / "bin/check", build / "msl", build / "validation.ndjson")
@@ -41,7 +43,7 @@ def publish(build, data, *, validate=False):
     stats = Counter()
     report = {"files": {}, "unique_msl": Counter(sources.values())}
     for path, meta in files.items():
-        if digest(build / "staged" / asset_name(path)) != meta["sha256"]:
+        if digest(build / "staged" / path) != meta["sha256"]:
             raise RuntimeError(f"Staged file changed after shader extraction: {path}")
         if digest(data / path) != meta["original_sha256"]:
             raise RuntimeError(f"Source changed while building: {path}")

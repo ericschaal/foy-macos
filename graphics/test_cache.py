@@ -39,9 +39,20 @@ class GraphicsCacheTests(unittest.TestCase):
         for name in ("Resources/unity_builtin_extra", "resources.assets", "a file.assets"):
             self.assertEqual(asset_name(name), name)
         for name in ("/game.assets", "./a.assets", "../a.assets", "Resources/../a.assets",
-                     "foo\\bar.assets", "Resources/other", "x.assets/../y", ""):
+                     "foo\\bar.assets", "Resources/other", "x.assets/../y", "x\0.assets", ""):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 asset_name(name)
+
+    def test_bad_manifest_path_is_rejected_before_validation(self):
+        self.fixture()
+        manifest = self.work / "staging.json"
+        files = json.loads(manifest.read_bytes())
+        files["../bad.assets"] = files.pop(self.source.name)
+        manifest.write_text(json.dumps(files))
+        with patch("subprocess.run") as compiler, self.assertRaises(ValueError):
+            publish(self.work, self.data, validate=True)
+        compiler.assert_not_called()
+        self.assertEqual(list((self.work / "overlay").iterdir()), [])
 
     def test_reject_linked_cache_tree_and_nested_parents(self):
         for relative in (".build", ".build/graphics", ".build/graphics/staged",
@@ -54,6 +65,18 @@ class GraphicsCacheTests(unittest.TestCase):
                 check_cache(self.work, ("staged", "overlay", "cache"))
             path.unlink()
         self.assertEqual(self.source.read_bytes(), b"windows")
+
+    def test_dangling_output_parent_or_leaf_is_never_followed(self):
+        self.fixture()
+        for name in ("overlay/Resources", "overlay/Resources/unity_builtin_extra"):
+            path = self.work / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(self.data / "missing")
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                with temporary_output(self.work / "overlay/Resources/unity_builtin_extra"):
+                    self.fail("Opened linked destination")
+            path.unlink()
+        self.assertFalse((self.data / "missing").exists())
 
     def test_linked_inputs_reports_and_destinations_block_publication(self):
         self.fixture()

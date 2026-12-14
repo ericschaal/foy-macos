@@ -14,7 +14,7 @@ def asset_name(name):
     """Only loose shader assets and Unity's extra resources are indexed."""
     if name != "Resources/unity_builtin_extra" and not (
             Path(name).name == name and Path(name).suffix == ".assets"
-            and not name.startswith(".") and "\\" not in name):
+            and not name.startswith(".") and "\\" not in name and "\0" not in name):
         raise ValueError(f"Unexpected shader asset path: {name}")
     return name
 
