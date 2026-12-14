@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import tempfile
 
@@ -38,7 +39,7 @@ def summary(events, expected_version):
                 expected_version=expected_version, states=states, closed=closed, errors=errors)
 
 
-def check_bundle():
+def check_bundle(host=False):
     manifest = json.loads((TEST / "manifest.json").read_bytes())
     bundle = TEST / (manifest["game"] + ".app")
     if not manifest["diagnostic"] or bundle.resolve().parent != TEST.resolve():
@@ -46,18 +47,21 @@ def check_bundle():
     contents = bundle / "Contents"
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     data = contents / "Resources/Data"
-    if (info["CFBundleIdentifier"] != "local.foy.prototype.test" or
+    identifier = info["CFBundleIdentifier"]
+    unique = re.fullmatch(r"local\.foy\.prototype\.test\.[a-f0-9]{12}", identifier)
+    if ((not unique and (host or identifier != "local.foy.prototype.test")) or
+            identifier != manifest.get("bundle_identifier", "local.foy.prototype.test") or
             info["CFBundleExecutable"] != "FountainOfYouth" or
             (data / "app.info").read_text().splitlines() != ["FOY Diagnostics", "FOY Network Test"] or
             not (data / "Managed/FoyDiagnostics.dll").is_file() or
             (TEST / "steam_appid.txt").read_text().strip() != "1967630"):
         raise ValueError("Use the isolated diagnostic build and the matching local Steam app ID")
     subprocess.run(["codesign", "--verify", "--strict", "--deep", bundle], check=True)
-    return contents / "MacOS" / info["CFBundleExecutable"], manifest["photon_version"]
+    return contents / "MacOS" / info["CFBundleExecutable"], manifest["photon_version"], identifier
 
 
 def run(seconds, capture):
-    exe, version = check_bundle()
+    exe, version, _ = check_bundle()
     logs = BUILD / "logs"
     logs.mkdir(exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="lobby-", dir=logs))

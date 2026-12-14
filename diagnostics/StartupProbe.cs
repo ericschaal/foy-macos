@@ -1,4 +1,4 @@
-// Optional test player. Only the explicit lobby smoke test sends UI actions.
+// Optional test player. Only explicit lobby and private host tests send UI actions.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -13,7 +13,7 @@ using Common.Islander;
 
 namespace FoyDiagnostics
 {
-    public sealed class StartupProbe : MonoBehaviour
+    public sealed partial class StartupProbe : MonoBehaviour
     {
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
         static readonly double[] CaptureTimes = { 5, 15, 30, 60 };
@@ -22,6 +22,11 @@ namespace FoyDiagnostics
             "TypeLoadException", "MissingMethodException", "MissingFieldException",
             "FileNotFoundException", "NullReferenceException", "InvalidOperationException",
             "ArgumentException", "OutOfMemoryException", "IndexOutOfRangeException",
+            "Access to GameManagerAdapter before Init", "Access to game level instance before invoke Init",
+            "Failed to retreive ocean collison data", "Empty EntityName", "No rigidbody",
+            "Failed to join room", "OnJoinRoomFailed", "Host rejoin failed",
+            "character-only player file missing", "No interpolation",
+            "negative scale or size", "different heightmap", "MeshTopology.Points",
             "SteamAPI_Init", "Steamworks.NET", "Photon", "ComputeShader", "Shader", "Metal", "Burst"
         };
         readonly HashSet<string> reported = new HashSet<string>();
@@ -61,16 +66,20 @@ namespace FoyDiagnostics
         {
             started = Time.realtimeSinceStartupAsDouble;
             log = Path.Combine(directory, "events.jsonl");
-            lobbyTest = Environment.GetEnvironmentVariable("FOY_PROBE_MENU") == "coop";
+            string requested = Environment.GetEnvironmentVariable("FOY_PROBE_MENU");
+            hostTest = requested == "private-host" || requested == "private-reload";
+            reload = requested == "private-reload";
+            lobbyTest = requested == "coop" || hostTest;
             // This Mac player uses its CFBundleIdentifier under Application Support.
-            const string testId = "local.foy.prototype.test";
+            string testId = Application.identifier;
             bool isolated = Application.companyName == "FOY Diagnostics"
                          && Application.productName == "FOY Network Test"
-                         && Application.identifier == testId
+                         && (Regex.IsMatch(testId, @"\Alocal\.foy\.prototype\.test\.[a-f0-9]{12}\z")
+                             || !hostTest && testId == "local.foy.prototype.test")
                          && Application.persistentDataPath.TrimEnd('/').EndsWith(
                                 "/Library/Application Support/" + testId, StringComparison.Ordinal);
-            Emit("profile", $"\"isolated\":{Bool(isolated)},\"lobby_test\":{Bool(lobbyTest)}");
-            if (lobbyTest && !isolated)
+            Emit("profile", $"\"isolated\":{Bool(isolated)},\"lobby_test\":{Bool(lobbyTest)},\"host_test\":{Bool(hostTest)}");
+            if (lobbyTest && (!isolated || hostTest && !reload && !EmptyWorld()))
             {
                 stopping = true;
                 Emit("probe_error", "\"stage\":\"isolation\"");
@@ -81,6 +90,7 @@ namespace FoyDiagnostics
                           && !Application.isBatchMode;
             double.TryParse(Environment.GetEnvironmentVariable("FOY_PROBE_SECONDS"),
                             NumberStyles.AllowDecimalPoint, Inv, out timeout);
+            Application.SetStackTraceLogType(LogType.Error, StackTraceLogType.ScriptOnly);
             Application.logMessageReceived += OnLog;
             SceneManager.sceneLoaded += Loaded;
             SceneManager.sceneUnloaded += Unloaded;
@@ -124,7 +134,7 @@ namespace FoyDiagnostics
                     category = kind;
                     break;
                 }
-            if (reported.Add(type + category))
+            if (type != LogType.Warning || reported.Add(type + category))
                 Emit("unity_log", $"\"severity\":\"{type}\",\"category\":\"{category}\"");
         }
 
@@ -154,6 +164,9 @@ namespace FoyDiagnostics
                             $"\"players\":{client?.CurrentRoom?.PlayerCount ?? 0}";
             if (fields != previousStatus) Emit("status", fields);
             previousStatus = fields;
+            if (hostTest && opened && ready && joined && app && loggedOn && valid)
+                HostStep(state, version);
+            else if (hostTest && walking) StopHost("lost_identity");
             if (lobbyTest && !opened && Now > menuAfter)
             {
                 if (!submitted && ready && !joined && FindFirstObjectByType<JoinWindow>() is JoinWindow join
@@ -185,9 +198,11 @@ namespace FoyDiagnostics
             {
                 nextStatus = t + 0.5;
                 try { Status(); }
-                catch (Exception)
+                catch (Exception error)
                 {
-                    if (reported.Add("status_failure")) Emit("probe_error", "\"stage\":\"status\"");
+                    if (reported.Add("status_failure"))
+                        Emit("probe_error", $"\"stage\":\"status\",\"type\":\"{error.GetType().Name}\"");
+                    if (hostTest) StopHost("observer");
                 }
             }
             if (t - lastStats >= 5 || (timeout > 0 && t >= timeout))
@@ -198,9 +213,10 @@ namespace FoyDiagnostics
                 frames = 0;
                 lastStats = t;
             }
-            if (timeout > 0 && t >= timeout)
+            if (timeout > 0 && t >= timeout && !(hostTest && IsWritingSave()))
             {
                 stopping = true;
+                ReleaseMovement();
                 Emit("quit_requested", "\"reason\":\"timeout\"");
                 if (lobbyTest && LoadManager.Instance != null)
                 {
@@ -263,6 +279,7 @@ namespace FoyDiagnostics
         void OnApplicationQuit()
         {
             stopping = true;
+            ReleaseMovement();
             Emit("quitting", $"\"errors\":{errors},\"warnings\":{warnings}");
         }
 

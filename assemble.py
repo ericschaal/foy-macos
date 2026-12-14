@@ -6,6 +6,7 @@ from importlib.metadata import version
 import json
 from pathlib import Path
 import plistlib
+import secrets
 import shutil
 import struct
 import subprocess
@@ -73,8 +74,8 @@ def settings(dest, diagnostic=False):
             fields, update = platforms[0], {"shaderPlatform": 14}
         elif kind == "PlayerSettings":
             fields = tree
-            update = dict(defaultScreenWidth=1280, defaultScreenHeight=720, fullscreenMode=3,
-                          defaultIsNativeResolution=False, resizableWindow=True, macRetinaSupport=False)
+            update = dict(defaultScreenWidth=1920, defaultScreenHeight=1080, fullscreenMode=3,
+                          defaultIsNativeResolution=False, resizableWindow=True, macRetinaSupport=True)
             if diagnostic:
                 update.update(companyName="FOY Diagnostics", productName="FOY Network Test")
         else:
@@ -151,7 +152,7 @@ def managed(dest):
     return sources
 
 
-def build(app, work, diagnostic):
+def build(app, work, diagnostic, fresh_profile=False):
     contents = app / "Contents"
     resources = contents / "Resources"
     data = resources / "Data"
@@ -221,12 +222,16 @@ def build(app, work, diagnostic):
     shutil.copytree(TEMPLATE / "Resources/MainMenu.nib", resources / "MainMenu.nib")
     icon(resources / "PlayerIcon.icns", work)
     info = plistlib.loads((TEMPLATE / "Info.plist").read_bytes())
+    identifier = "local.foy.prototype" + (".test" if diagnostic else "")
+    if fresh_profile:
+        identifier += "." + secrets.token_hex(6)
+    report["bundle_identifier"] = identifier
     info.update(CFBundleExecutable=EXE, CFBundleName=NAME, CFBundleDisplayName=NAME,
-                CFBundleIdentifier="local.foy.prototype" + (".test" if diagnostic else ""),
+                CFBundleIdentifier=identifier,
                 CFBundleGetInfoString=NAME + " – local Mac prototype", UnityBuildNumber="2022.3.7f1",
                 CFBundleVersion=report["steam_build"], CFBundleShortVersionString="1.0",
                 LSMinimumSystemVersion="11.0", LSApplicationCategoryType="public.app-category.games",
-                NSAppSleepDisabled=True, NSHighResolutionCapable=False)
+                NSAppSleepDisabled=True, NSHighResolutionCapable=True)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     clone(PLAYER / "MacOS/UnityPlayer", contents / "MacOS" / EXE)
     (contents / "MacOS" / EXE).chmod(0o755)
@@ -241,7 +246,10 @@ def build(app, work, diagnostic):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--diagnostic", action="store_true", help="Build a separate instrumented test app")
+    parser.add_argument("--fresh-profile", action="store_true", help="Use a new private host test save root")
     args = parser.parse_args()
+    if args.fresh_profile and not args.diagnostic:
+        parser.error("--fresh-profile requires --diagnostic")
     app = PROBE if args.diagnostic else APP
     app.parent.mkdir(parents=True, exist_ok=True)
     # Unity sets its working directory to the directory containing the .app
@@ -255,7 +263,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as d:
         work = Path(d)
         new = work / app.name
-        report = build(new, work, args.diagnostic)
+        report = build(new, work, args.diagnostic, args.fresh_profile)
         if app.exists():
             old_info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
             require(old_info.get("CFBundleIdentifier", "").startswith("local.foy.prototype"),
