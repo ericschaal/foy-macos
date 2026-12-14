@@ -5,9 +5,10 @@ import re
 import unittest
 from collections import Counter
 
-from translate import BUILD, DATA, VR_BLIT
+from translate import BUILD, DATA
 import UnityPy
 import bindings
+import capabilities
 import compute_support
 import inject
 from compute_shader.rdef import params_from_common, merge
@@ -64,78 +65,89 @@ class StagingTest(unittest.TestCase):
                         self.assertEqual(programs(tree, 14), [])
                         old = objects(DATA, path)[pid].read_typetree()
                         self.assertEqual(tree["m_ParsedForm"], old["m_ParsedForm"])
-        self.assertEqual(stripped, {("globalgamemanagers.assets", 21), ("resources.assets", 8605),
-                                    ("Resources/unity_builtin_extra", 10782)})
+        self.assertEqual(len(stripped), 3)
 
-    def test_array_blit(self):
-        path = "Resources/unity_builtin_extra"
-        original = objects(DATA, path)[15312].read_typetree()
-        converted = objects(BUILD / "staged", path)[15312].read_typetree()
-        self.assertEqual(converted["m_ParsedForm"]["m_Name"], VR_BLIT)
-        self.assertEqual(converted["stageCounts"], [3, 3])
-        self.assertEqual(programs(converted, 4), programs(original, 4))
-        first, fallback = converted["m_ParsedForm"]["m_SubShaders"]
-        self.assertEqual(fallback, original["m_ParsedForm"]["m_SubShaders"][1])
-        direct, = first["m_Passes"]
-        metal = programs(converted, 14)
-        self.assertEqual(len(metal), 4)
-        self.assertIn(b"render_target_array_index", metal[1])
-        for stage, index, tag in (("progVertex", 1, 23), ("progFragment", 3, 24)):
-            group, = (g for g in direct[stage]["m_PlayerSubPrograms"] if g)
-            self.assertEqual(group[1]["m_GpuProgramType"], tag)
-            self.assertEqual(group[1]["m_BlobIndex"], index)
-            self.assertNotIn(b"DXBC", metal[index])
+    def test_geometry_alternatives(self):
+        found = 0
+        for path, rows in json.loads((BUILD / "index.json").read_text()).items():
+            for record in rows:
+                if not record.get("alternatives"):
+                    continue
+                pid = record["path_id"]
+                original = objects(DATA, path)[pid].read_typetree()
+                converted = objects(BUILD / "staged", path)[pid].read_typetree()
+                selected = capabilities.select(converted)
+                self.assertEqual(record["alternatives"], selected.alternatives)
+                original_programs = programs(original, 4)
+                self.assertEqual(programs(converted, 4)[:len(original_programs)], original_programs)
+                metal = programs(converted, 14)
+                for alternative in selected.alternatives:
+                    si, pi = alternative["geometry"]
+                    self.assertEqual(converted["m_ParsedForm"]["m_SubShaders"][si]["m_Passes"][pi],
+                                     original["m_ParsedForm"]["m_SubShaders"][si]["m_Passes"][pi])
+                    found += 1
+                for render_pass, stage in bindings.pass_stages(converted):
+                    for src, _, dst, _ in bindings.pairs(render_pass, stage, selected.omit):
+                        code = metal[dst["m_BlobIndex"]]
+                        if src["m_BlobIndex"] in selected.layer_programs:
+                            self.assertIn(b"render_target_array_index", code)
+                        self.assertNotIn(b"DXBC", code)
+        self.assertGreater(found, 0)
 
-    def test_light_streaks_camera_target(self):
-        tree = objects(BUILD / "staged", "resources.assets")[8668].read_typetree()
-        self.assertEqual(tree["m_ParsedForm"]["m_Name"], "Hidden/SC Post Effects/Light Streaks")
-        first = tree["m_ParsedForm"]["m_SubShaders"][0]["m_Passes"][0]
-        fragment, = (p for g in first["progFragment"]["m_PlayerSubPrograms"]
-                     for p in g if p["m_GpuProgramType"] == 24)
-        code = programs(tree, 14)[fragment["m_BlobIndex"]]
-        self.assertIn(b"float4 SV_Target0 [[ color(", code)
-        self.assertIn(b"output.SV_Target0.w = 1;", code)
-
-    def test_crest_constants(self):
-        moved = Counter()
-        targets = {"globalgamemanagers.assets": (6, 11), "resources.assets": (8648,),
-                   "sharedassets5.assets": (637,)}
-        for path, ids in targets.items():
-            assets = objects(BUILD / "staged", path)
-            for pid in ids:
-                tree = assets[pid].read_typetree()
+    def test_rgb_camera_targets(self):
+        found = 0
+        for path in json.loads((BUILD / "staging.json").read_text()):
+            for obj in objects(BUILD / "staged", path).values():
+                if obj.type.name != "Shader":
+                    continue
+                tree = obj.read_typetree()
                 old, new = programs(tree, 4), programs(tree, 14)
+                selected = capabilities.select(tree, old)
+                for render_pass, stage in bindings.pass_stages(tree):
+                    if stage is not render_pass["progFragment"]:
+                        continue
+                    for src, _, dst, _ in bindings.pairs(render_pass, stage, selected.omit):
+                        for target in capabilities.rgb_targets(old[src["m_BlobIndex"]]):
+                            code = new[dst["m_BlobIndex"]]
+                            self.assertIn(f"float4 SV_Target{target} [[ color(".encode(), code)
+                            self.assertIn(f"output.SV_Target{target}.w = 1;".encode(), code)
+                            found += 1
+        self.assertGreater(found, 0)
+
+    def test_named_constants(self):
+        moved = Counter()
+        for path in json.loads((BUILD / "staging.json").read_text()):
+            for obj in objects(BUILD / "staged", path).values():
+                if obj.type.name != "Shader":
+                    continue
+                tree = obj.read_typetree()
+                old, new = programs(tree, 4), programs(tree, 14)
+                selected = capabilities.select(tree, old)
                 for render_pass, stage in bindings.pass_stages(tree):
                     names = {i: n for n, i in render_pass["m_NameIndices"]}
                     common = params_from_common(stage["m_CommonParameters"], names)
-                    entries = list(bindings.entries(stage))
-                    windows = [(e, t[i]) for e, t, i in entries if e["m_GpuProgramType"] in (15, 16, 17, 18)]
-                    metal = [(e, t[i]) for e, t, i in entries if e["m_GpuProgramType"] in (23, 24)]
-                    for (src, a), (dst, b) in zip(windows, metal, strict=True):
-                        self.assertEqual(src["m_BlobIndex"], dst["m_BlobIndex"])
+                    for src, a, dst, b in bindings.pairs(render_pass, stage, selected.omit):
                         before = merge(common, parse_params(old[a]))
                         after = merge(common, parse_params(new[b]))
-                        code = parse_program(new[dst["m_BlobIndex"]])["code"]
                         for orig, group in zip(before["groups"], after["groups"], strict=True):
                             name = group["name"]
                             if name.startswith("Unity"):
                                 self.assertEqual(orig, group)
-                            if name not in bindings.CREST_BUFFERS:
+                            if orig == group:
                                 continue
-                            self.assertFalse(bindings.shared_collisions(group, {}))
+                            code = parse_program(new[dst["m_BlobIndex"]])["code"]
                             for p, q in zip(orig["params"], group["params"], strict=True):
                                 if p == q:
                                     continue
                                 self.assertEqual(dict(p, index=q["index"]), q)
                                 self.assertEqual(q["index"] % 16, 0)
                                 self.assertLess(q["index"], group["size"])
-                                slot, = (r["index"] for r in after["bindings"]
+                                slot, = (r["index"] for r in before["bindings"]
                                          if r["kind"] == 1 and r["name"] == name)
                                 read = f"cb{slot}.cb{slot}_data[{q['index'] // 16}].x".encode()
                                 self.assertIn(read, code)
-                                moved[q["name"]] += 1
-        self.assertEqual(moved, {"_CrestTime": 13, "_SubSurfaceBase": 13, "_Specular": 6,
-                                 "_RefractionStrength": 6, "_SimDeltaTime": 2})
+                                moved["global" if name == "$Globals" else "named"] += 1
+        self.assertEqual(moved, {"global": 1621, "named": 40})
 
 
 if __name__ == "__main__":

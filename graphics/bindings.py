@@ -1,17 +1,14 @@
-"""Package the stripped and VR shaders and verify the resulting Metal bindings."""
+"""Pack stripped shader records and verify the resulting Metal stage bindings."""
 from collections import Counter
 
 import lz4.block
 
+import capabilities
 import inject
+import layout
 import metalsub
-from xlate_all import compile_program
-from compute_shader.rdef import params_from_common
+from compute_shader.rdef import params_from_common, merge
 from compute_shader.unityblob import parse_params, parse_program
-
-# These are application-defined graphics constants. Buffers such as
-# UnityPerCamera and UnityPerFrame have native layouts that must remain fixed.
-CREST_BUFFERS = {"CrestPerFrame", "CrestPerOceanInput", "CrestInputsPerMaterial"}
 
 
 def pass_stages(tree):
@@ -29,11 +26,14 @@ def entries(stage):
             yield program, params, i
 
 
-def append_table(tree, programs):
-    """Append one 2022.3 platform table without altering its D3D counterpart."""
-    if tree["platforms"] != [4]:
-        raise ValueError("Expected a single D3D11 renderer")
-    raw, = inject.pack_chunks(programs, False)
+def patch_empty(tree):
+    # Unity retains stripped shaders and their fallback names, even with no
+    # passes. Its loader still expects a (zero-entry) table for the renderer.
+    programs, _ = inject.read_subs(tree, 0, bytes(tree["compressedBlob"]))
+    if (tree["platforms"] != [4] or programs or any(pass_stages(tree))
+            or tree["stageCounts"] != [1]):
+        raise ValueError("Cannot treat a shader with passes or code as stripped")
+    raw, = inject.pack_chunks([], False)
     packed = lz4.block.compress(raw, store_size=False)
     tree["platforms"].append(14)
     tree["offsets"].append([len(tree["compressedBlob"])])
@@ -43,103 +43,59 @@ def append_table(tree, programs):
     tree["compressedBlob"] = bytes(tree["compressedBlob"]) + packed
 
 
-def patch_empty(tree):
-    # Unity retains stripped shaders and their fallback names, even with no
-    # passes. Its loader still expects a (zero-entry) table for the renderer.
-    programs, _ = inject.read_subs(tree, 0, bytes(tree["compressedBlob"]))
-    if programs or any(pass_stages(tree)) or tree["stageCounts"] != [1]:
-        raise ValueError("Cannot treat a shader with passes or code as stripped")
-    append_table(tree, [])
-
-
-def patch_vr_blit(tree, stats, validate):
-    """Convert the direct SM5 array blit. Preserve the original SM4 geometry fallback."""
-    first, second = tree["m_ParsedForm"]["m_SubShaders"]
-    direct, = first["m_Passes"]
-    fallback, = second["m_Passes"]
-    blobs, _ = inject.read_subs(tree, 0, bytes(tree["compressedBlob"]))
-    if (tree["stageCounts"] != [3] or len(blobs) != 8 or direct["m_ProgramMask"] != 6
-            or fallback["m_ProgramMask"] != 14 or list(entries(direct["progGeometry"]))
-            or [e["m_GpuProgramType"] for e, _, _ in entries(fallback["progGeometry"])] != [19]):
-        raise ValueError("Unexpected VR blit pass layout")
-    metal = blobs[:4]
-    for kind, src, dst, index in (("progVertex", 16, 23, 1), ("progFragment", 18, 24, 3)):
-        stage = direct[kind]
-        (program, params, i), = entries(stage)
-        if (program["m_GpuProgramType"], program["m_BlobIndex"], params[i]) != (src, index, index - 1):
-            raise ValueError("Unexpected direct blit program")
-        code = compile_program(blobs[index]).source
-        validate([code])
-        if not code or (src == 16 and b"render_target_array_index" not in code):
-            raise ValueError("Missing Metal array blit code")
-        metal[index] = metalsub.build_metal_sub(blobs[index], code)
-        group, = (g for g in stage["m_PlayerSubPrograms"] if g)
-        group.append(dict(program, m_GpuProgramType=dst))
-        params.append(params[i])
-    append_table(tree, metal)
-    stats["entries_added"] += 2
-    stats["subprograms_metal"] += 2
-    stats["shaders_patched"] += 1
-
-
-def globals_group(table):
-    return next((g for g in table["groups"] if g["name"] == "$Globals"), {})
-
-
-def shared_float3s(group):
-    return {p["index"] + 12 for p in group.get("params", ())
-            if p["rows"] == 1 and p["cols"] == 3 and not p["arraySize"]}
-
-
-def shared_collisions(common, variant):
-    final_lanes = shared_float3s(common)
-    if not final_lanes:
-        return False
-    fields = common["params"] + variant.get("params", [])
-    return any(p["index"] in final_lanes and p["cols"] == 1 for p in fields)
+def pairs(render_pass, stage, omit):
+    """Match serialized D3D and Metal records within each tier of a pass."""
+    vertex = stage is render_pass["progVertex"]
+    d3d = metalsub.VS_TYPES if vertex else metalsub.PS_TYPES
+    metal = metalsub.METAL["VS" if vertex else "PS"]
+    groups = zip(stage["m_PlayerSubPrograms"], stage["m_ParameterBlobIndices"], strict=True)
+    for group, indices in groups:
+        rows = list(zip(group, indices, strict=True))
+        before = [(e, i) for e, i in rows if e["m_GpuProgramType"] in d3d]
+        after = [(e, i) for e, i in rows if e["m_GpuProgramType"] == metal]
+        if len(rows) != len(before) + len(after):
+            raise ValueError("Unexpected graphics program type")
+        if id(render_pass) in omit:
+            if after:
+                raise ValueError("Incomplete Metal pass depends on an unsupported stage")
+            continue
+        for (src, a), (dst, b) in zip(before, after, strict=True):
+            if dict(src, m_GpuProgramType=metal, m_BlobIndex=dst["m_BlobIndex"]) != dst:
+                raise ValueError("Keyword or capability mismatch between D3D and Metal")
+            yield src, a, dst, b
 
 
 def validate_stage_bindings(tree, programs):
     """Every reflected MSL slot must be served by its serialized pass or variant."""
-    counts = Counter()
-    slots = {}
+    selected = capabilities.select(tree)
+    counts, slots = Counter(), {}
     for render_pass, stage in pass_stages(tree):
-        common = set()
-        param_slots = {}  # One table can be used with different shared parameters.
-        shared = stage["m_CommonParameters"]
+        param_slots = {}
         names = {idx: name for name, idx in render_pass["m_NameIndices"]}
-        common_group = globals_group(params_from_common(shared, names))
-        for binding in shared["m_ConstantBufferBindings"]:
-            if names[binding["m_NameIndex"]] == "$Globals" and binding["m_Index"] != 0:
-                raise ValueError("Expected $Globals on cb0")
-        for kind, field in enumerate(("m_TextureParams", "m_ConstantBufferBindings",
-                                      "m_BufferParams", "m_UAVParams", "m_Samplers")):
-            for item in shared[field]:
-                slot = item.get("m_Index", item.get("m_BindPoint", item.get("bindPoint")))
-                common.add((kind, slot))
-                if kind == 0:
-                    common.add((4, item["m_SamplerIndex"]))
-        for program, indices, i in entries(stage):
-            kind = program["m_GpuProgramType"]
-            counts[kind] += 1
-            if kind not in (23, 24):
-                continue
-            shader, params = program["m_BlobIndex"], indices[i]
+        common = params_from_common(stage["m_CommonParameters"], names)
+        for src, _, dst, params in pairs(render_pass, stage, selected.omit):
+            counts[src["m_GpuProgramType"]] += 1
+            counts[dst["m_GpuProgramType"]] += 1
+            shader = dst["m_BlobIndex"]
+            if not (0 <= shader < len(programs) and 0 <= params < len(programs)):
+                raise ValueError("Bad Metal program or parameter reference")
             if shader not in slots:
-                src = parse_program(programs[shader])["code"]
+                blob = parse_program(programs[shader])
+                if blob["type"] != dst["m_GpuProgramType"]:
+                    raise ValueError("Metal program stage disagrees with pass")
+                code = blob["code"]
+                if src["m_BlobIndex"] in selected.layer_programs and b"render_target_array_index" not in code:
+                    raise ValueError("Missing Metal vertex array layer output")
                 slots[shader] = {(inject.BINDING_KIND[prefix, space], int(target))
-                                 for prefix, _, space, target in inject.METAL_SLOT.findall(src)}
+                                 for prefix, _, space, target in inject.METAL_SLOT.findall(code)}
             if params not in param_slots:
-                parameter_data = parse_params(programs[params])
-                table = parameter_data["bindings"]
-                globals_ = globals_group(parameter_data)
-                if (shared_collisions(common_group, globals_) or shared_collisions(globals_, {})):
-                    raise ValueError(f"{tree['m_ParsedForm']['m_Name']} still has scalar/float3 overlap")
-                if any(b["name"] == "$Globals" and b["kind"] == 1 and b["index"] != 0 for b in table):
-                    raise ValueError("Expected per-variant $Globals on cb0")
-                param_slots[params] = {(b["kind"], b["index"]) for b in table}
-                param_slots[params].update((4, b["extra"]) for b in table if b["kind"] == 0)
-            missing = slots[shader] - common - param_slots[params]
+                table = merge(common, parse_params(programs[params]))
+                for group in table["groups"]:
+                    if layout._custom(group["name"]) and layout._scalars(group["params"]):
+                        raise ValueError(f"{group['name']} still has scalar/float3 overlap")
+                param_slots[params] = {(b["kind"], b["index"]) for b in table["bindings"]}
+                param_slots[params].update((4, b["extra"]) for b in table["bindings"] if b["kind"] == 0)
+            missing = slots[shader] - param_slots[params]
             if missing:
                 raise ValueError(f"{tree['m_ParsedForm']['m_Name']} program {shader} missing {missing}")
     return counts

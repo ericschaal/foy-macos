@@ -8,40 +8,89 @@ game or Steam. App assembly separately installs Unity's macOS default resources.
 
 ## Reproduce the build
 
-Use an Apple Silicon Mac with a working Metal device, Xcode or its command line
-tools, Python 3.13, CMake, Ninja, Git, Make, curl, tar and patch. The first run
-fetches source dependencies and Python packages. From the repository root run
+Use an Apple Silicon Mac with a working Metal device, a selected macOS SDK,
+Apple Clang, Make, CMake and Python 3.13. The compiler sources are part of this
+repository. From the repository root run
 
 ```sh
 sh graphics/build.sh
 ```
 
-The script creates a private virtual environment and installs UnityPy 1.25.4 and
-lz4 4.4.5. If a Python interpreter with these packages is already available,
-set `PYTHON` to its absolute path. If `dxbc_disasm` is on `PATH`, the script
-uses it. Otherwise it builds the revision listed below using Meson and Ninja.
-With several Xcodes installed, select the matching compiler and SDK together.
-This build used
+The first run creates a private virtual environment and installs UnityPy 1.25.4
+and lz4 4.4.5. For an offline build, set `PYTHON` to the absolute path of an
+interpreter with these packages already installed. No external shader
+disassembler is required.
+
+The script runs the MetalPort unit tests and always compiles the final
+packaged shaders on the local GPU. Set `RUN_METAL_TESTS=1` to also translate
+synthetic DXBC fixtures and compile their Metal output. With several Xcodes
+installed, select a matching compiler and SDK together. For example
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode-26.6.0.app/Contents/Developer
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-sh graphics/build.sh
+RUN_METAL_TESTS=1 sh graphics/build.sh
 ```
 
 The verified environment had Xcode 26.6 (17F113), macOS SDK 26.5, Apple Clang
-21.0.0, Python 3.13.18, CMake 4.5.1, Meson 1.12.1 and Ninja 1.13.2. The shader
-checker uses the system Metal framework. It needs access to a GPU.
+21.0.0, Python 3.13.18 and CMake 4.5.1. The checks use the system Metal framework.
+
+## Local compiler forks
+
+[MetalPort](../vendor/metalport/tools/) handles Unity serialization and D3D11
+bytecode. [HLSLcc](../vendor/hlslcc/) emits Metal Shading Language (MSL).
+[CMakeLists.txt](CMakeLists.txt) builds both translators, `h2m` for graphics
+and `dxbc2msl` for compute, against one local HLSLcc library. The executables
+and the Metal checker go under `.build/graphics/bin/` and target arm64 with a
+macOS 11 deployment target. The deployment target applies to these tools.
+
+Before compiling a graphics program, [layout.py](../vendor/metalport/tools/layout.py)
+examines both stages and all variants of its pass. It expands shared parameter
+tables where necessary, reserves occupied registers, then generates a Metal
+parameter table and a list of D3D buffer, register and lane locations to move.
+It rejects ambiguous buffer slots and incompatible reuse of the same program.
+Unity-owned constant buffers keep their native layouts.
+
+[HLSLcc's operand translator](../vendor/hlslcc/src/toMetalOperand.cpp) uses
+the plan when reading a register, before applying swizzles and type conversions.
+The [declaration emitter](../vendor/hlslcc/src/toMetalDeclaration.cpp) reports
+each resource's D3D register and actual Metal slot through reflection callbacks.
+[inject.py](../vendor/metalport/tools/inject.py) writes these bindings to the
+Unity parameter tables. This keeps register allocation in the compiler and
+avoids editing generated MSL. The graphics cache key includes the compiler
+identity, bytecode and relocation plan.
+
+## Choosing Metal passes
+
+[The pass selector](../vendor/metalport/tools/capabilities.py) checks the
+stage masks and DXBC input and output signatures. Metal can use a vertex
+shader to choose a render target array layer. Some D3D builds also contain a
+geometry pass that adds that layer index to the same vertex outputs.
+
+The converter keeps such a geometry pass D3D-only when a complete alternative
+subshader has matching tags, LOD, render state, hardware tiers, keywords and
+stage interfaces. It checks that HLSLcc emits `render_target_array_index` for
+the direct vertex implementation. A missing alternative or an unsupported
+stage fails the build. Every supported pass, including those in a subshader
+that also contains geometry, still goes through normal compilation, resource
+reflection and validation. Shared programs stay available to all their users.
+
+The selection uses no asset names, path IDs, fixed program indices or
+game-specific bytecode hashes. A regression test renames the shader, reverses
+the subshader and program order and adds an unrelated pass. It checks that the
+additional pass gets Metal programs and the D3D fallback remains intact.
 
 ## What goes into the overlay
 
 1. `translate.py` inventories loose `*.assets` files and
-   `Resources/unity_builtin_extra`. MetalPort reconstructs stripped reflection
-   data and converts unique D3D11 vertex and fragment programs with HLSLcc.
-2. `stage.py` adds Metal graphics and compute variants. It appends replacement
-   objects and patches only their offsets, sizes and the serialized file size.
+   `Resources/unity_builtin_extra`, checking that the required D3D11 vertex and
+   fragment programs are available.
+2. `stage.py` compiles and adds Metal graphics and compute variants. It appends
+   replacement objects and patches only their offsets, sizes and the serialized
+   file size.
    It reopens each staged file, checks object IDs and types, compares unmodified
-   objects byte for byte and exports the actual packed Metal source by SHA-256.
+   objects byte for byte and compares the SHA-256 digests of the packed sources
+   with those produced during translation.
 3. `test_staging.py` checks platform tables, the array blit, compute counters,
    resource slots and threadgroup dimensions. To rerun after staging, use
    `.build/graphics/venv/bin/python graphics/test_staging.py -v` or the same
@@ -54,16 +103,18 @@ checker uses the system Metal framework. It needs access to a GPU.
 
 The app builder consumes the overlay relative to the game's data folder and
 `.build/graphics/coverage.json`. Diagnostic files in the same build directory
-include `index.json`, `translation-failures.json`, `staging.json`,
-`msl/sources.json` and `validation.ndjson`. A later build may leave cached
+include `index.json`, `staging.json`, `msl/sources.json` and `validation.ndjson`.
+The coverage report records the geometry and direct vertex pass coordinates
+for each alternative. A later build may leave cached
 programs in `msl/`. Only the manifest identifies the current set.
 
 ## Optional pipeline linking
 
 After building the overlay, run `python graphics/links.py` with the graphics
-Python environment. It samples 3,769 synthetic triangle pipeline descriptors
-with emphasis on island graphics, including multiple camera color formats for
-Light Streaks. Use `python graphics/links.py --all` for all 27,033 matched
+Python environment. It samples up to 32 pairs across each shader's variants
+and always checks RGB-only color declarations with multiple render target
+formats. This selected 2,650 requests on the inspected build.
+Use `python graphics/links.py --all` for all 27,033 matched
 requests. The job list and result rows are `.build/graphics/link-requests.json`
 and `.build/graphics/link-report.ndjson`. To separate preparation from GPU
 access, pass `--prepare-only` and run `./check-links > link-report.ndjson`
@@ -76,21 +127,21 @@ keyword match. The test reports and skips these pairs. It does compile those
 fragments individually during the regular build. This test exercises linking
 with synthetic attribute layouts and target formats. It does not submit draws.
 
-## Game-specific changes
+## Results on this build
 
-* **Compute counters.** `probe_metalport.recover_counters` reads DXBC allocation
-  and consumption instructions to restore counter-bearing structured UAVs in
-  reflection data. The build checks kernel indices, keyword tables, dimensions
-  and the counter buffer indices in the packed MSL.
+* **Compute counters.** [DXBC reflection](../vendor/metalport/tools/dxbc_rdef.py)
+  walks the instruction stream to find counter declarations, allocations and
+  consumption. It restores the counter flag for structured buffers even when
+  Unity stripped the original reflection data. The build checks kernel indices,
+  keyword tables, dimensions and counter buffer indices in the packed MSL.
 * **Shared textures and buffers.** Metal assigns buffers and textures to
-  different slot spaces. `bindings.py` expands shared resources into per-variant
-  tables where this affects a pass, including Crest ocean rendering. It verifies
-  reflected slots against shared and per-variant bindings after serialization.
+  different slot spaces. The planner expands 55 shared resource entries,
+  including Crest ocean rendering. `bindings.py` verifies the packed slots
+  against shared and per-variant bindings after serialization.
 * **Shared constants.** A D3D scalar can occupy the fourth lane of a three-float
-  vector. For affected sky and foliage passes the converter includes shared
-  fields in MetalPort's register allocation and limits rewrites to the verified
-  `$Globals` buffer at `cb0`. It rejects unresolved overlaps.
-* **Crest constants.** The ocean, underwater and two wave interaction shaders
+  vector. On Metal the vector upload can overwrite that scalar. The planner
+  moves 1,621 scalar entries in `$Globals`, including sky and foliage variants.
+* **Named constant buffers.** The ocean, underwater and two wave interaction shaders
   have 40 affected scalar entries in `CrestPerFrame`, `CrestInputsPerMaterial`
   and `CrestPerOceanInput`. The conversion reserves the full upload footprint
   across both stages, moves each affected scalar into a free register, and
@@ -101,23 +152,28 @@ with synthetic attribute layouts and target formats. It does not submit draws.
 * **Stripped shaders.** Three objects have no D3D programs. They retain their
   names, parsed passes and fallback data, with corresponding zero-entry Metal
   tables so Unity can load the platform. No shader code is invented.
-* **Array blit.** Built-in object 15312 has two implementations. The SM5 vertex
-  pass writes the destination array layer directly, which HLSLcc translates to
-  `render_target_array_index`. Its SM4 geometry fallback stays D3D-only. The
-  tests compare the fallback and original D3D bytecode to the supplied data.
-* **Light Streaks.** The luminance pass uses the camera's color format. Metal
-  rejected its RGB-only fragment output on RGBA targets. The conversion retains
-  its RGB calculations and passes through the sampled alpha. The corrected pass
-  linked on RGBA16Float, RG11B10Float, BGRA8Unorm and RGBA8Unorm.
+* **Array rendering.** One subshader had an equivalent vertex implementation
+  for its geometry pass. Both original D3D variants remain available.
+* **RGB fragment outputs.** One luminance pass uses the camera's color format.
+  Metal rejected its RGB-only fragment output on RGBA targets. HLSLcc retains the
+  RGB calculations and supplies an opaque alpha for the missing fourth channel.
+  The linker test checks RGBA16Float, RG11B10Float, BGRA8Unorm and RGBA8Unorm.
 
 ## Measured coverage
 
 On the inspected build, 13 files contain 341 graphics shaders with programs,
 three stripped shader tables and 51 compute shaders. The build produced
 20,586 vertex entries, 34,546 fragment entries and 126 compute records. All
-25,523 distinct packed Metal sources passed compilation on an M5 Pro, including
-4,094 vertex, 21,305 fragment and 124 compute programs. It checked 158,409
-unchanged objects byte for byte.
+25,521 distinct packed Metal sources passed compilation on an M5 Pro, including
+4,094 vertex, 21,303 fragment and 124 compute programs. The build checked
+158,409 unchanged objects byte for byte.
+
+On the same Mac, all 27,033 synthetic render pipelines linked successfully
+across 328 shader names. All 48 MetalPort tests passed with
+`RUN_METAL_TESTS=1`, including a synthetic pixel shader that reads one moved
+scalar twice through a mixed swizzle. The test verifies both neighboring
+registers and a separate buffer at the same offset retain their original reads.
+The five staged-asset tests also passed.
 
 The M1 belongs to [Apple GPU family 7](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf).
 The checks cover the family limits for vertex attributes, buffer, texture and
@@ -133,12 +189,11 @@ Shader compilation alone cannot verify the rendered image or network play.
 | [MetalPort 0.7.0](https://github.com/zeriaxdev/metalport/tree/b1c006bd5b59985a47bb9a93dc695355236e9b2b) | `b1c006bd5b59985a47bb9a93dc695355236e9b2b`, MIT, zeriaxdev |
 | [Unity HLSLcc](https://github.com/Unity-Technologies/HLSLcc/tree/3ea1fcd6bd0ac445bc078de0bf32f0950188577b) | `3ea1fcd6bd0ac445bc078de0bf32f0950188577b`, MIT-style, James Jones and Unity Technologies, with BSD-style bstring by Paul Hsieh |
 | [ror2-silicon-macos](https://github.com/wisnuub/ror2-silicon-macos/tree/9c403754aa786c34465fba389719b703bc492070) | `9c403754aa786c34465fba389719b703bc492070`, MIT, wisnuub. MetalPort adapts its reflection and compute helpers |
-| [dxbc-spirv](https://github.com/doitsujin/dxbc-spirv/tree/2ecf5bc90a18faf8ed54d2e54f5bb973fdfc445f) | `2ecf5bc90a18faf8ed54d2e54f5bb973fdfc445f`, MIT, Philip Rebohle. Only its disassembler is needed |
-| [SPIRV-Headers](https://github.com/KhronosGroup/SPIRV-Headers/tree/c8ad050fcb29e42a2f57d9f59e97488f465c436d) | `c8ad050fcb29e42a2f57d9f59e97488f465c436d`, Khronos Group license in the submodule |
 | [UnityPy](https://github.com/K0lb3/UnityPy) and [python-lz4](https://github.com/python-lz4/python-lz4) | 1.25.4 (MIT) and 4.4.5 (BSD-3-Clause) |
 
-MetalPort builds the graphics and compute translators separately with different
-patches to HLSLcc. The upstream checkout retains `LICENSE`,
-`THIRD-PARTY-NOTICES.md` and `tools/shaderconv-LICENSE.txt`. The project stores
-local dependency checkouts, translated assets and intermediate source under
-`.build/`.
+The revisions above identify upstream sources. Local changes are tracked under
+`vendor/` from the import in `2912079`. See the [HLSLcc license](../vendor/hlslcc/license.txt),
+[MetalPort license](../vendor/metalport/LICENSE), [upstream notices](../vendor/metalport/THIRD-PARTY-NOTICES.md)
+and [compute helper license](../vendor/metalport/tools/shaderconv-LICENSE.txt).
+The earlier experiments in [PORTING.md](../PORTING.md) and [SHADERS.md](../SHADERS.md)
+document the comparison that preceded these local forks.

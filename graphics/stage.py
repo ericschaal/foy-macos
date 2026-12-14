@@ -9,7 +9,7 @@ import struct
 from concurrent.futures import ThreadPoolExecutor
 import os
 
-from translate import BUILD, DATA, VR_BLIT
+from translate import BUILD, DATA
 
 import UnityPy
 import compute_support
@@ -58,10 +58,6 @@ def packed_programs(obj, sources, stats):
         if not programs and not counts and not any(bindings.pass_stages(tree)):
             stats["stripped_shader_tables"] += 1
             return []
-        if tree["m_ParsedForm"]["m_Name"] == VR_BLIT:
-            if counts != {15: 1, 16: 1, 17: 1, 18: 1, 23: 1, 24: 1} or len(programs) != 4:
-                raise RuntimeError("Unexpected VR blit variant counts")
-            counts.subtract({15: 1, 17: 1})  # Only the D3D geometry fallback.
         if (counts[23] != counts[15] + counts[16] or counts[24] != counts[17] + counts[18]
                 or not counts[23] + counts[24]):
             raise RuntimeError(f"Graphics stage count mismatch on {obj.path_id}: {counts}")
@@ -106,11 +102,10 @@ def append_asset(path, index, sources, pool):
         if row["kind"] == "Shader":
             if not row["programs"]:
                 bindings.patch_empty(tree)
-            elif path == "Resources/unity_builtin_extra" and pid == 15312 and row["name"] == VR_BLIT:
-                bindings.patch_vr_blit(tree, stats, schedule_validation)
-                preserved[pid] = "D3D-only SM4 geometry fallback. The direct SM5 pass has Metal."
             elif not inject.patch_shader(tree, stats, validate=schedule_validation, map_programs=pool.map):
                 raise RuntimeError(f"{path}, {pid}, {row['name']} incomplete. Stats {stats}")
+            if row.get("alternatives"):
+                preserved[pid] = row["alternatives"]
         else:
             tree = compute_support.convert(tree, validate=schedule_validation)
         # Generate only the replacement object's bytes. Never serialize the whole file.

@@ -10,6 +10,7 @@ import subprocess
 from translate import BUILD, ROOT
 import UnityPy
 import bindings
+import capabilities
 import inject
 from compute_shader.unityblob import parse_program
 from metal_check import atomic_write
@@ -17,8 +18,6 @@ from metal_check import atomic_write
 VARYING = re.compile(rb"(\w+)\s+\w+\s*\[\[\s*user\(\s*(\w+)\s*\)")
 ATTRIBUTE = re.compile(rb"(\w+)\s+\w+\s*\[\[\s*attribute\((\d+)\)")
 COLOR = re.compile(rb"(\w+)\s+\w+\s*\[\[\s*color\(xlt_remap_o\[(\d+)\]")
-ISLAND = ("Crest/", "Hidden/Crest/", "MegaSplat/", "GPUInstancer/", "Islander/",
-          "Hidden/Volumetric", "WaterShader", "Azure[Sky]", "Skybox/", "Hidden/PostProcessing/")
 
 
 def variants(stage, programs, cache):
@@ -41,7 +40,7 @@ def variants(stage, programs, cache):
 
 
 def inventory():
-    pairs, unmatched = defaultdict(dict), defaultdict(int)
+    pairs, unmatched, widened = defaultdict(dict), defaultdict(int), {}
     for path in json.loads((BUILD / "coverage.json").read_text())["files"]:
         assets = UnityPy.load(str(BUILD / "overlay" / path))
         for obj in assets.file.objects.values():
@@ -50,12 +49,18 @@ def inventory():
             tree = obj.read_typetree()
             name = tree["m_ParsedForm"]["m_Name"]
             programs, _ = inject.read_subs(tree, tree["platforms"].index(14), bytes(tree["compressedBlob"]))
+            d3d, _ = inject.read_subs(tree, tree["platforms"].index(4), bytes(tree["compressedBlob"]))
+            selected = capabilities.select(tree, d3d)
             cache = {}
             for render_pass, stage in bindings.pass_stages(tree):
                 if stage is not render_pass["progVertex"]:
                     continue
                 vertex, vk = variants(stage, programs, cache)
                 fragment, fk = variants(render_pass["progFragment"], programs, cache)
+                for src, _, dst, _ in bindings.pairs(render_pass, render_pass["progFragment"], selected.omit):
+                    targets = capabilities.rgb_targets(d3d[src["m_BlobIndex"]])
+                    if targets:
+                        widened[cache[dst["m_BlobIndex"]][1]] = targets
                 # Stage-specific keywords need not occur on the opposite stage.
                 shared = vk & fk
                 by_key = defaultdict(dict)
@@ -70,7 +75,7 @@ def inventory():
                             raise ValueError(f"{name} has incompatible varyings on {geometry} and {pixel}")
                         pairs[name][geometry, pixel] = None
     print("Fragment entries without an exact keyword match", dict(unmatched))
-    return pairs
+    return pairs, widened
 
 
 def slots(digest, pattern, marker):
@@ -84,21 +89,20 @@ def slots(digest, pattern, marker):
 
 
 def requests(all_pairs):
-    for name, candidates in inventory().items():
-        pairs = list(candidates)
-        if not all_pairs:
-            if name == "Hidden/PostProcessing/Uber":
-                pairs = pairs[::100]
-            elif not name.startswith(ISLAND):
-                pairs = pairs[:1]
-        for i, (vertex, fragment) in enumerate(pairs):
+    pairs, widened = inventory()
+    for name, candidates in pairs.items():
+        # Sample across each shader's variant set. Always test widened outputs.
+        stride = 1 if all_pairs else (len(candidates) + 31) // 32
+        for i, (vertex, fragment) in enumerate(candidates):
+            if i % stride and fragment not in widened:
+                continue
             attributes = slots(vertex, ATTRIBUTE, b"[[ attribute(")
             colors = slots(fragment, COLOR, b"[[ color(")
             yield [name, vertex, fragment, attributes, colors]
-            if name == "Hidden/SC Post Effects/Light Streaks" and i == 0:
-                # The luminance pass targets the camera's current color format.
+            if fragment in widened:
                 for fmt in ("rgb11", "rgba8", "bgra8"):
-                    yield [name, vertex, fragment, attributes, [[fmt, 0]]]
+                    outputs = [[fmt if slot in widened[fragment] else kind, slot] for kind, slot in colors]
+                    yield [name, vertex, fragment, attributes, outputs]
 
 
 def main():

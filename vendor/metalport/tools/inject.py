@@ -7,6 +7,7 @@ import lz4.block
 from UnityPy.enums import ShaderGpuProgramType as T
 
 import layout
+import capabilities
 from compute_shader.unityblob import VERSION, parse_params, write_params
 from metal_check import require_valid
 from metalsub import METAL, PS_TYPES, VS_TYPES, build_metal_sub
@@ -75,24 +76,30 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map):
     plats = tt["platforms"]
     if plats != [4]:
         raise ValueError("Expected a single Direct3D renderer")
-    params, plans = layout.prepare(tt, stats)
+    selected = capabilities.select(tt)
+    params, plans = layout.prepare(tt, stats, omit=selected.omit)
     blob = bytes(tt["compressedBlob"])
     subs, multi = read_subs(tt, 0, blob)
     types = [struct.unpack_from("<I", s, 4)[0] if len(s) >= 8 else -1 for s in subs]
-    if any(tname(t).startswith(BAD) for t in types):
+    if any(tname(t).startswith(BAD) and i not in selected.skipped_programs for i, t in enumerate(types)):
         raise ValueError("Unhandled shader stage")
 
     def translate(i):
         return i, compile_program(subs[i], plans.get(i, ()))
 
-    ids = [i for i, t in enumerate(types) if t in VS_TYPES | PS_TYPES]
+    ids = [i for i, t in enumerate(types) if t in VS_TYPES | PS_TYPES and i not in selected.skipped_programs]
     if not ids or not plans.keys() <= set(ids):
         raise ValueError("Missing or invalid graphics programs")
     compiled = dict(map_programs(translate, ids))
+    for index in selected.layer_programs:
+        if b"render_target_array_index" not in compiled[index].source:
+            raise ValueError(f"Vertex program {index} lost its array layer output")
     (validate or require_valid)(p.source for p in compiled.values())
     users = collections.defaultdict(list)
     for sub in tt["m_ParsedForm"]["m_SubShaders"]:
         for render_pass in sub["m_Passes"]:
+            if id(render_pass) in selected.omit:
+                continue
             for name in ("progVertex", "progFragment"):
                 stage = render_pass[name]
                 for group, indices in zip(stage["m_PlayerSubPrograms"], stage["m_ParameterBlobIndices"], strict=True):
@@ -112,18 +119,28 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map):
                 metal_params[pidx, program] = len(new)
                 new.append(data)
     stats["metal_parameter_tables_rebound"] += len(metal_params)
+    # Keep D3D blob indices intact. A Metal table without geometry can have a
+    # different ordering, including when both passes share one DXBC program.
+    retained = (sorted(compiled.keys() | users.keys() | set(metal_params.values()))
+                if selected.omit else range(len(new)))
+    metal_index = {old: i for i, old in enumerate(retained)}
     for group in tt["m_ParsedForm"]["m_SubShaders"]:
         for render_pass in group["m_Passes"]:
+            if id(render_pass) in selected.omit:
+                stats["geometry_alternatives"] += 1
+                continue
             for name, kind in (("progVertex", METAL["VS"]), ("progFragment", METAL["PS"])):
                 stage = render_pass[name]
                 for entries, indices in zip(stage["m_PlayerSubPrograms"], stage["m_ParameterBlobIndices"], strict=True):
-                    new_indices = [metal_params.get((q, e["m_BlobIndex"]), q)
+                    new_indices = [metal_index[metal_params.get((q, e["m_BlobIndex"]), q)]
                                    for e, q in zip(entries, indices, strict=True)]
                     indices.extend(new_indices)
-                    entries.extend([dict(e, m_GpuProgramType=kind) for e in entries])
+                    entries.extend([dict(e, m_GpuProgramType=kind, m_BlobIndex=metal_index[e["m_BlobIndex"]])
+                                    for e in entries])
                     stats["entries_added"] += len(new_indices)
-    raws = pack_chunks(new, multi)
-    compressed = [lz4.block.compress(r, store_size=False, mode="high_compression", compression=9) for r in raws]
+    raws = pack_chunks([new[i] for i in retained], multi)
+    mode = "default" if selected.omit else "high_compression"
+    compressed = [lz4.block.compress(r, store_size=False, mode=mode, compression=9) for r in raws]
     offsets = []
     output = bytearray(blob)
     for chunk in compressed:
@@ -133,7 +150,7 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map):
     tt["offsets"].append(offsets)
     tt["compressedLengths"].append(list(map(len, compressed)))
     tt["decompressedLengths"].append(list(map(len, raws)))
-    tt["stageCounts"].append(2)
+    tt["stageCounts"].append(tt["stageCounts"][0])
     tt["compressedBlob"] = bytes(output)
     stats["shaders_patched"] += 1
     stats["subprograms_metal"] += len(compiled)

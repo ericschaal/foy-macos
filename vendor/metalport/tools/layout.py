@@ -94,7 +94,7 @@ def _expand(table, groups, bindings):
     return out
 
 
-def prepare(tree, stats):
+def prepare(tree, stats, *, omit=()):
     """Return updated Metal parameter bytes and DXBC constant read relocations.
 
     Both outputs are keyed by subprogram-table indices after shared expansion.
@@ -113,6 +113,8 @@ def prepare(tree, stats):
     counts = Counter()
     for sub in tree["m_ParsedForm"]["m_SubShaders"]:
         for render_pass in sub["m_Passes"]:
+            if id(render_pass) in omit:
+                continue
             names = {i: n for n, i in render_pass["m_NameIndices"]}
             for kind in ("progVertex", "progFragment"):
                 stage = render_pass[kind]
@@ -194,8 +196,8 @@ def prepare(tree, stats):
                     param, = (p for p in target_group["params"] if p["name"] == field["name"])
                     param["index"] = dest * 16
                     target_group["size"] = max(target_group["size"], (dest + 1) * 16)
-                if name.startswith("Crest"):
-                    counts["crest_scalar_entries"] += len(victims)
+                if name != "$Globals":
+                    counts["named_scalar_entries"] += len(victims)
                 if name == "$Globals" and q not in replacements:
                     counts["cbfix_scalars_moved"] += len(victims)
             remap.sort()

@@ -7,6 +7,7 @@ import struct
 from pathlib import Path
 
 import UnityPy
+import capabilities
 from inject import BAD, read_subs, tname
 from metalsub import VS_TYPES, PS_TYPES
 from metal_check import atomic_write
@@ -66,8 +67,17 @@ def scan(root, skip=(), audit=False):
                 row['platforms'] = list(platforms)
                 if 4 in platforms:
                     subs, _ = read_subs(tree, platforms.index(4), bytes(tree['compressedBlob']))
+                    try:
+                        selected = capabilities.select(tree, subs)
+                    except (ValueError, KeyError, struct.error) as error:
+                        issue('unsupported_stage', str(error))
+                        continue
+                    if selected.alternatives:
+                        row['alternatives'] = selected.alternatives
                     stages = set()
-                    for sub in subs:
+                    for i, sub in enumerate(subs):
+                        if i in selected.skipped_programs:
+                            continue
                         ty = struct.unpack_from('<I', sub, 4)[0] if len(sub) >= 8 else -1
                         stage = tname(ty)
                         if stage.startswith(BAD):
