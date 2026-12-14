@@ -13,15 +13,17 @@ same source. The launcher and game checks are independent.
 
 | Area | Evidence | Still to check |
 | --- | --- | --- |
-| Conversion | Build 26728037 passed the 228-file inventory. The signed player contains six native binaries with ARM64 support and macOS deployment targets at or below 11. | Repeat on an 8 GB M1. |
+| Conversion | Build 26728037 passed the 228-file inventory. The signed player contains seven native binaries with ARM64 support and macOS deployment targets at or below 11. | Repeat on an 8 GB M1. |
 | Metal | 25,522 distinct packed programs compiled. All 27,033 requested stage pairs linked. 126 game and 36 Unity compute records compiled. Dispatch, Crest and FFT checks passed. | Three particle fragments have no exact vertex match. Exercise mesh instancing in live scenes. [Details](graphics/README.md#pipeline-linking) |
-| Shader warmup | The [five-launch sequence](renderer/README.md#measurements-with-the-complete-list) submitted all 1,702 entries by the first view when enabled and none when disabled. Unity confirmed every predicted compressed layout on Metal. | Check first-use frame times on a fresh game installation and a physical M1. Cache retention depends on the device. |
+| Shader warmup | The [first enabled host run](diagnostics/README.md#measuring-shader-warmup) submitted all 1,702 entries before multiplayer in 42.418 s. The repeat used 0.347 s. The progress helper was visible above the Unity player. The [five-launch sequence](renderer/README.md#measurements-with-the-complete-list) confirmed coverage across all islands. | Measure first-use frames on a new installation and a physical M1. Cache retention depends on the device. |
+| Underwater | All eight [camera views](diagnostics/README.md#underwater-camera) passed at Low 720p and Ultra 1080p with Metal validation. The seabed retained scene detail before fog. | Check swimming, waterline crossings, day and night on an M1 and compare with Windows. |
 | Visual checks | Both normal and low-memory viewer tours passed all 14 views. The clear-water controls passed. | The strict ocean test failed with one exposed pixel in 108 live frames and ten in 16 extreme displacement frames. No aligned line was measured. Keep the zero-gap test. [Method](renderer/README.md#ocean-coverage) |
 | TAA | A private Mac host retained active temporal jitter, motion vectors and depth after applying Off, resizing from 1280 × 720 to 1600 × 900 and back, and restarting. The underlying AA field stayed Off. | Check more camera transitions, resolutions and fast pans on M1. [Procedure](diagnostics/README.md#verifying-the-persistent-taa-override) |
 | Presets | [Paired private host runs](diagnostics/README.md#changing-presets-with-and-without-taa) matched the game’s saved choices and live graphics values across Low, High, Ultra, manual FXAA and Low again. Only the effective AA changed. | These runs used the game's settings API. Check the actual menu with mouse and controller. |
-| Launcher | Synthetic settings tests cover AA, shader warmup, conflicting edits and upgrade from earlier display preferences. The [AppKit smoke test](launcher/README.md#developer-checks) exercises Restore Defaults, Save and Play. A separate native fixture checks Unity argument forwarding. | Compare saved graphics settings after reopening from both Finder and the launcher. |
+| Launcher | Synthetic settings tests cover AA, shader warmup, hang reports, conflicting edits and upgrade from earlier display preferences. The [AppKit smoke test](launcher/README.md#developer-checks) exercises Restore Defaults, Save and Play. A separate native fixture checks Unity argument forwarding. | Compare saved graphics settings after reopening from both Finder and the launcher. |
 | Multiplayer | The offline comparison checked 148 managed assemblies, six byte-identical gameplay and networking assemblies, 17 scenes and five scene streams. One private Mac host connected, saved and reloaded. | Two licensed players must join one another in both directions. No Windows peer was available. [Test matrix](diagnostics/CROSSPLAY.md) |
 | Stability | [Four traced hosts](diagnostics/ERRORS.md) exited normally with zero errors during control. The original game and Photon emitted the loading, saving and exit errors. | Strict diagnostics still fail. Compare frequency and timing on Windows. Investigate any recurrence during control. |
+| Host freezes | macOS confirmed two force-quits. The [opt-in recorder](launcher/README.md#local-hang-reports) captured an isolated Unity main-thread stall. The separate native fixture retained thread stacks through a force-quit. | Determine the cause on a live co-op host with another player. Existing logs lack samples of the actual hangs. Check the [reproduction plan](diagnostics/ERRORS.md#host-freezes). |
 | Controller | A Bluetooth DualSense operated both sticks in the private world using the game's PlayStation path. | Verify remapping through Steam Input and test a physical Xbox controller. |
 
 ## Repeatable checks
@@ -38,6 +40,8 @@ export FOY_GAME_DIR="/path/to/Windows install"
 ./foy convert -o "out/Release Test" --launcher --aa taa --memory compact
 ./foy verify -o "out/Release Test" --offline --gpu --json
 .build/venv/bin/python -B launcher/smoke.py
+.build/venv/bin/python -B launcher/progress_smoke.py
+.build/venv/bin/python -B launcher/hang_smoke.py
 ```
 
 1. Inspect `foy-checks.json` in the output directory. Confirm the expected

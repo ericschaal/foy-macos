@@ -6,6 +6,52 @@ save messages. A lifetime mismatch explains the exit messages. The frame
 when a timer fires or ocean data becomes available can differ by platform.
 We still need a Windows run of the same host sequence to measure that.
 
+## Host freezes
+
+Two separate co-op sessions on the M5 host stopped responding while the
+host was walking. In both, macOS recorded a spin and then a user force-quit.
+The first spin preceded the quit request by about 21 seconds and the second
+by 33 seconds. The system declined to sample both hangs. The nearest CPU
+resource report covered a much earlier interval, with no action taken.
+No GPU reset, process crash or memory-pressure termination appeared in the
+checked incident windows. This evidence does not establish a cause.
+
+A launch between sessions rotated away the earlier gameplay log. The
+remaining log ends with ownership and transform warnings and AI area
+synchronization. The original `PhotonEventManager.OnEvent` code logs
+and returns when a receiver is missing. This session logged 27 ownership
+events and two transform events without a receiver. The final AI batch
+messages are written after attempts to queue a peer update. None of those
+messages establishes that the host blocked there. The application in use
+at the time predated the shader warmup feature.
+
+### Next incident
+
+Enable [local hang reports](../launcher/README.md#local-hang-reports) on the
+host before play. Preserve the newest report and the time of the incident.
+Before another launch, preserve the current Unity log locally if needed.
+Unity rotates that log and it can contain player identifiers and room data.
+Do not post it unredacted. Compare the main thread, graphics worker and job
+queues. Check for sustained CPU use versus waiting, and inspect recent
+memory changes. Anonymous Mono JIT addresses are specific to that launch.
+Matching Unity and native Mono symbols can help with their native frames.
+
+Use a separate private world for reproduction with an authenticated peer.
+Compare a stationary guest, a guest walking while the initial scene
+synchronizes and the same route after synchronization. Repeat with host
+and guest exchanged. A useful lead is the initial sync queue, which can
+re-sort after the requesting character moves 30 metres. The code also
+transfers ownership as players move. The single-player host test cannot
+exercise those peer-dependent paths.
+
+The reporter was tested with an isolated title-screen pause of 13 seconds.
+One report contained 30 history entries and samples of 77 threads,
+including the deliberate main-thread sleep. The earlier full
+shader preparation produced no report. A separate disposable native test
+verified that a report can survive force-quitting its target. These tests
+validate evidence collection. The cause of the two gameplay hangs remains
+unknown.
+
 ## Measurements
 
 These were single-client private hosts on an M5 Pro, on build 26728037

@@ -62,7 +62,9 @@ python -m renderer.run --warmup-tour prepare --offscreen --low-memory
 ```
 
 These runs use only the lab's own settings file and restore the previous
-choices afterward. The camera visits 14 positions. Each collects the first
+choices afterward. The lab uses its own bundle identifier and a preparation
+key that includes the remapped scene masks. A successful lab run cannot
+mark the playable game as prepared. The camera visits 14 positions. Each collects the first
 60 frame intervals, without a settling delay, PNG encoding or the separate
 mesh readback test. The first island entry starts at Unity startup. Later
 transitions include the scene switch. Inspect the first frames and worst
@@ -74,8 +76,9 @@ requests one manual camera render per view in batch mode. This only tests
 execution and cannot establish interactive frame rates or visual parity.
 The **prepare** mode uses the CLI's one-launch arguments with the lab's
 persistent option turned off. It checks every distinct row at the first
-view, before any island transition or retry. In **on** mode the time
-limit can expire during catalog loading. The report flags that condition
+view, before any island transition or retry. **On** also prepares the full
+list automatically on a new lab configuration. On repeat runs the startup
+budget can expire during catalog loading. The report flags that condition
 and requires a real submission later in the tour.
 
 ```sh
@@ -94,8 +97,9 @@ establish that a real draw used the same Metal pipeline.
 
 #### Measurements with the complete list
 
-On 14 December 2026 the signed ARM64 viewer ran the following sequence
-on an M5 Pro with 48 GB of memory. Each row is a new process using the
+On 14 December 2026, before automatic first-launch preparation was added,
+the signed ARM64 viewer ran the following sequence on an M5 Pro with 48 GB
+of memory. Each row is a new process using the
 same bundle, low-memory settings, five islands, 14 offscreen camera
 draws and Metal validation disabled. The one-time option used the same
 arguments as `foy play --prepare-shaders`. The two **On** runs used the

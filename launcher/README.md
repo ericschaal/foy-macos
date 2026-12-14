@@ -11,33 +11,37 @@ anti-aliasing active through graphics preset changes. **FXAA**, **SMAA**
 and **Off** are also available. With an [override](../postprocessing/README.md)
 active, the menu can still show the game's saved value.
 
-**Warm up shaders** is off by default. Enabling it may reduce stutter
-and increase loading time. You can try it with any anti-aliasing choice.
-If the checkbox is unavailable, update the game with the converter.
-For a one-time full pass, quit the game and run
-`./foy play --prepare-shaders` from the converter directory. This opens
-the game directly and may delay startup by several minutes. It does
-not change the checkbox.
+Both checkboxes are off by default. **Warm up shaders** can move some
+first-use work to startup. **Save local hang reports** can capture a stack
+sample if the game stops responding. Either can be used with any AA choice.
+If an option is unavailable, update the game with the converter.
 
-**Play** saves both settings and opens the local game through Launch
-Services. **Save** records them without starting the game.
-**Restore Defaults** saves **Use game setting** and turns off shader
-warm-up. The game controls graphics presets, resolution and window mode.
+**Play** saves your choices and opens the game through Launch Services.
+**Save** records them for the next launch. **Restore Defaults** saves
+**Use game setting** and unchecks both options. The game controls graphics
+presets, resolution and window mode.
 
-Use the same settings from the CLI with `./foy fixes --prewarm`,
-`./foy fixes --no-prewarm` or `./foy fixes --aa taa --prewarm`.
-Each command preserves any choice you leave out. The same options work
-during conversion. Use `./foy fixes --reset` to restore both defaults.
+```sh
+./foy fixes --aa taa --prewarm
+./foy fixes --hang-reports
+./foy fixes --no-prewarm --no-hang-reports
+./foy fixes --reset
+```
+
+Each command preserves any choice you leave out, except `--reset` which
+restores the defaults. The options also work during conversion.
 
 The launcher and [converter](../converter/settings.py) share `foy-fixes.json`
 beside the game. Changes apply at the next launch, including when you
 open the game directly in Finder. A missing file has the same effect as
 `{"version":1,"aa":"game"}`. With shader warm-up enabled the file contains
 `{"version":1,"aa":"game","prewarm":true}` for the default AA choice.
-The optional `prewarm` field accepts only a JSON boolean. Omitting it
-or setting it to `false` turns warm-up off. Use a regular UTF-8 file
+The optional `prewarm` and `hang_reports` fields accept only JSON booleans.
+Omitting a flag or setting it to `false` disables it. Use a regular UTF-8 file
 up to 4 KiB. Rerun the converter to migrate an older
 installation. The launcher never writes inside a game bundle or profile.
+
+## First launch preparation
 
 The converter builds a small [native player entry point](PlayerEntry.mm)
 against the bundled Unity library. It uses the same [settings reader](ReadSettings.m)
@@ -48,13 +52,66 @@ Existing arguments pass through unchanged. An explicit job count takes
 precedence. The renderer skips warmup if it cannot confirm a positive
 count. It never falls back to running shaders on dummy geometry.
 
+On the first enabled launch, the player submits all known entries. The
+[progress window](ShaderProgress.m) shows submitted variants, elapsed time
+and percentage. The game can stay busy for several minutes. The helper uses
+a separate AppKit loop and a nonblocking, one-way pipe carrying counts only.
+It appears after 300 ms while the game is in front, never takes focus and
+exits when the game closes the pipe or exits. Batch mode skips the window.
+
+The [completion store](PreparationStore.m) uses the user's cache under
+`~/Library/Caches/local.foy.prototype/FOYShaderPreparation`. A one-byte
+record tracks the first or second attempt, then completion. Its key covers
+the [signed rendering inputs](../converter/preparation.py), OS build and GPU
+model. It contains no account information, device serial, shader code or
+driver binaries. Moving the app or changing AA, graphics quality or
+resolution leaves the key alone. The folder is disposable.
+
+Unity must accept each distinct row for the full pass to count as complete.
+A repeat launch still uses the [bounded startup and scene path](../postprocessing/README.md#shader-warmup).
+After two incomplete attempts the player uses that path until a manual
+retry or a change to the key. If the store is unavailable the player can
+still start. Run `./foy play --prepare-shaders` with the game closed to
+force a full pass and open the game without changing the saved checkbox.
+Metal controls the actual compiler cache.
+
+## Local hang reports
+
+The [recorder](HangReports.m) is active only with **Save local hang reports**.
+The native game entry starts two timers. One records that the main queue
+ran. A second checks the delay once per second and retains the most recent
+30 measurements of process CPU time and physical memory use in memory.
+No file is written during normal operation.
+
+After about eight seconds without a response, the game invokes
+`/usr/bin/sample` on **its own PID** for two seconds at 10 ms intervals.
+The file starts with the measurements, followed by the macOS thread sample.
+If practical, wait a few additional seconds before force-quitting. The report
+can still finish after a force-quit. A very early exit can leave a partial
+file. This observes the main queue, so long synchronous loads can qualify
+and a frozen simulation with a responsive main queue can be missed.
+The full shader preparation interval is excluded.
+
+Use **Go to Folder** in Finder and enter `~/Library/Logs/FOY`. The player
+writes owner-only `Hang-*.sample.txt` files, retains six and limits successful
+captures to three per launch with at least 30 seconds between them. Names use
+UTC. Reports can include file paths, thread names and loaded library details.
+They stay local. Review them before sharing. Disabling the checkbox leaves
+existing files intact. Delete unneeded reports in Finder.
+
+For co-op investigation, keep the incident time and whether this Mac hosted.
+The [host freeze notes](../diagnostics/ERRORS.md#host-freezes) explain the
+limits of this evidence.
+
+## Settings recovery
+
 If another writer changed the file, reopen the launcher to load its latest
 contents. If an upgrade was interrupted, use the converter's recovery command
 (`./foy recover` with the same output directory) before saving or playing.
 
 ## Developer checks
 
-The game [entry builder](entry.py) runs 21 checks with a
+The game [entry builder](entry.py) runs 23 checks with a
 [stand-in for PlayerMain](EntryFixture.cpp). They cover the app folder,
 missing or invalid settings, argument preservation, explicit overrides
 and return codes. The converter records a digest of the signed executable
@@ -81,7 +138,30 @@ without reading installation settings or opening a game.
 Run `python3.13 -B launcher/smoke.py` from a logged-in Mac desktop for an
 end-to-end check. A disposable launcher and a small argument recorder use
 unique bundle IDs in a private directory. The test checks all five AA choices,
-the shader warm-up checkbox and all three buttons. It reads back both settings
+both checkboxes and all three buttons. It reads back the settings
 and verifies that Launch Services supplied no game arguments. Only the test
-panel is captured. Its PNG stays
-under `.build/launcher/`. The recorder contains no game or Steam code.
+panel is captured. Its PNG stays under `.build/launcher/`. The recorder
+contains no game or Steam code.
+
+```sh
+python3.13 -B launcher/progress_smoke.py
+python3.13 -B launcher/progress_smoke.py --parent-exit
+python3.13 -B launcher/progress_smoke.py --fullscreen
+python3.13 -B launcher/hang_smoke.py
+```
+
+The progress test opens a disposable AppKit host. It checks the real
+pipe writer, progress window and focus during a busy main thread.
+The hang test pauses a synthetic process twice, once until recovery
+and once through a forced exit. It writes temporary reports beside
+the fixture only. Neither test runs the game.
+
+To exercise detection in Unity, use the [isolated diagnostic build](../diagnostics/README.md)
+with `--fixes` and `"hang_reports":true` in the test player's settings.
+Give the test process an empty private `FOY_PROBE_DIR`, set
+`FOY_PROBE_MENU=test-hang`, `FOY_PROBE_SCREENSHOTS=0` and
+`FOY_PROBE_SECONDS=240`. At the sign-in screen the test waits seven
+seconds, blocks its own main thread for 13 seconds, then exits normally.
+It never requests entry to a room. Expect one report in the normal
+reports folder, subject to the same retention limit as gameplay.
+The released game does not include this test code.

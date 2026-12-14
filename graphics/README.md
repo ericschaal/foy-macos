@@ -28,9 +28,12 @@ evidence to skip preparation after a driver, hardware or content change.
 
 Enable **Warm up shaders** in the launcher or run `./foy fixes --prewarm`.
 Disable with `./foy fixes --no-prewarm`. The setting applies at next launch.
-To give the full list as long as it needs once, use
-`./foy play --prepare-shaders` with the game closed. It opens the game.
-Plan for a long initial wait on a new Mac or driver.
+On first use the game prepares the full list and shows progress. A
+[completion record](../launcher/README.md#first-launch-preparation)
+selects shorter startup and scene budgets on repeat launches. A different
+plan, shader payload, renderer, OS build or GPU model needs a new full pass.
+Use `./foy play --prepare-shaders` with the game closed to force another one.
+It opens the game. Plan for a long initial wait on a new Mac or driver.
 The [source-built renderer](../postprocessing/README.md#shader-warmup)
 uses Unity's [ShaderWarmup API](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Experimental.Rendering.ShaderWarmup.html).
 It includes vertex layouts, which the synthetic link checks cannot predict.
@@ -182,6 +185,35 @@ each resource's D3D register and actual Metal slot through reflection callbacks.
 Unity parameter tables. This keeps register allocation in the compiler and
 avoids editing generated MSL. The graphics cache key includes the compiler
 identity, bytecode, relocation plan and sorted inline sampler states.
+
+## Masked volume effects
+
+A screen-space lighting filter tests the ocean mask and depth. Its original
+fragment discards pixels outside the volume. The converted pass writes
+into a new destination. A discard leaves those pixels unwritten. The
+original scene is still available in `_MainTex`, but no previous destination
+value is guaranteed. Unity documents the [source of a blit](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Graphics.Blit.html)
+and the [undefined contents of temporary render textures](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/RenderTexture.GetTemporary.html).
+The M5 test saw black at this stage. Other devices can show different
+contents. This is a plausible explanation for the reported M1 artifacts,
+pending a test on that hardware.
+
+[MetalPort's volume filter rule](../vendor/metalport/tools/volume_blit.py)
+matches the pass structure and data flow. It requires a single unblended
+full-color pass, unchanged screen coordinates, ordinary floating-point
+textures, one mask decision and a final `source.rgb * volume.a + volume.rgb`
+composite. The compiler saves the mask decision, evaluates both texture
+reads unconditionally and selects the original source RGBA for excluded
+pixels. This keeps derivatives valid and preserves the existing lighting
+calculation everywhere else.
+
+The rule changes only in-memory input to the Metal translator. It uses no
+shader name, object ID or program hash, and leaves original D3D blobs intact.
+One of 344 shader objects qualified here. The manifest tracks the count
+under `graphics.stats.preserved_blit_fragments`. The [translation fixtures](../vendor/metalport/tests/test_volume_blit.py)
+cover both discard polarities, SM4 and SM5, source alpha, alternate UVs,
+partial color writes and unrelated discards. See the [camera comparison](../diagnostics/README.md#underwater-camera)
+for actual frame results.
 
 ## Choosing Metal passes
 

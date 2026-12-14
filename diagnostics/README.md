@@ -106,6 +106,62 @@ interval with character control. Captures, validation and concurrent GPU
 jobs can affect the measurements. The low preset does not restrict system
 memory or emulate an M1 GPU.
 
+### Underwater camera
+
+Use the signed diagnostic player with its own quicksave. On a saved Low
+profile, run the following from the converter root.
+
+```sh
+python assemble.py --diagnostic --reuse-profile --fixes --memory game
+python -m diagnostics.host --reload --low-memory --underwater --seconds 360
+python -m diagnostics.host --reload --low-memory --underwater --validate --seconds 360
+```
+
+Omit `--low-memory` for a 1080p run with the test profile's saved graphics
+settings. The [observer](UnderwaterChecks.cs) leaves the character on shore
+and moves only the diagnostic camera to a raycast-selected site. It captures
+a first view before attaching readbacks, air, just under the surface, a deeper
+view, the seabed, a temporary volume-off control, the same view with lighting
+restored, a view looking up and the return to air. The lighting control exists
+only in this disposable observer. The playable app keeps both lighting and
+water fog enabled.
+
+[The analyzer](underwater.py) checks mask and depth coverage, pass order,
+fog parameters, four linear half-float RGBA images per measured view, and
+the difference across the underwater pass. The four images bracket the
+opaque image effects and the later water pass. An image can have strong
+blue contrast in the last step even after losing its entire scene input.
+Inspect `underwater.views` in `summary.json`. The top-level result still
+reports any Unity errors. The 32 raw planes occupy about 225 MiB at 720p
+or 506 MiB at 1080p. `./foy clean --captures` previews eligible completed
+runs. Local PNGs and logs stay in place.
+
+On the M5 Pro, the old Low 720p build had the following exact RGB-black
+pixel counts immediately after opaque effects. Only part of the frame
+fell inside the mask in the shallow and upward views.
+
+| View | Previous | Corrected |
+| --- | ---: | ---: |
+| Air | 0 | 0 |
+| Just below the surface | 478,649 | 0 |
+| Five metres deep | 582,427 | 0 |
+| Seabed | 921,600 | 0 |
+| Same view with volume disabled | 0 | 0 |
+| Seabed with volume restored | 921,600 | 0 |
+| Looking up | 120,232 | 0 |
+| Return to air | 0 | 0 |
+
+The [conversion change](../graphics/README.md#masked-volume-effects)
+restored sand, shadows and nearby vegetation. With TAA selected, Low
+1280 × 720 and Ultra 1920 × 1080 also passed with Metal API and shader
+validation active. In each, all six submerged views changed across the
+underwater pass, while air and return stayed identical across that pass.
+The tests found no nonfinite half-floats. The game exited normally with
+10 [loading messages and nine exit messages](ERRORS.md) at error severity,
+so the strict run status was still nonzero. No errors appeared during
+control. An M1 run, actual swimming transitions and direct comparisons
+with Windows remain open.
+
 ### Measuring shader warmup
 
 Start with a saved Low profile. Rebuild the isolated player with
@@ -120,7 +176,10 @@ python -m diagnostics.host --reload --low-memory --warm-timing --seconds 360 --p
 ```
 
 For the off runs use `{"version":1,"aa":"game"}`. Add `"prewarm":true`
-for the on runs. To check one full startup pass, use the off setting and
+for the on runs. On the first enabled launch for a new rendering key,
+check `shader_warmup.automatic` and `prepare` are both true. They should
+both be false on repeat launches after successful completion. To force a
+full startup pass, use the off setting and
 add `--prepare-shaders` to the timing command. Allow up to `--seconds 600`
 on the first run. This requires every plan entry to have been submitted
 when the observer reaches the main menu, immediately before it clicks
@@ -140,6 +199,22 @@ already be populated, and network waits vary. Avoid captures, validation
 and other GPU work during measurement. Run a separate validation pass
 and compare the [five-island lab](../renderer/README.md#shader-warmup-tour)
 for a route with no network or save operations.
+
+Two private Low 720p host reloads on the M5 Pro used the same saved profile
+and shader list. Both started every requested batch before the Multiplayer
+click. There were no warmup failures, no limited batches and no additional
+submissions during control.
+
+| Startup path | Rows | Calls | Unity startup work |
+| --- | ---: | ---: | ---: |
+| First automatic pass | 1,702 | 391 | 42.418 s |
+| Bounded repeat | 1,702 | 391 | 0.347 s |
+
+These measure submission on a development Mac with prior compiler activity.
+They exclude the rest of loading. A separate Launch Services test confirmed
+the progress panel appeared above the foreground Unity game and disappeared
+at completion. Both host runs returned normally with ten original loading
+errors and nine at exit. Their strict diagnostic result remained a failure.
 
 ### Reference frame measurements
 

@@ -22,7 +22,9 @@ changing this file. The complete default file is
 ```
 
 The file requires `version` (the integer `1`) and `aa` (`game`, `taa`, `fxaa`,
-`smaa` or `off`). The optional `prewarm` field accepts only a JSON boolean.
+`smaa` or `off`). Optional `prewarm` and `hang_reports` fields accept only
+JSON booleans. The renderer validates both. The [native entry](../launcher/PlayerEntry.mm)
+handles hang reporting independently.
 Use `./foy fixes --prewarm` or `./foy fixes --no-prewarm` to change it
 without changing AA. All keys can appear in any order, at most once.
 The file must be UTF-8 without a byte order mark and at most 4096 bytes.
@@ -80,12 +82,19 @@ two on scene changes. The shader and vertex layout must match. Only nearby
 entries in the ranked plan can share
 a batch. This keeps frequently referenced passes near the front even when
 less common variants use the same shader. If Unity rejects one entry,
-other valid entries can still proceed. On the first post-processing
-context the player stops starting new batches after two seconds or 2,048
-requests. The one-time `play --prepare-shaders` option lifts those two
-startup limits. Later scene callbacks always use 250 ms or 24 requests
-each. A call in progress can run past its time limit and the driver can
-finish work later. There is no per-frame warmup loop.
+other valid entries can still proceed. On the first enabled startup the
+renderer submits the full list before the game enters co-op. Three private
+native calls start the [progress panel](../launcher/ShaderProgress.m), report
+cumulative accepted rows and finish the attempt. The panel runs its own
+AppKit loop while Unity's main thread prepares the shaders. It does not show
+in batch mode. Only a complete, distinct set with no rejected submissions
+earns a [completion record](../launcher/README.md#first-launch-preparation).
+
+For subsequent startups, the player stops starting new batches after two
+seconds or 2,048 requests. The one-time `play --prepare-shaders` option
+always lifts those two startup limits. Later scene callbacks use 250 ms or
+24 requests each. A call in progress can run past its time limit and the
+driver can finish work later. There is no per-frame warmup loop.
 
 The renderer keeps its deduplication set in memory for the current process.
 The [signed plan and Metal cache](../graphics/README.md#what-is-compiled-and-cached)
@@ -130,7 +139,8 @@ with Unity's Roslyn 4.1.0.
    references and checks all existing fields, attributes, type layouts and
    signatures. The added state consists of two nonserialized instance fields
    and private static settings and warmup data. The verifier checks the
-   exact field and method lists. No additional managed dependency is required.
+   exact field and method lists and the three private `__Internal` imports
+   by name, signature and flags. No additional managed dependency is required.
 
 [CPU fixtures](PolicyTests.cs) use synthetic camera and resource stand-ins
 to exercise the actual policy source. They cover configuration parsing,
@@ -138,7 +148,9 @@ including byte limits and encoding, camera eligibility, fallback, history
 resets, live preset changes and preference preservation.
 The [warmup fixtures](WarmupTests.cs) exercise a second shader arriving
 later, duplicate names, reloading, combined AA settings and a limited time
-budget. These fixtures run outside Unity.
+budget. They also cover missing resources, automatic first launch, completion,
+manual retry and the bounded repeat path. The current build runs 258 policy
+checks outside Unity.
 They do not measure rendered image quality or hardware performance. See the
 [live resize and restart test](../diagnostics/README.md#verifying-the-persistent-taa-override)
 for the separate camera check.

@@ -2,7 +2,8 @@
 
 `foy` converts a local Windows Steam installation into a native ARM64 macOS
 app. The optional [Mac launcher](launcher/README.md) can keep temporal
-anti-aliasing enabled across preset changes and warm shaders during loading.
+anti-aliasing enabled across preset changes, prepare shaders on first launch
+and save local hang reports.
 Finder and the CLI can start the game directly.
 
 **Supported input** is Steam build `26728037`, Unity `2022.3.7f1`, Photon
@@ -61,21 +62,25 @@ The playable app keeps the original native-resolution and fullscreen
 defaults. You can resize the Mac window in windowed mode.
 
 The launcher's **Play** button saves and starts the game. **Save** records
-both choices for the next launch. **Restore Defaults** gives AA back to the
-game and disables shader warmup. The CLI uses the same `foy-fixes.json`.
+your choices for the next launch. **Restore Defaults** gives AA back to the
+game and disables shader preparation and hang reports. The CLI uses the
+same `foy-fixes.json`.
 
 ```sh
 ./foy fixes
 ./foy fixes --aa taa
 ./foy fixes --prewarm
 ./foy fixes --no-prewarm
+./foy fixes --hang-reports
+./foy fixes --no-hang-reports
 ./foy fixes --reset
 ```
 
 | Option | Choices | Effect |
 | --- | --- | --- |
 | `--aa` | `game`, `taa`, `fxaa`, `smaa`, `off` | Applied to eligible game cameras on each render. Works when opening the game directly. |
-| Shader warmup | `--prewarm`, `--no-prewarm` | Optional. Tries to move work to startup and scene loads. Disabled by default. |
+| Shader warmup | `--prewarm`, `--no-prewarm` | Prepare all known entries with progress on first launch, then limit subsequent work. Off by default. |
+| Local hang reports | `--hang-reports`, `--no-hang-reports` | Sample the game's threads during sustained stalls. Off by default. |
 | `play --prepare-shaders` | One launch | Start the game and submit the full shader list. Allow several minutes the first time. |
 | `convert --memory` | `game` or `compact` | Build-time texture streaming and upload budgets. Reconvert to switch. |
 
@@ -94,29 +99,51 @@ can leave a small trail. See [measurements](diagnostics/README.md#measuring-foli
 The straight [shadow cascade boundary](diagnostics/README.md#sharp-shadow-boundaries)
 remains visible in some scenes.
 
-**For first-use stalls**, choose how long you want to wait.
+### Preparing shaders
 
-* **Prepare the full list once.** Run `./foy play --prepare-shaders`.
-  This launches the game directly. The first launch can pause for several
-  minutes, so do this before joining a co-op session. It leaves the saved
-  warmup and AA settings alone.
-* **Limit startup work on normal launches.** Run `./foy fixes --prewarm`
-  or select **Warm up shaders**. The player tries the same list and stops
-  starting new batches after two seconds. A batch in progress can finish
-  later. Each scene load gets a smaller budget. Use `./foy fixes --no-prewarm`
-  to disable this independently of AA.
+Select **Warm up shaders** or run `./foy fixes --prewarm`. On the first
+enabled launch the player submits the [full catalog](graphics/README.md#optional-startup-and-scene-warmup)
+before entering multiplayer. A separate window shows the number submitted,
+percentage and elapsed time. Allow a few minutes on a new Mac. The panel
+stays out of the way if you switch to another application.
 
-The [warmup plan](graphics/README.md#optional-startup-and-scene-warmup)
-includes 1,702 combinations from all 17 scenes. Metal manages the
-on-disk compiler cache. The game can still create additional pipelines
-as weather, cameras, lighting, effects or render targets change.
-In an [offscreen test on an M5 Pro](renderer/README.md#measurements-with-the-complete-list),
-Unity spent 117.9 seconds on warmup the first time and 0.23 seconds on
-the repeat. These timings exclude the rest of loading. If you're seeing
-first-use stalls, try the full pass once before playing online. The
-optional checkbox keeps future attempts short if the cache changes.
+The player remembers completion for this rendering build, macOS build and
+GPU model. On subsequent launches it starts batches for at most two seconds
+at startup and 250 ms per scene. A batch in progress can take longer. Metal
+manages its own disk cache. Weather, lights, effects, mesh layouts and render
+targets can still produce new pipelines during play.
 
-**For an 8 GB Mac**, a starting point for testing is a smaller texture budget,
+[Private host tests](diagnostics/README.md#measuring-shader-warmup) on an
+M5 Pro submitted all 1,702 entries from 17 scenes in 42.42 seconds, then
+repeated them in 0.35 seconds. These timings exclude the rest of loading.
+They do not predict the first launch on another Mac.
+
+* Use `./foy fixes --no-prewarm` to turn the option off.
+* With the game closed, `./foy play --prepare-shaders` forces a full pass
+  and opens the game without changing any saved option. This can refresh
+  the completion record if you suspect eviction from the Metal cache.
+* After two interrupted automatic passes the player uses the shorter
+  schedule. The manual command lets you try again.
+
+### Capturing a freeze
+
+Select **Save local hang reports** or run `./foy fixes --hang-reports`
+before launching. If the main queue stops responding, the player starts
+a local sample after about eight seconds. If practical, give it another
+few seconds before force-quitting. Use Finder's **Go to Folder** to open
+`~/Library/Logs/FOY`. The [recorder](launcher/README.md#local-hang-reports)
+keeps up to six private reports containing game thread stacks, library paths
+and recent CPU and memory measurements. It sends nothing. Check reports
+before sharing them. Turn it off with `./foy fixes --no-hang-reports`.
+
+A report can capture a slow load. It can miss a frozen simulation while
+the main queue continues responding. It skips full shader preparation.
+For abrupt crashes, check macOS Diagnostic Reports separately. See the
+[co-op investigation](diagnostics/ERRORS.md#host-freezes).
+
+### Testing on an 8 GB Mac
+
+A starting point for testing is a smaller texture budget,
 a 720p window, Low or Medium and the game's 30 FPS limit. This profile still
 needs testing on a physical M1.
 
@@ -155,9 +182,9 @@ Keep that folder writable for the launcher. The generated apps use local
 ad-hoc signatures. No game files, converted apps or user data belong in Git.
 
 * Rerun `convert` to update. The previous launcher choice, memory budget,
-  AA override and shader warmup setting carry forward unless specified.
+  AA override, shader warmup and hang reporting choices carry forward.
   Use `--no-launcher` to remove the launcher on the next conversion.
-  `--reset` restores the AA and shader warmup defaults.
+  `--reset` restores the default runtime settings.
   An upgrade from the early display launcher preserves its AA choice and
   leaves the old screen settings in the backup.
 * The installer preserves the previous build in a hidden `.foy-backup-*`
@@ -181,7 +208,8 @@ Use Multiplayer in the game. Match the Photon region and `Coop_1842` version
 on both machines. A private Mac host reached the Island of Hope, saved and
 reloaded. A second licensed Windows client is needed to test joining in
 both directions. The diagnostic host still logs [loading, save and exit
-errors](diagnostics/ERRORS.md). See the [private co-op checklist](diagnostics/CROSSPLAY.md).
+errors](diagnostics/ERRORS.md). Two co-op host freezes on an M5 required
+force-quitting. Their cause remains open. See the [private co-op checklist](diagnostics/CROSSPLAY.md).
 
 A Bluetooth DualSense moved the character and camera on the private host.
 The game used its PlayStation input path. Steam Input remapping and physical
@@ -191,7 +219,10 @@ Xbox controllers still need [live tests](input/README.md#steam-input-and-live-ve
 
 The ARM64 Unity player runs the original gameplay and networking assemblies
 through Mono. The converter translates Direct3D shader bytecode into Metal
-source ahead of time. The compiler and pipeline link checks run locally.
+source ahead of time. The compiler preserves existing scene color where a
+[masked volume effect](graphics/README.md#masked-volume-effects) would leave
+pixels unwritten. The [underwater checks](diagnostics/README.md#underwater-camera)
+cover both sides of the waterline. The compiler and pipeline link checks run locally.
 Unity still creates GPU pipelines at runtime and Metal manages its own cache.
 Mono compiles managed game code for ARM64 at runtime. The game process
 uses no Windows player, Wine or Rosetta.
