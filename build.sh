@@ -38,10 +38,12 @@ PY
 "$PYTHON" runtime.py
 "$PYTHON" steam/build.py
 "$PYTHON" text/build.py
+"$PYTHON" -m input.build
 sh graphics/build.sh
 "$PYTHON" -m unittest compatibility.test_mesh_access compatibility.test_managed_mesh \
     compatibility.test_gpui diagnostics.test_lobby diagnostics.test_host diagnostics.test_crossplay renderer.test_check \
-    diagnostics.test_flicker diagnostics.test_pan diagnostics.test_performance test_mac_settings \
+    diagnostics.test_flicker diagnostics.test_pan diagnostics.test_performance diagnostics.test_shimmer \
+    test_mac_settings input.test_build \
     renderer.test_camera_fixture renderer.test_companions renderer.test_daylight renderer.test_water text.test_build
 "$PYTHON" assemble.py
 "$PYTHON" -m diagnostics.crossplay

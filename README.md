@@ -47,6 +47,14 @@ foliage crop by 66% at 720p and 68% at 1080p compared with FXAA on Low.
 It left a small trail after a sudden camera turn. See the [measurements
 and limitations](diagnostics/README.md#measuring-foliage-shimmer).
 
+### Controller input
+
+The port builds [Unity Input System 1.6.3 for macOS](input/README.md)
+with the Mac Xbox HID layouts and the game's existing controller paths.
+Unity can receive a DualSense directly over Bluetooth. A Steam login alone
+does not establish Steam Input emulation. The [controller tests](diagnostics/README.md#testing-controller-input)
+distinguish those routes and check whether both sticks affect gameplay.
+
 ### Online co-op
 
 Use the in-game Multiplayer menu with the same region and game version on
