@@ -8,7 +8,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CACHE = HERE / 'cache' / 'metal-check'
+BUILD = HERE.parents[2] / '.build/graphics'
+CACHE = BUILD / 'cache/metal-check'
 
 
 class MetalCheckUnavailable(RuntimeError):

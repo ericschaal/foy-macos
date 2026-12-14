@@ -6,19 +6,17 @@ import hashlib
 import json
 from pathlib import Path
 import struct
-import sys
-from unittest.mock import patch
+from concurrent.futures import ThreadPoolExecutor
+import os
 
-from translate import ROOT, BUILD, DATA, VR_BLIT
+from translate import BUILD, DATA, VR_BLIT
 
-sys.path.insert(0, str(ROOT))
 import UnityPy
 import compute_support
 import inject
 import metalsub
 import bindings
 from metal_check import atomic_write
-from probe_metalport import recover_counters
 
 STAGE = BUILD / "staged"
 MSL = BUILD / "msl"
@@ -33,16 +31,6 @@ def register(sources, code, kind):
         atomic_write(MSL / (digest + ".metal"), code)
         sources[digest] = kind
     return digest
-
-
-def compute(tree):
-    fixed_dxbc = compute_support.C.fixed_dxbc
-
-    def restore(variant, descriptor):
-        return recover_counters(fixed_dxbc(variant, descriptor), compute_support.C.R)
-
-    with patch.object(compute_support.C, "fixed_dxbc", restore):
-        return compute_support.convert(tree)
 
 
 def packed_programs(obj, sources, stats):
@@ -94,7 +82,7 @@ def packed_programs(obj, sources, stats):
     return hashes
 
 
-def append_asset(path, index, sources):
+def append_asset(path, index, sources, pool):
     before = UnityPy.load(str(DATA / path))
     data = bytearray((DATA / path).read_bytes())
     original_sha = hashlib.sha256(data).hexdigest()
@@ -102,6 +90,11 @@ def append_asset(path, index, sources):
     if header.version != 22 or header.endian != "<" or header.file_size != len(data):
         raise ValueError(f"{path} has an unexpected serialized format")
     stats = collections.Counter()
+    expected = set()
+
+    def schedule_validation(programs):
+        expected.update(hashlib.sha256(program).hexdigest() for program in programs)
+
     modified = {}
     preserved = {}
     for row in index:
@@ -114,12 +107,12 @@ def append_asset(path, index, sources):
             if not row["programs"]:
                 bindings.patch_empty(tree)
             elif path == "Resources/unity_builtin_extra" and pid == 15312 and row["name"] == VR_BLIT:
-                bindings.patch_vr_blit(tree, stats)
+                bindings.patch_vr_blit(tree, stats, schedule_validation)
                 preserved[pid] = "D3D-only SM4 geometry fallback. The direct SM5 pass has Metal."
-            elif not bindings.patch_graphics(tree, stats):
+            elif not inject.patch_shader(tree, stats, validate=schedule_validation, map_programs=pool.map):
                 raise RuntimeError(f"{path}, {pid}, {row['name']} incomplete. Stats {stats}")
         else:
-            tree = compute(tree)
+            tree = compute_support.convert(tree, validate=schedule_validation)
         # Generate only the replacement object's bytes. Never serialize the whole file.
         payload = obj.save_typetree(tree)
         key = struct.pack("<qqI", pid, obj.byte_start - header.data_offset, obj.byte_size)
@@ -149,24 +142,22 @@ def append_asset(path, index, sources):
                     or obj.get_raw_data() != original.get_raw_data()):
                 raise RuntimeError(f"Unintended patch on {path}, {pid}")
             stats["unchanged_objects"] += 1
+    if {digest for digests in payloads.values() for digest in digests} != expected:
+        raise RuntimeError(f"MSL changed between translation and serialized readback on {path}")
     print(path, dict(stats), flush=True)
     return dict(original_sha256=original_sha, sha256=sha, stats=stats, preserved=preserved,
                 modified=modified, programs=payloads)
 
 
 def main():
-    failures = json.loads((BUILD / "translation-failures.json").read_text())
-    if failures:
-        raise RuntimeError(f"{len(failures)} D3D programs failed translation")
     index = json.loads((BUILD / "index.json").read_text())
     sources, files = {}, {}
     # Validation is a separate step, run against MSL extracted after serialization.
     # Staged output is never published until every unique MSL digest passes.
-    with patch.object(inject, "require_valid", lambda _: None), \
-            patch.object(compute_support, "require_valid", lambda _: None):
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
         for path, rows in index.items():
             print("Staging", path, flush=True)
-            files[path] = append_asset(path, rows, sources)
+            files[path] = append_asset(path, rows, sources, pool)
             gc.collect()
     atomic_write(BUILD / "staging.json", json.dumps(files, indent=2).encode())
     atomic_write(MSL / "sources.json", json.dumps(sources, indent=2).encode())

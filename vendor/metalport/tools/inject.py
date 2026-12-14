@@ -1,24 +1,22 @@
-import sys, os, struct, bisect, collections, json, UnityPy, lz4.block
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from metalsub import *
-import cbfix
+"""Pack Unity 2022 Metal programs and their reflected resource tables."""
+import collections
 import re
+import struct
+
+import lz4.block
+from UnityPy.enums import ShaderGpuProgramType as T
+
+import layout
 from compute_shader.unityblob import VERSION, parse_params, write_params
 from metal_check import require_valid
-from compute_support import patch_compute
-from UnityPy.enums import ShaderGpuProgramType as T
-S = os.path.dirname(os.path.abspath(__file__))
+from metalsub import METAL, PS_TYPES, VS_TYPES, build_metal_sub
+from xlate_all import compile_program
+
+
 def tname(v):
     try: return T(v).name.replace('kShaderGpuProgram', '')
     except Exception: return str(v)
 BAD = ('DX11Geometry', 'DX11Hull', 'DX11Domain', 'DX11Compute')
-
-def cached_msl(sub):
-    p = f'{S}/cache/{dxbc_hash(sub)}'
-    if os.path.exists(p + '.translation.json'):
-        with open(p + '.translation.json') as stream:
-            if json.load(stream).get('failed'): return None
-    return open(p + '.metal', 'rb').read() if os.path.exists(p + '.metal') else None
 
 def read_subs(tt, pi, blob):
     """Chunk 0 holds the table of (offset, length, chunk index); small shaders keep their data in chunk 0 itself."""
@@ -52,15 +50,11 @@ BINDING_KIND = {
 }
 
 
-def remap_metal_params(data, msl):
+def remap_metal_params(data, slots):
+    """Populate Unity binding tables from HLSLcc declaration callbacks."""
     if data[:4] != struct.pack("<I", VERSION):
-        return data
-    slots = {
-        (BINDING_KIND[prefix, space], int(source)): int(target)
-        for prefix, source, space, target in METAL_SLOT.findall(msl)
-        if (prefix, space) in BINDING_KIND and source != target
-    }
-    if not slots:
+        raise ValueError("Expected a Unity 2022 parameter table")
+    if all(reg == slot for (_, reg), slot in slots.items()):
         return data
     params = parse_params(data)
     changed = False
@@ -76,155 +70,71 @@ def remap_metal_params(data, msl):
     return write_params(params) if changed else data
 
 
-def patch_shader(tt, stats):
-    plats = tt['platforms']
-    if tt['m_ParsedForm']['m_Name'] in os.environ.get('SKIP_SHADER', '').split(','): stats['skip_by_env'] += 1; return False
-    if 14 in plats or 4 not in plats: stats['skip_has_or_no_d3d'] += 1; return False
-    pi = plats.index(4)
-    blob = bytes(tt['compressedBlob'])
-    subs, multi = read_subs(tt, pi, blob)
-    types = [struct.unpack_from('<I', s, 4)[0] if len(s) >= 8 else -1 for s in subs]
-    if any(tname(t).startswith(BAD) for t in types): stats['skip_unsupported_stage'] += 1; return False
-    mtl = {}
-    for i, s in enumerate(subs):
-        if types[i] in VS_TYPES | PS_TYPES and b'DXBC' in s:
-            source = cached_msl(s)
-            if source is not None: mtl[i] = source
-            else: stats['untranslated_variants'] += 1
-    required = sum(t in VS_TYPES | PS_TYPES for t in types)
-    if len(mtl) != required:
-        if os.environ.get('ALLOW_PARTIAL_SHADER') != '1':
-            stats['skip_incomplete_shader'] += 1
-            return False
-        stats['partial_shaders'] += 1
-        stats['omitted_graphics_variants'] += required - len(mtl)
-    users = collections.defaultdict(list); inpass = {}     # Unity 2020.2+: parameter blob index -> translated programs that use it
-    for ss in tt['m_ParsedForm']['m_SubShaders']:
-        for ps in ss['m_Passes']:
-            for st in ('progVertex', 'progFragment'):
-                stg = ps.get(st) or {}
-                for g, grp in enumerate(stg.get('m_PlayerSubPrograms', [])):
-                    for e, pidx in zip(grp, stg['m_ParameterBlobIndices'][g]):
-                        if e['m_GpuProgramType'] not in VS_TYPES | PS_TYPES:
-                            continue
-                        program = e['m_BlobIndex']
-                        if program in mtl and program not in users[pidx]:
+def patch_shader(tt, stats, *, validate=None, map_programs=map):
+    """Translate a complete shader with one layout per original program."""
+    plats = tt["platforms"]
+    if plats != [4]:
+        raise ValueError("Expected a single Direct3D renderer")
+    params, plans = layout.prepare(tt, stats)
+    blob = bytes(tt["compressedBlob"])
+    subs, multi = read_subs(tt, 0, blob)
+    types = [struct.unpack_from("<I", s, 4)[0] if len(s) >= 8 else -1 for s in subs]
+    if any(tname(t).startswith(BAD) for t in types):
+        raise ValueError("Unhandled shader stage")
+
+    def translate(i):
+        return i, compile_program(subs[i], plans.get(i, ()))
+
+    ids = [i for i, t in enumerate(types) if t in VS_TYPES | PS_TYPES]
+    if not ids or not plans.keys() <= set(ids):
+        raise ValueError("Missing or invalid graphics programs")
+    compiled = dict(map_programs(translate, ids))
+    (validate or require_valid)(p.source for p in compiled.values())
+    users = collections.defaultdict(list)
+    for sub in tt["m_ParsedForm"]["m_SubShaders"]:
+        for render_pass in sub["m_Passes"]:
+            for name in ("progVertex", "progFragment"):
+                stage = render_pass[name]
+                for group, indices in zip(stage["m_PlayerSubPrograms"], stage["m_ParameterBlobIndices"], strict=True):
+                    for entry, pidx in zip(group, indices, strict=True):
+                        program = entry["m_BlobIndex"]
+                        if program not in compiled or not 0 <= pidx < len(subs):
+                            raise ValueError("Bad shader or parameter reference")
+                        if program not in users[pidx]:
                             users[pidx].append(program)
-                        inpass.setdefault(id(ps), set()).add(pidx)
-    allocs = {}
-    for pids in inpass.values():                           # one free-register allocator per pass (vertex + fragment share $Globals)
-        al = cbfix.pass_alloc([subs[q] for q in pids])
-        for q in pids: allocs.setdefault(q, al)
-    params = {}
-    for pidx, progs in users.items():                      # float3 clobber fix (cbfix.py), all users of a table or none
-        pl = cbfix.plan(subs[pidx], allocs.get(pidx))
-        if not pl: continue
-        fixed = {i: cbfix.patch_msl(mtl[i], pl[1], pl[2]) for i in progs}
-        if any(v is None for v in fixed.values()): stats['cbfix_refused'] += 1; continue
-        mtl.update(fixed); params[pidx] = pl[0]; stats['cbfix_scalars_moved'] += len(pl[1])
-    require_valid(mtl.values())  # Check final MSL after cbfix, before changing the shader.
-    done = {}; new = []
-    for i, s in enumerate(subs):
-        if i in mtl: new.append(build_metal_sub(s, mtl[i])); done[i] = True
-        else: new.append(params.get(i, s))
-    if not done: stats['skip_nothing_translated'] += 1; return False
+    new = [build_metal_sub(s, compiled[i].source) if i in compiled else params.get(i, s)
+           for i, s in enumerate(subs)]
     metal_params = {}
     for pidx, programs in users.items():
         for program in programs:
-            data = remap_metal_params(new[pidx], mtl[program])
+            data = remap_metal_params(new[pidx], compiled[program].bindings)
             if data != new[pidx]:
                 metal_params[pidx, program] = len(new)
                 new.append(data)
-    stats['metal_parameter_tables_rebound'] += len(metal_params)
-    raws = pack_chunks(new, multi); comps = [lz4.block.compress(r, store_size=False, mode='high_compression', compression=9) for r in raws]
-    new_offs, pos = [], len(blob)
-    for c in comps: new_offs.append(pos); pos += len(c)
-    P = tt['m_ParsedForm']['m_SubShaders']
-    for ss in P:
-        for ps in ss['m_Passes']:
-            for st in ('progVertex', 'progFragment'):
-                stg = ps[st]
-                if 'm_PlayerSubPrograms' not in stg:      # Unity 2019.x: one flat list, parameters inline, no blob-index lists
-                    grp = stg['m_SubPrograms']; add = []
-                    for e in grp:
-                        if e['m_GpuProgramType'] in VS_TYPES | PS_TYPES and done.get(e['m_BlobIndex']):
-                            ne = dict(e); ne['m_GpuProgramType'] = METAL['VS'] if e['m_GpuProgramType'] in VS_TYPES else METAL['PS']; add.append(ne)
-                    grp.extend(add); stats['entries_added'] += len(add)
-                    continue
-                for g, grp in enumerate(stg['m_PlayerSubPrograms']):
-                    add, addp = [], []
-                    for e, pidx in zip(grp, stg['m_ParameterBlobIndices'][g]):
-                        if e['m_GpuProgramType'] in VS_TYPES | PS_TYPES and done.get(e['m_BlobIndex']):
-                            ne = dict(e); ne['m_GpuProgramType'] = METAL['VS'] if e['m_GpuProgramType'] in VS_TYPES else METAL['PS']
-                            add.append(ne); addp.append(metal_params.get((pidx, e['m_BlobIndex']), pidx))
-                    grp.extend(add); stg['m_ParameterBlobIndices'][g].extend(addp); stats['entries_added'] += len(add)
-    k = bisect.bisect(plats, 14)
-    tt['platforms'].insert(k, 14); tt['offsets'].insert(k, new_offs); tt['compressedLengths'].insert(k, [len(c) for c in comps])
-    tt['decompressedLengths'].insert(k, [len(r) for r in raws])
-    if 'stageCounts' in tt: tt['stageCounts'].insert(k, 2)      # absent in Unity 2019.x
-    tt['compressedBlob'] = blob + b''.join(comps)
-    stats['shaders_patched'] += 1; stats['subprograms_metal'] += len(done)
+    stats["metal_parameter_tables_rebound"] += len(metal_params)
+    for group in tt["m_ParsedForm"]["m_SubShaders"]:
+        for render_pass in group["m_Passes"]:
+            for name, kind in (("progVertex", METAL["VS"]), ("progFragment", METAL["PS"])):
+                stage = render_pass[name]
+                for entries, indices in zip(stage["m_PlayerSubPrograms"], stage["m_ParameterBlobIndices"], strict=True):
+                    new_indices = [metal_params.get((q, e["m_BlobIndex"]), q)
+                                   for e, q in zip(entries, indices, strict=True)]
+                    indices.extend(new_indices)
+                    entries.extend([dict(e, m_GpuProgramType=kind) for e in entries])
+                    stats["entries_added"] += len(new_indices)
+    raws = pack_chunks(new, multi)
+    compressed = [lz4.block.compress(r, store_size=False, mode="high_compression", compression=9) for r in raws]
+    offsets = []
+    output = bytearray(blob)
+    for chunk in compressed:
+        offsets.append(len(output))
+        output.extend(chunk)
+    tt["platforms"].append(14)
+    tt["offsets"].append(offsets)
+    tt["compressedLengths"].append(list(map(len, compressed)))
+    tt["decompressedLengths"].append(list(map(len, raws)))
+    tt["stageCounts"].append(2)
+    tt["compressedBlob"] = bytes(output)
+    stats["shaders_patched"] += 1
+    stats["subprograms_metal"] += len(compiled)
     return True
-
-def refix_metal(tt, stats):
-    """Apply the cbfix float3 fix to a shader that already got Metal programs without it (Unity 2020.2+ layout).  Rebuilds the affected
-    Metal programs from the D3D ones + cached MSL and replaces the platform-14 blob; D3D data untouched."""
-    plats = tt['platforms']
-    if 14 not in plats or 4 not in plats: return False
-    blob = bytes(tt['compressedBlob']); k = plats.index(14)
-    subs4, _ = read_subs(tt, plats.index(4), blob); subs14, multi = read_subs(tt, k, blob)
-    if len(subs4) != len(subs14): stats['refix_layout_mismatch'] += 1; return False
-    users = collections.defaultdict(list); inpass = {}
-    for ss in tt['m_ParsedForm']['m_SubShaders']:
-        for ps in ss['m_Passes']:
-            for st in ('progVertex', 'progFragment'):
-                stg = ps.get(st) or {}
-                for g, grp in enumerate(stg.get('m_PlayerSubPrograms', [])):
-                    for e, pidx in zip(grp, stg['m_ParameterBlobIndices'][g]):
-                        i = e['m_BlobIndex']
-                        if e['m_GpuProgramType'] in METAL.values():
-                            if i not in users[pidx]: users[pidx].append(i)
-                            inpass.setdefault(id(ps), set()).add(pidx)
-    allocs = {}
-    for pids in inpass.values():
-        al = cbfix.pass_alloc([subs14[q] for q in pids])
-        for q in pids: allocs.setdefault(q, al)
-    new = list(subs14); changed = False
-    for pidx, progs in users.items():
-        pl = cbfix.plan(subs14[pidx], allocs.get(pidx))
-        if not pl: continue
-        fixed = {}
-        for i in progs:
-            source = cached_msl(subs4[i]) if b'DXBC' in subs4[i] else None
-            if source is None: fixed = None; break
-            fixed[i] = cbfix.patch_msl(source, pl[1], pl[2])
-            if fixed[i] is None: fixed = None; break
-        if not fixed: stats['cbfix_refused'] += 1; continue
-        require_valid(fixed.values())
-        for i, msl in fixed.items(): new[i] = build_metal_sub(subs4[i], msl)
-        new[pidx] = pl[0]; changed = True; stats['cbfix_scalars_moved'] += len(pl[1])
-    if not changed: return False
-    raws = pack_chunks(new, multi); comps = [lz4.block.compress(r, store_size=False, mode='high_compression', compression=9) for r in raws]
-    offs, pos = [], len(blob)
-    for c in comps: offs.append(pos); pos += len(c)
-    tt['offsets'][k] = offs; tt['compressedLengths'][k] = [len(c) for c in comps]; tt['decompressedLengths'][k] = [len(r) for r in raws]
-    tt['compressedBlob'] = blob + b''.join(comps)           # ponytail: old Metal chunk stays as dead bytes; a full re-port drops it
-    stats['shaders_refixed'] += 1
-    return True
-
-if __name__ == '__main__':
-    data = sys.argv[1]; env = UnityPy.load(data); stats = collections.Counter(); modified = {}
-    for obj in env.objects:
-        if obj.type.name not in ('Shader', 'ComputeShader'): continue
-        try:
-            tt = obj.read_typetree()
-            if (patch_compute if obj.type.name == 'ComputeShader' else patch_shader)(tt, stats):
-                obj.save_typetree(tt); modified[id(obj.assets_file)] = obj.assets_file
-        except Exception as e:
-            stats['errors'] += 1
-            if stats['errors'] < 4: print('ERR', obj.path_id, type(e).__name__, e)
-    print(dict(stats), 'files to write:', len(modified))
-    for f in modified.values():
-        path = next(k for k, v in env.files.items() if v is f)
-        print('writing', path); open(path, 'wb').write(f.save())
-    if stats['errors'] or stats['compute_failed'] or stats['partial_shaders'] or stats['skip_incomplete_shader'] or stats['skip_unsupported_stage']: sys.exit(2)

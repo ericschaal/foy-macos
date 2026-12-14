@@ -69,7 +69,7 @@ class TranslatorRegression(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'fixture.dxbc'
             path.write_bytes(add_rdef(source))
-            result = subprocess.run([str(ROOT / 'tools/h2m'), str(path), '0x1020081'], capture_output=True, timeout=60)
+            result = subprocess.run([str(ROOT.parents[1] / '.build/graphics/bin/h2m'), str(path), '0x1020081'], capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         require_valid([result.stdout])
         return result.stdout.decode()

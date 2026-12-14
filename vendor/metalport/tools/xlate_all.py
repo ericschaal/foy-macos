@@ -1,107 +1,77 @@
-"""Translate loose and bundled D3D11 programs, validate MSL, and write coverage JSON."""
-import argparse
+"""Compile one stripped D3D program with its Unity layout and return its Metal ABI."""
+from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import json
-import subprocess
-import sys
-from multiprocessing import Pool
 from pathlib import Path
+import struct
+import subprocess
 
 from dxbc_rdef import add_rdef
-from metal_check import MetalCheckUnavailable, atomic_write, validate_sources
-from shader_coverage import scan, finish
-from compute_support import preflight as compute_preflight, ComputeToolUnavailable
+from metal_check import BUILD, atomic_write
 
-S = Path(__file__).resolve().parent
 FLAGS = '0x1020081'
+H2M = BUILD / 'bin/h2m'
+CACHE = BUILD / 'cache/graphics'
 
 
+@dataclass(frozen=True)
+class Program:
+    source: bytes
+    bindings: dict
+
+
+@lru_cache(maxsize=1)
 def converter_identity():
-    digest = hashlib.sha256(FLAGS.encode())
-    for name in ('h2m', 'dxbc_rdef.py', 'xlate_all.py'):
-        digest.update((S / name).read_bytes())
-    return digest.hexdigest()
+    """The executable includes the exact HLSLcc backend used for this run."""
+    h = hashlib.sha256(FLAGS.encode())
+    for file in (H2M, Path(__file__), Path(__file__).with_name('dxbc_rdef.py')):
+        h.update(file.read_bytes())
+    return h.digest()
 
 
-def work(job):
-    h, identity = job
-    path = S / 'cache' / h
-    metal = path.with_suffix('.metal')
-    metadata = path.with_suffix('.translation.json')
-    try:
-        if metal.is_file() and metadata.is_file():
-            recorded = json.loads(metadata.read_text())
-            if recorded == {'converter': identity, 'msl': hashlib.sha256(metal.read_bytes()).hexdigest()}:
-                return h, ''
-        dx = path.with_suffix('.dxbc').read_bytes()
-        atomic_write(metadata, json.dumps({'converter': identity, 'failed': True}).encode())
-        rdef = path.with_suffix('.rdef.dxbc')
-        atomic_write(rdef, add_rdef(dx))
-        result = subprocess.run([str(S / 'h2m'), str(rdef), FLAGS], capture_output=True, timeout=60)
-        if result.returncode or not result.stdout.strip():
-            return h, f'rc={result.returncode}: ' + result.stderr.decode(errors='replace')[:1000]
-        atomic_write(metal, result.stdout)
-        atomic_write(metadata, json.dumps({'converter': identity, 'msl': hashlib.sha256(result.stdout).hexdigest()}).encode())
-        return h, ''
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-        return h, f'{type(error).__name__}: {error}'
+def bytecode(sub):
+    start = sub.find(b'DXBC')
+    if start < 0 or len(sub) < start + 32:
+        raise ValueError('Missing DXBC in subprogram')
+    size, = struct.unpack_from('<I', sub, start + 24)
+    if size < 32 or start + size > len(sub):
+        raise ValueError('Invalid DXBC length')
+    return sub[start:start+size]
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('data')
-    parser.add_argument('--report', default='shader-coverage.json')
-    parser.add_argument('--skip-shader', default='')
-    parser.add_argument('--allow-incomplete', action='store_true', help='Continue with reported shader gaps; does not mark the report complete')
-    parser.add_argument('--audit-only', action='store_true', help='Check output coverage without translating or writing game assets')
-    args = parser.parse_args(argv)
-    try:
-        report, jobs = scan(args.data, set(filter(None, args.skip_shader.split(','))), args.audit_only)
-    except (OSError, ValueError) as error:
-        parser.error(str(error))
-    fatal = any(issue['code'] in ('read_error', 'no_shaders') for issue in report['issues'])
-    if jobs and not args.audit_only:
-        try:
-            identity = converter_identity()
-        except OSError as error:
-            report['issues'].append({'code': 'translator_unavailable', 'detail': str(error)})
-            finish(report, args.report)
-            return 2
-        for h, dxbc in jobs.items():
-            atomic_write(S / 'cache' / (h + '.dxbc'), dxbc)
-        errors = {}
-        with Pool(min(10, len(jobs))) as pool:
-            for h, error in pool.imap_unordered(work, [(h, identity) for h in jobs], chunksize=8):
-                if error:
-                    errors[h] = error
-        translated = {h: (S / 'cache' / (h + '.metal')).read_bytes() for h in jobs if h not in errors}
-        try:
-            invalid = validate_sources(translated.values())
-        except MetalCheckUnavailable as error:
-            report['issues'].append({'code': 'validator_unavailable', 'detail': str(error)})
-            finish(report, args.report)
-            return 2
-        for item in report['files']:
-            for shader in item['shaders']:
-                for h in sorted({p['hash'] for p in shader['programs']}):
-                    digest = hashlib.sha256(translated[h]).hexdigest() if h in translated else None
-                    code = 'translation_failed' if h in errors else 'metal_compile_failed' if digest in invalid else None
-                    if code:
-                        issue = {'code': code, 'file': item['path'], 'path_id': shader['path_id'], 'name': shader['name'],
-                                 'hash': h, 'detail': errors[h] if h in errors else invalid[digest]}
-                        shader['issues'].append(issue)
-                        report['issues'].append(issue)
-        report['translation'] = {'unique': len(jobs), 'translated': len(translated), 'metal_validated': sum(hashlib.sha256(s).hexdigest() not in invalid for s in translated.values()), 'converter': identity}
-    if not args.audit_only and not fatal:
-        try:
-            compute_preflight(report)
-        except (MetalCheckUnavailable, ComputeToolUnavailable) as error:
-            report['issues'].append({'code': 'compute_tool_unavailable', 'detail': str(error)})
-            finish(report, args.report)
-            return 2
-    complete = finish(report, args.report)
-    return 0 if complete or (args.allow_incomplete and not fatal) else 2
+def unpack(data):
+    header, separator, source = data.partition(b'\n')
+    if not separator or b'xlatMtlMain' not in source:
+        raise ValueError('Invalid Metal compiler output')
+    bindings = {}
+    for kind, reg, metal in json.loads(header):
+        if kind not in range(5) or not 0 <= reg < 128 or not 0 <= metal < 128:
+            raise ValueError('Invalid Metal reflection record')
+        if (kind, reg) in bindings:
+            raise ValueError('Duplicate Metal resource binding')
+        bindings[kind, reg] = metal
+    return Program(source, bindings)
 
 
-if __name__ == '__main__':
-    sys.exit(main())
+def compile_program(sub, relocations=()):
+    dx = bytecode(sub)
+    moves = sorted(relocations)
+    args = [':'.join(map(str, move)) for move in moves]
+    key = hashlib.sha256(converter_identity() + ' '.join(args).encode() + b'\0' + dx).hexdigest()
+    path = CACHE / key[:2] / key
+    if path.is_file():
+        record = path.read_bytes()
+        if hashlib.sha256(record[32:]).digest() == record[:32]:
+            return unpack(record[32:])
+    minimum = {}
+    for slot, old_reg, lane, new_reg in moves:
+        minimum[slot] = max(minimum.get(slot, 0), new_reg + 1)
+    result = subprocess.run([H2M, '-', FLAGS, '--bindings', *args], input=add_rdef(dx, minimum),
+                            capture_output=True, timeout=60)
+    if result.returncode:
+        reason = result.stderr.decode(errors='replace')[:1000]
+        raise ValueError(f'HLSLcc failed for {key} with layout {moves}: {reason}')
+    program = unpack(result.stdout)
+    atomic_write(path, hashlib.sha256(result.stdout).digest() + result.stdout)
+    return program

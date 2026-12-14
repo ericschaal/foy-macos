@@ -1,22 +1,18 @@
 """Versioned Unity 2021/2022 compute conversion with reflected Metal bindings."""
 import collections
 import copy
-import fcntl
 import hashlib
 import json
 import os
-import platform
 from pathlib import Path
 import struct
 import subprocess
 import tempfile
 
 from compute_shader import compute as C, metal
-from metal_check import atomic_write, require_valid
+from metal_check import BUILD, atomic_write, require_valid
 
-HERE = Path(__file__).resolve().parent
-CACHE = HERE / 'cache' / 'compute'
-COMMIT = '3ea1fcd6bd0ac445bc078de0bf32f0950188577b'
+CACHE = BUILD / 'cache/compute'
 
 
 class ComputeToolUnavailable(RuntimeError):
@@ -90,27 +86,10 @@ def info(tree):
             'layouts': sorted({row[2] for row in native or source})}
 
 
-def backend_key():
-    digest = hashlib.sha256((COMMIT + platform.platform()).encode())
-    for path in (HERE/'build_compute.sh', HERE/'compute_shader/dxbc2msl.cpp', HERE/'compute_shader/hlslcc-unity-player.patch', HERE/'hlslcc-structured-stride.patch'):
-        digest.update(path.read_bytes())
-    return digest.hexdigest()
-
-
 def backend():
-    directory = CACHE / 'backend' / backend_key()
-    directory.mkdir(parents=True, exist_ok=True)
-    binary = directory / 'dxbc2msl'
-    with (directory/'build.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if not binary.is_file():
-            with (directory/'build.log').open('wb') as log:
-                try:
-                    result = subprocess.run(['sh', str(HERE/'build_compute.sh'), str(directory)], stdout=log, stderr=subprocess.STDOUT, timeout=300)
-                except (OSError, subprocess.TimeoutExpired) as error:
-                    raise ComputeToolUnavailable(f'Cannot build compute translator; see {directory}/build.log: {error}') from error
-            if result.returncode:
-                raise ComputeToolUnavailable(f'Compute translator build failed; see {directory}/build.log')
+    binary = BUILD / 'bin/dxbc2msl'
+    if not binary.is_file():
+        raise ComputeToolUnavailable('Compile the MetalPort tools using graphics/build.sh first')
     return binary
 
 
@@ -141,7 +120,7 @@ def translate(dxbc):
     return msl_path.read_text(), json.loads(reflection_path.read_text())
 
 
-def convert(tree):
+def convert(tree, *, validate=None):
     """Append Metal renderer variants only after every kernel has valid code and bindings."""
     if info(tree)['metal']:
         return None
@@ -170,7 +149,7 @@ def convert(tree):
                 cb_indices[vi][key] = len(cb_tables[vi])
                 cb_tables[vi].append(descriptor)
             result['cbVariantIndices'][position] = cb_indices[vi][key]
-    require_valid(sources)
+    (validate or require_valid)(sources)
     output = copy.deepcopy(tree)
     for vi, variant in enumerate(tree['variants']):
         if variant['targetRenderer'] != C.D3D11_RENDERER:

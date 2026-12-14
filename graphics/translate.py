@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
-"""Translate D3D11 graphics programs from game data and Unity's extra resources."""
-import concurrent.futures
+"""Index D3D11 graphics programs from game data and Unity's extra resources."""
 import json
-import os
 from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / ".build" / "graphics"
-TOOLS = BUILD / "metalport" / "tools"
+TOOLS = ROOT / "vendor/metalport/tools"
 DATA = ROOT / "game" / "Survival Fountain of Youth_Data"
 VR_BLIT = "Hidden/VR/BlitFromTex2DToTexArraySlice"
 sys.path.insert(0, str(TOOLS))
 
-import xlate_all
 from metal_check import atomic_write
 from shader_coverage import scan
 
@@ -49,26 +46,6 @@ def main():
         raise ValueError(f"No D3D11 programs found under {DATA}")
     atomic_write(BUILD / "index.json", json.dumps(assets, indent=2).encode())
     print(f"{len(jobs)} unique graphics programs across {len(assets)} files", flush=True)
-    identity = xlate_all.converter_identity()
-
-    def convert(item):
-        key, dxbc = item
-        path = TOOLS / "cache" / (key + ".dxbc")
-        if not path.exists() or path.read_bytes() != dxbc:
-            atomic_write(path, dxbc)
-        return xlate_all.work((key, identity))
-
-    failures = {}
-    with concurrent.futures.ThreadPoolExecutor(min(os.cpu_count() or 4, 10)) as executor:
-        for count, (key, error) in enumerate(executor.map(convert, jobs.items()), 1):
-            if error:
-                failures[key] = error
-            if count % 1000 == 0:
-                print(f"{count}/{len(jobs)} translated, {len(failures)} failures", flush=True)
-    atomic_write(BUILD / "translation-failures.json", json.dumps(failures, indent=2).encode())
-    print(f"Translated {len(jobs)-len(failures)} of {len(jobs)}", flush=True)
-    if failures:
-        sys.exit(1)
 
 
 if __name__ == "__main__":
