@@ -10,6 +10,7 @@ from dncil.cil.body.reader import read_method_body_from_bytes
 import UnityPy
 
 from . import managed_mesh as managed
+from paths import DATA_NAME, get_game
 
 
 # Local tokens for synthetic CIL. No dependency on a particular managed DLL.
@@ -134,7 +135,7 @@ class References(unittest.TestCase):
             self.resolve()
 
 
-DATA = Path(__file__).resolve().parents[1] / "game/Survival Fountain of Youth_Data"
+DATA = get_game() / DATA_NAME
 
 
 @unittest.skipUnless((DATA / "Managed").is_dir(), "Needs the supplied Windows player")

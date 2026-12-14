@@ -7,7 +7,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / ".build" / "graphics"
 TOOLS = ROOT / "vendor/metalport/tools"
-DATA = ROOT / "game" / "Survival Fountain of Youth_Data"
+sys.path.insert(0, str(ROOT))
+from paths import DATA_NAME, get_game
+DATA = get_game() / DATA_NAME
 sys.path.insert(0, str(TOOLS))
 
 from metal_check import atomic_write

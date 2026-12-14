@@ -11,9 +11,10 @@ import unittest
 import UnityPy
 
 from compatibility import gpui
+from paths import DATA_NAME, get_game
 
 
-SOURCE = gpui.ROOT / "game/Survival Fountain of Youth_Data"
+SOURCE = get_game() / DATA_NAME
 OVERLAY = gpui.ROOT / ".build/graphics/overlay"
 
 

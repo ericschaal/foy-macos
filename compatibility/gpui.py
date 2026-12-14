@@ -204,8 +204,9 @@ def inspect(data, native=True):
 
 def patch(data):
     """Convert the settings in a private assembled Data directory. Compatible inputs are a no-op."""
+    from paths import get_game
     data = Path(data)
-    for protected in (ROOT / "game", ROOT / ".build/graphics", ROOT / "out"):
+    for protected in (get_game(), ROOT / "game", ROOT / ".build/graphics", ROOT / "out"):
         require(not data.resolve().is_relative_to(protected.resolve()), "expected a private assembly copy")
     report, obj, node, settings, updated = _inspect(data, native=True)
     path = data / report["file"]

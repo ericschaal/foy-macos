@@ -12,9 +12,9 @@ if not __package__:
     sys.path.insert(0, str(ROOT))
 from compatibility.managed import generator_for, managed_node
 from renderer.camera_fixture import POST, script_type
+from paths import DATA_NAME, NAME, get_game
 
-NAME = "Survival Fountain of Youth"
-DATA = ROOT / "game" / (NAME + "_Data")
+DATA = get_game() / DATA_NAME
 LAB = ROOT / ".build/renderlab"
 EFFECTS = {"GPUInstancer", "Crest", "Boxophobic.TheVegetationEngine.Runtime",
            "Unity.Postprocessing.Runtime", "MegaSplatAssembly"}

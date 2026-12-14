@@ -10,9 +10,10 @@ import UnityPy
 from . import mesh_access as a
 from . import meshes
 from .mesh_access import Access
+from paths import DATA_NAME, get_game
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = ROOT / "game/Survival Fountain of Youth_Data"
+DATA = get_game() / DATA_NAME
 
 
 def fixture(streamed=True):

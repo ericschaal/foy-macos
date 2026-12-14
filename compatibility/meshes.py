@@ -94,9 +94,10 @@ def convert(source, data, relative, destination, edits):
 
 
 def main():
+    from paths import DATA_NAME, get_game
     parser = argparse.ArgumentParser(description=__doc__)
     root = Path(__file__).resolve().parents[1]
-    parser.add_argument("--data", type=Path, default=root / "game/Survival Fountain of Youth_Data")
+    parser.add_argument("--data", type=Path, default=get_game() / DATA_NAME)
     parser.add_argument("--native-only", action="store_true", help="Exclude managed assembly analysis")
     parser.add_argument("--json", type=Path, help="Record a full audit under .build")
     args = parser.parse_args()

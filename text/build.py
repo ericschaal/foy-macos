@@ -18,7 +18,7 @@ import runtime
 from text import script_data, verify
 
 BUILD = ROOT / ".build/text"
-MANAGED = ROOT / "game/Survival Fountain of Youth_Data/Managed"
+MANAGED = runtime.MANAGED
 DLL = "Unity.TextMeshPro.dll"
 ORIGINAL = "0ad11f1aace6c067aec59b299a917e9551e057dd955acb69ec07457ff6ad5932"
 PACKAGE = "com.unity.textmeshpro"

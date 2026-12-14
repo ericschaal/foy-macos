@@ -19,7 +19,7 @@ from input import script_data, verify
 from text.verify import Comparison
 
 BUILD = ROOT / ".build/input"
-MANAGED = ROOT / "game/Survival Fountain of Youth_Data/Managed"
+MANAGED = runtime.MANAGED
 DLL = "Unity.InputSystem.dll"
 ORIGINAL = "ea919fe48b3645605ecfde34b8aeeae7b5d3b17d5742c70eda3aa35afcec2ada"
 MAC_SHA = "88f7c0252e39b6e42f255f693f5a27e6d7be7018d542d2797618925b87853c66"
