@@ -19,6 +19,7 @@ CACHE = BUILD / 'cache/graphics'
 class Program:
     source: bytes
     bindings: dict
+    point_size: bool
 
 
 @lru_cache(maxsize=1)
@@ -44,14 +45,17 @@ def unpack(data):
     header, separator, source = data.partition(b'\n')
     if not separator or b'xlatMtlMain' not in source:
         raise ValueError('Invalid Metal compiler output')
+    reflection = json.loads(header)
+    if not isinstance(reflection, dict) or type(reflection.get('point_size')) is not bool:
+        raise ValueError('Missing Metal point-size reflection')
     bindings = {}
-    for kind, reg, metal in json.loads(header):
+    for kind, reg, metal in reflection['bindings']:
         if kind not in range(5) or not 0 <= reg < 128 or not 0 <= metal < 128:
             raise ValueError('Invalid Metal reflection record')
         if (kind, reg) in bindings:
             raise ValueError('Duplicate Metal resource binding')
         bindings[kind, reg] = metal
-    return Program(source, bindings)
+    return Program(source, bindings, reflection['point_size'])
 
 
 def compile_program(sub, relocations=()):

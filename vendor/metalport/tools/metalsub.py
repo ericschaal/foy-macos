@@ -1,7 +1,17 @@
 import struct, hashlib, os
 S = os.path.dirname(os.path.abspath(__file__))
-def prefix(msl):
-    flag = 37 | (2 if (b'instance_id' in msl or b'mtl_InstanceID' in msl) else 0)   # observed: instancing variants carry +2
+# Unity 2022 Metal header word 9 uses an inverted point-size flag.
+# GpuProgramMetal::HasPointSizeOutput returns true when bit zero is clear.
+NO_POINT_SIZE = 1
+INSTANCING = 2
+
+
+def prefix(msl, *, point_size):
+    flag = 0x24
+    if not point_size:
+        flag |= NO_POINT_SIZE
+    if b'instance_id' in msl or b'mtl_InstanceID' in msl:
+        flag |= INSTANCING
     return struct.pack('<12I', 0xf00dcafe, 48, 7, 60, 0, 0, 0, 0, 0, flag, 0xffffffff, 0)
 VS_TYPES = {15, 16}; PS_TYPES = {17, 18}          # DX11 VS/PS SM4/SM5 (UnityPy numbering)
 METAL = {'VS': 23, 'PS': 24}
@@ -29,10 +39,12 @@ def tail_for_metal(ty, tail):
         return tuple(out) + tuple(tail[2 + 2 * n:])
     return tail
 
-def build_metal_sub(sp, msl):
+def build_metal_sub(sp, msl, *, point_size):
     ty, hdr, data, tail, ver = split(sp)
     mty = METAL['VS'] if ty in VS_TYPES else METAL['PS']
-    body = prefix(msl) + b'xlatMtlMain\0' + msl + b'\0'
+    if point_size and ty not in VS_TYPES:
+        raise ValueError("Point size requires a vertex program")
+    body = prefix(msl, point_size=point_size) + b'xlatMtlMain\0' + msl + b'\0'
     out = struct.pack('<II4I', ver, mty, 0, 0, 0, 0) + hdr + struct.pack('<I', len(body)) + body
     out += b'\0' * (-len(out) % 4)
     return out + struct.pack('<%dI' % len(tail_for_metal(ty, tail)), *tail_for_metal(ty, tail))

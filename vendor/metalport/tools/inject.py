@@ -109,7 +109,8 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map):
                             raise ValueError("Bad shader or parameter reference")
                         if program not in users[pidx]:
                             users[pidx].append(program)
-    new = [build_metal_sub(s, compiled[i].source) if i in compiled else params.get(i, s)
+    new = [build_metal_sub(s, compiled[i].source, point_size=compiled[i].point_size)
+           if i in compiled else params.get(i, s)
            for i, s in enumerate(subs)]
     metal_params = {}
     for pidx, programs in users.items():

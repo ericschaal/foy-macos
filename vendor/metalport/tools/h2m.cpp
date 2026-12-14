@@ -17,6 +17,7 @@ struct Reflection final : HLSLccReflection {
     std::map<unsigned, std::map<unsigned, Targets>> layout;
     std::map<std::pair<MetalResource, unsigned>, unsigned> bindings;
     bool failed = false;
+    bool pointSize = false;
 
     bool add(const char *arg) {
         unsigned binding, reg, lane, target;
@@ -58,15 +59,19 @@ struct Reflection final : HLSLccReflection {
             OnDiagnostics("Ambiguous resource binding", 0, true);
     }
 
+    void OnVertexProgramOutput(const std::string&, const std::string& semantic, int index) override {
+        if (semantic == "PSIZE" && index == 0) pointSize = true;
+    }
+
     void writeBindings() const {
-        std::putchar('[');
+        std::printf("{\"point_size\":%s,\"bindings\":[", pointSize ? "true" : "false");
         bool first = true;
         for (const auto& pair : bindings) {
             std::printf("%s[%u,%u,%u]", first ? "" : ",", unsigned(pair.first.first),
                         pair.first.second, pair.second);
             first = false;
         }
-        std::puts("]");
+        std::puts("]}");
     }
 };
 
@@ -92,7 +97,7 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "Expected Direct3D shader bytecode\n");
         return 2;
     }
-    unsigned flags = unsigned(std::strtoul(argv[2], nullptr, 16));
+    unsigned flags = unsigned(std::strtoul(argv[2], nullptr, 16)) | HLSLCC_FLAG_METAL_DEFAULT_POINT_SIZE;
     GLSLCrossDependencyData dep;
     HLSLccSamplerPrecisionInfo precision;
     GLSLShader output;

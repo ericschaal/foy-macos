@@ -216,6 +216,23 @@ bool ToMetal::Translate()
         for (i = 0; i < psShader->asPhases[0].psDecl.size(); ++i)
             TranslateDeclaration(&psShader->asPhases[0].psDecl[i]);
 
+        // D3D11 point lists use a fixed one-pixel size. DXBC does not carry
+        // draw topology, but a position-only invocation with no vertex inputs
+        // can be used for a single point with side effects. Leave programs
+        // with explicit PSIZE or any other stage interface untouched.
+        const auto& outputs = psShader->sInfo.psOutputSignatures;
+        if ((psContext->flags & HLSLCC_FLAG_METAL_DEFAULT_POINT_SIZE) &&
+            !(psContext->flags & HLSLCC_FLAG_METAL_TESSELLATION) &&
+            psShader->eShaderType == VERTEX_SHADER &&
+            psShader->sInfo.psInputSignatures.empty() &&
+            outputs.size() == 1 && outputs.front().eSystemValueType == NAME_POSITION)
+        {
+            m_StructDefinitions[GetOutputStructName()].m_Members.emplace_back(
+                "mtl_PointSize", "float mtl_PointSize [[ point_size ]]");
+            bcatcstr(HLSLcc::GetEarlyMain(psContext), "output.mtl_PointSize = 1.0;\n");
+            psContext->m_Reflection.OnVertexProgramOutput("mtl_PointSize", "PSIZE", 0);
+        }
+
         psContext->indent--;
 
         // Output default implementations for framebuffer index remap if needed

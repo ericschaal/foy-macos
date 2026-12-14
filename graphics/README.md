@@ -158,6 +158,15 @@ with synthetic attribute layouts and target formats. It does not submit draws.
   Metal rejected its RGB-only fragment output on RGBA targets. HLSLcc retains the
   RGB calculations and supplies an opaque alpha for the missing fourth channel.
   The linker test checks RGBA16Float, RG11B10Float, BGRA8Unorm and RGBA8Unorm.
+* **Point draws.** DXBC omits the draw topology. For a vertex program with
+  no inputs and only a position output, MetalPort enables HLSLcc's one-pixel
+  point size. This matches the D3D11 point-list default. Existing `PSIZE`
+  outputs keep their authored value. The compiler reflects both cases, and
+  the packer clears bit zero of Metal header word 9 when a point size is
+  present. Unity 2022 checks this inverted flag before a point draw.
+  One vertex program qualified in this build. A separate offscreen draw
+  on the M5 Pro covered the center pixel of a 9×9 target and wrote all
+  84 expected values to its structured buffer.
 
 ## Measured coverage
 
@@ -169,11 +178,13 @@ three stripped shader tables and 51 compute shaders. The build produced
 158,409 unchanged objects byte for byte.
 
 On the same Mac, all 27,033 synthetic render pipelines linked successfully
-across 328 shader names. All 48 MetalPort tests passed with
+across 328 shader names. All 53 MetalPort tests passed with
 `RUN_METAL_TESTS=1`, including a synthetic pixel shader that reads one moved
 scalar twice through a mixed swizzle. The test verifies both neighboring
 registers and a separate buffer at the same offset retain their original reads.
-The five staged-asset tests also passed.
+The six staged-asset tests also passed. They check point-size declarations
+and header flags against each original vertex program's input and output
+signatures.
 
 The M1 belongs to [Apple GPU family 7](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf).
 The checks cover the family limits for vertex attributes, buffer, texture and

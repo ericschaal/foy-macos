@@ -2,6 +2,7 @@
 import json
 import math
 import re
+import struct
 import unittest
 from collections import Counter
 
@@ -113,6 +114,33 @@ class StagingTest(unittest.TestCase):
                             self.assertIn(f"output.SV_Target{target}.w = 1;".encode(), code)
                             found += 1
         self.assertGreater(found, 0)
+
+    def test_vertex_point_sizes_and_unity_flags(self):
+        defaults = 0
+        for path in json.loads((BUILD / "staging.json").read_text()):
+            for obj in objects(BUILD / "staged", path).values():
+                if obj.type.name != "Shader":
+                    continue
+                tree = obj.read_typetree()
+                old, new = programs(tree, 4), programs(tree, 14)
+                selected = capabilities.select(tree, old)
+                for render_pass, stage in bindings.pass_stages(tree):
+                    if stage is not render_pass["progVertex"]:
+                        continue
+                    for src, _, dst, _ in bindings.pairs(render_pass, stage, selected.omit):
+                        original = old[src["m_BlobIndex"]]
+                        outputs = capabilities.signature(original, b"OSGN")
+                        explicit = any(field[:3] == (b"PSIZE", 0, 0) for field in outputs)
+                        implicit = (len(outputs) == 1 and next(iter(outputs))[2] == 1
+                                    and not capabilities.signature(original, b"ISGN"))
+                        code = parse_program(new[dst["m_BlobIndex"]])["code"]
+                        flags, = struct.unpack_from("<I", code, 36)
+                        self.assertEqual(not (flags & 1), explicit or implicit)
+                        self.assertEqual(code.count(b"[[ point_size ]]"), int(explicit or implicit))
+                        if implicit:
+                            self.assertIn(b"output.mtl_PointSize = 1.0;", code)
+                            defaults += 1
+        self.assertGreater(defaults, 0)
 
     def test_named_constants(self):
         moved = Counter()
