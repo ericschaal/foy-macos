@@ -18,7 +18,7 @@ namespace Renderer
         Camera eye;
         Material daylight;
         Texture3D clear;
-        bool automated, loading;
+        bool automated, loading, lowMemory;
         // Match the island's 512-probe batch and request all three results.
         readonly Vector3[] grid = new Vector3[512], normals = new Vector3[512], speeds = new Vector3[512];
         readonly float[] heights = new float[512];
@@ -45,38 +45,35 @@ namespace Renderer
             Application.logMessageReceived += Count;
             Application.runInBackground = automated;
             Physics.simulationMode = SimulationMode.Script;
+            lowMemory = SystemInfo.systemMemorySize < 15 * 1024 ||
+                        Environment.GetEnvironmentVariable("FOY_LOW_MEMORY") == "1";
+            if (lowMemory && !automated && Screen.width > 1280)
+                Screen.SetResolution(1280, 720, FullScreenMode.Windowed);
             QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = 60;
+            Application.targetFrameRate = lowMemory ? 30 : 60;
             var lens = new GameObject("Island test camera");
+            lens.SetActive(false);
             lens.tag = "MainCamera";
             lens.transform.SetParent(transform);
             eye = lens.AddComponent<Camera>();
-            eye.nearClipPlane = 0.1f;
-            eye.farClipPlane = 2500f;
-            eye.fieldOfView = 60;
-            eye.depthTextureMode = DepthTextureMode.Depth;
+            ConfigureCamera();
             eye.clearFlags = CameraClearFlags.SolidColor;
             eye.backgroundColor = new Color(.42f, .72f, .92f);
-            eye.useOcclusionCulling = false;
+            lens.SetActive(true);
             SceneManager.sceneLoaded += Loaded;
             SelectIsland(0);
-            Emit($"device={SystemInfo.graphicsDeviceType} size={Screen.width}x{Screen.height} ram_mb={SystemInfo.systemMemorySize} graphics_mb={SystemInfo.graphicsMemorySize} probes={grid.Length}");
+            Emit($"device={SystemInfo.graphicsDeviceType} size={Screen.width}x{Screen.height} ram_mb={SystemInfo.systemMemorySize} graphics_mb={SystemInfo.graphicsMemorySize} probes={grid.Length} low_memory={lowMemory} mip_limit={QualitySettings.globalTextureMipmapLimit} shadows={QualitySettings.shadowDistance}");
         }
 
         void Loaded(Scene scene, LoadSceneMode mode)
         {
             if (scene.buildIndex < 0) return;
             SelectIsland(scene.buildIndex);
+            ApplyViewerFoliage();
             var sun = RenderSettings.sun;
             if (!sun) sun = new GameObject("Daylight").AddComponent<Light>();
             sun.type = LightType.Directional;
-            sun.intensity = 1.15f;
-            sun.color = new Color(1f, .96f, .9f);
-            sun.transform.rotation = Quaternion.Euler(45,-25,0);
-            sun.shadows = LightShadows.Soft;
             RenderSettings.sun = sun;
-            RenderSettings.ambientMode = AmbientMode.Flat;
-            RenderSettings.ambientLight = new Color(.62f, .67f, .73f);
             RenderSettings.fog = false;
             NeutralVolume();
             if (!daylight)
@@ -91,9 +88,7 @@ namespace Renderer
             {
                 RenderSettings.skybox = daylight;
                 eye.clearFlags = CameraClearFlags.Skybox;
-                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
-                RenderSettings.customReflectionTexture = sky;
-                RenderSettings.reflectionIntensity = .9f;
+                ConfigureDaylight(sun, sky);
             }
             else Debug.LogError("Missing cubemap environment");
             Emit($"scene={scene.name} sky={eye.clearFlags} index={scene.buildIndex}");
@@ -192,6 +187,12 @@ namespace Renderer
         {
             if (!automated) yield break;
             yield return null;
+            if (Environment.GetEnvironmentVariable("FOY_WATER_TEST") == "1")
+            {
+                yield return CheckWater();
+                Application.Quit(errors > 0 ? 1 : 0);
+                yield break;
+            }
             var p = GPUInstancerUtility.DeterminePlatform();
             var s = GPUInstancerConstants.gpuiSettings;
             Emit($"platform={p} custom={s.hasCustomRenderingSettings} mode={s.GetMatrixHandlingType(p)} threads={s.GetComputeThreadCount(p)} dispatch={GPUInstancerConstants.COMPUTE_SHADER_THREAD_COUNT} side={GPUInstancerConstants.COMPUTE_SHADER_THREAD_COUNT_2D}");

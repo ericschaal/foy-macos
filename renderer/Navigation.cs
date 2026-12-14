@@ -129,6 +129,11 @@ namespace Renderer
         GUIStyle heading, hints;
         void OnGUI()
         {
+            if (coastPreview)
+            {
+                GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height), coastPreview, ScaleMode.ScaleAndCrop);
+                return;
+            }
             if ((automated && !previewHud) || (!help && !loading) || views == null) return;
             if (heading == null)
             {
@@ -137,16 +142,26 @@ namespace Renderer
                 heading.normal.textColor = Color.white;
                 hints.normal.textColor = new Color(.83f,.93f,.96f);
             }
+            float scale = Mathf.Clamp(Mathf.Min(Screen.width / 1280f, Screen.height / 720f), 1f, 2f);
+            // Render type at the backing pixel size so Retina text stays sharp.
+            heading.fontSize = Mathf.RoundToInt(17 * scale);
+            hints.fontSize = Mathf.RoundToInt(13 * scale);
+            Rect Area(int x, int y, int w, int h) => new Rect(Mathf.Round(x*scale), Mathf.Round(y*scale),
+                                                             Mathf.Round(w*scale), Mathf.Round(h*scale));
+            var previous = GUI.color;
             GUI.color = new Color(.024f,.067f,.09f,.87f);
-            GUI.DrawTexture(new Rect(18,18,344,loading ? 44 : 116),Texture2D.whiteTexture);
+            GUI.DrawTexture(Area(18,18,344,loading ? 44 : 116),Texture2D.whiteTexture);
             GUI.color = new Color(.2f,.81f,.72f);
-            GUI.DrawTexture(new Rect(18,18,3,loading ? 44 : 116),Texture2D.whiteTexture);
+            GUI.DrawTexture(Area(18,18,3,loading ? 44 : 116),Texture2D.whiteTexture);
             GUI.color = Color.white;
-            GUI.Label(new Rect(34,26,312,28),loading ? "Loading island…" : title, heading);
-            if (loading) return;
-            GUI.Label(new Rect(34,53,318,22),"1–5   Islands      Tab   Next view      H   Hide",hints);
-            GUI.Label(new Rect(34,77,318,22),"WASD   Fly      Q / E   Height      Shift   Fast",hints);
-            GUI.Label(new Rect(34,101,318,22),"Drag or arrow keys   Look      Esc   Quit",hints);
+            GUI.Label(Area(34,26,312,28),loading ? "Loading island…" : title, heading);
+            if (!loading)
+            {
+                GUI.Label(Area(34,53,318,22),"1–5   Islands      Tab   Next view      H   Hide",hints);
+                GUI.Label(Area(34,77,318,22),"WASD   Fly      Q / E   Height      Shift   Fast",hints);
+                GUI.Label(Area(34,101,318,22),"Drag or arrow keys   Look      Esc   Quit",hints);
+            }
+            GUI.color = previous;
         }
     }
 }

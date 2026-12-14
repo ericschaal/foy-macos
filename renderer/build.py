@@ -13,6 +13,7 @@ from scene import DATA, EFFECTS, ISLANDS, LAB, ROOT, extract
 sys.path.insert(0, str(ROOT))
 from assemble import APP, EXE, clone, run, require
 from diagnostics.install import compile_library
+from renderer.camera_fixture import register_camera
 import UnityPy
 
 HERE = ROOT / "renderer"
@@ -20,7 +21,7 @@ TITLE = "FOY Island Viewer"
 BUNDLE = LAB / "FOY Render Test.app"
 VIEWER = APP.parent / (TITLE + ".app")
 IDENTIFIER = "local.foy.render-test"
-LIBS = EFFECTS | {"Global", "Boxophobic.Utils.Scripts", "Unity.Jobs", "Unity.Burst",
+LIBS = EFFECTS | {"Global", "Boxophobic.Utils.Scripts", "Unity.Jobs", "Unity.Burst", "SCPostEffectsAssembly",
                   "Unity.Burst.Unsafe", "Unity.InputSystem", "Unity.Mathematics",
                   "Unity.Collections", "Unity.Collections.LowLevel.ILSupport", "netstandard",
                   "mscorlib", "Newtonsoft.Json"}
@@ -29,6 +30,7 @@ REFERENCES = ("mscorlib", "System", "System.Core", "netstandard", "UnityEngine.C
               "UnityEngine.TerrainModule", "UnityEngine.PhysicsModule", "Unity.InputSystem",
               "UnityEngine.ClothModule", "UnityEngine.ParticleSystemModule",
               "UnityEngine.IMGUIModule", "UnityEngine.TextRenderingModule",
+              "Unity.Postprocessing.Runtime", "UnityEngine.JSONSerializeModule",
               "Crest", "GPUInstancer", "Global", "Unity.Collections", "Unity.Mathematics")
 
 
@@ -39,7 +41,8 @@ def managed(source, data):
         if path.stem in LIBS or path.stem.startswith(("UnityEngine", "Mono.", "Microsoft.", "System")):
             clone(path, dest / path.name)
     compile_library(dest, dest / "IslandView.dll", HERE / "IslandView.cs", REFERENCES,
-                    HERE / "Navigation.cs", HERE / "MeshChecks.cs")
+                    HERE / "Navigation.cs", HERE / "CameraProfile.cs", HERE / "MeshChecks.cs",
+                    HERE / "WaterChecks.cs", HERE / "ViewerQuality.cs")
     catalog = json.loads((source / "ScriptingAssemblies.json").read_bytes())
     entries = [(name, tag) for name, tag in zip(catalog["names"], catalog["types"], strict=True)
                if (dest / name).is_file()] + [("IslandView.dll", 16)]
@@ -79,13 +82,16 @@ def skybox(source, externals):
 def settings(source, data, islands):
     env = UnityPy.load(str(source / "globalgamemanagers"))
     register_mesh_checks(env.file, data)
+    post = register_camera(env.file, source, data)
     sky = skybox(source, env.file.externals)
     for obj in env.objects:
         if obj.type.name == "PlayerSettings":
             tree = obj.read_typetree()
-            tree.update(companyName="FOY-test", productName=TITLE)
-            if sky not in tree["preloadedAssets"]:
-                tree["preloadedAssets"].append(sky)
+            tree.update(companyName="FOY-test", productName=TITLE, macRetinaSupport=True,
+                        defaultScreenWidth=1920, defaultScreenHeight=1080)
+            for ptr in (sky, post):
+                if ptr not in tree["preloadedAssets"]:
+                    tree["preloadedAssets"].append(ptr)
         elif obj.type.name == "BuildSettings":
             tree = obj.read_typetree()
             tree["scenes"] = [tree["scenes"][i] for i in islands]
@@ -99,7 +105,7 @@ def settings(source, data, islands):
     (data / "app.info").write_text("FOY-test\n" + TITLE)
 
 
-def build(bundle, scenes):
+def build(bundle, scenes, linked_test=False):
     src = APP / "Contents"
     require((src / "Resources/unity default resources").is_file(), "Build the Mac app first")
     root = bundle / "Contents"
@@ -112,27 +118,34 @@ def build(bundle, scenes):
         shutil.copytree(src / directory, root / directory)
     for file in ("PlayerIcon.icns", "unity default resources", "Data/boot.config"):
         clone(src / "Resources" / file, resources / file)
-    # Copy-on-write on APFS. The lab and viewer survive a rebuild of either
-    # the playable app or the extracted scenes without sharing writable files.
+    # Interactive releases are fully self-contained. Fast lab runs can reuse
+    # immutable inputs while iterating on camera and pipeline regression tests.
+    def asset(path, target):
+        if linked_test:
+            target.symlink_to(path.resolve())
+        else:
+            clone(path, target)
+
     for pattern in ("*.assets", "*.assets.resS", "*.assets.resource"):
         for path in source.glob(pattern):
-            clone(path, data / path.name)
+            asset(path, data / path.name)
     for level, (index, scene) in enumerate(scenes.items()):
-        clone(scene, data / f"level{level}")
+        asset(scene, data / f"level{level}")
         # Streamed resources are referenced by their original serialized
         # filename even when the scene's build index changes in this fixture.
         stream = source / f"level{index}.resS"
         if stream.exists():
-            clone(stream, data / stream.name)
+            asset(stream, data / stream.name)
     settings(source, data, scenes)
     managed(source, data)
     info = plistlib.loads((src / "Info.plist").read_bytes())
     info.update(CFBundleName=TITLE, CFBundleDisplayName=TITLE, CFBundleIdentifier=IDENTIFIER,
-                CFBundleExecutable="IslandView", CFBundleGetInfoString=TITLE)
+                CFBundleExecutable="IslandView", CFBundleGetInfoString=TITLE, NSHighResolutionCapable=True)
     (root / "MacOS" / EXE).rename(root / "MacOS/IslandView")
     (root / "Info.plist").write_bytes(plistlib.dumps(info))
     require(not (root / "PlugIns").exists(), "Unexpected native plugins")
-    require(not any(p.is_symlink() for p in root.rglob("*")), "Unexpected viewer symlink")
+    if not linked_test:
+        require(not any(p.is_symlink() for p in root.rglob("*")), "Unexpected viewer symlink")
     for name in ("Assembly-CSharp", "Photon.Realtime", "PhotonClient", "com.rlabrecque.steamworks.net"):
         require(not (data / "Managed" / (name + ".dll")).exists(), "Unexpected assembly")
     run("codesign", "--force", "--timestamp=none", "-s", "-", bundle)
@@ -144,20 +157,23 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--island", type=int, choices=ISLANDS, help="Build just one test island")
     mode.add_argument("--viewer", action="store_true", help="Install all five islands beside the game in out")
+    parser.add_argument("--linked-test", action="store_true", help="Link read-only data into the temporary lab")
     parser.add_argument("--refresh", action="store_true", help="Regenerate the island fixture")
     args = parser.parse_args()
+    if args.viewer and args.linked_test:
+        parser.error("The interactive viewer must remain self-contained")
     scenes = {}
     for i in ((args.island,) if args.island else ISLANDS):
         scene = LAB / f"island-{i}/level0"
         if (args.refresh or not (scene.parent / "scene.json").exists() or not scene.exists() or
                 scene.stat().st_mtime < max(f.stat().st_mtime for f in
-                                           (HERE / "scene.py", DATA / f"level{i}"))):
+                                           (HERE / "scene.py", HERE / "camera_fixture.py", DATA / f"level{i}"))):
             extract(i)
         scenes[i] = scene
     target = VIEWER if args.viewer else BUNDLE
     with tempfile.TemporaryDirectory(dir=LAB) as tmp:
         bundle = Path(tmp) / target.name
-        build(bundle, scenes)
+        build(bundle, scenes, args.linked_test)
         previous = bundle.parent / "old.app"
         if target.exists():
             old = plistlib.loads((target / "Contents/Info.plist").read_bytes())

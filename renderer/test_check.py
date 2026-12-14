@@ -81,6 +81,27 @@ class TourTests(unittest.TestCase):
         self.assertEqual(report["log"]["texture_load_failures"], 2)
         self.assertNotIn("private-person", json.dumps(report))
 
+    def test_require_both_validation_layers_and_reject_runtime_binding_errors(self):
+        issues = []
+        check.logs(self.run_dir, issues, require_validation=True)
+        self.assertTrue(issues)
+        with self.player.open("a") as log:
+            log.write("Viewer[123:456] Metal API Validation Enabled\n")
+            log.write("Viewer[123:456] Metal GPU Validation Enabled\n")
+        issues.clear()
+        check.logs(self.run_dir, issues, require_validation=True)
+        self.assertFalse(issues)
+        self.assertTrue(check.check(self.run_dir, 12)["ok"])
+        with self.player.open("a") as log:
+            log.write("Draw Errors Validation\n")
+            log.write("Vertex Function(test): missing Sampler binding at index 0 for s[0].\n")
+            log.write("Fragment Function(test): missing Texture binding at index 3 for t[0].\n")
+            log.write("Compute Function(test): buffer access out of bounds\n")
+        report = check.check(self.run_dir, 12)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["log"]["missing_metal_bindings"], 2)
+        self.assertEqual(report["log"]["metal_validation_errors"], 2)
+
     def test_invalid_measurements_fail_without_performance_cutoff(self):
         original = self.metrics.read_text()
         for before, after in (("device=Metal", "device=Null"), ("x512", "x256"),

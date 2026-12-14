@@ -21,12 +21,13 @@ namespace Renderer
         sealed class CameraProfile
         {
             public float nearClipPlane, farClipPlane, fieldOfView;
-            public int cullingMask, renderingPath, volumeLayer, antialiasingMode, smaaQuality;
+            public int cullingMask, renderingPath, volumeLayer, smaaQuality;
             public bool allowHDR, allowMSAA, forceIntoRenderTexture, useOcclusionCulling;
             public bool stopNaNPropagation, finalBlitToCameraTarget, fogEnabled, fogExcludeSkybox;
             public bool fxaaFastMode, fxaaKeepAlpha;
             public string resourcesKey, resourceName;
             public Daylight daylight;
+            public ViewerQuality[] qualityPresets;
         }
 #pragma warning restore CS0649
 
@@ -40,6 +41,7 @@ namespace Renderer
                 profile.farClipPlane <= profile.nearClipPlane || profile.volumeLayer == 0)
                 throw new InvalidDataException("Invalid viewer camera profile");
 
+            ConfigureViewerQuality();
             eye.nearClipPlane = profile.nearClipPlane;
             eye.farClipPlane = profile.farClipPlane;
             eye.fieldOfView = profile.fieldOfView;
@@ -78,9 +80,9 @@ namespace Renderer
                 (SubpixelMorphologicalAntialiasing.Quality)profile.smaaQuality;
             // The High preset starts at 16 GB with 1 GB reporting tolerance.
             // Use the lighter single pass on machines with less unified memory.
-            layer.antialiasingMode = SystemInfo.systemMemorySize < 15 * 1024
+            layer.antialiasingMode = lowMemory
                 ? PostProcessLayer.Antialiasing.FastApproximateAntialiasing
-                : (PostProcessLayer.Antialiasing)profile.antialiasingMode;
+                : (PostProcessLayer.Antialiasing)quality.antialiasingMode;
             Debug.Log($"Viewer camera aa={layer.antialiasingMode} hdr={eye.allowHDR} mask={eye.cullingMask:X8} volume_mask={profile.volumeLayer:X8}");
         }
 

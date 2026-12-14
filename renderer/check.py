@@ -57,10 +57,11 @@ def capture(path, size, problems):
                 black_fraction=round(black, 5))
 
 
-def logs(directory, problems):
+def logs(directory, problems, *, require_validation=False):
     """Return counts only. Unity logs contain local paths and object names."""
     counts = Counter()
     streams = set()
+    enabled = set()
     for name in ("Player.log", "console.log"):
         path = directory / name
         if name == "console.log" and not path.exists():
@@ -82,6 +83,18 @@ def logs(directory, problems):
                     counts["omitted_layout_lines"] += 1
                 continue
             text = line.lower()
+            layer = re.search(r"\bmetal (api|gpu) validation enabled\s*$", text)
+            if layer:
+                enabled.add(layer[1])
+                continue
+            if re.search(r"\bmissing (?:sampler|texture|buffer|acceleration structure) binding at index\b", text):
+                counts["missing_metal_bindings"] += 1
+                continue
+            if re.search(r"\b(?:draw|dispatch|blit) errors validation\b|\bshader validation (?:error|fault)|"
+                         r"\b(?:vertex|fragment|compute|kernel) function\(.*?\).*?"
+                         r"(?:invalid|missing|failed|out.of.bounds|unbound|not bound)", text):
+                counts["metal_validation_errors"] += 1
+                continue
             if re.search(r"\b\w*exception\b", text):
                 counts["exceptions"] += 1
             if re.search(r"segmentation fault|sig(?:abrt|bus|segv|kill|ill|term|trap)\b|fatal error|"
@@ -103,6 +116,8 @@ def logs(directory, problems):
                     and re.search(r"warn|error|fail|invalid|unsupported|not supported|"
                                   r"could not|cannot|validation|timed out", text)):
                 counts["graphics_diagnostics"] += 1
+    if require_validation and enabled != {"api", "gpu"}:
+        problems.append("Metal API and GPU validation must both be active")
     counts["missing_texture_streams"] = len(streams)
     for category, count in counts.items():
         if count and category not in ("omitted_script_lines", "omitted_layout_lines"):
@@ -242,7 +257,7 @@ def mesh_results(path, required, problems):
     return counts
 
 
-def check(directory, island=None, require_meshes=False):
+def check(directory, island=None, require_meshes=False, *, require_validation=False):
     islands = [island] if island else list(ISLANDS)
     expected = [name for i in islands for name in ISLANDS[i][2]]
     problems = []
@@ -256,7 +271,7 @@ def check(directory, island=None, require_meshes=False):
         problems.append("Missing clean finish or extra run data")
     if report["errors"]:
         problems.append(f"Unity recorded {report['errors']} error event{'s' if report['errors'] != 1 else ''}")
-    report["log"] = logs(directory, problems)
+    report["log"] = logs(directory, problems, require_validation=require_validation)
     try:
         report["mesh_checks"] = mesh_results(directory / "Player.log", require_meshes, problems)
     except (ValueError, KeyError, OSError):

@@ -1,0 +1,79 @@
+# Island viewer and rendering checks
+
+The viewer uses the native player and the converted Mac game's scene
+resources. It leaves out gameplay, login, room, save and Steam code. It
+retains the island geometry, Crest water, GPU Instancer managers and
+post-processing. Camera settings, light colors, texture quality, foliage
+and shadows come from the supplied data. The viewer samples clear daylight
+at a fixed time with a static sky. It omits dynamic weather and some effects
+that require gameplay systems. See [the controls](../README.md#explore-without-steam).
+
+Run these commands from the repository root with the build environment
+active, after assembling the game.
+
+```sh
+python renderer/build.py --viewer
+python renderer/run.py --viewer
+python renderer/run.py --viewer --low-memory
+python renderer/run.py --viewer --water --validate
+```
+
+The first command signs and verifies a self-contained app under `out/`.
+The other commands run actual graphics windows and write new private
+directories under `.build/logs/`. Each run writes a summary, measurements,
+screenshots and Unity logs. Keep the tour window at the requested size.
+Water measurements use a separate 1280 × 720 target and are independent of
+window size. Unity disables the ocean geometry in batch mode.
+
+For shorter iteration cycles, build a temporary lab under `.build/renderlab/`.
+Omit `--island 6` on both commands to tour all five islands. The linked lab
+shares read-only inputs with the assembled app. Rebuild the lab after any
+change to the source assets and keep them stable while the lab is running.
+
+```sh
+python renderer/build.py --linked-test --island 6
+python renderer/run.py --island 6 --validate
+python renderer/run.py --water --validate
+```
+
+## What the tests measure
+
+* The tour checks 14 known camera positions, 512 Crest displacement,
+  velocity and normal probes per frame, active GPU Instancer managers and
+  the CPU mesh consumers resolved at build time. It checks for crashes,
+  shader failures, missing texture streams, blank frames and error colors.
+  The stripped viewer emits messages about missing gameplay components in
+  prefabs. Those counts are reported separately from renderer failures.
+* The ordinary viewer chooses the authored Very High and Low presets based
+  on system memory. Below 15 GiB it limits the initial window to 720p,
+  targets 30 FPS and uses FXAA. Low omits two top texture mips, reduces
+  detail distance to 30% and turns off detail shadows. The full preset
+  uses SMAA and a 60 FPS target. `--low-memory` forces the smaller preset
+  on a larger Mac. It does not emulate an M1 or constrain physical memory.
+* `--validate` enables [Metal API validation](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-api-usage)
+  and [shader validation](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-shader-usage)
+  only for the test process. Both startup banners must be present. The
+  runner collects errors without interrupting the first draw and fails the
+  check on missing bindings or other Metal diagnostics. Use uninstrumented
+  runs for frame timing. The [metal-ai-skill workflow](https://github.com/rudybear/metal-ai-skill)
+  informed these checks. No external server or agent installation is required.
+
+## Ocean coverage
+
+The water check records three ordinary coastal views, then isolates the
+ocean in an offscreen render target. It clears to magenta, disables
+post-processing and tests the pixels below the horizon. A camera-scoped
+command buffer supplies controlled displacement textures and restores the
+simulated texture after each transparent pass. The game and interactive
+viewer never use this mode.
+
+The 133 coverage samples comprise nine flat, ramp and layer controls,
+16 alternating displacement tests and 108 live frames from nine camera
+locations. A missing slice, blank image, truncated run or any exposed
+pixel fails the strict test. Compare the number of affected frames,
+total pixels and worst frame by group. The deliberately steep alternating
+signals can expose single pixels at a tile edge due to finite sampler and
+raster precision. The check reports those too.
+
+For an offline reread, pass a completed run directory to
+`python renderer/check_water.py` or `python renderer/check.py --require-meshes`.
