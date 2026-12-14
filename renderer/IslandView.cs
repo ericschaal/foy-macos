@@ -1,6 +1,7 @@
 // Scene-only test player. No references to the game's login, networking or save code.
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using Crest;
@@ -236,6 +237,12 @@ namespace Renderer
         static object WarmCounter(string key) =>
             typeof(UnityEngine.Rendering.PostProcessing.RuntimeUtilities).GetField(key, HiddenStatic)?.GetValue(null);
 
+        void WriteWarmIndices(string filename, IEnumerable<long> ids)
+        {
+            using var file = new StreamWriter(Path.Combine(directory, filename));
+            foreach (long id in ids) file.WriteLine((id >> 32).ToString(Inv));
+        }
+
         // The lab can repeat the production startup scan until it finishes
         // a pass over all resident shaders. No additional entry points,
         // overrides or diagnostic switches are built into the playable DLL.
@@ -264,6 +271,7 @@ namespace Renderer
             double entry = Time.realtimeSinceStartupAsDouble;
             int count = SceneManager.sceneCountInBuildSettings;
             bool sweep = Environment.GetEnvironmentVariable("FOY_WARMUP_SWEEP") == "1";
+            long[] prepared = null;
             var output = new System.Text.StringBuilder();
             for (int island = 0; island < count; ++island)
             {
@@ -286,6 +294,15 @@ namespace Renderer
                         us[n] = (int)Math.Round((now - before) * 1000000);
                         before = now;
                     }
+                    // Capture before the lab can retry any work or load a second
+                    // island. Write the evidence only after the timed route.
+                    if (i == 0 && island == 0 && WarmCounter("s_WarmFull") is bool full && full &&
+                        WarmCounter("s_WarmIds") is HashSet<long> initial &&
+                        (int)WarmCounter("s_WarmCalls") == (int)WarmCounter("s_WarmStartup"))
+                    {
+                        prepared = new long[initial.Count];
+                        initial.CopyTo(prepared);
+                    }
                     if (sweep && i == 0) yield return SweepResident();
                     output.AppendFormat(Inv, "{0} {1} {2:F3} {3:F3} {4} {5} {6} {7} {8:F3} {9} {10} {11}\n",
                         island, i, entry * 1000, i == 0 ? transition * 1000 : 0, WarmCounter("s_WarmStartup"),
@@ -294,11 +311,9 @@ namespace Renderer
                         WarmCounter("s_WarmVariants") ?? WarmCounter("s_WarmCalls"), string.Join(",", us));
                 }
             }
-            if (Application.isBatchMode && WarmCounter("s_WarmIds") is System.Collections.Generic.HashSet<long> ids)
-            {
-                using var file = new StreamWriter(Path.Combine(directory, "sweep.txt"));
-                foreach (long id in ids) file.WriteLine((id >> 32).ToString(Inv));
-            }
+            if (prepared != null) WriteWarmIndices("startup.txt", prepared);
+            if (Application.isBatchMode && WarmCounter("s_WarmIds") is HashSet<long> ids)
+                WriteWarmIndices("sweep.txt", ids);
             File.WriteAllText(Path.Combine(directory, "first-frames.txt"), output.ToString());
         }
 

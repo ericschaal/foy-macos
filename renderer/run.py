@@ -107,11 +107,13 @@ def main():
         sizes = [len(check.ISLANDS[i][2]) for i in args.island or check.ISLANDS]
         try:
             report["first_frames"] = first_frames(directory / "first-frames.txt", sizes, args.warmup_tour != "off",
-                                                  offscreen=args.offscreen)
+                                                  offscreen=args.offscreen, prepare=args.warmup_tour == "prepare")
+            plan = (LAB / "Contents/Resources/FOYWarmup.tsv").read_bytes()
+            if args.warmup_tour == "prepare":
+                report["preparation"] = sweep_report(directory / "startup.txt", plan,
+                                                     report["first_frames"], startup=True)
             if args.offscreen and args.warmup_tour != "off":
-                report["sweep"] = sweep_report(directory / "sweep.txt",
-                                               (LAB / "Contents/Resources/FOYWarmup.tsv").read_bytes(),
-                                               report["first_frames"])
+                report["sweep"] = sweep_report(directory / "sweep.txt", plan, report["first_frames"])
                 if args.warmup_tour in ("prepare", "sweep") and report["sweep"]["unavailable_rows"]:
                     problems.append("Full shader list was not submitted")
         except (ValueError, OSError):

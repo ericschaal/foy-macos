@@ -123,8 +123,10 @@ For the off runs use `{"version":1,"aa":"game"}`. Add `"prewarm":true`
 for the on runs. To check one full startup pass, use the off setting and
 add `--prepare-shaders` to the timing command. Allow up to `--seconds 600`
 on the first run. This requires every plan entry to have been submitted
-by the title observation. `shader_warmup` in the summary reports package calls
-at the title and by player control, elapsed time in Unity's warmup calls
+when the observer reaches the main menu, immediately before it clicks
+Multiplayer. Any earlier lobby or room entry fails this check.
+`shader_warmup` in the summary reports distinct plan rows, package calls
+at the title and by player control, elapsed time in Unity's warmup calls,
 and whether a work limit was reached. It checks that no further work
 was submitted during control. A successful request cannot establish a
 Metal cache hit.

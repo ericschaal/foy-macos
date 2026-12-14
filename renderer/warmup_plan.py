@@ -54,19 +54,25 @@ def for_islands(plan, receipt, islands):
     return bytes(result)
 
 
-def sweep_report(path, plan, stats):
+def sweep_report(path, plan, stats, *, startup=False):
     """Count distinct plan lines separately from submissions to duplicate instances."""
     rows = len(plan.splitlines())
     submitted = [int(x) for x in path.read_text().splitlines()]
-    if (not stats.get("smoke_only") or not stats["enabled"] or not submitted
-            or len(submitted) != stats["variants"] or not all(0 <= i < rows for i in submitted)):
+    expected = stats["variants"]
+    if startup:
+        expected = (stats["variants_by_island"][0] if stats.get("smoke_only")
+                    else stats["islands"][0]["variants"])
+    if (not (startup or stats.get("smoke_only")) or not stats["enabled"] or not submitted
+            or len(submitted) != expected or not all(0 <= i < rows for i in submitted)):
         raise ValueError("Invalid warmup sweep evidence")
     distinct = len(set(submitted))
+    if startup and distinct != rows:
+        raise ValueError("One-time preparation missed rows at startup")
     return dict(rows=rows, submitted_rows=distinct, unavailable_rows=rows - distinct,
                 extra_instances=len(submitted) - distinct)
 
 
-def first_frames(path, expected, enabled, *, offscreen=False):
+def first_frames(path, expected, enabled, *, offscreen=False, prepare=False):
     """Keep initial frames and scene load times separate from later camera turns."""
     route = [(i, j) for i, n in enumerate(expected) for j in range(n)]
     lines = path.read_text().splitlines()
@@ -88,7 +94,8 @@ def first_frames(path, expected, enabled, *, offscreen=False):
                 or not all(math.isfinite(x) and x >= 0 for x in (initial, transition, time))
                 or not 0 <= startup <= calls <= variants <= 8 * calls or calls < previous
                 or not 0 <= variants - previous_variants <= 8 * (calls - previous)
-                or (enabled and not startup) or (not enabled and (calls or limited or time))):
+                or (enabled and not startup and (not limited or prepare))
+                or (not enabled and (calls or limited or time))):
             raise ValueError("Invalid warmup counters, frames or Unity errors")
         if j == 0:
             loads.append(dict(index=i, load_ms=transition if i else initial, calls=calls - previous,
@@ -104,7 +111,10 @@ def first_frames(path, expected, enabled, *, offscreen=False):
         previous_variants = variants
         previous_ms = time
         previous_limited = limited
+    if enabled and not calls:
+        raise ValueError("Warmup budget expired without a submission during the tour")
     result = dict(enabled=enabled, startup=startup, calls=calls, variants=variants,
+                  startup_budget_exhausted_before_first_call=enabled and not startup,
                   limited=limited, total_ms=time, views=len(route))
     if offscreen:
         return dict(result, smoke_only=True, calls_by_island=[r["calls"] for r in loads],

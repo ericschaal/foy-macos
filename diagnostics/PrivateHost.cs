@@ -56,7 +56,6 @@ namespace FoyDiagnostics
         {
             hostStep = next;
             nextStep = Now + delay;
-            if (next == "world") ObserveWarmup("title");
             Emit("host", $"\"stage\":\"{next}\",\"reload\":{Bool(reload)}");
         }
 

@@ -37,13 +37,24 @@ def warmup_report(events, *, enabled, prepare=False):
         ok = (all(r["enabled"] is enabled and r["failed"] == 0 for r in rows)
               and rows[0]["calls"] <= rows[1]["calls"] == last["calls"]
               and rows[0]["variants"] <= rows[1]["variants"] == last["variants"])
+        deferred = enabled and rows[0]["startup"] == 0 and rows[0]["limited"] > 0
         if enabled:
-            ok &= (last["rows"] > 0 and last["calls"] > 0 and rows[0]["startup"] > 0)
+            ok &= (last["rows"] > 0 and last["calls"] > 0
+                   and (rows[0]["startup"] > 0 or deferred and not prepare))
         else:
             ok &= all(not r[k] for r in rows for k in timing)
         if prepare:
-            ok &= enabled and all(r["submitted_rows"] == last["rows"] for r in rows)
+            # Only the observation before the first multiplayer click can
+            # establish coverage before joining. Older probes sampled later.
+            click = next((i for i, e in enumerate(events)
+                          if e.get("event") == "action" and e.get("menu") == "coop"), -1)
+            ok &= (enabled and events.index(rows[0]) < click
+                   and not any(e.get("event") == "status" and
+                               (e.get("photon_state") == "JoinedLobby" or e.get("in_room"))
+                               for e in events[:click])
+                   and all(r["submitted_rows"] == last["rows"] for r in rows))
         return dict(ok=ok, requested=enabled, prepare=prepare, title_calls=rows[0]["calls"],
+                    startup_budget_exhausted_before_first_call=deferred,
                     title_rows=rows[0].get("submitted_rows"), submitted_rows=last.get("submitted_rows"), **timing)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         return dict(ok=False, reason="Invalid or incomplete shader warmup observation")

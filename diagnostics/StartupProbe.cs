@@ -190,6 +190,9 @@ namespace FoyDiagnostics
                          && main.isActiveAndEnabled)
                 {
                     opened = true;
+                    // Capture the title before entering the co-op menu.
+                    // A long cold preparation must not wait on a live lobby.
+                    ObserveWarmup("title");
                     Emit("action", "\"menu\":\"coop\"");
                     main.OnMultiplayerClick();
                     captureAfter = Now + 5;

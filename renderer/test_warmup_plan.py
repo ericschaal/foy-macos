@@ -53,6 +53,18 @@ class LabPlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             for_islands(self.payload, dict(self.receipt, scene_rows=[1, 0, 2, 0]), [1])
 
+    def test_preparation_must_finish_before_scene_retries_in_both_viewer_modes(self):
+        path = Mock()
+        for stats in (dict(enabled=True, variants=6, smoke_only=True, variants_by_island=[5, 1]),
+                      dict(enabled=True, variants=6, islands=[{"variants": 5}, {"variants": 1}])):
+            path.read_text.return_value = "0\n1\n2\n3\n2\n"
+            proof = sweep_report(path, self.payload, stats, startup=True)
+            self.assertEqual((proof["submitted_rows"], proof["extra_instances"]), (4, 1))
+            for bad in ("0\n1\n2\n2\n1\n", "0\n1\n2\n2\n1\n3\n"):
+                path.read_text.return_value = bad
+                with self.assertRaises(ValueError):
+                    sweep_report(path, self.payload, stats, startup=True)
+
     def test_timing_separates_loads_from_cuts_and_fails_on_unexpected_work(self):
         data = ["0 0 310 0 22 22 0 0 4 0 ", "0 1 310 0 22 22 0 0 4 0 ", "1 0 310 620 22 35 0 1 6 0 "]
         path = Mock()
@@ -94,3 +106,15 @@ class LabPlanTests(unittest.TestCase):
             path.read_text.return_value = start + line
             with self.assertRaises(ValueError):
                 first_frames(path, sizes, True, offscreen=True)
+
+    def test_slow_catalog_can_exhaust_startup_but_a_later_submission_is_required(self):
+        path = Mock()
+        path.read_text.return_value = "0 0 310 0 0 0 0 1 2100 0 0 89000\n"
+        with self.assertRaisesRegex(ValueError, "budget"):
+            first_frames(path, [1], True, offscreen=True)
+        path.read_text.return_value += "1 0 310 640 0 1 0 1 2110 0 2 90000"
+        result = first_frames(path, [1, 1], True, offscreen=True)
+        self.assertTrue(result["startup_budget_exhausted_before_first_call"])
+        self.assertEqual(result["variants_by_island"], [0, 2])
+        with self.assertRaises(ValueError):
+            first_frames(path, [1, 1], True, offscreen=True, prepare=True)

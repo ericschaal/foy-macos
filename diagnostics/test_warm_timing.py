@@ -101,8 +101,19 @@ class TimingOptions(unittest.TestCase):
                for row in events]
         self.assertTrue(warmup_report(off, enabled=False)["ok"])
         self.assertFalse(warmup_report(off, enabled=True)["ok"])
+        deferred = [dict(events[0], startup=0, calls=0, variants=0, limited=1, total_ms=2010, longest_ms=2010)]
+        deferred += [dict(r, startup=0, limited=1, total_ms=2080, longest_ms=2010) for r in events[1:]]
+        report = warmup_report(deferred, enabled=True)
+        self.assertTrue(report["ok"] and report["startup_budget_exhausted_before_first_call"])
+        self.assertFalse(warmup_report([dict(r, limited=0) for r in deferred], enabled=True)["ok"])
+        self.assertFalse(warmup_report([dict(r, calls=0, variants=0) for r in deferred], enabled=True)["ok"])
         full = [dict(row, prepare=True, submitted_rows=40, rows=40) for row in events]
+        click = dict(event="action", menu="coop")
+        self.assertFalse(warmup_report([click] + full, enabled=True, prepare=True)["ok"])
+        full.insert(1, click)
         self.assertTrue(warmup_report(full, enabled=True, prepare=True)["ok"])
+        joined = dict(event="status", photon_state="JoinedLobby")
+        self.assertFalse(warmup_report([joined] + full, enabled=True, prepare=True)["ok"])
         self.assertFalse(warmup_report(full, enabled=True)["ok"])
         for n in (39, 41, None):
             full[0]["submitted_rows"] = n

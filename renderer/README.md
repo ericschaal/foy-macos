@@ -71,9 +71,11 @@ order. Metal may already have cached programs on this device.
 Use `--validate` separately to check Apple diagnostics. `--offscreen`
 requests one manual camera render per view in batch mode. This only tests
 execution and cannot establish interactive frame rates or visual parity.
-The **prepare** mode uses exactly the CLI's one-launch arguments with the
-lab's persistent option turned off. In batch mode it requires a submission
-for every row.
+The **prepare** mode uses the CLI's one-launch arguments with the lab's
+persistent option turned off. It checks every distinct row at the first
+view, before any island transition or retry. In **on** mode the time
+limit can expire during catalog loading. The report flags that condition
+and requires a real submission later in the tour.
 
 ```sh
 python -m renderer.run --warmup-tour sweep --low-memory --validate
@@ -119,6 +121,12 @@ did not clear system caches or count driver hits. Other work on the Mac
 could affect timing. Off ran after preparation. These data cannot show
 a cold comparison against Off, a gameplay frame-rate improvement, or
 memory headroom on an 8 GB M1.
+
+Three additional runs enabled both Metal API and shader validation.
+Prepare and On each submitted all 1,505 entries. Off submitted none.
+All three completed the 14 draws without a Metal diagnostic. The lab
+intentionally omits gameplay scripts, which Unity still mentions in its
+player log. Keep validation separate from performance measurements.
 
 ```sh
 python renderer/build.py --linked-test --island 8 10
