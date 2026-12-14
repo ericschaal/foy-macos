@@ -51,9 +51,11 @@ and limitations](diagnostics/README.md#measuring-foliage-shimmer).
 
 The port builds [Unity Input System 1.6.3 for macOS](input/README.md)
 with the Mac Xbox HID layouts and the game's existing controller paths.
-Unity can receive a DualSense directly over Bluetooth. A Steam login alone
-does not establish Steam Input emulation. The [controller tests](diagnostics/README.md#testing-controller-input)
-distinguish those routes and check whether both sticks affect gameplay.
+On a private Mac co-op host, a Bluetooth DualSense moved the character and
+turned the camera. The game used its PlayStation input path. Steam Input
+reported zero emulated gamepads at the initial check. Steam remapping and
+physical Xbox controllers still need live tests. See the [controller
+checks](diagnostics/README.md#testing-controller-input).
 
 ### Online co-op
 
