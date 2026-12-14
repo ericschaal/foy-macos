@@ -18,7 +18,7 @@ REFS = ("mscorlib", "System", "System.Core", "netstandard", "UnityEngine.CoreMod
         "UnityEngine.ScreenCaptureModule", "UnityEngine.ImageConversionModule", "UnityEngine.UI",
         "UnityEngine.IMGUIModule", "UnityEngine.TextRenderingModule",
         "UnityEngine.PhysicsModule", "UnityEngine.VideoModule", "Unity.Mathematics", "Unity.Postprocessing.Runtime",
-        "Assembly-CSharp", "HBAO_Trial", "Unity.InputSystem", "Photon.Realtime", "PhotonClient",
+        "Assembly-CSharp", "Newtonsoft.Json", "HBAO_Trial", "Unity.InputSystem", "Photon.Realtime", "PhotonClient",
         "com.rlabrecque.steamworks.net")
 
 

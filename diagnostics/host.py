@@ -21,6 +21,16 @@ from compatibility.metal_log import ENVIRONMENT, Validation
 
 # Let the game resolve its own Low defaults. Override only its frame pacing.
 LOW_SETTINGS = dict(CurrentPresetIndex=1, VSyncCount=0, FPSLimit=30)
+AA_POLICIES = {"apply": "taa", "restart": "taa", "presets": "taa", "menu": "game"}
+# Independent expectations from the supported build's serialized graphics presets.
+# Each tuple is (menu index, game AA, mip limit, shadow metres, anisotropy, HBAO).
+PRESET_WINDOWS = {
+    "low":        (1, 0, 2, 500, 0, 2),
+    "high":       (3, 2, 0, 700, 1, 3),
+    "ultra":      (4, 2, 0, 700, 1, 4),
+    "fxaa":       (4, 1, 0, 700, 1, 4),
+    "low_return": (1, 0, 2, 500, 0, 2),
+}
 
 
 def verify_profile(root, reload):
@@ -162,34 +172,64 @@ def temporal_support(events):
 def valid_override_mode(check_taa, reload, low_memory, **options):
     other = ("look", "capture", "validate", "flicker", "temporal", "lighting", "shadow_study",
              "shadow_trace", "performance", "controllers", "pad_test")
-    return check_taa is None or (check_taa in ("apply", "restart") and reload and low_memory
+    return check_taa is None or (check_taa in AA_POLICIES and reload and low_memory
                                  and not any(options.get(k) for k in other))
 
 
-def override_settings(test, profile, require_off):
+def override_settings(test, profile, require_off, *, mode="apply"):
     """Read only the verified disposable player's policy and graphics choice."""
-    def read(path):
-        if (path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1
-                or path.stat().st_size > 16384):
-            raise ValueError("Expected unlinked diagnostic settings files")
-        return json.loads(path.read_text(encoding="utf-8-sig"))
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("Duplicate diagnostic settings key")
+        return obj
 
-    policy = read(test / "foy-fixes.json")
-    if (policy != dict(version=1, aa="taa", resolution="game", window="game")
-            or type(policy["version"]) is not int):
-        raise ValueError("Expected only the TAA override in the diagnostic bundle directory")
-    saved = read(profile / "GraphicsSettings.json").get("Antialiasing")
+    def read(path, limit):
+        if (path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1
+                or path.stat().st_size > limit):
+            raise ValueError("Expected unlinked diagnostic settings files")
+        obj = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
+        if not isinstance(obj, dict):
+            raise ValueError("Expected diagnostic settings object")
+        return obj
+
+    policy = read(test / "foy-fixes.json", 4096)
+    if policy != dict(version=1, aa=AA_POLICIES[mode]) or type(policy["version"]) is not int:
+        raise ValueError(f"Expected version 1 and aa={AA_POLICIES[mode]} only in the diagnostic policy")
+    prefs = read(profile / "GraphicsSettings.json", 16384)
+    saved = prefs.get("Antialiasing")
     if type(saved) is not int or saved not in range(4) or require_off and saved != 0:
         raise ValueError("Expected a saved game AA choice, Off for the restart test")
+    if require_off and mode in ("presets", "menu"):
+        low = dict(LOW_SETTINGS, TextureQuality=2, ShadowDistance=500, ShadowResolution=2,
+                   AnisotropicFiltering=0, VolumetricLighting=2, FoliageQuality=0, HBAO=2)
+        if any(type(prefs.get(k)) not in (int, float) or prefs[k] != v for k, v in low.items()):
+            raise ValueError("Expected the Low preset and original frame pacing after the comparison")
     return saved
 
 
+def preset_window(row, temporal):
+    keys = ("preset", "game_aa", "mip_limit", "shadows_m", "anisotropy", "occlusion")
+    integers = ("preset", "mip_limit", "anisotropy", "occlusion", "effective_aa", "intervals", "unity_level")
+    return (all(type(row.get(k)) is int for k in integers) and row["unity_level"] >= 0
+            and tuple(row.get(k) for k in keys) == PRESET_WINDOWS.get(row.get("phase"))
+            and row["effective_aa"] == (3 if temporal else row["game_aa"])
+            and row.get("saved") is True and row["intervals"] >= 16
+            and row["advances"] == (row["intervals"] if temporal else 0))
+
+
 def check_taa_override(events, mode, initial):
-    """Require the public AA field, live temporal samples and uninterrupted private play."""
+    """Require the public AA field, expected camera sampling and uninterrupted private play."""
+    if type(initial) is not int or initial not in range(4):
+        return False
+    presets = mode in ("presets", "menu")
+    temporal = mode != "menu"
     if mode == "apply":
         expected = [("initial", 1280, 720, initial), ("resized", 1600, 900, 0), ("restored", 1280, 720, 0)]
     elif mode == "restart" and initial == 0:
         expected = [("restart", 1280, 720, 0)]
+    elif presets:
+        expected = [(phase, 1280, 720, values[1]) for phase, values in PRESET_WINDOWS.items()]
     else:
         return False
     ready = finished = False
@@ -202,7 +242,10 @@ def check_taa_override(events, mode, initial):
         elif row["event"] == "taa_override":
             fields = ("width", "height", "game_aa", "advances")
             if (not ready or finished or any(type(row.get(k)) is not int for k in fields)
-                    or row["advances"] < 16 or any(row.get(k) is not True for k in ("active", "motion_depth", "unchanged"))):
+                    or row.get("unchanged") is not True or row.get("active") is not temporal
+                    or type(row.get("motion_depth")) is not bool
+                    or temporal and (row["advances"] < 16 or not row["motion_depth"])
+                    or presets and not preset_window(row, temporal)):
                 return False
             observed.append((row.get("phase"), row["width"], row["height"], row["game_aa"]))
         elif row["event"] == "playable":
@@ -401,7 +444,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
     if low_memory:
         prepare_low_memory(root, reload)
     if check_taa:
-        initial_aa = override_settings(TEST, root, check_taa == "restart")
+        initial_aa = override_settings(TEST, root, check_taa == "restart", mode=check_taa)
     logs = BUILD / "logs"
     logs.mkdir(exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="reload-" if reload else "host-", dir=logs))
@@ -441,7 +484,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
         tests["low_memory"] = len(display) == 1 and requested.items() <= display[0].items()
     if check_taa:
         try:
-            saved_off = override_settings(TEST, root, True) == 0
+            saved_off = override_settings(TEST, root, True, mode=check_taa) == 0
         except (ValueError, OSError):
             saved_off = False
         observed = check_taa_override(events, check_taa, initial_aa)
@@ -475,6 +518,11 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
     if check_taa:
         report["taa_override"] = dict(mode=check_taa, saved_off_before=initial_aa == 0, saved_off_after=saved_off,
                                       verified_windows=observed, ok=tests["taa_override"])
+        if check_taa in ("presets", "menu"):
+            fields = ("phase", "preset", "unity_level", "mip_limit", "shadows_m", "anisotropy", "occlusion",
+                      "game_aa", "effective_aa", "active", "advances", "intervals", "motion_depth", "saved")
+            report["taa_override"]["windows"] = [
+                {k: row.get(k) for k in fields} for row in events if row["event"] == "taa_override"]
     if controllers:
         report["controllers"] = devices
     if pad_test:
@@ -506,8 +554,8 @@ def parse_args(argv=None):
     parser.add_argument("--play-seconds", type=int, default=12, help="Require 12 to 180 seconds of control")
     parser.add_argument("--flicker", action="store_true", help="Record 90 private game frames at each AA mode")
     parser.add_argument("--temporal", action="store_true", help="Compare FXAA and TAA, or use TAA in --shadow-trace")
-    parser.add_argument("--check-taa", choices=("apply", "restart"),
-                        help="Verify persistent TAA in a disposable Low reload. Apply saves game AA Off")
+    parser.add_argument("--check-taa", choices=tuple(AA_POLICIES),
+                        help="Check TAA resize/restart or compare presets with TAA (presets) or game AA (menu)")
     parser.add_argument("--lighting", action="store_true", help="Compare lighting, shadows and filtering at fixed FXAA")
     parser.add_argument("--shadow-study", action="store_true", help="Compare shadow settings at fixed FXAA")
     parser.add_argument("--shadow-trace", action="store_true", help="Read back camera depth, masks and cascade transforms")

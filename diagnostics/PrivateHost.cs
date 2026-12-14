@@ -143,7 +143,7 @@ namespace FoyDiagnostics
 
         void ReleaseCameraTest()
         {
-            RestoreOverrideSize();
+            RestoreOverride();
             if (!cameraTest) return;
             InputManager.SuppressMidLevelHandlers = false;
             cameraTest = false;

@@ -192,7 +192,7 @@ saved AA choice at Off. Put the following policy in `.build/test/foy-fixes.json`
 beside the diagnostic player for both runs.
 
 ```json
-{"version":1,"aa":"taa","resolution":"game","window":"game"}
+{"version":1,"aa":"taa"}
 ```
 
 ```sh
@@ -218,6 +218,53 @@ value stayed Off during the resize, after applying changes and after restart.
 The game produced 11 loading errors on the first run and 10 on restart.
 Both runs reported nine exit errors, zero gameplay errors and exit code 0.
 The strict overall result remained a failure for both runs.
+
+### Changing presets with and without TAA
+
+Use the signed diagnostic build and backed-up disposable Low profile above.
+These comparisons use a private reload at 1280 × 720 and 30 FPS. Both runs
+write the entire diagnostic graphics file through the game's Apply action.
+The last step reapplies the authored Low defaults, including AA Off. Restore
+the backup with the player closed between runs and when finished, including
+after a failed or interrupted run.
+
+With `{"version":1,"aa":"taa"}` in `.build/test/foy-fixes.json`, run
+
+```sh
+python -m diagnostics.host --reload --low-memory --check-taa presets --seconds 270
+```
+
+For the control, use `{"version":1,"aa":"game"}` and run
+
+```sh
+python -m diagnostics.host --reload --low-memory --check-taa menu --seconds 270
+```
+
+Both runs use `GetPresetByIndex`, the eight public graphics settings from
+`GraphicsSettingsWindow.QualityPresetChanged` and the game's `ApplySettings`.
+The menu stays closed to keep the restored world playable. This exercises
+the settings API and camera rendering. It does not test clicks or focus.
+
+| Selection | Game AA | Mip limit | Shadow distance | Anisotropy | Camera HBAO |
+|---|---|---:|---:|---|---|
+| Low | Off | 2 | 500 m | Disabled | Medium |
+| High | SMAA | 0 | 700 m | Enabled | High |
+| Ultra | SMAA | 0 | 700 m | Enabled | Highest |
+| Ultra with manual FXAA | FXAA | 0 | 700 m | Enabled | Highest |
+| Low again | Off | 2 | 500 m | Disabled | Medium |
+
+Inspect `taa_override.windows` in each summary. The diagnostic reads back
+the saved choices after each Apply and checks the final Low file on disk.
+The supplied Windows player has a single Unity quality level underneath
+the five game presets. The check reports `unity_level` separately and
+verifies the live texture, shadow, filtering and occlusion settings.
+
+The diagnostic reads Unity's current post-processing context to observe
+`effective_aa` independently of the public game choice. With TAA enabled,
+all five steps require mode 3, motion and depth flags, and 16 consecutive
+jitter advances. Under game control the context must follow the table
+(0, 2, 2, 1, 0), with temporal processing inactive and no jitter advances
+over the same interval. These checks do not measure image quality.
 
 ### Measuring foliage shimmer
 
