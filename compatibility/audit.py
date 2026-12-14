@@ -13,12 +13,50 @@ import subprocess
 import sys
 
 
+MACOS_BASELINE = (11, 0, 0)
+
+
+def _check_version(value, label, issues):
+    if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]*(?:\.[0-9]+){0,2}", value):
+        issues.append(f"{label} has an unknown macOS deployment target")
+        return
+    version = tuple(map(int, value.split(".")))
+    if version > MACOS_BASELINE:
+        issues.append(f"{label} requires macOS {value}, above the 11.0 baseline")
+
+
+def _deployment(loads, label, issues):
+    """Only accept version commands for native macOS in the selected ARM64 slice."""
+    versions = []
+    for block in re.split(r"^Load command \d+\s*$", loads, flags=re.M):
+        cmd = re.search(r"^\s*cmd\s+(LC_BUILD_VERSION|LC_VERSION_MIN_\w+)$", block, re.M)
+        if not cmd:
+            continue
+        if cmd[1] == "LC_BUILD_VERSION":
+            target = re.search(r"^\s*platform\s+(\S+)", block, re.M)
+            platform = target[1].lower() if target else "unknown"
+            version = re.search(r"^\s*minos\s+(\S+)", block, re.M)
+        else:
+            platform = cmd[1].removeprefix("LC_VERSION_MIN_").lower()
+            version = re.search(r"^\s*version\s+(\S+)", block, re.M)
+        if platform not in ("1", "macos", "macosx"):
+            issues.append(f"{label} has ARM64 platform {platform!r}, expected macOS")
+        value = version[1] if version else "unknown"
+        _check_version(value, label, issues)
+        versions.append(value)
+    if not versions:
+        issues.append(f"{label} has no ARM64 platform or deployment target")
+    elif len(versions) > 1:
+        issues.append(f"{label} has ambiguous ARM64 deployment targets")
+    return versions[0] if len(versions) == 1 else "unknown"
+
+
 def binary_audit(bundle, issues):
     root = bundle / "Contents"
     info = plistlib.loads((root / "Info.plist").read_bytes())
     main = root / "MacOS" / info["CFBundleExecutable"]
-    if not main.is_file():
-        issues.append("Bundle executable is missing")
+    minimum = info.get("LSMinimumSystemVersionByArchitecture", {}).get("arm64", info.get("LSMinimumSystemVersion"))
+    _check_version(minimum, "Bundle", issues)
     files = []
     for sub in ("MacOS", "Frameworks", "PlugIns", "Helpers"):
         for path in sorted((root / sub).rglob("*")):
@@ -37,15 +75,13 @@ def binary_audit(bundle, issues):
                 issues.append(f"{rel} lacks an arm64 slice")
                 continue
             loads = subprocess.check_output(["otool", "-arch", "arm64", "-l", path], text=True)
-            minimum = re.search(r"\bminos\s+([0-9.]+)|LC_VERSION_MIN_MACOSX\s+cmdsize\s+\d+\s+version\s+([0-9.]+)", loads)
-            entry["deploymentTarget"] = (minimum[1] or minimum[2]) if minimum else "unknown"
-            for dep in re.findall(r"^\s*name\s+(/.*) \(offset [0-9]+\)", loads, re.M):
+            entry["deploymentTarget"] = _deployment(loads, rel, issues)
+            for dep in re.findall(r"^\s*(?:name|path)\s+(/.*) \(offset [0-9]+\)", loads, re.M):
                 if not dep.startswith(("/usr/lib/", "/System/Library/")):
                     issues.append(f"{rel} references a non-system absolute library {dep}")
-    if not files:
-        issues.append("No native binaries found")
-    return {"minimumSystemVersion": info.get("LSMinimumSystemVersion"),
-            "main": main.name, "native": files}
+    if main.parent != root / "MacOS" or not any(root / f["path"] == main for f in files):
+        issues.append("Bundle executable is missing or is not a Mach-O file")
+    return {"minimumSystemVersion": minimum, "main": main.name, "native": files}
 
 
 # Direct slots in generated MSL. A full Metal compiler check runs separately.
@@ -265,6 +301,45 @@ def asset_audit(root, dest, issues, native=True):
             "packedMSL": scan.report() if native else None, "graphicsWithoutMetal": unconverted,
             "textureFormats": formats, "mipStreaming2D": {"enabled": streamable, "disabled": nonstreamable},
             "metalComputePrograms": len(rows) if native else None}
+
+
+def check_result(folder, hardware):
+    """Keep the release receipt small and distinguish static from device evidence."""
+    def load(name):
+        return json.loads((folder / f"{name}.json").read_text())
+
+    app = load("app")
+    if app["issues"]:
+        raise ValueError("Bundle preflight failed")
+    assets = app["assets"]
+    counts = {"pipelines": assets["metalComputePrograms"], "engine": app["engine"]["metalComputePrograms"]}
+    result = dict(passed=True, mode="hardware" if hardware else "static", bundle=app["bundle"],
+                  assets=dict(metalComputePrograms=counts["pipelines"], engineComputePrograms=counts["engine"],
+                              packedMSL=assets["packedMSL"], metalThreads=assets["gpuInstancer"]["metal_threads"]),
+                  hardware=None)
+    if not hardware:
+        return result
+    gpu = load("pipelines")
+    device = {k: gpu[k] for k in ("device", "physicalM1", "msl", "apple7OrLater", "bcCompression",
+                                  "unifiedMemory", "systemMemoryBytes")}
+    if not gpu["apple7OrLater"] or not gpu["bcCompression"] or gpu["msl"] != "2.3":
+        raise ValueError("Expected Apple GPU family 7 or later with BC texture support and MSL 2.3")
+    for name in (*counts, "dispatch", "crest", "fft"):
+        report = gpu if name == "pipelines" else load(name)
+        if report["device"] != gpu["device"] or report["msl"] != gpu["msl"] or not report["passed"]:
+            raise ValueError(f"{name} did not run on the expected Metal device")
+        if name in counts:
+            if report["passed"] != report["total"] or report["total"] != counts[name]:
+                raise ValueError(f"Incomplete {name} compute check")
+            device[name] = dict(passed=report["passed"], observedMaxima=report["observedMaxima"])
+        elif name == "dispatch":
+            device["dispatchTests"] = len(report["passed"])
+        else:
+            rows = report["passed"]
+            device[name] = dict(vectors=sum(row["vectors"] for row in rows),
+                                maxAbsError=max(row["maxAbsError"] for row in rows))
+    result["hardware"] = device
+    return result
 
 
 def main():

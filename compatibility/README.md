@@ -1,24 +1,38 @@
 # M1 preflight
 
-Run `compatibility/check.sh` from the repository after assembling the game.
-It reads `out/Survival Fountain of Youth.app` by default. To check a different
-build, pass the path to its app bundle as the first argument.
+Run `sh compatibility/check.sh` from the repository after assembling the game.
+By default it reads `out/Survival Fountain of Youth.app`, audits the bundle and
+runs the Metal compute tests. Use `--static` for a bundle and asset audit on a
+Mac without a visible GPU. Both modes accept an optional path to the game app.
 
-Use an Apple Silicon Mac with a visible Metal device, a selected macOS SDK and
-the graphics build's Python environment. Set `DEVELOPER_DIR` to the Xcode
-developer directory if needed. The script uses `.build/graphics/venv/bin/python`
-when available, then falls back to `python3`. Set `PYTHON` to select another
-interpreter. The tested environment uses Python 3.13 with UnityPy 1.25.4,
-lz4 4.4.5, TypeTreeGeneratorAPI 0.0.10, dnfile 0.18.0 and dncil 1.0.2.
+Use the [build dependencies](../requirements.txt) and Apple's `lipo` and
+`otool`. The script uses `.build/venv/bin/python` when available, then falls
+back to `python3`. Set `PYTHON` to select another interpreter. Hardware tests
+also require an Apple silicon Mac with a visible Metal device and a selected
+macOS SDK. Set `DEVELOPER_DIR` to the Xcode developer directory if needed.
 
 The check never starts Unity or Steam, joins a room, or modifies the app.
-It creates a private directory under `.build/compatibility/` for the
-extracted kernels, ARM64 test programs and JSON reports. Keep that directory
-local. A failing check returns a nonzero exit status.
+It creates a private directory under `.build/compatibility/` for the reports
+and, in hardware mode, extracted kernels and ARM64 test programs. Keep that
+directory local. Set `FOY_CHECK_DIR` to choose a new directory outside the
+app. The directory must be new so a previous success cannot be mistaken for
+the current result. The following example runs the static checks.
+
+```sh
+FOY_CHECK_DIR="$PWD/.build/compatibility/release check" \
+  sh compatibility/check.sh --static "out/Survival Fountain of Youth.app"
+```
+
+Check for exit status zero and a final `result.json` with `passed` set to
+`true`. Static checks emit only `app.json` and `result.json`. Hardware tests
+also record the device, MSL version, pipeline counts and numerical checks.
+Run `python3 -B -m unittest compatibility.test_audit` for synthetic tests of
+the release checks without game files or GPU access.
 
 | Report | What it checks |
 | --- | --- |
-| `app.json` | ARM64 slices, deployment targets, absolute library paths, texture dimensions, packed Metal slot spans, kernel maps and GPU Instancer dispatch settings. The Mac player also needs its default resource file directly in `Contents/Resources`. |
+| `result.json` | Final summary. The `mode` field is `static` or `hardware`. Static checks set `hardware` to `null`. A device run records `hardware.physicalM1` separately. |
+| `app.json` | The bundle and every native ARM64 slice must target macOS 11.0 or earlier. Unknown platforms and non-system absolute library or search paths fail the audit. It also checks texture dimensions, packed Metal slot spans, kernel maps, GPU Instancer dispatch settings and the default resource file in `Contents/Resources`. |
 | `pipelines.json` | Compiles each converted game compute record as Metal 2.3. Measures reflected binding spans, static threadgroup memory and thread limits on the current GPU. |
 | `engine.json` | The same test for stock compute records in the Mac Unity player. |
 | `dispatch.json` | GPU Instancer visibility for 1,031 inputs, an offset 29×17 texture copy and one grass transform per cell on a 21×21 grid. The tests exercise partially filled groups on X, XY and XZ, checking output values and guard regions. |
