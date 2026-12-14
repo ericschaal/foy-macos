@@ -15,6 +15,7 @@ namespace FoyDiagnostics
             static readonly string[] Shadows = { "reference", "hard", "near", "near-fixed", "projection",
                                                  "two-cascades", "probes-off", "clouds-off",
                                                  "shadowless", "repeat" };
+            static readonly string[] Distribution = { "reference", "geometric", "balanced", "projection", "repeat" };
             public readonly string[] Cases;
             readonly Volume volume = Preferences.VolumetricLighting;
             readonly HBAO_Core.Quality ambient = Preferences.HBAO;
@@ -32,9 +33,9 @@ namespace FoyDiagnostics
             readonly HBAO_Core occlusion;
             readonly bool fogEnabled, occlusionEnabled;
 
-            public LightingCapture(Camera camera, bool studyShadows)
+            public LightingCapture(Camera camera, bool studyShadows, bool trace)
             {
-                Cases = studyShadows ? Shadows : Lighting;
+                Cases = trace ? Distribution : studyShadows ? Shadows : Lighting;
                 fog = camera.GetComponent<VolumetricLighting>();
                 occlusion = camera.GetComponent<HBAO_Core>();
                 fogEnabled = fog && fog.enabled;
@@ -47,7 +48,7 @@ namespace FoyDiagnostics
                 Preferences.HBAO = ambient;
                 QualitySettings.shadowResolution = shadow;
                 QualitySettings.shadows = shadows;
-                if (Cases == Shadows)
+                if (Cases != Lighting)
                 {
                     QualitySettings.shadowProjection = projection;
                     QualitySettings.shadowDistance = distance;
@@ -84,6 +85,15 @@ namespace FoyDiagnostics
                         QualitySettings.shadowCascade4Split = splits * (distance / 200f);
                         break;
                     case "projection": QualitySettings.shadowProjection = ShadowProjection.CloseFit; break;
+                    case "geometric":
+                        // Equal scale ratios from the second split to the far plane.
+                        QualitySettings.shadowCascade4Split = new Vector3(splits.x, splits.y, Mathf.Sqrt(splits.y));
+                        break;
+                    case "balanced":
+                        // Preserve the first split and space all remaining splits geometrically.
+                        float scale = Mathf.Pow(splits.x, 1f/3);
+                        QualitySettings.shadowCascade4Split = new Vector3(splits.x, scale * scale, scale);
+                        break;
                     case "two-cascades": QualitySettings.shadowCascades = 2; break;
                     case "probes-off": QualitySettings.realtimeReflectionProbes = false; break;
                     case "clouds-off":

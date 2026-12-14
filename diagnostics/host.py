@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -149,14 +150,18 @@ def check_flicker(events):
                     and r["travel"] < .05 and r["turn"] < .1 for r in rows))
 
 
-def check_temporal(events, width, height):
-    """Require actual temporal sampling and the same camera path at both settings."""
+def temporal_support(events):
     support = [e for e in events if e["event"] == "temporal"]
     if len(support) != 1:
         return False
     info = support[0]
-    if not (info["supported"] and info["motion_vectors"] and info["targets"] >= 2
-            and info["shader"] and info["passes"] >= 2):
+    return (info["supported"] and info["motion_vectors"] and info["targets"] >= 2
+            and info["shader"] and info["passes"] >= 2)
+
+
+def check_temporal(events, width, height):
+    """Require actual temporal sampling and the same camera path at both settings."""
+    if not temporal_support(events):
         return False
     rows = [e for e in events if e["event"] in ("flicker", "pan")]
     expected = [(event, aa, count) for aa in (1, 3) for event, count in (("flicker", 120), ("pan", 90))]
@@ -217,6 +222,46 @@ def check_shadow_study(events):
                 or not (0 <= r["travel"] < .05 and 0 <= r["turn"] < .1)
                 or len(r["split_m"]) != 3 or not all(abs(s * scale - v) < .002
                                                        for s, v in zip(original, r["split_m"]))):
+            return False
+    return True
+
+
+def check_shadow_trace(events, directory, temporal=False):
+    rows = [e for e in events if e["event"] == "shadow_trace"]
+    if [row["case"] for row in rows] != ["reference", "geometric", "balanced", "projection", "repeat"]:
+        return False
+    if temporal and not temporal_support(events):
+        return False
+    expected = dict(aa=3 if temporal else 1, jittered=90 if temporal else 0,
+                    count=90, width=1280, height=720, mip_limit=2, volume=2, shadows=2,
+                    fog_active=True, blur_light=False, blur_scattering=True,
+                    occlusion_active=True, occlusion=2, resolution=1,
+                    shadow=2, filter=0, cascades=4, probes=True, distance=500, cloud_shadows=True)
+    if len(rows[0]["split_m"]) != 3:
+        return False
+    first, second, third = rows[0]["split_m"]
+    if not 0 < first < second < third < 500:
+        return False
+    for row in rows:
+        name = row["case"]
+        if (not expected.items() <= row.items() or row["projection"] != int(name != "projection")
+                or not (0 <= row["travel"] < .05 and 0 <= row["turn"] < .1)):
+            return False
+        splits = first, second, third
+        if name == "geometric":
+            splits = first, second, math.sqrt(second * 500)
+        if name == "balanced":
+            scale = (first / 500) ** (1 / 3)
+            splits = first, scale * scale * 500, scale * 500
+        if len(row["split_m"]) != 3 or not all(abs(a - b) < .01 for a, b in zip(row["split_m"], splits)):
+            return False
+        group = [e for e in events if e["event"] == "cascade" and e["case"] == name]
+        if [e["i"] for e in group] != list(range(4)) or any(min(e["atlas"], e["height"]) <= 0 for e in group):
+            return False
+        try:
+            from diagnostics.shadow_trace import verify_trace
+            verify_trace(directory / name, row["width"], row["height"], row["count"])
+        except (OSError, ValueError, TypeError, KeyError):
             return False
     return True
 
@@ -291,7 +336,8 @@ def pad_report(events):
 
 
 def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12, flicker=False,
-        performance=None, temporal=False, lighting=False, shadow_study=False, controllers=False, pad_test=False):
+        performance=None, temporal=False, lighting=False, shadow_study=False, controllers=False, pad_test=False,
+        shadow_trace=False):
     exe, version, identifier = check_bundle(host=True)
     if subprocess.run(["/usr/bin/pgrep", "-x", exe.name], stdout=subprocess.DEVNULL).returncode != 1:
         raise RuntimeError("Cannot confirm that the game is closed. Skipping the private host test.")
@@ -308,7 +354,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                FOY_PROBE_LOOK="1" if look else "0",
                FOY_PROBE_FLICKER="1" if flicker else "0",
                FOY_PROBE_TEMPORAL="1" if temporal else "0",
-               FOY_PROBE_LIGHTING="shadows" if shadow_study else "1" if lighting else "0",
+               FOY_PROBE_LIGHTING="trace" if shadow_trace else "shadows" if shadow_study else "1" if lighting else "0",
                FOY_PROBE_CONTROLLERS="1" if controllers else "0",
                FOY_PROBE_PAD_TEST="1" if pad_test else "0",
                FOY_PROBE_PERFORMANCE=("1" if performance == "single" else performance or ""),
@@ -337,12 +383,14 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
         tests["low_memory"] = len(display) == 1 and requested.items() <= display[0].items()
     if flicker:
         tests["flicker"] = check_flicker(events)
-    if temporal:
+    if temporal and not shadow_trace:
         tests["temporal"] = check_temporal(events, width, height)
     if lighting:
         tests["lighting"] = check_lighting(events)
     if shadow_study:
         tests["shadow_study"] = check_shadow_study(events)
+    if shadow_trace:
+        tests["shadow_trace"] = check_shadow_trace(events, directory, temporal)
     if controllers:
         devices = controller_report(events)
         tests["controller_query"] = devices["ok"]
@@ -389,16 +437,17 @@ if __name__ == "__main__":
     parser.add_argument("--low-memory", action="store_true", help="Use a dedicated Low world at 720p and 30 FPS")
     parser.add_argument("--play-seconds", type=int, default=12, help="Require 12 to 180 seconds of control")
     parser.add_argument("--flicker", action="store_true", help="Record 90 private game frames at each AA mode")
-    parser.add_argument("--temporal", action="store_true", help="Compare FXAA and TAA at rest and during a pan")
+    parser.add_argument("--temporal", action="store_true", help="Compare FXAA and TAA, or use TAA in --shadow-trace")
     parser.add_argument("--lighting", action="store_true", help="Compare lighting, shadows and filtering at fixed FXAA")
     parser.add_argument("--shadow-study", action="store_true", help="Compare shadow settings at fixed FXAA")
+    parser.add_argument("--shadow-trace", action="store_true", help="Read back camera depth, masks and cascade transforms")
     parser.add_argument("--controllers", action="store_true", help="Count Steam Input slots and Unity controller layouts")
     parser.add_argument("--pad-test", action="store_true", help="Prompt for two live controller stick movements")
     parser.add_argument("--performance", choices=("single", "compare", "matrix", "temporal"),
                         help="Time uncapped private gameplay")
     args = parser.parse_args()
     if args.pad_test:
-        if any((args.look, args.temporal, args.flicker, args.performance, args.shadow_study, args.lighting,
+        if any((args.look, args.temporal, args.flicker, args.performance, args.shadow_study, args.shadow_trace, args.lighting,
                 args.capture, args.validate)):
             parser.error("--pad-test runs on its own in a reloaded private world")
         args.controllers = True
@@ -413,8 +462,10 @@ if __name__ == "__main__":
         parser.error("--temporal requires --reload without other capture or timing modes")
     if args.controllers and (not args.reload or args.performance):
         parser.error("--controllers requires --reload without performance timing")
-    if (args.lighting or args.shadow_study) and (not args.reload or not args.low_memory or args.flicker
-            or args.temporal or args.performance or args.look or args.capture or args.lighting and args.shadow_study):
+    studies = sum([args.lighting, args.shadow_study, args.shadow_trace])
+    if studies and (studies > 1 or not args.reload or not args.low_memory or args.flicker
+                    or (args.temporal and not args.shadow_trace)
+                    or args.performance or args.look or args.capture):
         parser.error("Choose one lighting or shadow study with --reload --low-memory and no other capture or timing modes")
     if args.performance and (not args.reload or args.validate or args.flicker or args.look or args.capture):
         parser.error("--performance measures a reloaded world without validation, view changes or captures")
@@ -422,4 +473,4 @@ if __name__ == "__main__":
         parser.error("Use 12 to 180 seconds of play and leave time for loading and exit")
     raise SystemExit(run(args.seconds, args.reload, args.capture, args.validate, args.look,
                          args.low_memory, args.play_seconds, args.flicker, args.performance, args.temporal,
-                         args.lighting, args.shadow_study, args.controllers, args.pad_test))
+                         args.lighting, args.shadow_study, args.controllers, args.pad_test, args.shadow_trace))

@@ -139,6 +139,14 @@ resolution. FXAA runs first to avoid inheriting the temporal history and
 motion-vector workload. The report checks camera and display state, counts
 frames with active jitter and checks that the original settings returned.
 
+On the 48 GiB M5 Pro, a Low 720p trace with the 32-bit shadow experiment
+recorded 1,992 FXAA frames at 66.37 FPS and 2,001 TAA frames at 66.68 FPS.
+The 95th percentile frame times were 22.89 and 22.68 ms. Every TAA frame
+advanced the jitter sequence. The camera, resolution and focus were stable.
+Unity reported a sync interval on every frame despite the cap and VSync
+being disabled. These runs show similar throughput under those conditions.
+They do not measure unrestricted GPU throughput or first-generation M1 speed.
+
 The [timing report](performance.py) separates observed frame intervals
 from the [Unity frame timing counters](https://docs.unity3d.com/2022.3/Documentation/Manual/frame-timing-manager.html).
 On Metal, the CPU and GPU can be busy on different frames at the same time.
@@ -244,6 +252,52 @@ light direction each frame. To test depth precision separately, assemble
 with `--diagnostic --reuse-profile --shadow32`. The observer reads each
 cascade in camera space after the timed interval. An unknown atlas format
 means the engine's temporary texture was no longer exposed to the observer.
+
+Use `--shadow-trace` in place of `--shadow-study` for a matched camera
+depth sample, a screen-space shadow mask per frame and camera-relative
+projection matrices. The trace uses Unity command buffers and asynchronous
+readback. Each test folder contains the local captures. Run
+`python diagnostics/shadow_trace.py DIR/reference --region X Y W H` to
+measure eye-space depths, cascade membership and mask/luma correlation.
+Add `--temporal` to run the same five views using TAA. This requests
+90 stationary frames with verified temporal jitter for every variant.
+Coordinates start at the top left. Metal returned depth and mask rows
+bottom first on this player. `--top-down` supports the opposite orientation.
+This test is for spatial
+attribution and is unsuitable for performance measurements.
+
+### Sharp shadow boundaries
+
+The shipped Windows and native Mac screen-space shadow programs choose
+one cascade per pixel. The soft filter samples 16 times within that
+map. Neither program blends the results of adjacent maps. The game uses
+four [Unity shadow cascades](https://docs.unity3d.com/2022.3/Documentation/Manual/shadow-cascades.html).
+The first two splits use 1.751% and 6.856% of the range. The apparent
+distance also varies across the screen because Stable Fit uses spheres.
+[Players reported a similar cutoff in 2024](https://steamcommunity.com/app/1967630/discussions/0/4852156862422575095/).
+
+On the 720p Low capture, the first two cascades covered 5.79 and 22.52 mm
+per shadow texel at a 500 m range. We tested the first boundary on a
+smooth slope below a tree, across 350 columns and 90 frames. Use
+`python -m diagnostics.cascade_edge DIR --region 850 430 350 271` for that
+view, or select a sloping surface in the current recording. The checker
+predicts two possible boundaries from camera depth before measuring shadows.
+
+| Projection | Boundary measured | Far side | Across | Near side |
+|---|---|---:|---:|---:|
+| Stable Fit | Sphere | 21.7 | 54.2 | 76.8 |
+| Stable Fit | Plane control | 25.1 | 27.4 | 27.5 |
+| Close Fit | Plane | 21.0 | 71.0 | 78.6 |
+| Close Fit | Sphere control | 41.8 | 42.7 | 40.2 |
+
+Values are mean absolute differences between adjacent rows of the 8-bit
+shadow mask, counting pairs where both pixels are partially shadowed.
+The jump follows the active split despite smooth ground depth. This
+explains the moving line on sand. Increasing shadow distance relocates
+it. Temporal AA helps with shimmer but keeps the same shadow selection.
+The geometric split experiment moved distant foliage into a finer map
+and darkened it, while reducing some medium-distance detail. The playable
+app retains the original splits. We have no matched Windows frame.
 
 ### Interpreting errors
 

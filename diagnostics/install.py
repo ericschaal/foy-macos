@@ -35,7 +35,7 @@ def compile_library(managed, output, source, references, *extras):
 def build(managed):
     compile_library(managed, BUILD / DLL, ROOT / "diagnostics/StartupProbe.cs", REFS,
                     ROOT / "diagnostics/PrivateHost.cs", ROOT / "diagnostics/ShadowChecks.cs",
-                    ROOT / "diagnostics/ControllerChecks.cs",
+                    ROOT / "diagnostics/ControllerChecks.cs", ROOT / "diagnostics/ShadowTrace.cs",
                     ROOT / "diagnostics/FlickerCapture.cs", ROOT / "diagnostics/LightingCapture.cs",
                     ROOT / "diagnostics/FramePerformance.cs")
     return (BUILD / DLL).read_bytes()

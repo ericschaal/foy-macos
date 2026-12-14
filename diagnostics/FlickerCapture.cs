@@ -16,7 +16,8 @@ namespace FoyDiagnostics
         readonly bool flickerTest = Environment.GetEnvironmentVariable("FOY_PROBE_FLICKER") == "1";
         readonly bool temporalTest = Environment.GetEnvironmentVariable("FOY_PROBE_TEMPORAL") == "1";
         readonly bool lightingTest = Environment.GetEnvironmentVariable("FOY_PROBE_LIGHTING") == "1";
-        readonly bool shadowTest = Environment.GetEnvironmentVariable("FOY_PROBE_LIGHTING") == "shadows";
+        readonly bool shadowTest = Environment.GetEnvironmentVariable("FOY_PROBE_LIGHTING") is "shadows" or "trace";
+        readonly bool traceShadows = Environment.GetEnvironmentVariable("FOY_PROBE_LIGHTING") == "trace";
         bool seriesStarted, seriesFinished, seriesFailed;
         AA? savedAA;
         LightingCapture lighting;
@@ -58,10 +59,14 @@ namespace FoyDiagnostics
                     yield break;
                 var start = camera.transform.position;
                 var angle = camera.transform.rotation;
-                if (lightingTest || shadowTest) lighting = new LightingCapture(camera, shadowTest);
-                var modes = lighting != null ? new[] { AA.FastApproximateAntialiasing } : temporalTest
-                    ? new[] { AA.FastApproximateAntialiasing, AA.TemporalAntialiasing }
-                    : new[] { AA.None, AA.FastApproximateAntialiasing, AA.SubpixelMorphologicalAntialiasing };
+                if (lightingTest || shadowTest) lighting = new LightingCapture(camera, shadowTest, traceShadows);
+                AA[] modes;
+                if (lighting != null)
+                    modes = new[] { temporalTest ? AA.TemporalAntialiasing : AA.FastApproximateAntialiasing };
+                else if (temporalTest)
+                    modes = new[] { AA.FastApproximateAntialiasing, AA.TemporalAntialiasing };
+                else
+                    modes = new[] { AA.None, AA.FastApproximateAntialiasing, AA.SubpixelMorphologicalAntialiasing };
                 if (temporalTest)
                 {
                     var shader = Shader.Find("Hidden/PostProcessing/TemporalAntialiasing");
@@ -74,8 +79,8 @@ namespace FoyDiagnostics
                 foreach (var mode in modes)
                 for (int pass = 0; pass < (lighting?.Cases.Length ?? (temporalTest ? 2 : 1)); ++pass)
                 {
-                    bool pan = temporalTest && pass == 1;
-                    int frameCount = temporalTest && !pan ? 120 : 90;
+                    bool pan = lighting == null && temporalTest && pass == 1;
+                    int frameCount = lighting == null && temporalTest && !pan ? 120 : 90;
                     if (stopping || hostStep != "world" || readySince == 0) yield break;
                     // The game's PostEffectsQualityController applies the normal public setting.
                     // No ApplySettings call, so the preference file stays unchanged.
@@ -99,6 +104,7 @@ namespace FoyDiagnostics
                     {
                         if (!target.Create()) yield break;
                         var bytes = new byte[checked(w * h * 4)];
+                        using (var trace = traceShadows ? new ShadowTrace(camera, folder, w, h, frameCount) : null)
                         using (var stream = new FileStream(Path.Combine(folder, "flicker.rgba"),
                                                            FileMode.CreateNew, FileAccess.Write, FileShare.None))
                         using (var records = new StreamWriter(Path.Combine(folder, "events.jsonl")))
@@ -129,6 +135,7 @@ namespace FoyDiagnostics
                                     sun = FormattableString.Invariant($"\"sun\":[{direction.x:R},{direction.y:R},{direction.z:R}],");
                                 }
                                 int index = i;
+                                trace?.Request(i);
                                 records.WriteLine($"{{\"event\":\"flicker_frame\",\"t\":{Number(Now)}," +
                                                   $"\"i\":{i},\"frame\":{Time.frameCount},\"yaw\":{Number(yaw)}," +
                                                   $"{sun}\"width\":{w},\"height\":{h}}}");
@@ -151,9 +158,11 @@ namespace FoyDiagnostics
                                 if (pan && i == 54 && !SendLook(-7.2f)) yield break;
                             }
                             double deadline = Now + 10;
-                            while (completed < frameCount && !seriesFailed && !stopping && Now < deadline)
+                            while ((completed < frameCount || trace?.Done == false) && !seriesFailed && !stopping && Now < deadline)
                                 yield return null;
-                            if (seriesFailed || completed != frameCount) yield break;
+                            if (seriesFailed || completed != frameCount || trace?.Done == false || trace?.Failed == true)
+                                yield break;
+                            trace?.Finish();
                         }
                     }
                     finally
@@ -163,7 +172,8 @@ namespace FoyDiagnostics
                     }
                     if (lighting != null && settings != lighting.State(pass)) yield break;
                     if (shadowTest) ObserveCascades(lighting.Cases[pass], camera);
-                    Emit(shadowTest ? "shadow_study" : lightingTest ? "lighting" : pan ? "pan" : "flicker", settings +
+                    Emit(traceShadows ? "shadow_trace" : shadowTest ? "shadow_study" : lightingTest ? "lighting" :
+                         pan ? "pan" : "flicker", settings +
                          $"\"aa\":{(int)mode},\"count\":{completed},\"seconds\":{Number(Now - began)}," +
                          $"\"jittered\":{jittered},\"return_angle\":{Number(Quaternion.Angle(angle, camera.transform.rotation))}," +
                          $"\"travel\":{Number(travel)},\"turn\":{Number(turn)}," +

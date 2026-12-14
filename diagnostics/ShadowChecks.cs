@@ -55,7 +55,8 @@ namespace FoyDiagnostics
                     sphere.w = Mathf.Sqrt(Mathf.Max(0, r.squaredRadii[i]));
                     var clip = transforms[i] * local;
                     Emit("cascade", $"\"case\":\"{test}\",\"i\":{i},\"sphere\":{Components(sphere)}," +
-                         $"\"atlas\":{(map ? map.width : 0)},\"format\":\"{(map ? map.depthStencilFormat.ToString() : "unknown")}\"," +
+                         $"\"atlas\":{(map ? map.width : 0)},\"height\":{(map ? map.height : 0)}," +
+                         $"\"format\":\"{(map ? map.depthStencilFormat.ToString() : "unknown")}\"," +
                          $"\"fov\":{Number(camera.fieldOfView)},\"aspect\":{Number(camera.aspect)}," +
                          $"\"rows\":[{Components(clip.GetRow(0))},{Components(clip.GetRow(1))},{Components(clip.GetRow(2))}]");
                 }
