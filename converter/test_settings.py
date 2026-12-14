@@ -16,15 +16,12 @@ class SettingsTest(unittest.TestCase):
     def test_opt_in_and_reset_preserve_game_preferences(self):
         user = self.folder / "GraphicsSettings.json"
         user.write_text('{"Antialiasing": 1, "other": 5}')
-        self.assertEqual(s.launch_args(s.read(self.folder)), [])
+        self.assertEqual(s.read(self.folder), {"version": 1, "aa": "game"})
         self.assertFalse(self.file.exists())
         with s.locked(self.folder):
             s.write(self.folder, s.update(s.read(self.folder), aa="taa"))
             user.write_text('{"Antialiasing": 0, "other": 27}')
-            s.write(self.folder, s.update(s.read(self.folder), window="windowed", resolution="3456x2168"))
-            self.assertEqual(s.read(self.folder)["aa"], "taa")
-            self.assertEqual(s.launch_args(s.read(self.folder)), [
-                "-screen-width", "3456", "-screen-height", "2168", "-screen-fullscreen", "0"])
+            self.assertEqual(s.read(self.folder), {"version": 1, "aa": "taa"})
             s.write(self.folder, s.update(s.read(self.folder), reset=True))
             self.assertEqual(s.read(self.folder), s.DEFAULTS)
         self.assertEqual(user.read_text(), '{"Antialiasing": 0, "other": 27}')
@@ -44,14 +41,33 @@ class SettingsTest(unittest.TestCase):
             self.assertEqual(self.file.read_text(), raw)
 
     def test_validation(self):
-        for key, value in [("resolution", v) for v in ("0640x360", "1920x1080 --args", None, "700x300",
-                                                       "640x16385", "400x500", "0x0")] + [
-                ("aa", "auto"), ("aa", False), ("window", "display")]:
+        for key, value in [("resolution", "1920x1080"), ("aa", "auto"), ("aa", False),
+                           ("window", "windowed"), ("preset", "Ultra")]:
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 s.validate(dict(s.DEFAULTS, **{key: value}))
         with self.assertRaises(ValueError):
             s.update(s.DEFAULTS, reset=True, aa="off")
-        self.assertEqual(s.launch_args(dict(s.DEFAULTS, window="fullscreen")), ["-screen-fullscreen", "1"])
+
+    def test_only_legacy_installations_accept_old_screen_settings(self):
+        old = dict(s.DEFAULTS, aa="taa", resolution="1600x900", window="windowed")
+        self.file.write_text(json.dumps(old))
+        with self.assertRaises(ValueError):
+            s.read(self.folder)
+        self.assertEqual(s.read(self.folder, legacy=True), dict(s.DEFAULTS, aa="taa"))
+        with self.assertRaises(ValueError):
+            s.write(self.folder, s.DEFAULTS)
+        self.assertEqual(json.loads(self.file.read_bytes()), old)
+        s.write(self.folder, s.DEFAULTS, legacy=True)
+        self.assertEqual(json.loads(self.file.read_bytes()), dict(s.DEFAULTS, window="game", resolution="game"))
+
+    def test_size_encoding_and_duplicate_keys(self):
+        body = b'{"a\\u0061":"t\\u0061a", "version":1}'
+        self.file.write_bytes(body.ljust(4096))
+        self.assertEqual(s.read(self.folder)["aa"], "taa")
+        for raw in (body.ljust(4097), b'\xef\xbb\xbf'+body, body+b'\x80', body[:-1]+b',"aa":"game"}'):
+            self.file.write_bytes(raw)
+            with self.assertRaises(ValueError):
+                s.read(self.folder)
 
     def test_simultaneous_launcher_and_converter(self):
         with s.locked(self.folder), self.assertRaises(RuntimeError), s.locked(self.folder):

@@ -1,24 +1,27 @@
 # FOY Launcher
 
 Include this companion with `./foy convert "/path/to/Windows install" --launcher`.
-Start it from Finder or run `./foy play --launcher`. It sits beside the playable game, `manifest.json`
-and `steam_appid.txt`. Sign in to Steam first. Open **FOY Launcher**, choose
-anti-aliasing, resolution and window mode, then select **Play**. Play saves
-pending choices and opens the local game through macOS. **Save** records
-the choices without starting the game. **Restore Defaults** sets all three
-menus to **Use game setting** and saves that selection.
+Sign in to Steam, then open **FOY Launcher** in Finder or run
+`./foy play --launcher`. Keep the launcher beside the game, `manifest.json`
+and `steam_appid.txt`.
 
-The launcher and [converter](../converter/settings.py) share
-`foy-fixes.json` in the output directory. A missing file leaves all three
-decisions to the game. The launcher retains a custom resolution set by the
-CLI. It only supplies Unity's screen arguments when you choose a resolution
-or window mode. The converted player's camera policy reads the anti-aliasing
-choice directly at the next launch, even when you open the game in Finder.
-The [AA override](../postprocessing/README.md) survives applying graphics
-settings. The in-game menu can still show Off while TAA is active. Size
-and window mode are startup requests. The game can change them during play.
-The launcher never writes inside a game bundle or profile. Memory budgets
-are baked into the app by the converter's `--memory` option.
+The launcher has one optional **Anti-aliasing** control. Choose **Use game
+setting** to follow the in-game menu. Choose **TAA** to keep temporal
+anti-aliasing active through graphics preset changes. **FXAA**, **SMAA**
+and **Off** are also available. With an [override](../postprocessing/README.md)
+active, the menu can still show the game's saved value.
+
+**Play** saves your selection and opens the local game with no launch
+arguments. **Save** records the selection without starting the game.
+**Restore Defaults** saves **Use game setting**. The game remains in
+control of graphics presets, resolution and window mode.
+
+The launcher and [converter](../converter/settings.py) share `foy-fixes.json`
+beside the game. The camera reads it at the next launch, including when you
+open the game directly in Finder. A missing file has the same effect as
+`{"version":1,"aa":"game"}`. The launcher accepts only these two fields in
+a regular UTF-8 file up to 4 KiB. Rerun the converter to migrate an older
+installation. The launcher never writes inside a game bundle or profile.
 
 If another writer changed the file, reopen the launcher to load its latest
 contents. If an upgrade was interrupted, use the converter's recovery command
@@ -34,7 +37,7 @@ python launcher/build.py .build/launcher-example
 
 The builder runs a Foundation-only test program against a disposable
 fixture before signing the ARM64 bundle. It checks the Python and native
-settings formats in both directions, screen arguments, directory locking,
+settings formats in both directions, directory locking,
 conflicting edits, malformed and linked files, interrupted upgrades and
 diagnostic app rejection. Neither the game nor the launcher UI opens during
 the build. An optional preview shows a disabled panel for four seconds
@@ -46,7 +49,7 @@ without reading installation settings or opening a game.
 
 Run `python3.13 -B launcher/smoke.py` from a logged-in Mac desktop for an
 end-to-end check. A disposable launcher and a small argument recorder use
-unique bundle IDs in a private directory. The test operates the AppKit menus
-and buttons, checks the saved settings and verifies what Launch Services
-delivers to the recorder. Only the test panel is captured. Its PNG stays
+unique bundle IDs in a private directory. The test checks all five choices
+and all three buttons, reads back the saved selection and verifies that
+Launch Services supplied no game arguments. Only the test panel is captured. Its PNG stays
 under `.build/launcher/`. The recorder contains no game or Steam code.

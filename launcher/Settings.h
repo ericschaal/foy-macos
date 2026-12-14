@@ -2,9 +2,7 @@
 
 extern NSString *const FOYPlayerID;
 NSDictionary *FOYDefaults(void);
-BOOL FOYValidResolution(NSString *size);
 BOOL FOYValidSettings(NSDictionary *settings);
-NSArray<NSString *> *FOYArguments(NSDictionary *settings);
 
 // Each operation returns nil on success or a message suitable for the panel.
 @interface FOYSettings : NSObject

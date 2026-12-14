@@ -8,39 +8,15 @@ NSString *const FOYPlayerID = FOY_PLAYER_ID;
 static const char fileName[] = "foy-fixes.json";
 
 NSDictionary *FOYDefaults(void) {
-    return @{@"aa": @"game", @"resolution": @"game", @"window": @"game", @"version": @1};
-}
-
-BOOL FOYValidResolution(NSString *size) {
-    if (![size isKindOfClass:NSString.class]) return NO;
-    if ([size isEqual:@"game"]) return YES;
-    if ([size rangeOfString:@"\\A[1-9][0-9]{2,4}x[1-9][0-9]{2,4}\\z"
-                   options:NSRegularExpressionSearch].location == NSNotFound) return NO;
-    NSArray *parts = [size componentsSeparatedByString:@"x"];
-    NSInteger w = [parts[0] integerValue], h = [parts[1] integerValue];
-    return w >= 640 && w <= 16384 && h >= 360 && h <= 16384;
+    return @{@"version": @1, @"aa": @"game"};
 }
 
 BOOL FOYValidSettings(NSDictionary *settings) {
-    if (![settings isKindOfClass:NSDictionary.class] || settings.count != 4) return NO;
+    if (![settings isKindOfClass:NSDictionary.class] || settings.count != 2) return NO;
     NSNumber *version = settings[@"version"];
     return [version isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)version) == CFNumberGetTypeID()
         && !CFNumberIsFloatType((__bridge CFNumberRef)version) && [version isEqual:@1]
-        && [@[@"game", @"taa", @"fxaa", @"smaa", @"off"] containsObject:settings[@"aa"]]
-        && [@[@"game", @"windowed", @"fullscreen"] containsObject:settings[@"window"]]
-        && FOYValidResolution(settings[@"resolution"]);
-}
-
-NSArray<NSString *> *FOYArguments(NSDictionary *settings) {
-    if (!FOYValidSettings(settings)) return nil;
-    NSMutableArray *arguments = [NSMutableArray array];
-    if (![settings[@"resolution"] isEqual:@"game"]) {
-        NSArray *size = [settings[@"resolution"] componentsSeparatedByString:@"x"];
-        [arguments addObjectsFromArray:@[@"-screen-width", size[0], @"-screen-height", size[1]]];
-    }
-    if (![settings[@"window"] isEqual:@"game"])
-        [arguments addObjectsFromArray:@[@"-screen-fullscreen", [settings[@"window"] isEqual:@"fullscreen"] ? @"1" : @"0"]];
-    return arguments;
+        && [@[@"game", @"taa", @"fxaa", @"smaa", @"off"] containsObject:settings[@"aa"]];
 }
 
 static int Directory(int parent, const char *path) {
@@ -73,7 +49,7 @@ static NSDictionary *DecodeSettings(NSData *bytes) {
     if (!text || [text hasPrefix:@"\ufeff"] || !FOYValidSettings(settings)) return nil;
     // Foundation collapses duplicate JSON keys and permits trailing commas.
     // No valid key or value in this flat schema contains either separator.
-    if ([text componentsSeparatedByString:@":"].count != 5 || [text componentsSeparatedByString:@","].count != 4)
+    if ([text componentsSeparatedByString:@":"].count != 3 || [text componentsSeparatedByString:@","].count != 2)
         return nil;
     return settings;
 }
@@ -152,7 +128,7 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
         if (!bytes && !missing) return @"Cannot read foy-fixes.json. Check the file and its permissions.";
         if (!pending) {
             NSDictionary *loaded = missing ? FOYDefaults() : DecodeSettings(bytes);
-            if (!FOYValidSettings(loaded)) return @"Invalid foy-fixes.json. Correct it and reopen the launcher.";
+            if (!FOYValidSettings(loaded)) return @"Check foy-fixes.json. Use the converter to update older settings.";
             _snapshot = bytes;
             _values = loaded;
         } else {
@@ -176,7 +152,7 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
 }
 
 - (NSString *)save:(NSDictionary *)values {
-    if (!_values || !FOYValidSettings(values)) return @"Choose valid display settings before saving.";
+    if (!_values || !FOYValidSettings(values)) return @"Choose an anti-aliasing option before saving.";
     return [self access:values];
 }
 @end

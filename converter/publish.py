@@ -53,6 +53,11 @@ def _bundle(path, identifier, executable):
         raise ValueError(f"Unrecognized local application: {path.name}")
 
 
+def legacy_settings(report):
+    """Only the first launcher release accepted startup display preferences."""
+    return (report or {}).get("fixes") == {"version": 1, "aa": True}
+
+
 def installed(directory, *, allow_empty=False, signed=False):
     """Only take ownership of files identified as products of this converter."""
     if directory.is_symlink() or not directory.is_dir():
@@ -77,7 +82,7 @@ def installed(directory, *, allow_empty=False, signed=False):
         if not isinstance(receipt, dict) or receipt.get("format") != 1:
             raise ValueError("Unrecognized verification report")
     if settings.FILE in names:
-        settings.read(directory)
+        settings.read(directory, legacy=legacy_settings(report))
     if signed:
         for name in (APP_NAME, LAUNCHER):
             if name in names:

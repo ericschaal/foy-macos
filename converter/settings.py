@@ -12,9 +12,8 @@ from .files import move_exclusive
 
 
 FILE = "foy-fixes.json"
-DEFAULTS = {"version": 1, "aa": "game", "resolution": "game", "window": "game"}
+DEFAULTS = {"version": 1, "aa": "game"}
 AA = ("game", "taa", "fxaa", "smaa", "off")
-WINDOW = ("game", "windowed", "fullscreen")
 
 
 @contextmanager
@@ -31,22 +30,11 @@ def locked(directory):
         os.close(fd)
 
 
-def resolution(value):
-    if value == "game":
-        return value
-    if type(value) is str and re.fullmatch(r"[1-9][0-9]{2,4}x[1-9][0-9]{2,4}", value):
-        w, h = map(int, value.split("x"))
-        if 640 <= w <= 16384 and 360 <= h <= 16384:
-            return value
-    raise ValueError("Expected game or WIDTHxHEIGHT from 640x360 through 16384x16384")
-
-
 def validate(value):
     if (type(value) is not dict or value.keys() != DEFAULTS.keys()
             or type(value["version"]) is not int or value["version"] != 1
-            or value["aa"] not in AA or value["window"] not in WINDOW):
+            or value["aa"] not in AA):
         raise ValueError(f"Invalid or unsupported {FILE}. Preserve it before replacing it.")
-    resolution(value["resolution"])
     return value
 
 
@@ -70,20 +58,34 @@ def _read(directory):
         return stream.read()
 
 
-def read(directory):
+def _decode(raw, legacy):
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+    if legacy and type(value) is dict and value.keys() == {"version", "aa", "window", "resolution"}:
+        # The first launcher also supplied screen arguments. Only the AA choice
+        # migrates to a new app. Rollback retains the original file byte for byte.
+        size = value["resolution"]
+        if (value["window"] in ("game", "windowed", "fullscreen") and isinstance(size, str)
+                and (size == "game" or re.fullmatch(r"[1-9][0-9]{2,4}x[1-9][0-9]{2,4}", size))):
+            value = {"version": value["version"], "aa": value["aa"]}
+    return validate(value)
+
+
+def read(directory, *, legacy=False):
     raw = _read(directory)
     if raw is None:
         return DEFAULTS.copy()
-    return validate(json.loads(raw.decode("utf-8"), object_pairs_hook=_unique))
+    return _decode(raw, legacy)
 
 
-def write(directory, value):
+def write(directory, value, *, legacy=False):
     """Call under locked(directory) when modifying an existing installation."""
     value = validate(value)
     before = _read(directory)
-    if before is not None and validate(json.loads(before, object_pairs_hook=_unique)) == value:
+    if before is not None and _decode(before, legacy) == value:
         return
-    content = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
+    # A rolled-back launcher needs both keys even when it follows the game.
+    stored = dict(value, window="game", resolution="game") if legacy else value
+    content = (json.dumps(stored, indent=2, sort_keys=True) + "\n").encode()
     name = directory / FILE
     with tempfile.NamedTemporaryFile(dir=directory, prefix=".foy-settings-", delete=False) as tmp:
         path = Path(tmp.name)
@@ -99,23 +101,11 @@ def write(directory, value):
                 os.replace(path, name)
         finally:
             path.unlink(missing_ok=True)
-    if read(directory) != value:
+    if read(directory, legacy=legacy) != value:
         raise ValueError("Failed to verify saved launcher settings")
 
 
-def update(old, *, aa=None, window=None, resolution=None, reset=False):
-    changes = {k: v for k, v in (("aa", aa), ("window", window), ("resolution", resolution)) if v is not None}
-    if reset and changes:
-        raise ValueError("Choose --reset or individual settings")
-    return validate(DEFAULTS.copy() if reset else {**old, **changes})
-
-
-def launch_args(value):
-    validate(value)
-    args = []
-    if value["resolution"] != "game":
-        w, h = value["resolution"].split("x")
-        args.extend(("-screen-width", w, "-screen-height", h))
-    if value["window"] != "game":
-        args.extend(("-screen-fullscreen", "1" if value["window"] == "fullscreen" else "0"))
-    return args
+def update(old, *, aa=None, reset=False):
+    if reset and aa is not None:
+        raise ValueError("Choose --reset or --aa")
+    return validate(DEFAULTS.copy() if reset else dict(old, aa=old["aa"] if aa is None else aa))

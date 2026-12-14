@@ -105,9 +105,9 @@ namespace UnityEngine.Rendering.PostProcessing
             const Antialiasing none = Antialiasing.None;
             layer.antialiasingMode = fx;
 
-            void Restart(string json)
+            void Restart(string json, Encoding encoding = null)
             {
-                File.WriteAllText(file, json);
+                File.WriteAllText(file, json, encoding ?? new UTF8Encoding(false));
                 RuntimeUtilities.Restart();
             }
             void Expect(Antialiasing expected)
@@ -122,11 +122,21 @@ namespace UnityEngine.Rendering.PostProcessing
             foreach (string value in new[] {
                 "", "{}", "[]", "not JSON", Config("other"), Config("game"), Config("TAA"),
                 Config("taa") + "garbage", Config("taa") + Config("off"), "{\"aa\":\"taa\"}",
+                "{\"version\":1}", "{\"aa\":\"taa\",\"aa\":\"off\"}", "{\"version\":1,\"version\":1}",
                 "{\"version\":2,\"aa\":\"taa\"}", "{\"version\":\"1\",\"aa\":\"taa\"}",
                 "{\"version\":1.0,\"aa\":\"taa\"}", "{\"version\":1,\"aa\":3}",
+                "{\"version\":1e0,\"aa\":\"taa\"}", "{\"version\":true,\"aa\":\"taa\"}",
+                "{\"version\":01,\"aa\":\"taa\"}", "{\"version\":1,\"aa\":null}",
+                "{\"version\":1,\"aa\":[\"taa\"]}", "{\"version\":1,\"aa\":\"t\\x61a\"}",
+                "{\"version\":1,\"aa\":\"t\\u61a\"}", "{\"version\":1,\"aa\":\"t a a\"}",
                 "{\"version\":1,\"aa\":\"taa\",\"aa\":\"off\"}", "{\"version\":1,\"aa\":\"taa\",}",
+                "{\"version\":1,\"aa\":\"taa\",\"version\":1}",
+                "{\"version\":1,\"aa\":\"taa\",\"a\\u0061\":\"off\"}",
+                "{\"version\":1,\"aa\":\"taa\",\"window\":\"game\"}",
+                "{\"resolution\":\"game\",\"version\":1,\"aa\":\"taa\",\"window\":\"game\"}",
+                "{\"version\":1,\"aa\":\"taa\",\"future\":true}",
                 "{\"version\":1,\"aa\":\"taa\",\"future\":[1,]}", "{\"version\":1,\"aa\":\"taa\",\"a\":{bad}}",
-                new string(' ', 16385) + Config("taa")
+                "\u00a0" + Config("taa"), Config("taa") + "\u0000", Config("taa").PadRight(4097)
             })
             {
                 Restart(value);
@@ -135,6 +145,12 @@ namespace UnityEngine.Rendering.PostProcessing
             File.WriteAllBytes(file, new byte[] { 0xff, 0x80 });
             RuntimeUtilities.Restart();
             Expect(fx);
+            foreach (var encoding in new Encoding[] { new UTF8Encoding(true), Encoding.Unicode,
+                                                      Encoding.BigEndianUnicode, Encoding.UTF32 })
+            {
+                Restart(Config("taa"), encoding);
+                Expect(fx);
+            }
             Restart(Config("taa"));
             Application.platform = RuntimePlatform.Other;
             Expect(fx);
@@ -143,8 +159,11 @@ namespace UnityEngine.Rendering.PostProcessing
             RuntimeUtilities.Restart();
             Expect(fx);
             Application.dataPath = app;
-            Restart("{\"window\":\"fullscreen\", \"aa\": \"taa\", \"version\": 1,\n" +
-                    "\"resolution\":\"1920x1080\", \"future\": {\"nested\":[false, null, -2.3e+1,\"aa\"]}}");
+            Restart(" \t{\r\n \"aa\" : \"taa\", \"version\": 1 \n} \t\n");
+            Expect(taa);
+            Restart("{\"a\\u0061\":\"\\u0074aa\",\"\\u0076ersion\":1}");
+            Expect(taa);
+            Restart(Config("taa").PadRight(4096));
             Expect(taa);
             Check(layer.temporalAntialiasing.resets == 1, "history was not reset on entry");
             File.WriteAllText(file, Config("off")); // No re-read during this process.
@@ -157,8 +176,12 @@ namespace UnityEngine.Rendering.PostProcessing
             Check(layer.temporalAntialiasing.resets == 2, "stale history on exit");
             Restart(Config("game"));
             Expect(sm);
-            layer.antialiasingMode = none;
-            Expect(none);
+            foreach (var preset in new[] { fx, taa, sm, none })
+            {
+                layer.antialiasingMode = preset;
+                Expect(preset);
+            }
+            Check(layer.temporalAntialiasing.resets == 2, "game preset triggered a local history reset");
             Restart(Config("fxaa"));
             Expect(fx);
             shaders.finalPass.isSupported = false;

@@ -18,11 +18,10 @@ def _output(parser):
 
 
 def _fixes(parser):
-    parser.add_argument("--aa", choices=settings.AA, help="Override anti-aliasing for the main camera")
-    parser.add_argument("--resolution", type=settings.resolution, metavar="WIDTHxHEIGHT|game",
-                        help="Override the initial size when using play or the launcher")
-    parser.add_argument("--window", choices=settings.WINDOW, help="Override the initial window mode")
-    parser.add_argument("--reset", action="store_true", help="Return all three choices to the game")
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--aa", choices=settings.AA,
+                         help="Follow the game preset or override only anti-aliasing")
+    options.add_argument("--reset", action="store_true", help="Return anti-aliasing to the game")
 
 
 class _UsageError(ValueError):
@@ -37,7 +36,7 @@ class _Parser(argparse.ArgumentParser):
 def parse(argv=None):
     factory = _Parser if argv and "--json" in argv else argparse.ArgumentParser
     parser = factory(prog="foy", description=__doc__,
-                                     epilog=f"Supports Steam build {STEAM_BUILD}. Conversion never launches the game.")
+                     epilog=f"Supports Steam build {STEAM_BUILD}. Conversion never launches the game.")
     commands = parser.add_subparsers(dest="command", required=True)
     for action, purpose in (
         ("doctor", "Check the Mac toolchain and optionally inspect a Windows installation"),
@@ -74,12 +73,6 @@ def parse(argv=None):
     return parser.parse_args(argv)
 
 
-def overrides(args):
-    result = {key: getattr(args, key) for key in ("aa", "window", "resolution", "reset")}
-    settings.update(settings.DEFAULTS, **result)
-    return result
-
-
 def direct(args):
     out = pipeline.output_directory(args.output)
     with settings.locked(out):
@@ -90,21 +83,23 @@ def direct(args):
             publish.ensure_idle()
             return dict(restored=str(out / APP_NAME), backup=str(publish.rollback(out)))
         report = publish.installed(out)
-        initial = settings.read(out)
+        legacy = publish.legacy_settings(report)
+        initial = settings.read(out, legacy=legacy)
         if args.command == "fixes":
-            result = settings.update(initial, **overrides(args))
+            result = settings.update(initial, aa=args.aa, reset=args.reset)
             if result["aa"] != "game" and not report.get("fixes", {}).get("aa"):
                 raise ValueError("This app predates AA overrides. Run 'foy convert' to update it first.")
             if result != initial:
-                settings.write(out, result)
+                settings.write(out, result, legacy=legacy)
             return dict(fixes=result, changed=result != initial)
         app = out / (publish.LAUNCHER if args.launcher else APP_NAME)
         if not app.is_dir():
             raise ValueError("Use 'foy convert --launcher' to include the optional launcher")
         publish.ensure_idle("FOYLauncher" if args.launcher else "FountainOfYouth")
-        extra = [] if args.launcher else settings.launch_args(initial)
-        subprocess.run(["/usr/bin/open", app, *(["--args", *extra] if extra else [])], check=True)
-        return dict(opened=str(app), fixes=initial)
+    # The launcher takes this same lock while reading the preferences. Let it
+    # acquire the lock immediately, even when Launch Services starts it fast.
+    subprocess.run(["/usr/bin/open", app], check=True)
+    return dict(opened=str(app), fixes=initial)
 
 
 def dispatch(args):
@@ -140,7 +135,7 @@ def dispatch(args):
     with settings.locked(build):
         if args.command == "convert":
             return pipeline.convert(game, out, offline=args.offline, launcher=args.launcher, memory=args.memory,
-                                    overrides=overrides(args))
+                                    overrides=dict(aa=args.aa, reset=args.reset))
         with settings.locked(out):
             source = source_check.verify(game)
             job = pipeline.Pipeline(game, offline=args.offline)

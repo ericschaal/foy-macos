@@ -148,7 +148,8 @@ def convert(game, destination, *, offline, launcher, memory, overrides):
             legacy = (previous or {}).get("settings", {}).get("QualitySettings", {})
             default = "compact" if "streamingMipmapsMemoryBudget" in legacy else "game"
             memory = (previous or {}).get("memory", default)
-        current = settings.read(out)
+        legacy_settings = publish.legacy_settings(previous)
+        current = settings.read(out, legacy=legacy_settings)
         policy = settings.update(current, **overrides)
         starting_files = publish._inventory(out)
         publish.ensure_idle()
@@ -162,7 +163,7 @@ def convert(game, destination, *, offline, launcher, memory, overrides):
         (stage / publish.RECEIPT).write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
         progress("Checks passed. Installing the verified local app")
         with settings.locked(out):
-            if settings.read(out) != current or publish._inventory(out) != starting_files:
+            if settings.read(out, legacy=legacy_settings) != current or publish._inventory(out) != starting_files:
                 raise RuntimeError("The existing output changed during conversion. It has been preserved.")
             backup = publish.promote(out, stage)
     finally:

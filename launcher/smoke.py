@@ -22,7 +22,7 @@ def main():
         (folder / "manifest.json").write_text(json.dumps(dict(
             game=NAME, diagnostic=False, bundle_identifier=identifier, arch="arm64", fixes=dict(version=1, aa=True))))
         (folder / "steam_appid.txt").write_text(STEAM_ID + "\n")
-        settings.write(folder, dict(settings.DEFAULTS, aa="taa", resolution="1600x900", window="windowed"))
+        settings.write(folder, dict(settings.DEFAULTS, aa="taa"))
         for app, exe, bundle_id, source, extra in (
             (APP_NAME, "FountainOfYouth", identifier, "Smoke.m", ["-DFOY_STUB"]),
             (APP, EXE, identifier + ".launcher", "Launcher.m", [HERE / "Smoke.m"]),
@@ -33,7 +33,7 @@ def main():
             info = dict(CFBundleName=Path(app).stem, CFBundleExecutable=exe, CFBundleIdentifier=bundle_id,
                         CFBundlePackageType="APPL", NSHighResolutionCapable=True, LSUIElement=True)
             (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-            compile_program(binary, source, ["AppKit", "CoreGraphics"], player_id=identifier, extra=extra)
+            compile_program(binary, source, ["AppKit"], player_id=identifier, extra=extra)
             subprocess.run(["codesign", "--force", "--timestamp=none", "-s", "-", folder / app], check=True)
         subprocess.run([folder / APP / "Contents/MacOS" / EXE], check=True, timeout=15)
         receipt = folder / "arguments.json"
@@ -41,13 +41,14 @@ def main():
             if receipt.exists():
                 break
             time.sleep(0.05)
-        expected = dict(settings.DEFAULTS, aa="taa", resolution="1920x1080", window="windowed")
-        if settings.read(folder) != expected or json.loads(receipt.read_text()) != settings.launch_args(expected):
-            raise RuntimeError("Launcher choices or arguments did not reach the disposable app")
+        if settings.read(folder) != {"version": 1, "aa": "taa"}:
+            raise RuntimeError("Play did not save the selected AA override")
+        if not receipt.is_file() or json.loads(receipt.read_text()) != []:
+            raise RuntimeError("Expected the disposable player to start with zero launch arguments")
         with tempfile.NamedTemporaryFile(prefix="panel-", suffix=".png", dir=scratch, delete=False) as image:
             with (folder / "panel.png").open("rb") as source:
                 shutil.copyfileobj(source, image)
-        print("Restore Defaults, Save, Play and actual launch arguments passed. Panel snapshot:", image.name)
+        print("All five AA choices passed. Play supplied no launch arguments. Panel snapshot:", image.name)
 
 
 if __name__ == "__main__":

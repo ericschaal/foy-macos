@@ -86,9 +86,19 @@ namespace UnityEngine.Rendering.PostProcessing
                 if (bundle == null || bundle.Parent == null)
                     return "game";
                 var file = new FileInfo(Path.Combine(bundle.Parent.FullName, "foy-fixes.json"));
-                if (!file.Exists || file.Length == 0 || file.Length > 16384)
+                const int limit = 4096;
+                if (!file.Exists || file.Length == 0 || file.Length > limit ||
+                    (file.Attributes & FileAttributes.ReparsePoint) != 0)
                     return "game";
-                return ParseLocalAntialiasing(File.ReadAllText(file.FullName, new UTF8Encoding(false, true)));
+                using (var reader = new BinaryReader(file.OpenRead()))
+                {
+                    // Bound the read even if the file grows. Decode bytes directly so a
+                    // BOM cannot silently switch encodings or disappear before parsing.
+                    var bytes = reader.ReadBytes(limit + 1);
+                    if (bytes.Length > limit)
+                        return "game";
+                    return ParseLocalAntialiasing(new UTF8Encoding(false, true).GetString(bytes));
+                }
             }
             catch (Exception)
             {
@@ -97,84 +107,35 @@ namespace UnityEngine.Rendering.PostProcessing
             }
         }
 
-        // Consume a bounded JSON document with only the package's existing dependencies.
-        // Match.NextMatch starts where the previous token ended. Unknown values may be nested.
-        static bool TakeToken(ref Match token, string expected)
-        {
-            if (!token.Success || token.Groups[1].Value != expected)
-                return false;
-            token = token.NextMatch();
-            return true;
-        }
-
-        static bool SkipValue(ref Match token, int depth)
-        {
-            if (!token.Success || depth > 16)
-                return false;
-            string first = token.Groups[1].Value;
-            if (first != "{" && first != "[")
-            {
-                token = token.NextMatch();
-                return first != "}" && first != "]" && first != "," && first != ":";
-            }
-            string end = first == "{" ? "}" : "]";
-            token = token.NextMatch();
-            if (TakeToken(ref token, end))
-                return true;
-            do
-            {
-                if (first == "{")
-                {
-                    if (!token.Success || token.Groups[1].Value[0] != '"')
-                        return false;
-                    token = token.NextMatch();
-                    if (!TakeToken(ref token, ":"))
-                        return false;
-                }
-                if (!SkipValue(ref token, depth + 1))
-                    return false;
-            }
-            while (TakeToken(ref token, ","));
-            return TakeToken(ref token, end);
-        }
-
         static string ParseLocalAntialiasing(string json)
         {
-            var token = Regex.Match(json, @"\G[ \t\r\n]*(""(?:[^""\\\x00-\x1f]|\\(?:[""\\/bfnrt]|u[0-9a-fA-F]{4}))*""|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|[{}:,\[\]])[ \t\r\n]*");
-            if (!TakeToken(ref token, "{"))
+            // Exactly two fields, in either order. The only possible JSON values
+            // are the integer 1 and a short word. Only Unicode escapes can
+            // represent a letter, so decode them after validating each token.
+            const string space = @"[ \t\r\n]*";
+            const string word = @"""((?:[a-z]|\\u[0-9a-fA-F]{4}){2,7})""";
+            const string member = word + space + ":" + space + "(?:1|" + word + ")";
+            const string schema = @"\A" + space + @"\{" + space + member + space +
+                                  "," + space + member + space + @"\}" + space + @"\z";
+            var fields = Regex.Match(json, schema);
+            if (!fields.Success)
                 return "game";
+
             bool version = false;
-            string choice = null;
-            do
+            string mode = null;
+            for (int i = 1; i <= 3; i += 2)
             {
-                if (!token.Success || token.Groups[1].Value[0] != '"')
-                    return "game";
-                string key = Regex.Unescape(token.Groups[1].Value);
-                token = token.NextMatch();
-                if (!TakeToken(ref token, ":") || !token.Success)
-                    return "game";
-                if (key == "\"version\"")
-                {
-                    if (version || token.Groups[1].Value != "1")
-                        return "game";
+                string key = Regex.Unescape(fields.Groups[i].Value);
+                var value = fields.Groups[i + 1];
+                if (key == "version" && !value.Success)
                     version = true;
-                }
-                if (key == "\"aa\"")
-                {
-                    if (choice != null || token.Groups[1].Value[0] != '"')
-                        return "game";
-                    string value = token.Groups[1].Value;
-                    choice = Regex.Unescape(value.Substring(1, value.Length - 2));
-                }
-                if (!SkipValue(ref token, 0))
+                else if (key == "aa" && value.Success)
+                    mode = Regex.Unescape(value.Value);
+                else
                     return "game";
             }
-            while (TakeToken(ref token, ","));
-            if (!version || !token.Success || token.Groups[1].Value != "}" ||
-                token.Index + token.Length != json.Length)
-                return "game";
-            return choice == "off" || choice == "taa" || choice == "fxaa" || choice == "smaa"
-                ? choice : "game";
+            return version && (mode == "taa" || mode == "fxaa" || mode == "smaa" || mode == "off")
+                ? mode : "game";
         }
     }
 }

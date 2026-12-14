@@ -6,23 +6,25 @@ in the port. The gameplay and Photon libraries remain unchanged.
 
 ## Launch settings
 
-Use `./foy fixes --aa taa` or select **TAA** in [FOY Launcher](../launcher/README.md).
-The converter includes support for the preference in the playable app.
-On a new conversion, the default leaves the game in control. The layer reads
-`foy-fixes.json` beside the Mac app once when first setting up a render
-context. Restart the app to pick up a change. A complete launcher file looks
-like this.
+Use the game's graphics menu for presets, resolution and window mode.
+By default the renderer also follows the game's anti-aliasing setting,
+including changes made by presets during play.
+
+To override only anti-aliasing, use `./foy fixes --aa taa` or select **TAA**
+in [FOY Launcher](../launcher/README.md). Use `./foy fixes --aa game` to
+follow the menu again. The layer reads `foy-fixes.json` beside the Mac app
+once, when setting up the first render context. Restart the app after
+changing this file. The complete default file is
 
 ```json
-{"version":1,"aa":"taa","resolution":"game","window":"game"}
+{"version":1,"aa":"game"}
 ```
 
-The supported values are `game`, `taa`, `fxaa`, `smaa` and `off`. The default is
-`game`. An absent, unreadable, malformed or oversized file, unsupported version,
-duplicate AA key or unknown mode leaves the game in control. Other fields,
-including the launcher's resolution and window choices, are ignored by the
-renderer. Use the four fields shown above. The CLI and launcher require
-this flat schema and a regular UTF-8 file of at most 4 KiB.
+The only keys are `version` (the integer `1`) and `aa` (`game`, `taa`, `fxaa`,
+`smaa` or `off`). Both keys are required exactly once in either order. The
+file must be UTF-8 without a byte order mark and at most 4096 bytes. Extra
+fields, including legacy display settings, invalidate the override. If the
+file is missing, unreadable or invalid, the renderer follows the game.
 
 [LayerPolicy.cs](LayerPolicy.cs) uses the nearest enclosing app bundle of
 `Application.dataPath`. Only active fullscreen perspective game cameras
@@ -38,7 +40,7 @@ vector flags. The final pass and `RuntimeUtilities.IsTemporalAntialiasingActive`
 read the same effective mode. The layer resets its temporal history when an
 override causes a transition into or out of TAA. It never writes game preferences.
 The menu can show a different mode from the effective choice while an override
-is active. Select `game` to follow the menu again.
+is active. All other graphics settings continue to follow the selected preset.
 
 ## Build and verification
 
@@ -74,7 +76,8 @@ with Unity's Roslyn 4.1.0.
 
 [CPU fixtures](PolicyTests.cs) use synthetic camera and resource stand-ins
 to exercise the actual policy source. They cover configuration parsing,
-camera eligibility, fallback, history resets and preference preservation.
+including byte limits and encoding, camera eligibility, fallback, history
+resets, live preset changes and preference preservation.
 They do not measure rendered image quality or hardware performance. See the
 [live resize and restart test](../diagnostics/README.md#verifying-the-persistent-taa-override)
 for the separate camera check.

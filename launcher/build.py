@@ -48,12 +48,11 @@ def test(work):
         dict(game=NAME, diagnostic=False, bundle_identifier=identity, arch="arm64", fixes=dict(version=1, aa=True))))
     (folder / "steam_appid.txt").write_text(STEAM_ID + "\n")
     with settings.locked(folder):
-        settings.write(folder, dict(settings.DEFAULTS, aa="taa", resolution="3456x2168", window="windowed"))
+        settings.write(folder, dict(settings.DEFAULTS, aa="taa"))
         subprocess.run([binary, "--locked"], cwd=folder, check=True)
-    args = json.loads(subprocess.check_output([binary], cwd=folder))
-    expected = dict(settings.DEFAULTS, aa="smaa", resolution="3456x2168", window="fullscreen")
-    if settings.read(folder) != expected or settings.launch_args(expected) != args:
-        raise ValueError("Launcher and converter disagree on saved display settings or launch arguments")
+    subprocess.run([binary], cwd=folder, check=True)
+    if settings.read(folder) != {"version": 1, "aa": "smaa"}:
+        raise ValueError("Launcher and converter disagree on the saved anti-aliasing setting")
 
 
 def build(output):
@@ -73,7 +72,7 @@ def build(output):
         contents = app / "Contents"
         binary = contents / "MacOS" / EXE
         binary.parent.mkdir(parents=True)
-        compile_program(binary, "Launcher.m", ["AppKit", "CoreGraphics"])
+        compile_program(binary, "Launcher.m", ["AppKit"])
         info = dict(CFBundleExecutable=EXE, CFBundleIdentifier=IDENTIFIER, CFBundleName="FOY Launcher",
                     CFBundlePackageType="APPL", CFBundleVersion="1", CFBundleShortVersionString="1.0",
                     NSPrincipalClass="NSApplication", NSHighResolutionCapable=True, LSMinimumSystemVersion="11.0")

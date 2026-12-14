@@ -44,10 +44,11 @@ static void Exercise(void) {
         if ([child isKindOfClass:NSPopUpButton.class]) menus[child.accessibilityLabel] = (id)child;
         else if ([child isKindOfClass:NSButton.class]) buttons[((NSButton *)child).title] = (id)child;
     }
-    CHECK(buttons.count == 3 && menus.count == 3);
-    CHECK([menus[@"Anti-aliasing"].selectedItem.representedObject isEqual:@"taa"]);
-    CHECK([menus[@"Resolution"].selectedItem.representedObject isEqual:@"1600x900"]);
-    CHECK([menus[@"Window mode"].selectedItem.representedObject isEqual:@"windowed"]);
+    CHECK(buttons.count == 3 && menus.count == 1);
+    NSPopUpButton *aa = menus[@"Anti-aliasing"];
+    CHECK([[aa.itemArray valueForKey:@"representedObject"] isEqual:@[@"game", @"taa", @"fxaa", @"smaa", @"off"]]);
+    CHECK([aa.itemArray.firstObject.title isEqual:@"Use game setting"]);
+    CHECK([aa.selectedItem.representedObject isEqual:@"taa"]);
     CHECK(!buttons[@"Save"].enabled && buttons[@"Play"].enabled && buttons[@"Restore Defaults"].enabled);
     NSBitmapImageRep *image = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
     [view cacheDisplayInRect:view.bounds toBitmapImageRep:image];
@@ -65,13 +66,14 @@ static void Exercise(void) {
     CHECK([png writeToURL:[Fixture() URLByAppendingPathComponent:@"panel.png"] atomically:YES]);
     [buttons[@"Restore Defaults"] performClick:nil];
     CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
-    Choose(menus[@"Anti-aliasing"], @"fxaa");
-    CHECK(buttons[@"Save"].enabled);
-    [buttons[@"Save"] performClick:nil];
-    CHECK(![store load] && [store.values[@"aa"] isEqual:@"fxaa"] && !buttons[@"Save"].enabled);
-    Choose(menus[@"Anti-aliasing"], @"taa");
-    Choose(menus[@"Resolution"], @"1920x1080");
-    Choose(menus[@"Window mode"], @"windowed");
+    CHECK([aa.selectedItem.representedObject isEqual:@"game"] && !buttons[@"Restore Defaults"].enabled);
+    for (NSString *choice in @[@"fxaa", @"smaa", @"off", @"game"]) {
+        Choose(aa, choice);
+        CHECK(buttons[@"Save"].enabled);
+        [buttons[@"Save"] performClick:nil];
+        CHECK(![store load] && [store.values[@"aa"] isEqual:choice] && !buttons[@"Save"].enabled);
+    }
+    Choose(aa, @"taa");
     [buttons[@"Play"] performClick:nil];
 }
 

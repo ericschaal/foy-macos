@@ -17,7 +17,7 @@ CHANGES = {
 }
 HELPERS = {
     LAYER: {"EffectiveAntialiasing", "SetAntialiasing", "TryLocalAntialiasing"},
-    UTIL: {"LocalAntialiasing", "ParseLocalAntialiasing", "ReadLocalAntialiasing", "SkipValue", "TakeToken"},
+    UTIL: {"LocalAntialiasing", "ParseLocalAntialiasing", "ReadLocalAntialiasing"},
 }
 FIELDS = {LAYER: {"m_HasLocalAA", "m_LocalAA"}, UTIL: {"s_LocalAA"}}
 

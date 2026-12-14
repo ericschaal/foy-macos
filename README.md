@@ -1,8 +1,9 @@
 # Survival: Fountain of Youth on Apple silicon
 
 `foy` converts a local Windows Steam installation into a native ARM64 macOS
-app. The optional [Mac launcher](launcher/README.md) controls anti-aliasing,
-resolution and window mode. Finder and the CLI can start the game directly.
+app. The optional [Mac launcher](launcher/README.md) lets you keep temporal
+anti-aliasing enabled while using the game's own graphics presets. Finder
+and the CLI can start the game directly.
 
 **Supported input** is Steam build `26728037`, Unity `2022.3.7f1`, Photon
 `Coop_1842`. The converter checks the original files and leaves them in place.
@@ -52,23 +53,24 @@ Windows launch configuration and reports “Invalid platform” on macOS.
 
 ## Optional settings
 
-A fresh conversion follows the game for all three launcher preferences.
-**Play** saves and starts the game. **Save** records changes for the next
-launch. **Restore Defaults** returns all three controls to the game.
-The CLI reads and writes the same per-installation `foy-fixes.json`.
+A fresh conversion follows the game. Use its graphics menu to pick Low,
+High, Ultra or another preset, change the resolution and switch window
+mode. Neither the CLI nor the launcher sends screen or quality arguments.
+With **Use game setting**, the selected preset also controls AA.
+
+The launcher's **Play** button saves and starts the game. **Save** records
+the choice for the next launch. **Restore Defaults** gives AA back to the
+game. The CLI reads and writes the same per-installation `foy-fixes.json`.
 
 ```sh
 ./foy fixes
 ./foy fixes --aa taa
-./foy fixes --resolution 1920x1080 --window windowed
 ./foy fixes --reset
 ```
 
 | Option | Choices | Effect |
 | --- | --- | --- |
 | `--aa` | `game`, `taa`, `fxaa`, `smaa`, `off` | Applied to eligible game cameras on each render. Works when opening the game directly. |
-| `--resolution` | `game` or `WIDTHxHEIGHT` | Initial size requested by `foy play` or the launcher. The launcher retains custom CLI sizes. |
-| `--window` | `game`, `windowed`, `fullscreen` | Initial mode requested by `foy play` or the launcher. |
 | `convert --memory` | `game` or `compact` | Build-time texture streaming and upload budgets. Reconvert to switch. |
 
 **For foliage shimmer**, try `./foy fixes --aa taa`. Changes take effect on the
@@ -76,7 +78,8 @@ next launch. TAA stays active through in-game graphics changes, even when the
 menu shows Off. The [post-processing source](postprocessing/README.md) selects
 the effective mode without editing the saved game preference. Use `--aa game`
 to follow the current menu selection again. `--aa off` actively disables AA.
-The other two controls let you resize and change modes during play.
+The override leaves texture detail, shadows, foliage, ambient occlusion
+and all other preset choices to the game.
 
 TAA reduced rapid brightness variation in a stationary foliage crop by 66% at
 720p and 68% at 1080p against FXAA on Low on the test M5 Pro. Sudden turns
@@ -89,7 +92,7 @@ a 720p window, Low or Medium and the game's 30 FPS limit. This profile still
 needs testing on a physical M1.
 
 ```sh
-./foy convert "/path/to/Windows install" --launcher --memory compact --aa taa --resolution 1280x720 --window windowed
+./foy convert "/path/to/Windows install" --launcher --memory compact --aa taa
 ```
 
 The compact build sets a 1536 MiB texture streaming budget and a 64 MiB
@@ -123,12 +126,17 @@ Keep that folder writable for the launcher. The generated apps use local
 ad-hoc signatures. No game files, converted apps or user data belong in Git.
 
 * Rerun `convert` to update. The previous launcher choice, memory budget and
-  overrides carry forward unless specified. Use `--no-launcher` to remove the
-  launcher on the next conversion. `--reset` affects only the three preferences.
+  AA override carry forward unless specified. Use `--no-launcher` to remove the
+  launcher on the next conversion. `--reset` affects only the AA override.
+  An upgrade from the early display launcher preserves its AA choice and
+  leaves the old screen settings in the backup.
 * The installer preserves the previous build in a hidden `.foy-backup-*`
   folder. `./foy rollback` swaps the last conversion and its settings back.
   If publication was interrupted, run `./foy recover` before retrying.
   Neither command restores or rewrites game saves.
+* If the launcher reports an invalid `foy-fixes.json`, quit it and move
+  that file aside. A missing file leaves AA to the game. Save a new choice
+  using the launcher or `./foy fixes --aa taa`.
 * `./foy clean` previews obsolete test copies. `--apply` removes the recognized
   copies. `--captures` also selects eligible raw diagnostic frames. Keep those
   frames if you plan to repeat visual comparisons. Rollbacks stay intact.

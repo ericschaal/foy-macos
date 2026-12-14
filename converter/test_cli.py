@@ -77,16 +77,17 @@ class CommandTests(unittest.TestCase):
             first = self.invoke(*args)
             self.assertFalse(first["launcher"])
             self.assertEqual((first["memory"], first["fixes"]), ("game", settings.DEFAULTS))
-            self.invoke(*args, "--launcher", "--memory", "compact", "--aa", "taa", "--window", "windowed")
+            self.invoke(*args, "--launcher", "--memory", "compact", "--aa", "taa")
             kept = self.invoke(*args)
             self.assertTrue(kept["launcher"])
-            self.assertEqual((kept["memory"], kept["fixes"]), ("compact", dict(settings.DEFAULTS, aa="taa", window="windowed")))
+            self.assertEqual((kept["memory"], kept["fixes"]), ("compact", dict(settings.DEFAULTS, aa="taa")))
             reset = self.invoke(*args, "--reset", "--no-launcher", "--memory", "game")
             self.assertFalse(reset["launcher"])
             self.assertEqual((reset["memory"], reset["fixes"]), ("game", settings.DEFAULTS))
 
     def test_json_usage_errors_respect_stdout_contract(self):
-        for args in (["fixes", "--aa", "unknown"], ["convert", "--resolution", "bad"], ["unsupported"]):
+        for args in (["fixes", "--aa", "unknown"], ["convert", "--resolution", "1920x1080"],
+                     ["fixes", "--window", "windowed"], ["fixes", "--reset", "--aa", "taa"], ["unsupported"]):
             output = StringIO()
             with redirect_stdout(output):
                 self.assertEqual(cli.main([*args, "--json"]), 2)
@@ -106,32 +107,57 @@ class CommandTests(unittest.TestCase):
         with patch.object(pipeline.source_check, "verify", return_value={}), patch.object(pipeline, "Pipeline") as job:
             def edit(folder, **kwargs):
                 fixture(folder)
-                settings.write(self.out, dict(settings.DEFAULTS, window="fullscreen"))
+                settings.write(self.out, dict(settings.DEFAULTS, aa="smaa"))
                 return 1
             job.return_value.build.side_effect = edit
             job.return_value.verify.return_value = {"format": 1}
             result = self.invoke("convert", str(self.game), *self.args, success=False)
         self.assertIn("changed", result["error"])
         self.assertEqual(publish.installed(self.out)["version"], "working")
-        self.assertEqual(settings.read(self.out)["window"], "fullscreen")
+        self.assertEqual(settings.read(self.out)["aa"], "smaa")
 
     def test_fixes_require_capable_app_and_do_not_launch_implicitly(self):
         fixture(self.out)
         self.invoke("fixes", *self.args, "--aa", "taa", success=False)
         manifest = self.out / publish.MANIFEST
         meta = json.loads(manifest.read_text())
-        meta["fixes"] = {"version": 1, "aa": True}
+        meta["fixes"] = {"version": 1, "aa": True, "controls": ["aa"]}
         manifest.write_text(json.dumps(meta))
         with patch.object(cli.subprocess, "run") as run:
-            self.invoke("fixes", *self.args, "--aa", "taa", "--resolution", "1600x900")
-            self.invoke("fixes", *self.args, "--window", "windowed")
+            self.invoke("fixes", *self.args, "--aa", "taa")
             self.assertEqual(self.invoke("fixes", *self.args)["fixes"]["aa"], "taa")
             self.invoke("play", *self.args, "--launcher", success=False)
             run.assert_not_called()
             self.invoke("play", *self.args)
-            run.assert_called_once_with(["/usr/bin/open", self.out / APP_NAME, "--args", "-screen-width", "1600",
-                                         "-screen-height", "900", "-screen-fullscreen", "0"], check=True)
+            run.assert_called_once_with(["/usr/bin/open", self.out / APP_NAME], check=True)
         self.assertEqual(self.invoke("fixes", *self.args, "--reset")["fixes"], settings.DEFAULTS)
+
+    def test_no_display_arguments_and_launcher_can_acquire_the_lock_immediately(self):
+        fixture(self.out, launcher=True)
+        def start(command, **kwargs):
+            with settings.locked(self.out):
+                self.assertEqual(command, ["/usr/bin/open", self.out / publish.LAUNCHER])
+        with patch.object(cli.subprocess, "run", side_effect=start) as run:
+            self.invoke("play", *self.args, "--launcher")
+            run.assert_called_once()
+
+    def test_update_carries_only_aa_and_keeps_old_display_choices_in_backup(self):
+        fixture(self.out, launcher=True)
+        manifest = self.out / publish.MANIFEST
+        meta = json.loads(manifest.read_text())
+        meta["fixes"] = {"version": 1, "aa": True}
+        manifest.write_text(json.dumps(meta))
+        previous = json.dumps(dict(settings.DEFAULTS, aa="taa", window="windowed", resolution="1600x900"))
+        (self.out / settings.FILE).write_text(previous)
+        with patch.object(pipeline.source_check, "verify", return_value={}), patch.object(pipeline, "Pipeline") as job:
+            def create(folder, *, launcher, memory):
+                fixture(folder, launcher=launcher)
+                return 1
+            job.return_value.build.side_effect = create
+            job.return_value.verify.return_value = {"format": 1}
+            result = self.invoke("convert", str(self.game), *self.args)
+        self.assertEqual(settings.read(self.out), {"version": 1, "aa": "taa"})
+        self.assertEqual((Path(result["backup"]) / settings.FILE).read_text(), previous)
 
     def test_reject_unsafe_destinations(self):
         link = self.root / "alias"

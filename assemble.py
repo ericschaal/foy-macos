@@ -228,7 +228,7 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
     report = dict(game=NAME, steam_build=STEAM_BUILD, photon_version="Coop_1842", diagnostic=diagnostic,
                   player="2022.3.7f1", arch="arm64", graphics=read_json(GRAPHICS / "coverage.json"),
                   steam=verified_steam(), windows=source, memory="compact" if compact else "game",
-                  fixes=dict(version=1, aa=fixes))
+                  fixes=dict(version=1, aa=fixes, controls=["aa"] if fixes else []))
     report["text"] = text_package()
     report["input"] = read_json(input_package.BUILD / "verification.json")
     package = None
