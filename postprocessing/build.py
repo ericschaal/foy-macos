@@ -21,7 +21,7 @@ DLL = "Unity.Postprocessing.Runtime.dll"
 ORIGINAL = "0a41d4ecf8a7d47a2c3e97591bfb4bd91152c31f0cc8862c99ac8f00608da5ac"
 UPSTREAM = "a005c573b4d0df8054f6289298bfd3f889fbcb7e3079348ff2a5272fd45053b7"
 BASELINE = "16eef36e9592aa60b7164f29d2a96f49de423ddd8b4401b97b674be2da95f7de"
-MAC_SHA = "80dcf722442728544194bae50d59568b6f880fa5ef75f10b156f1d605d359330"
+MAC_SHA = "853ff2e67ce1f74f5b29fa2c53597499b230bc19d2ea099534793543afdd82a1"
 PACKAGE = "com.unity.postprocessing"
 RELEASE = "3.0.1"
 REVISION = "a6dfd0808db2b14acfc32417e8c5c037ff934a28"
@@ -124,7 +124,8 @@ def test_policy(directory):
     framework = {"name": "Microsoft.NETCore.App", "version": version}
     fixture.with_suffix(".runtimeconfig.json").write_text(json.dumps({"runtimeOptions": {"framework": framework}}))
     with tempfile.TemporaryDirectory(dir=directory, prefix="config with spaces ") as temp:
-        return int(subprocess.check_output(["dotnet", fixture, temp], text=True, cwd=directory))
+        return int(subprocess.check_output(["dotnet", fixture, temp, "-max-async-pso-job-count", "1"],
+                                           text=True, cwd=directory))
 
 
 def inputs():
@@ -140,7 +141,7 @@ def verify_stage(directory=BUILD):
     report = json.loads((directory / "verification.json").read_bytes())
     expected = dict(**inputs(), original_sha256=ORIGINAL, upstream_sha256=UPSTREAM,
                     baseline_sha256=BASELINE, sha256=MAC_SHA, license_sha256=LICENSE_SHA,
-                    exact_baseline_bodies=591, policy_cases=190, changed_methods=sorted(verify.CHANGES),
+                    exact_baseline_bodies=591, policy_cases=205, changed_methods=sorted(verify.CHANGES),
                     field_reads=6, types=144, original_fields=770, attributes=452, method_signatures=603,
                     scripts={"files": 55, "types": 97}, symbols=list(PROJECT_SYMBOLS))
     if (any(report.get(k) != v for k, v in expected.items()) or runtime.digest(MANAGED / DLL) != ORIGINAL

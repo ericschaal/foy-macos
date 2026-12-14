@@ -108,8 +108,18 @@ namespace UnityEngine.Rendering.PostProcessing
     {
         static void WarmupChecks(string file, string app)
         {
+            const string jobs = "-max-async-pso-job-count";
+            foreach (string[] args in new[] {
+                new[] { "app" }, new[] { "app", jobs }, new[] { "app", jobs, "0" },
+                new[] { "app", jobs, "-1" }, new[] { "app", jobs, "1x" },
+                new[] { "app", jobs, "9999999999" }, new[] { "app", jobs + "=1" },
+                new[] { "app", jobs, "0", jobs, "1" }, new[] { "app", jobs, "1", jobs, "2" }
+            }) Check(!RuntimeUtilities.HasParallelWarmup(args), "never fall back to dummy draws");
+            Check(RuntimeUtilities.HasParallelWarmup(new[] { "app", "-batchmode", jobs, "1" }), "one PSO worker");
+            Check(RuntimeUtilities.HasParallelWarmup(new[] { "app", "-" + jobs.ToUpperInvariant(), "2" }),
+                  "honor explicit parallel job settings");
             const string enabled = "{\"version\":1,\"aa\":\"taa\",\"prewarm\":true}";
-            const string plan = "4\t4\tFirst\t0000030001010401\tLIGHT WIND\n" +
+            const string plan = "4\t4\tFirst\t0000030001010400\tLIGHT WIND\n" +
                                 "16\t8\tSecond\t00000300\t\n";
             string path = Path.Combine(app, "Resources/FOYWarmup.tsv");
             var first = new Shader { name = "First", id = 14 };
@@ -144,7 +154,7 @@ namespace UnityEngine.Rendering.PostProcessing
                   "one resident variant and temporary collection released");
             var decl = ShaderWarmup.last.vdecl;
             Check(decl.Length == 2 && decl[0].dimension == 3 && decl[1].attribute == VertexAttribute.Normal &&
-                  decl[1].format == VertexAttributeFormat.Float16 && decl[1].stream == 1 &&
+                  decl[1].format == VertexAttributeFormat.Float16 && decl[1].stream == 0 &&
                   ShaderWarmup.variant.pass == PassType.ForwardBase && ShaderWarmup.variant.keywords.Length == 2,
                   "match layout, pass and keywords");
             RuntimeUtilities.LocalAntialiasing();
@@ -200,7 +210,17 @@ namespace UnityEngine.Rendering.PostProcessing
             File.WriteAllText(path, ranked + "4\t4\tFirst\t00000300\tRARE\n");
             Check(Start(enabled) == "taa" && ShaderWarmup.entries == 2 && ShaderWarmup.calls == 2,
                   "do not promote rare variants into a highly ranked batch");
+            string many = "";
+            for (int i = 0; i < 180; ++i) many += $"4\t4\tFirst\t00000300\tK{i}\n";
+            File.WriteAllText(path, plan + many);
+            Check(Start(enabled) == "taa" && ShaderWarmup.entries == 128, "cap queued startup requests");
+            SceneManager.Load(2);
+            Check(ShaderWarmup.entries == 152, "cap queued scene requests");
+            SceneManager.Load(2);
+            SceneManager.Load(2);
+            Check(ShaderWarmup.entries == 182, "resume batches on the next eligible load");
             foreach (string invalid in new[] { "", "bad", plan + "1\t4\tWrong\t00000000\t\n",
+                     plan.Replace("01010400", "01010401"),
                      plan.Replace("00000300", "00000304"), plan.Replace("00000300", "000c0300"),
                      plan.Replace("00000300", "00010300") })
             {

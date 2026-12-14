@@ -18,7 +18,7 @@ CHANGES = {
 HELPERS = {
     LAYER: {"EffectiveAntialiasing", "SetAntialiasing", "TryLocalAntialiasing"},
     UTIL: {"LocalAntialiasing", "ParseLocalAntialiasing", "ReadLocalAntialiasing", "GameBundle",
-           "BeginWarmup", "WarmLayout", "WarmScene", "WarmResident", "WarmBatch"},
+           "HasParallelWarmup", "BeginWarmup", "WarmLayout", "WarmScene", "WarmResident", "WarmBatch"},
 }
 FIELDS = {LAYER: {"m_HasLocalAA", "m_LocalAA"},
           UTIL: {"s_LocalAA", "s_Prewarm", "s_WarmRows", "s_WarmMasks", "s_WarmLayouts",

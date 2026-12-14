@@ -233,7 +233,7 @@ class CommandTests(unittest.TestCase):
         old = dict(fixes=dict(controls=["aa"]))
         self.assertIsNone(pipeline._warmup(self.out, old, scenes=2))
         payload = b"1\t4\tExample\t00000300\tLIGHT\n"
-        meta = dict(rows=1, scenes=2, scene_rows=[1, 0], sha256=hashlib.sha256(payload).hexdigest(),
+        meta = dict(backend="metal-async", rows=1, scenes=2, scene_rows=[1, 0], sha256=hashlib.sha256(payload).hexdigest(),
                     bytes=len(payload), covered_references=3, references=4)
         current = dict(fixes=dict(controls=["aa", "prewarm"]), warmup=meta)
         with self.assertRaises(ValueError):
@@ -241,14 +241,18 @@ class CommandTests(unittest.TestCase):
         path.write_bytes(payload)
         self.assertEqual(pipeline._warmup(self.out, current, scenes=2)["rows"], 1)
         for manifest in (old, dict(current, warmup=dict(meta, rows=2)), dict(current, warmup=dict(meta, scenes=1)),
+                         dict(current, warmup=dict(meta, backend="legacy")),
                          dict(current, warmup=dict(meta, covered_references=5)), dict(current, warmup=None)):
             with self.assertRaises(ValueError):
                 pipeline._warmup(self.out, manifest, scenes=2)
         path.write_bytes(payload.replace(b"LIGHT", b"OTHER"))
         with self.assertRaises(ValueError):
             pipeline._warmup(self.out, current, scenes=2)
-        unsafe = payload.replace(b"LIGHT", b"INSTANCING_ON LIGHTPROBE_SH")
-        path.write_bytes(unsafe)
-        updated = dict(meta, bytes=len(unsafe), sha256=hashlib.sha256(unsafe).hexdigest())
-        with self.assertRaisesRegex(ValueError, "instance"):
-            pipeline._warmup(self.out, dict(current, warmup=updated), scenes=2)
+        for unsafe in (payload.replace(b"LIGHT", b"PROCEDURAL_INSTANCING_ON"),
+                       payload.replace(b"LIGHT", b"DOTS_INSTANCING_ON"),
+                       payload.replace(b"00000300", b"0000030004000201"),
+                       payload.replace(b"00000300", b"000x0300")):
+            path.write_bytes(unsafe)
+            updated = dict(meta, bytes=len(unsafe), sha256=hashlib.sha256(unsafe).hexdigest())
+            with self.assertRaisesRegex(ValueError, "Unsupported"):
+                pipeline._warmup(self.out, dict(current, warmup=updated), scenes=2)

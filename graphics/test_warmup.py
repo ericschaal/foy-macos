@@ -38,19 +38,19 @@ def shader(name, tag, vertex, fragment, *, metal=True, channels=((0, 13),)):
                 decompressedLengths=[[], [len(chunk)]])
 
 
-def candidates(tree, keys=(), *, procedural=False, cast=1, receive=1, lights=(), disabled=()):
+def candidates(tree, keys=(), *, cast=1, receive=1, lights=(), disabled=()):
     material = dict(m_ValidKeywords=keys, m_EnableInstancingVariants=False, disabledShaderPasses=disabled)
-    return set(w.variants(w.passes(tree["m_ParsedForm"]), material, cast, receive, 0, lights, procedural))
+    return set(w.variants(w.passes(tree["m_ParsedForm"]), material, cast, receive, 0, lights))
 
 
 class LayoutTests(unittest.TestCase):
     def test_packed_channels_preserve_precision_and_skip_unused_attributes(self):
-        shape = mesh((0, 3, 0, 0), (1, 0x34, 12, 0), (1, 4, 20, 0), (0, 0, 0, 0), (0, 2, 0, 1))
-        self.assertEqual(w.layout(shape), "00000300010104000201040004000201")
+        shape = mesh((0, 3, 0, 0), (1, 0x34, 12, 0), (1, 4, 20, 0), (0, 0, 0, 0), (0, 2, 28, 0))
+        self.assertEqual(w.layout(shape), "00000300010104000201040004000200")
 
     def test_reject_partial_or_unrepresentable_streams(self):
         for shape in (mesh(), mesh((0, 3, 0, 0), compression=1), mesh((0, 3, 4, 0)),
-                      mesh((0, 3, 0, 4)), mesh((1, 3, 0, 0)), mesh((13, 1, 0, 0)),
+                      mesh((0, 3, 0, 4)), mesh((0, 3, 0, 0), (0, 2, 0, 1)), mesh((1, 3, 0, 0)), mesh((13, 1, 0, 0)),
                       mesh((0, 0, 0, 0), (0, 3, 0, 0))):
             self.assertIsNone(w.layout(shape))
 
@@ -80,13 +80,12 @@ class VariantTests(unittest.TestCase):
         self.assertEqual(candidates(tree), {(8, ("FIXED", "LOD_FADE_PERCENTAGE", "SHADOWS_DEPTH"))})
         self.assertFalse(candidates(tree, cast=0))
 
-    def test_forward_add_uses_authored_lights_and_gpui_needs_procedural_variant(self):
+    def test_forward_add_uses_scene_lights_and_skips_unsupported_instancing(self):
         stage = [[["POINT"], ["SPOT"], ["POINT", "PROCEDURAL_INSTANCING_ON"]]]
         tree = shader("A", "FORWARDADD", stage, stage)
         self.assertFalse(candidates(tree))
-        self.assertFalse(candidates(tree, lights=["SPOT"], procedural=True))
-        self.assertEqual(candidates(tree, lights=["POINT"], procedural=True),
-                         {(5, ("POINT", "PROCEDURAL_INSTANCING_ON"))})
+        self.assertEqual(candidates(tree, lights=["SPOT"]), {(5, ("SPOT",))})
+        self.assertFalse(candidates(tree, ["PROCEDURAL_INSTANCING_ON"], lights=["POINT"]))
 
     def test_lower_subshader_does_not_strip_material_features(self):
         tree = shader("A", "", [[[], ["DETAIL"]]], [[[]]])
@@ -135,7 +134,7 @@ class BuilderTests(unittest.TestCase):
         return SimpleNamespace(file=file)
 
     def plan(self):
-        with patch.object(w.UnityPy, "load", side_effect=self.load), patch.object(w, "_bindings", return_value={}):
+        with patch.object(w.UnityPy, "load", side_effect=self.load):
             return w.build(self.data, self.target)
 
     def test_stable_ranking_identical_duplicates_union_scene_mask_and_empty_keywords(self):
@@ -156,18 +155,18 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(report["skipped"]["ambiguous_shader"], 2)
         self.assertEqual(self.target.read_text(), "1\t0\tA\t00000300\t\n")
 
-    def test_dummy_draw_excludes_per_instance_probe_lighting_only(self):
-        for flags, safe in ((["INSTANCING_ON", "LIGHTPROBE_SH"], False),
-                            (["PROCEDURAL_INSTANCING_ON", "LIGHTPROBE_SH"], True),
-                            (["INSTANCING_ON"], True), (["LIGHTPROBE_SH"], True)):
+    def test_parallel_path_supports_instance_probes_and_skips_procedural_draws(self):
+        for flags, safe in ((["INSTANCING_ON", "LIGHTPROBE_SH"], True),
+                            (["PROCEDURAL_INSTANCING_ON", "LIGHTPROBE_SH"], False),
+                            (["DOTS_INSTANCING_ON"], False), (["LIGHTPROBE_SH"], True)):
             with self.subTest(flags=flags):
                 vertex = [[["DIRECTIONAL", *flags]]]
                 self.assets[13] = obj("Shader", shader("Any surface", "ForwardBase", vertex, [[[]]]))
                 report = self.plan()
+                self.assertEqual(report["backend"], "metal-async")
                 self.assertEqual(report["rows"], 2 if safe else 1)
                 self.assertEqual("Any surface" in self.target.read_text(), safe)
-                self.assertEqual(report["excluded_instance_probe_rows"], int(not safe))
-                self.assertEqual(report["skipped"].get("instance_probes", 0), int(not safe))
+                self.assertEqual(report["skipped"].get("no_variant", 0), int(not safe))
 
     def test_same_name_intersects_actual_keywords_and_vertex_channels(self):
         self.assets[42] = obj("Shader", shader("Z surface", "", [[[], ["DETAIL"]]], [[[]]]))

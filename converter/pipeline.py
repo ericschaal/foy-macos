@@ -78,7 +78,8 @@ def _warmup(directory, manifest, *, scenes):
     rows = payload.splitlines()
     counts = meta.get("scene_rows")
     covered, total = meta.get("covered_references"), meta.get("references")
-    if (len(payload) != meta.get("bytes") or hashlib.sha256(payload).hexdigest() != meta.get("sha256")
+    if (meta.get("backend") != "metal-async" or len(payload) != meta.get("bytes")
+            or hashlib.sha256(payload).hexdigest() != meta.get("sha256")
             or not 0 < len(rows) <= 8192 or len(rows) != meta.get("rows")
             or not isinstance(counts, list) or len(counts) != scenes or meta.get("scenes") != scenes
             or not all(type(n) is int and 0 <= n <= len(rows) for n in counts)
@@ -91,8 +92,12 @@ def _warmup(directory, manifest, *, scenes):
         if (not mask.isdigit() or not 0 < int(mask) < 1 << scenes or kind not in (b"0", b"4", b"5", b"8")
                 or not name or not 0 < len(layout) <= 112 or len(layout) % 8):
             raise ValueError("Invalid Metal warmup request")
-        if {b"INSTANCING_ON", b"LIGHTPROBE_SH"} <= set(keys.split()):
-            raise ValueError("Unsafe per-instance probe lighting in the warmup plan. Reconvert to update it.")
+        if {b"PROCEDURAL_INSTANCING_ON", b"DOTS_INSTANCING_ON"}.intersection(keys.split()):
+            raise ValueError("Unsupported instancing mode in the Metal warmup plan")
+        # This player supplies the stride only for the first authored stream.
+        if (any(c not in b"0123456789abcdef" for c in layout)
+                or any(bytes.fromhex(layout.decode("ascii"))[3::4])):
+            raise ValueError("Unsupported vertex stream in the Metal warmup plan")
         bits = int(mask)
         for i in range(scenes):
             actual[i] += (bits >> i) & 1

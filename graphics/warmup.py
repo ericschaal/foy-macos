@@ -12,10 +12,7 @@ from pathlib import Path
 
 import lz4.block
 import UnityPy
-from UnityPy.classes import PPtr
 
-from compatibility import gpui
-from compatibility.managed import generator_for, managed_node
 from vendor.metalport.tools.compute_shader import unityblob
 from .cache_guard import temporary_output
 
@@ -37,22 +34,22 @@ def _ref(file, ref):
 
 
 def layout(mesh):
-    """Keep only layouts exactly representable by VertexAttributeDescriptor[]."""
+    """The Metal PSO path uses the authored stride for stream zero only."""
     if mesh["m_MeshCompression"] or any(s["topology"] != 0 for s in mesh["m_SubMeshes"]):
         return None
     packed = bytearray()
-    offsets = Counter()
+    offset = 0
     # ChannelInfo stores flags above the low four dimension bits.
     widths = (4, 2, 1, 1, 2, 2, 1, 1, 2, 2, 4, 4)
     for attribute, ch in enumerate(mesh["m_VertexData"]["m_Channels"]):
         size, stream, fmt = ch["dimension"] & 15, ch["stream"], ch["format"]
         if not size:
             continue
-        if (attribute > 13 or size > 4 or not 0 <= stream <= 3 or not 0 <= fmt < len(widths)
-                or size * widths[fmt] % 4 or ch["offset"] != offsets[stream]):
+        if (attribute > 13 or size > 4 or stream != 0 or not 0 <= fmt < len(widths)
+                or size * widths[fmt] % 4 or ch["offset"] != offset):
             return None
         packed.extend((attribute, fmt, size, stream))
-        offsets[stream] += size * widths[fmt]
+        offset += size * widths[fmt]
     return packed.hex() if packed and packed[0] == 0 else None
 
 
@@ -146,13 +143,11 @@ def _common(copies, kind, keywords, packed):
     return len(layouts) == 1 and all(i in attributes for i, _ in next(iter(layouts)))
 
 
-def variants(groups, material, cast, receive, probes, lights, procedural):
+def variants(groups, material, cast, receive, probes, lights):
     """Project authored material features and common light states onto each pass."""
     base = set(material["m_ValidKeywords"])
     disabled = {tag.upper() for tag in material["disabledShaderPasses"]}
-    if procedural:
-        base.add("PROCEDURAL_INSTANCING_ON")
-    elif material["m_EnableInstancingVariants"]:
+    if material["m_EnableInstancingVariants"]:
         base.add("INSTANCING_ON")
     for group in groups:
         tag = group.tag
@@ -176,31 +171,9 @@ def variants(groups, material, cast, receive, probes, lights, procedural):
             # Some passes require a LOD mode even outside the crossfade.
             if keywords is None and "LOD_FADE_PERCENTAGE" in group.vkeys:
                 keywords = group.match(base | extra | {"LOD_FADE_PERCENTAGE"})
-            if keywords is not None and (not procedural or "PROCEDURAL_INSTANCING_ON" in keywords):
+            # This player returns before requesting a pipeline for either keyword.
+            if keywords is not None and not {"PROCEDURAL_INSTANCING_ON", "DOTS_INSTANCING_ON"}.intersection(keywords):
                 yield PASSES[tag], keywords
-
-
-def _bindings(data):
-    """Follow the plug-in settings and shader mapping, without guessing by name."""
-    key = gpui.contract(data / "Managed/GPUInstancer.dll").settings_path
-    _, settings = gpui.resource_objects(data, {key})[key]
-    generator = generator_for(data, settings.assets_file.unity_version)
-
-    def read(obj, expected):
-        script = obj.parse_monobehaviour_head().m_Script.deref_parse_as_object()
-        name = f"{script.m_Namespace}.{script.m_ClassName}"
-        if name != "GPUInstancer." + expected:
-            raise ValueError("Unexpected GPU Instancer settings type")
-        return obj.read_typetree(managed_node(obj, generator, script.m_AssemblyName, name))
-
-    link = read(settings, "GPUInstancerSettings")["shaderBindings"]
-    obj = PPtr(assetsfile=settings.assets_file, **link).deref()
-    links = defaultdict(set)
-    for item in read(obj, "GPUInstancerShaderBindings")["shaderInstances"]:
-        target = _ref(obj.assets_file, item["instancedShader"])
-        if target and not item["extensionCode"]:
-            links[item["name"]].add(target)
-    return {name: next(iter(targets)) for name, targets in links.items() if len(targets) == 1}
 
 
 def _scene(file, stats, skipped, other):
@@ -267,7 +240,12 @@ def _catalog(data, scenes):
                 shaders[ref] = label, copies[label][digest][2]
             elif pid in wanted[name] and obj.type.name == "Mesh":
                 tree = obj.read_typetree()
-                meshes[ref] = (layout(tree), "compressed_mesh" if tree["m_MeshCompression"] else "layout")
+                reason = "layout"
+                if tree["m_MeshCompression"]:
+                    reason = "compressed_mesh"
+                elif any(c["stream"] and c["dimension"] & 15 for c in tree["m_VertexData"]["m_Channels"]):
+                    reason = "multiple_streams"
+                meshes[ref] = layout(tree), reason
             elif pid in wanted[name] and obj.type.name == "Material":
                 row = obj.read_typetree()
                 materials[ref] = _ref(file, row["m_Shader"]), row
@@ -314,10 +292,9 @@ def build(data: Path, destination: Path):
     for index in range(count):
         scenes.append(_scene(UnityPy.load(str(data / f"level{index}")).file, stats, skipped, other))
         gc.collect()
-    links = _bindings(data)
     meshes, materials, shaders, duplicates = _catalog(data, scenes)
     weights, masks = Counter(), Counter()
-    combinations, gpu, common, instance_probes = set(), set(), set(), set()
+    combinations, common = set(), set()
     for index, uses in enumerate(scenes):
         for (mesh, mat, *flags), n in uses.items():
             packed, reason = meshes.get(mesh, (None, "missing_mesh"))
@@ -328,34 +305,17 @@ def build(data: Path, destination: Path):
             if source not in shaders:
                 skipped["missing_shader"] += n
                 continue
-            label = shaders[source][0]
+            label, groups = shaders[source]
             rows = set()
-            requires_probes = False
-            for ref, procedural in ((source, False), (links.get(label), True)):
-                if ref not in shaders:
+            for kind, keys in variants(groups, material, *flags):
+                if label in duplicates and not _common(duplicates[label], kind, keys, packed):
                     continue
-                name, groups = shaders[ref]
-                for kind, keys in variants(groups, material, *flags, procedural):
-                    if name in duplicates and not _common(duplicates[name], kind, keys, packed):
-                        continue
-                    key = (kind, name, packed, keys)
-                    # The synthetic instance lacks the real mesh normal,
-                    # transform and sampled lighting from a scene renderer.
-                    # Metal flagged nonfinite SH outputs on these warmup draws.
-                    # These variants stay intact for real draws.
-                    if "INSTANCING_ON" in keys and "LIGHTPROBE_SH" in keys:
-                        instance_probes.add(key)
-                        requires_probes = True
-                        continue
-                    rows.add(key)
-                    if name in duplicates:
-                        common.add(key)
-                    if procedural:
-                        gpu.add(key)
+                rows.add((kind, label, packed, keys))
             if not rows:
-                reason = "ambiguous_shader" if label in duplicates else "no_variant"
-                skipped["instance_probes" if requires_probes else reason] += n
+                skipped["ambiguous_shader" if label in duplicates else "no_variant"] += n
                 continue
+            if label in duplicates:
+                common.update(rows)
             stats["covered_references"] += n
             combinations.add((mat, packed))
             for key in rows:
@@ -366,6 +326,6 @@ def build(data: Path, destination: Path):
         temp.write_bytes(payload)
     return dict(stats, rows=len(weights), bytes=len(payload), sha256=sha256(payload).hexdigest(),
                 scenes=count, scene_rows=[sum(bool(m & (1 << i)) for m in masks.values()) for i in range(count)],
-                material_combinations=len(combinations), gpui_rows=len(gpu), shared_name_rows=len(common),
-                skipped=dict(skipped), excluded_instance_probe_rows=len(instance_probes),
+                material_combinations=len(combinations), shared_name_rows=len(common),
+                skipped=dict(skipped), backend="metal-async",
                 other_renderers=dict(other), pass_rows=dict(sorted(Counter(str(row[0]) for row in weights).items())))

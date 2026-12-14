@@ -21,12 +21,31 @@ namespace UnityEngine.Rendering.PostProcessing
         static int s_WarmCalls, s_WarmVariants, s_WarmStartup, s_WarmFailed, s_WarmLimited;
         static double s_WarmTime, s_WarmMax;
 
+        // Without positive parallel PSO jobs this player can run the actual
+        // vertex programs on zero-filled dummy geometry. Never take that path.
+        internal static bool HasParallelWarmup(string[] argv)
+        {
+            const string option = "-max-async-pso-job-count";
+            bool found = false;
+            for (int i = 1; i < argv.Length; ++i)
+            {
+                if (!string.Equals(argv[i], option, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(argv[i], "-" + option, StringComparison.OrdinalIgnoreCase)) continue;
+                if (found || ++i >= argv.Length ||
+                    !int.TryParse(argv[i], NumberStyles.None, CultureInfo.InvariantCulture, out int jobs) ||
+                    jobs < 1) return false;
+                found = true;
+            }
+            return found;
+        }
+
         static void BeginWarmup(string dataPath)
         {
             if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal) return;
             double start = Time.realtimeSinceStartupAsDouble;
             try
             {
+                if (!HasParallelWarmup(Environment.GetCommandLineArgs())) return;
                 var bundle = GameBundle(dataPath);
                 if (bundle == null) return;
                 var file = new FileInfo(Path.Combine(bundle.FullName, "Contents/Resources/FOYWarmup.tsv"));
@@ -56,7 +75,7 @@ namespace UnityEngine.Rendering.PostProcessing
                     masks[i] = mask;
                     // A Unity warmup submission takes exactly one shader and
                     // one vertex declaration. Keep the highest ranked group
-                    // first and limit each synchronous call to eight variants.
+                    // first and limit each call to eight variants.
                     string key = row[2] + "\t" + row[3];
                     if (!open.TryGetValue(key, out var batch) || batch.Count == 8 || i - batch[0] >= 128)
                     {
@@ -94,7 +113,7 @@ namespace UnityEngine.Rendering.PostProcessing
                 int channel = (int)(value >> 24), format = (int)(value >> 16) & 255;
                 int width = (int)(value >> 8) & 255, stream = (int)value & 255;
                 if (channel <= last || channel > 13 || (i == 0 && channel != 0) || format > 11 ||
-                    width < 1 || width > 4 || stream > 3) return null;
+                    width < 1 || width > 4 || stream != 0) return null;
                 int bytes = format == 0 || format >= 10 ? 4 :
                             format == 1 || format == 4 || format == 5 || format >= 8 ? 2 : 1;
                 if (width * bytes % 4 != 0) return null;
@@ -157,6 +176,9 @@ namespace UnityEngine.Rendering.PostProcessing
             // No renderer traversal, no material clones, no graphics state changes.
             double deadline = start + (mask == -1 ? 2.0 : 0.25);
             int batchSize = mask == -1 ? 8 : 2;
+            // A fast submitter can enqueue more work than the driver can
+            // finish before play. Bound both elapsed time and queued work.
+            int limit = s_WarmVariants + (mask == -1 ? 128 : 24);
             ShaderVariantCollection collection = null;
             try
             {
@@ -184,18 +206,25 @@ namespace UnityEngine.Rendering.PostProcessing
                             long key = ((long)i << 32) | id;
                             if ((s_WarmMasks[i] & mask) != 0 && !s_WarmIds.Contains(key)) pending.Add(key);
                         }
-                        // A synchronous call cannot be cancelled. During a
+                        // Stage loading can still block the caller. During a
                         // transition check time again after every two variants.
                         for (int j = 0; j < pending.Count; j += batchSize)
                         {
-                            if (Time.realtimeSinceStartupAsDouble >= deadline)
+                            int remaining = limit - s_WarmVariants;
+                            if (remaining <= 0 || Time.realtimeSinceStartupAsDouble >= deadline)
                             {
                                 ++s_WarmLimited;
                                 return;
                             }
                             if (!shader.isSupported) break;
                             if (!collection) collection = new ShaderVariantCollection();
-                            WarmBatch(shader, collection, pending, j, Math.Min(j + batchSize, pending.Count));
+                            int end = Math.Min(j + Math.Min(batchSize, remaining), pending.Count);
+                            WarmBatch(shader, collection, pending, j, end);
+                            if (end < pending.Count && end < j + batchSize)
+                            {
+                                ++s_WarmLimited;
+                                return;
+                            }
                         }
                     }
                 }
