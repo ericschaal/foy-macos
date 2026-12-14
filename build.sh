@@ -37,9 +37,10 @@ for line in Path("requirements.txt").read_text().splitlines():
 PY
 "$PYTHON" runtime.py
 "$PYTHON" steam/build.py
+"$PYTHON" text/build.py
 sh graphics/build.sh
 "$PYTHON" -m unittest compatibility.test_mesh_access compatibility.test_managed_mesh \
     compatibility.test_gpui diagnostics.test_lobby diagnostics.test_host renderer.test_check \
-    renderer.test_camera_fixture renderer.test_daylight renderer.test_water
+    renderer.test_camera_fixture renderer.test_daylight renderer.test_water text.test_build
 "$PYTHON" assemble.py
 sh compatibility/check.sh

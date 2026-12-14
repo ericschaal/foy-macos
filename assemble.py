@@ -15,7 +15,7 @@ import tempfile
 
 import UnityPy
 
-from runtime import ROOT, PLAYER, PAYLOAD, LIBS, PATCH_SHA, PATCHED, digest
+from runtime import ROOT, PLAYER, PAYLOAD, LIBS, PATCH_SHA, PATCHED, COMPILER_FILES, digest
 from compatibility import gpui, meshes
 
 NAME = "Survival Fountain of Youth"
@@ -24,6 +24,8 @@ GAME = ROOT / "game"
 DATA = GAME / (NAME + "_Data")
 GRAPHICS = BUILD / "graphics"
 STEAM = BUILD / "steam"
+TEXT = BUILD / "text"
+TEXT_DLL = "Unity.TextMeshPro.dll"
 TEMPLATE = PAYLOAD / "Source/Player/MacPlayer/MacPlayerEntryPoint"
 EXE = "FountainOfYouth"
 APP = ROOT / "out" / (NAME + ".app")
@@ -124,6 +126,21 @@ def icon(dest, work):
     require(dest.stat().st_size > 16, "Icon conversion failed")
 
 
+def text_package():
+    """Require the verified source build and the exact installed Unity package."""
+    meta = read_json(TEXT / "verification.json")
+    require(meta["package"] == "com.unity.textmeshpro" and meta["release"] == "3.0.6"
+            and meta["original_sha256"] == digest(DATA / "Managed" / TEXT_DLL)
+            and meta["sha256"] == digest(TEXT / TEXT_DLL)
+            and meta["compiler_sha256"] == COMPILER_FILES["csc.dll"]
+            and meta["patch_sha256"] == digest(ROOT / "text/active-quads.patch")
+            and meta["helper_sha256"] == digest(ROOT / "text/ActiveQuadIndices.cs")
+            and meta["license_sha256"] == digest(TEXT / "LICENSE.md")
+            and meta["exact_baseline_bodies"] > 0 and meta["geometry_cases"] > 0,
+            "Text package changed. Run text/build.py before assembling")
+    return meta
+
+
 def managed(dest):
     def index(path):
         return {f.name: f for f in path.rglob("*.dll")}
@@ -136,7 +153,9 @@ def managed(dest):
         name = orig.name
         if name in inventory:
             require(digest(orig) == inventory[name]["sha256"], f"Wrong assembly build: {name}")
-        if (wrapper / name).is_file():
+        if name == TEXT_DLL:
+            path, label = TEXT / TEXT_DLL, "TextMesh Pro 3.0.6 source build"
+        elif (wrapper / name).is_file():
             path, label = wrapper / name, "Steamworks.NET macOS"
         elif name in engine:
             path, label = engine[name], "Unity Mac player"
@@ -162,7 +181,10 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False):
     report = dict(game=NAME, steam_build="26728037", photon_version="Coop_1842", diagnostic=diagnostic,
                   player="2022.3.7f1", arch="arm64", graphics=read_json(GRAPHICS / "coverage.json"),
                   steam=read_json(STEAM / "verification.json"))
+    report["text"] = text_package()
     report["managed"] = managed(data / "Managed")
+    require(report["managed"][TEXT_DLL]["sha256"] == report["text"]["sha256"],
+            "The text library changed during assembly")
     report["settings"] = settings(data / "globalgamemanagers", diagnostic)
     report["toolchain"] = {name: version(name) for name in
                            ("UnityPy", "TypeTreeGeneratorAPI", "dnfile", "dncil", "pefile", "lz4")}
@@ -219,6 +241,7 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False):
         run("codesign", "--force", "--timestamp=none", "-s", "-", lib)
     for subdir in ["PlugIns", "Resources/Notices"]:
         shutil.copytree(STEAM / "stage/Contents" / subdir, contents / subdir)
+    clone(TEXT / "LICENSE.md", resources / "Notices/TextMeshPro.md")
     shutil.copytree(TEMPLATE / "Resources/MainMenu.nib", resources / "MainMenu.nib")
     icon(resources / "PlayerIcon.icns", work)
     info = plistlib.loads((TEMPLATE / "Info.plist").read_bytes())

@@ -65,9 +65,9 @@ or stability on an actual M1.
 1. Put the original Windows installation under `game/`. The executable and
    `Survival Fountain of Youth_Data` should be directly inside that folder.
 2. Select the matching Xcode with `DEVELOPER_DIR` if needed. Run the build
-   below. The first run downloads pinned Unity packages, Steamworks.NET and
-   Python dependencies. It extracts the required runtime locally. The build
-   never launches the game or signs in.
+   below. The first run downloads pinned Unity packages, TextMesh Pro,
+   Steamworks.NET and Python dependencies. It extracts the required runtime
+   and C# compiler locally. The build never launches the game or signs in.
 3. Optionally build the standalone viewer after the game is assembled.
 
 ```sh
@@ -91,8 +91,12 @@ may require several full copies of the game.
   memory profiles and the five-island tour.
 * [Steam](steam/README.md) describes the source-built Mac wrapper and
   native callback layout checks.
+* [TextMesh Pro](text/README.md) covers the verified Unity package rebuild
+  and why it submits only active glyph and decoration triangles to Metal.
 * [Diagnostics](diagnostics/README.md) covers the optional signed test
   player, login, private room, save and reload checks.
+  The [Windows co-op checklist](diagnostics/CROSSPLAY.md) separates the
+  evidence from a single host from the remaining two-player tests.
 
 [Initial feasibility study](PORTING.md), [framework survey](FRAMEWORKS.md)
 and [early shader experiments](SHADERS.md) describe the research phase. The
