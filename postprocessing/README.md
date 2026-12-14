@@ -54,14 +54,19 @@ The [converter](../graphics/warmup.py) writes a per-build list to
 game's passes, keywords, mesh layouts and scene membership. Keep it with
 the app. It is generated from local game data and does not belong in Git.
 
-With warmup enabled, [Warmup.cs](Warmup.cs) requests the shader assets
-from the converter's [resource catalog](../graphics/warmup.py) using
-[`Resources.LoadAll<Shader>`](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Resources.LoadAll.html).
-It includes shader definitions across all scenes. It revisits relevant
-entries when Unity loads a scene. It never requests a level load, instantiates
-materials, changes camera settings or forces a graphics preset. It retains
-only the plan and the combinations already requested for each live shader
-instance. Temporary variant collections are destroyed after use.
+With warmup enabled, [Warmup.cs](Warmup.cs) reads each needed shader
+from the converter's [resource catalog](../graphics/warmup.py) with
+[`Resources.Load<Shader>`](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Resources.Load.html).
+Each numbered key selects the precise asset linked from the material.
+If the lookup fails or the name differs, the renderer skips the request.
+It never substitutes another asset with the same name.
+
+The first pass considers every scene. When Unity loads another scene,
+the renderer revisits only the relevant entries. Each lookup is cached
+for one pass. Only the plan and the combinations already requested for
+each live shader instance are retained. The renderer destroys temporary
+variant collections after use. This requires no extra level loads,
+material instances, camera changes or graphics preset changes.
 
 The [native entry point](../launcher/README.md) selects Unity's parallel
 pipeline creation path at launch. The package checks for a positive
@@ -79,9 +84,8 @@ other valid entries can still proceed. On the first post-processing
 context the player stops starting new batches after two seconds or 2,048
 requests. The one-time `play --prepare-shaders` option lifts those two
 startup limits. Later scene callbacks always use 250 ms or 24 requests
-each. A call
-in progress can run past its time limit and the driver can finish work
-later. There is no per-frame warmup loop.
+each. A call in progress can run past its time limit and the driver can
+finish work later. There is no per-frame warmup loop.
 
 The renderer keeps its deduplication set in memory for the current process.
 The [signed plan and Metal cache](../graphics/README.md#what-is-compiled-and-cached)

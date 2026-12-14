@@ -40,21 +40,35 @@ explains why a warmup with different render state can still miss a pipeline.
 The [plan builder](warmup.py) scans all 17 scenes at conversion. It matches
 the first compatible Metal subshader and same-tier vertex and fragment
 programs against material keywords, shadow settings, scene lights and
-serialized mesh channels. Duplicate shader names
-require an exact common pass, keyword set and vertex input mapping.
-Rows are ordered by the number of references. The converter adds 58
-references to the original shader objects under a dedicated resource
-path. It preserves all 9,780 existing keys and the player's preload list.
-Unity can load just these shaders for warmup without opening levels or
-creating materials. A scene mask allows the player to retry relevant
-rows when an island loads.
+serialized mesh channels. It follows each material's shader pointer to
+the exact asset file and object. This matters because several different
+objects share a name and support different keyword sets. Resolving by
+name alone previously excluded 1,340 enabled material slots.
 
-For Steam build 26728037 two independent builds produced the same
-158,042-byte file. It has 1,505 rows across 51 shader names, with 45 rows
-common to duplicate shader names. It covers 192,085 of the
-201,227 material slots on 183,975 serialized mesh renderers. Each covered
-slot has at least one candidate. A slot can have many passes and a draw
-can use different keywords. **95.46% describes stored slots only.**
+The converter adds 60 references to those original shader objects under
+a dedicated resource path. It preserves all 9,780 existing keys and the
+player's preload list. Unity can load just the shader for a particular
+batch without opening levels or creating materials. Each row of the
+version 2 plan contains a scene mask, pass type, expected name, vertex
+layout, keywords and four-digit resource index. The player uses that
+index to look up the shader and checks its name before submission.
+The mask allows the player to retry relevant rows when an island loads.
+
+For Steam build 26728037 the 190,752-byte plan contains 1,702 rows
+across 55 shader names. Of the 201,227 material slots on 183,975 stored
+mesh renderers, 200,392 have at least one candidate. **99.59% describes
+stored slots only.** A slot can have many passes and each draw can use
+different keywords and render state.
+
+| Renderer at build time | Slots with a candidate | Total slots |
+| --- | ---: | ---: |
+| Enabled | 193,425 | 194,197 |
+| Disabled | 6,967 | 7,030 |
+
+Scripts may enable renderers during play. A disabled renderer never
+needs to be activated to inspect its data. Rows are ranked by the
+number of enabled references first. Just 36 rows are exclusive to
+initially disabled renderers and appear at the end of the list.
 
 Inspect `warmup` in the output manifest for the plan digest, per-scene
 counts, exclusions and pass breakdown. Run the
@@ -64,11 +78,9 @@ for actual menu and gameplay measurements.
 
 | Excluded mesh material slots | Count |
 | --- | ---: |
-| Disabled renderer | 7,030 |
-| Ambiguous shader definitions | 1,340 |
-| Unassigned material or mesh | 758 |
+| Unassigned material or mesh | 815 |
 | Additional vertex stream with an unsupported stride | 12 |
-| Missing shader | 2 |
+| Missing shader | 8 |
 
 **Compressed meshes.** The supported layout is a static triangle mesh
 with positions, normals, tangents and one or two two-component UV sets.
