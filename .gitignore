@@ -19,6 +19,8 @@
 *.spv
 *.metallib
 *.air
+FOYWarmup.tsv
+*.trace/
 *.sav
 *.sav.*
 *.acf

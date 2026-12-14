@@ -17,9 +17,13 @@ CHANGES = {
 }
 HELPERS = {
     LAYER: {"EffectiveAntialiasing", "SetAntialiasing", "TryLocalAntialiasing"},
-    UTIL: {"LocalAntialiasing", "ParseLocalAntialiasing", "ReadLocalAntialiasing"},
+    UTIL: {"LocalAntialiasing", "ParseLocalAntialiasing", "ReadLocalAntialiasing", "GameBundle",
+           "BeginWarmup", "WarmLayout", "WarmScene", "WarmResident"},
 }
-FIELDS = {LAYER: {"m_HasLocalAA", "m_LocalAA"}, UTIL: {"s_LocalAA"}}
+FIELDS = {LAYER: {"m_HasLocalAA", "m_LocalAA"},
+          UTIL: {"s_LocalAA", "s_Prewarm", "s_WarmRows", "s_WarmMasks", "s_WarmLayouts",
+                 "s_WarmIds", "s_WarmCalls", "s_WarmStartup",
+                 "s_WarmFailed", "s_WarmLimited", "s_WarmTime", "s_WarmMax"}}
 
 
 def require(ok, message):

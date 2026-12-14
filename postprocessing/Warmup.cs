@@ -1,0 +1,170 @@
+// Optional Metal prewarming. Never load a scene, renderer, material or shader
+// just for warmup. The signed local plan holds only matched shader passes.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.SceneManagement;
+
+namespace UnityEngine.Rendering.PostProcessing
+{
+    public static partial class RuntimeUtilities
+    {
+        static string[][] s_WarmRows;
+        static long[] s_WarmMasks;
+        static HashSet<long> s_WarmIds;
+        static Dictionary<string, VertexAttributeDescriptor[]> s_WarmLayouts;
+        // Passive counters are read only by the separate diagnostic host.
+        static int s_WarmCalls, s_WarmStartup, s_WarmFailed, s_WarmLimited;
+        static double s_WarmTime, s_WarmMax;
+
+        static void BeginWarmup(string dataPath)
+        {
+            if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal) return;
+            try
+            {
+                var bundle = GameBundle(dataPath);
+                if (bundle == null) return;
+                var file = new FileInfo(Path.Combine(bundle.FullName, "Contents/Resources/FOYWarmup.tsv"));
+                if (!file.Exists || file.Length <= 0 || file.Length > 1024 * 1024 ||
+                    (file.Attributes & FileAttributes.ReparsePoint) != 0) return;
+                string[] lines = File.ReadAllLines(file.FullName, new UTF8Encoding(false, true));
+                if (lines.Length == 0 || lines.Length > 8192) return;
+                var rows = new string[lines.Length][];
+                var masks = new long[lines.Length];
+                var layouts = new Dictionary<string, VertexAttributeDescriptor[]>(StringComparer.Ordinal);
+                for (int i = 0; i < lines.Length; ++i)
+                {
+                    if (lines[i].Length > 1024) return;
+                    string[] row = lines[i].Split('\t');
+                    if (row.Length != 5 || row[2].Length == 0 ||
+                        !long.TryParse(row[0], NumberStyles.None, CultureInfo.InvariantCulture, out long mask) ||
+                        mask <= 0 || !(row[1] == "0" || row[1] == "4" || row[1] == "5" || row[1] == "8")) return;
+                    if (!layouts.ContainsKey(row[3]))
+                    {
+                        var decl = WarmLayout(row[3]);
+                        if (decl == null) return;
+                        layouts.Add(row[3], decl);
+                    }
+                    rows[i] = row;
+                    masks[i] = mask;
+                }
+                s_WarmRows = rows;
+                s_WarmMasks = masks;
+                s_WarmLayouts = layouts;
+                s_WarmIds = new HashSet<long>();
+                SceneManager.sceneLoaded += WarmScene;
+                // Include candidates from *all* scenes whose shaders are resident.
+                WarmResident(-1);
+                s_WarmStartup = s_WarmCalls;
+            }
+            catch (Exception)
+            {
+                // Optional optimization. Keep AA and the ordinary rendering path.
+                ++s_WarmFailed;
+            }
+        }
+
+        static VertexAttributeDescriptor[] WarmLayout(string hex)
+        {
+            if (hex.Length == 0 || hex.Length % 8 != 0 || hex.Length > 14 * 8) return null;
+            var attributes = new VertexAttributeDescriptor[hex.Length / 8];
+            int last = -1;
+            for (int i = 0; i < attributes.Length; ++i)
+            {
+                if (!uint.TryParse(hex.Substring(i * 8, 8), NumberStyles.HexNumber,
+                                    CultureInfo.InvariantCulture, out uint value)) return null;
+                int channel = (int)(value >> 24), format = (int)(value >> 16) & 255;
+                int width = (int)(value >> 8) & 255, stream = (int)value & 255;
+                if (channel <= last || channel > 13 || (i == 0 && channel != 0) || format > 11 ||
+                    width < 1 || width > 4 || stream > 3) return null;
+                int bytes = format == 0 || format >= 10 ? 4 :
+                            format == 1 || format == 4 || format == 5 || format >= 8 ? 2 : 1;
+                if (width * bytes % 4 != 0) return null;
+                attributes[i] = new VertexAttributeDescriptor((VertexAttribute)channel,
+                    (VertexAttributeFormat)format, width, stream);
+                last = channel;
+            }
+            return attributes;
+        }
+
+        static void WarmScene(Scene scene, LoadSceneMode mode)
+        {
+            int index = scene.buildIndex;
+            if (index < 0 || index >= 63) return;
+            long bit = 1L << index;
+            foreach (long mask in s_WarmMasks)
+                if ((mask & bit) != 0)
+                {
+                    WarmResident(bit);
+                    return;
+                }
+        }
+
+        static void WarmResident(long mask)
+        {
+            // No renderer traversal, no material clones, no graphics state changes.
+            double start = Time.realtimeSinceStartupAsDouble;
+            ShaderVariantCollection collection = null;
+            try
+            {
+                var shaders = new Dictionary<string, List<Shader>>(StringComparer.Ordinal);
+                foreach (var shader in global::UnityEngine.Resources.FindObjectsOfTypeAll<Shader>())
+                {
+                    if (!shader) continue;
+                    string name = shader.name;
+                    if (!shaders.TryGetValue(name, out var group)) shaders.Add(name, group = new List<Shader>());
+                    group.Add(shader);
+                }
+                for (int i = 0; i < s_WarmRows.Length; ++i)
+                {
+                    var row = s_WarmRows[i];
+                    if ((s_WarmMasks[i] & mask) == 0 ||
+                        !shaders.TryGetValue(row[2], out var group)) continue;
+                    // Duplicate names may have different passes. The builder includes
+                    // only combinations supported by all definitions of a name.
+                    foreach (var shader in group)
+                    {
+                        long key = ((long)i << 32) | (uint)shader.GetInstanceID();
+                        if (s_WarmIds.Contains(key)) continue;
+                        // Bound a cold launch and protect networking during scene changes.
+                        if (Time.realtimeSinceStartupAsDouble - start >= (mask == -1 ? 2.0 : 0.25))
+                        {
+                            ++s_WarmLimited;
+                            return;
+                        }
+                        if (!shader.isSupported) continue;
+                        if (!collection) collection = new ShaderVariantCollection();
+                        collection.Clear();
+                        string[] keywords = row[4].Length == 0 ? Array.Empty<string>() : row[4].Split(' ');
+                        var variant = new ShaderVariantCollection.ShaderVariant(shader, (PassType)(row[1][0] - '0'), keywords);
+                        if (!collection.Add(variant))
+                        {
+                            ++s_WarmFailed;
+                            continue;
+                        }
+                        var setup = new ShaderWarmupSetup { vdecl = s_WarmLayouts[row[3]] };
+                        ShaderWarmup.WarmupShaderFromCollection(collection, shader, setup);
+                        // Do not hold shader references past scene unload. A different
+                        // instance of the same shader is eligible on a later load.
+                        s_WarmIds.Add(key);
+                        ++s_WarmCalls;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                ++s_WarmFailed;
+            }
+            finally
+            {
+                if (collection) global::UnityEngine.Object.Destroy(collection);
+                double elapsed = Time.realtimeSinceStartupAsDouble - start;
+                s_WarmTime += elapsed;
+                s_WarmMax = Math.Max(s_WarmMax, elapsed);
+            }
+        }
+    }
+}

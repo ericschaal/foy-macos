@@ -231,7 +231,7 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
     report = dict(game=NAME, steam_build=STEAM_BUILD, photon_version="Coop_1842", diagnostic=diagnostic,
                   player="2022.3.7f1", arch="arm64", graphics=read_json(GRAPHICS / "coverage.json"),
                   steam=verified_steam(), windows=source, memory="compact" if compact else "game",
-                  fixes=dict(version=1, aa=fixes, controls=["aa"] if fixes else []))
+                  fixes=dict(version=1, aa=fixes, controls=["aa", "prewarm"] if fixes else []))
     report["text"] = text_package()
     report["input"] = read_json(input_package.BUILD / "verification.json")
     package = None
@@ -289,6 +289,10 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
             clone(source, data / rel)
     require(not pending, "Missing assets with planned mesh conversions")
     report["gpu_instancer"] = gpui.patch(data)
+    if fixes:
+        from graphics import warmup
+        print("Indexing Metal warmup variants across all scenes", flush=True)
+        report["warmup"] = warmup.build(data, resources / "FOYWarmup.tsv")
     for rel in patched:
         require((data / rel).is_file(), f"Missing {rel}")
     changed = set(converted) | {report["gpu_instancer"]["file"], "globalgamemanagers",
@@ -341,7 +345,7 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", type=Path, help="Empty private staging directory managed by the converter")
-    parser.add_argument("--fixes", action="store_true", help="Include support for optional AA preferences")
+    parser.add_argument("--fixes", action="store_true", help="Include support for optional AA and shader warmup")
     parser.add_argument("--memory", choices=("compact", "game"), default="compact")
     parser.add_argument("--diagnostic", action="store_true", help="Build a separate instrumented test app")
     parser.add_argument("--shadow32", action="store_true", help="Request 32-bit shadow maps in the test player")

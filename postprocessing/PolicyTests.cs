@@ -58,7 +58,18 @@ namespace UnityEngine.Rendering.PostProcessing
 
     public static partial class RuntimeUtilities
     {
-        internal static void Restart() { s_LocalAA = null; }
+        internal static void Restart()
+        {
+            s_LocalAA = null;
+            s_Prewarm = false;
+            s_WarmRows = null;
+            s_WarmMasks = null;
+            s_WarmLayouts = null;
+            s_WarmIds = null;
+            s_WarmCalls = s_WarmStartup = s_WarmFailed = s_WarmLimited = 0;
+            s_WarmTime = s_WarmMax = 0;
+            SceneManagement.SceneManager.Reset();
+        }
     }
 
     public sealed partial class PostProcessLayer
@@ -212,6 +223,7 @@ namespace UnityEngine.Rendering.PostProcessing
             shaders.temporalAntialiasing.isSupported = false; Expect(none); shaders.temporalAntialiasing.isSupported = true;
             shaders.temporalAntialiasing = null; Expect(none); shaders.temporalAntialiasing = new Resource();
             Expect(taa);
+            WarmupChecks(file, app);
             Console.WriteLine(passed);
         }
     }

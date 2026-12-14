@@ -1,8 +1,9 @@
-# Optional post-processing anti-aliasing
+# Optional renderer settings
 
-The Mac launcher can select an anti-aliasing mode independently of the game's
-graphics menu. This optional build replaces only `Unity.Postprocessing.Runtime.dll`
-in the port. The gameplay and Photon libraries remain unchanged.
+The Mac launcher can select an anti-aliasing mode and enable shader warmup
+independently of the game's graphics menu. The post-processing changes live
+in a source build of `Unity.Postprocessing.Runtime.dll`. The gameplay and
+Photon libraries remain unchanged.
 
 ## Launch settings
 
@@ -20,11 +21,14 @@ changing this file. The complete default file is
 {"version":1,"aa":"game"}
 ```
 
-The only keys are `version` (the integer `1`) and `aa` (`game`, `taa`, `fxaa`,
-`smaa` or `off`). Both keys are required exactly once in either order. The
-file must be UTF-8 without a byte order mark and at most 4096 bytes. Extra
-fields, including legacy display settings, invalidate the override. If the
-file is missing, unreadable or invalid, the renderer follows the game.
+The file requires `version` (the integer `1`) and `aa` (`game`, `taa`, `fxaa`,
+`smaa` or `off`). The optional `prewarm` field accepts only a JSON boolean.
+Use `./foy fixes --prewarm` or `./foy fixes --no-prewarm` to change it
+without changing AA. All keys can appear in any order, at most once.
+The file must be UTF-8 without a byte order mark and at most 4096 bytes.
+Unknown fields, including legacy display settings, invalidate the file.
+If it is missing, unreadable or invalid, AA follows the game and warmup
+stays off.
 
 [LayerPolicy.cs](LayerPolicy.cs) uses the nearest enclosing app bundle of
 `Application.dataPath`. Only active fullscreen perspective game cameras
@@ -41,6 +45,27 @@ read the same effective mode. The layer resets its temporal history when an
 override causes a transition into or out of TAA. It never writes game preferences.
 The menu can show a different mode from the effective choice while an override
 is active. All other graphics settings continue to follow the selected preset.
+
+## Shader warmup
+
+The [converter](../graphics/warmup.py) writes a per-build list to
+`Contents/Resources/FOYWarmup.tsv` before signing. It describes the local
+game's passes, keywords, mesh layouts and scene membership. Keep it with
+the app. It is generated from local game data and does not belong in Git.
+
+With warmup enabled, [Warmup.cs](Warmup.cs) first considers entries from
+all scenes for shaders already resident in the player. It revisits relevant
+entries when Unity loads a scene. It never requests a level load, instantiates
+materials, changes camera settings or forces a graphics preset. It retains
+only the plan and the combinations already requested for each live shader
+instance. Temporary variant collections are destroyed after use.
+
+Unity's [Metal prewarming guidance](https://docs.unity3d.com/2022.3/Documentation/Manual/shader-loading.html)
+requires the correct vertex layout and render state. The API used here
+accepts a vertex declaration. Render target formats, batching, lighting,
+MSAA and shader keywords can still vary at draw time. A warmup request
+is evidence of work submitted to Unity. The game can still compile new
+pipelines.
 
 ## Build and verification
 
@@ -68,16 +93,20 @@ with Unity's Roslyn 4.1.0.
    local in the disabled AO stub, so the verifier compares resolved local
    signatures and checks that one header difference explicitly. A changed
    type scope requires a forwarding entry in the supplied managed libraries.
-3. [The AA patch](layer.patch) changes one context assignment and six reads
+3. [The renderer patch](layer.patch) changes one context assignment and six reads
    in five methods. [The verifier](verify.py) resolves renumbered metadata
    references and checks all existing fields, attributes, type layouts and
    signatures. The added state consists of two nonserialized instance fields
-   and one private static field. No additional managed dependency is required.
+   and private static settings and warmup data. The verifier checks the
+   exact field and method lists. No additional managed dependency is required.
 
 [CPU fixtures](PolicyTests.cs) use synthetic camera and resource stand-ins
 to exercise the actual policy source. They cover configuration parsing,
 including byte limits and encoding, camera eligibility, fallback, history
 resets, live preset changes and preference preservation.
+The [warmup fixtures](WarmupTests.cs) exercise a second shader arriving
+later, duplicate names, reloading, combined AA settings and a limited time
+budget. These fixtures run outside Unity.
 They do not measure rendered image quality or hardware performance. See the
 [live resize and restart test](../diagnostics/README.md#verifying-the-persistent-taa-override)
 for the separate camera check.

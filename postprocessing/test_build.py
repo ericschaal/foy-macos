@@ -44,7 +44,7 @@ class PostProcessingTests(unittest.TestCase):
         setup, = [k for k in image.methods if image.name(k) == "PostProcessLayer.SetupContext"]
         calls = [key[2] for op, key in image.body(setup)[2] if op in ("call", "callvirt") and key[0] == "method"]
         self.assertLess(calls.index("SetAntialiasing"), calls.index("SetLegacyCameraFlags"))
-        self.assertEqual(image.new_fields, {"m_HasLocalAA", "m_LocalAA", "s_LocalAA"})
+        self.assertEqual(image.new_fields, set.union(*verify.FIELDS.values()))
         self.assertEqual(set(image.additions), set.union(*verify.HELPERS.values()))
 
     def test_policy_with_camera_stand_ins(self):

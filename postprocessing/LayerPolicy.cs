@@ -1,4 +1,4 @@
-// Optional, read-only AA selection for Unity's built-in rendering pipeline.
+// Optional, read-only rendering settings for Unity's built-in pipeline.
 using System;
 using System.IO;
 using System.Text;
@@ -67,22 +67,32 @@ namespace UnityEngine.Rendering.PostProcessing
     public static partial class RuntimeUtilities
     {
         static string s_LocalAA;
+        static bool s_Prewarm;
 
         internal static string LocalAntialiasing()
         {
             if (s_LocalAA == null)
+            {
                 s_LocalAA = Application.platform == RuntimePlatform.OSXPlayer
                     ? ReadLocalAntialiasing(Application.dataPath) : "game";
+                if (s_Prewarm) BeginWarmup(Application.dataPath);
+            }
             return s_LocalAA;
+        }
+
+        static DirectoryInfo GameBundle(string dataPath)
+        {
+            var bundle = new DirectoryInfo(dataPath);
+            while (bundle != null && !bundle.Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
+                bundle = bundle.Parent;
+            return bundle;
         }
 
         static string ReadLocalAntialiasing(string dataPath)
         {
             try
             {
-                var bundle = new DirectoryInfo(dataPath);
-                while (bundle != null && !bundle.Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
-                    bundle = bundle.Parent;
+                var bundle = GameBundle(dataPath);
                 if (bundle == null || bundle.Parent == null)
                     return "game";
                 var file = new FileInfo(Path.Combine(bundle.Parent.FullName, "foy-fixes.json"));
@@ -109,33 +119,38 @@ namespace UnityEngine.Rendering.PostProcessing
 
         static string ParseLocalAntialiasing(string json)
         {
-            // Exactly two fields, in either order. The only possible JSON values
-            // are the integer 1 and a short word. Only Unicode escapes can
-            // represent a letter, so decode them after validating each token.
+            // Version and AA are required. The optional prewarm flag is a literal
+            // Boolean. Capture and validate every member, including escaped keys.
             const string space = @"[ \t\r\n]*";
-            const string word = @"""((?:[a-z]|\\u[0-9a-fA-F]{4}){2,7})""";
-            const string member = word + space + ":" + space + "(?:1|" + word + ")";
+            const string word = @"""(?:[a-z]|\\u[0-9a-fA-F]{4}){2,7}""";
+            const string member = "(" + word + ")" + space + ":" + space + "(1|true|false|" + word + ")";
             const string schema = @"\A" + space + @"\{" + space + member + space +
-                                  "," + space + member + space + @"\}" + space + @"\z";
+                                  "," + space + member + space + "(?:," + space + member + space +
+                                  @")?\}" + space + @"\z";
             var fields = Regex.Match(json, schema);
             if (!fields.Success)
                 return "game";
 
             bool version = false;
+            bool? warm = null;
             string mode = null;
-            for (int i = 1; i <= 3; i += 2)
+            for (int i = 1; i <= 5 && fields.Groups[i].Success; i += 2)
             {
-                string key = Regex.Unescape(fields.Groups[i].Value);
-                var value = fields.Groups[i + 1];
-                if (key == "version" && !value.Success)
+                string key = Regex.Unescape(fields.Groups[i].Value.Trim('"'));
+                string value = fields.Groups[i + 1].Value;
+                if (key == "version" && !version && value == "1")
                     version = true;
-                else if (key == "aa" && value.Success)
-                    mode = Regex.Unescape(value.Value);
+                else if (key == "aa" && mode == null && value[0] == '"')
+                    mode = Regex.Unescape(value.Trim('"'));
+                else if (key == "prewarm" && warm == null && (value == "true" || value == "false"))
+                    warm = value == "true";
                 else
                     return "game";
             }
-            return version && (mode == "taa" || mode == "fxaa" || mode == "smaa" || mode == "off")
-                ? mode : "game";
+            if (!version || !(mode == "game" || mode == "taa" || mode == "fxaa" || mode == "smaa" || mode == "off"))
+                return "game";
+            s_Prewarm = warm == true;
+            return mode;
         }
     }
 }

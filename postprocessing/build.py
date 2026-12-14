@@ -21,7 +21,7 @@ DLL = "Unity.Postprocessing.Runtime.dll"
 ORIGINAL = "0a41d4ecf8a7d47a2c3e97591bfb4bd91152c31f0cc8862c99ac8f00608da5ac"
 UPSTREAM = "a005c573b4d0df8054f6289298bfd3f889fbcb7e3079348ff2a5272fd45053b7"
 BASELINE = "16eef36e9592aa60b7164f29d2a96f49de423ddd8b4401b97b674be2da95f7de"
-MAC_SHA = "d7a0892cf5e62ccc38e583076a7b3be3276800561ffaf7265bccfc674a041595"
+MAC_SHA = "2a1d3c2e733d6c9c4cdb87fab8e9da4a832df8d33f2a02cac567bdd5f30059ed"
 PACKAGE = "com.unity.postprocessing"
 RELEASE = "3.0.1"
 REVISION = "a6dfd0808db2b14acfc32417e8c5c037ff934a28"
@@ -32,6 +32,8 @@ REGISTRY_SHA1 = "00396b87a5656de9c4cb96d87d54134a277089f9"
 LICENSE_SHA = "140eb95f6cdd03ccc425333c094fb97f4d25019f058ff5021959c8743a5989c2"
 PROJECT = HERE / "project.patch"
 POLICY = HERE / "LayerPolicy.cs"
+WARMUP = HERE / "Warmup.cs"
+WARM_TESTS = HERE / "WarmupTests.cs"
 PATCH = HERE / "layer.patch"
 TESTS = HERE / "PolicyTests.cs"
 COMPILER = ("dotnet", "--roll-forward", "Major", runtime.ROSLYN / "csc.dll")
@@ -118,7 +120,7 @@ def test_policy(directory):
     names = ("System.Private.CoreLib", "System.Runtime", "System.Console", "System.Text.RegularExpressions",
              "System.IO.FileSystem", "System.Collections")
     fixture = directory / "Tests.dll"
-    compile_sources(fixture, [POLICY, TESTS], [libs / (name + ".dll") for name in names])
+    compile_sources(fixture, [POLICY, WARMUP, TESTS, WARM_TESTS], [libs / (name + ".dll") for name in names])
     framework = {"name": "Microsoft.NETCore.App", "version": version}
     fixture.with_suffix(".runtimeconfig.json").write_text(json.dumps({"runtimeOptions": {"framework": framework}}))
     with tempfile.TemporaryDirectory(dir=directory, prefix="config with spaces ") as temp:
@@ -130,14 +132,15 @@ def inputs():
                 registry=f"https://packages.unity.com/{PACKAGE}", archive=URL, archive_sha256=ARCHIVE_SHA,
                 registry_sha1=REGISTRY_SHA1, compiler_sha256=runtime.COMPILER_FILES["csc.dll"],
                 project_patch_sha256=runtime.digest(PROJECT), patch_sha256=runtime.digest(PATCH),
-                policy_sha256=runtime.digest(POLICY), fixture_sha256=runtime.digest(TESTS))
+                policy_sha256=runtime.digest(POLICY), fixture_sha256=runtime.digest(TESTS),
+                warmup_sha256=runtime.digest(WARMUP), warmup_fixture_sha256=runtime.digest(WARM_TESTS))
 
 
 def verify_stage(directory=BUILD):
     report = json.loads((directory / "verification.json").read_bytes())
     expected = dict(**inputs(), original_sha256=ORIGINAL, upstream_sha256=UPSTREAM,
                     baseline_sha256=BASELINE, sha256=MAC_SHA, license_sha256=LICENSE_SHA,
-                    exact_baseline_bodies=591, policy_cases=155, changed_methods=sorted(verify.CHANGES),
+                    exact_baseline_bodies=591, policy_cases=182, changed_methods=sorted(verify.CHANGES),
                     field_reads=6, types=144, original_fields=770, attributes=452, method_signatures=603,
                     scripts={"files": 55, "types": 97}, symbols=list(PROJECT_SYMBOLS))
     if (any(report.get(k) != v for k, v in expected.items()) or runtime.digest(MANAGED / DLL) != ORIGINAL
@@ -172,7 +175,7 @@ def main():
         print(f"Matched {count} original executable IL bodies in the project baseline", flush=True)
 
         subprocess.run(["/usr/bin/patch", "-p1", "-F0", "-i", PATCH], cwd=sources, check=True)
-        compile_sources(result, [*ordered, POLICY], refs, PROJECT_SYMBOLS)
+        compile_sources(result, [*ordered, POLICY, WARMUP], refs, PROJECT_SYMBOLS)
         checks = verify.candidate(clean, result)
         cases = test_policy(work)
         report = dict(**inputs(), **checks, original_sha256=ORIGINAL, upstream_sha256=runtime.digest(raw),
@@ -180,10 +183,11 @@ def main():
                       license_sha256=runtime.digest(work / "LICENSE.md"), symbols=PROJECT_SYMBOLS,
                       scripts=records, exact_baseline_bodies=count, policy_cases=cases)
         (work / "verification.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+        print(f"Rendering policy: {cases} cases, SHA-256 {report['sha256']}", flush=True)
         verify_stage(work)
         for filename in ("LICENSE.md", DLL, "verification.json"):
             (work / filename).replace(BUILD / filename)
-        print(f"Verified {cases} synthetic AA policy checks and published {BUILD / DLL}")
+        print(f"Verified {cases} synthetic rendering policy checks and published {BUILD / DLL}")
 
 
 if __name__ == "__main__":
