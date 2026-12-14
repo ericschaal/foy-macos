@@ -44,7 +44,9 @@ static void Exercise(void) {
         if ([child isKindOfClass:NSPopUpButton.class]) menus[child.accessibilityLabel] = (id)child;
         else if ([child isKindOfClass:NSButton.class]) buttons[((NSButton *)child).title] = (id)child;
     }
-    CHECK(buttons.count == 3 && menus.count == 1);
+    CHECK(buttons.count == 4 && menus.count == 1);
+    NSButton *prewarm = buttons[@"Warm up shaders"];
+    CHECK(prewarm.enabled && prewarm.state == NSControlStateValueOn);
     NSPopUpButton *aa = menus[@"Anti-aliasing"];
     CHECK([[aa.itemArray valueForKey:@"representedObject"] isEqual:@[@"game", @"taa", @"fxaa", @"smaa", @"off"]]);
     CHECK([aa.itemArray.firstObject.title isEqual:@"Use game setting"]);
@@ -67,13 +69,23 @@ static void Exercise(void) {
     [buttons[@"Restore Defaults"] performClick:nil];
     CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
     CHECK([aa.selectedItem.representedObject isEqual:@"game"] && !buttons[@"Restore Defaults"].enabled);
+    CHECK(prewarm.state == NSControlStateValueOff);
+    [prewarm performClick:nil];
+    CHECK(buttons[@"Save"].enabled && buttons[@"Restore Defaults"].enabled);
+    [buttons[@"Save"] performClick:nil];
+    CHECK(![store load] && [store.values[@"aa"] isEqual:@"game"] && [store.values[@"prewarm"] boolValue]);
     for (NSString *choice in @[@"fxaa", @"smaa", @"off", @"game"]) {
         Choose(aa, choice);
         CHECK(buttons[@"Save"].enabled);
         [buttons[@"Save"] performClick:nil];
-        CHECK(![store load] && [store.values[@"aa"] isEqual:choice] && !buttons[@"Save"].enabled);
+        CHECK(![store load] && [store.values[@"aa"] isEqual:choice] && [store.values[@"prewarm"] boolValue]);
+        CHECK(!buttons[@"Save"].enabled);
     }
+    [prewarm performClick:nil];
+    [buttons[@"Save"] performClick:nil];
+    CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
     Choose(aa, @"taa");
+    [prewarm performClick:nil];
     [buttons[@"Play"] performClick:nil];
 }
 

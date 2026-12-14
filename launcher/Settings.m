@@ -12,11 +12,20 @@ NSDictionary *FOYDefaults(void) {
 }
 
 BOOL FOYValidSettings(NSDictionary *settings) {
-    if (![settings isKindOfClass:NSDictionary.class] || settings.count != 2) return NO;
+    if (![settings isKindOfClass:NSDictionary.class]) return NO;
+    id prewarm = settings[@"prewarm"];
+    if (settings.count != (prewarm ? 3 : 2) ||
+        (prewarm && CFGetTypeID((__bridge CFTypeRef)prewarm) != CFBooleanGetTypeID())) return NO;
     NSNumber *version = settings[@"version"];
     return [version isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)version) == CFNumberGetTypeID()
         && !CFNumberIsFloatType((__bridge CFNumberRef)version) && [version isEqual:@1]
         && [@[@"game", @"taa", @"fxaa", @"smaa", @"off"] containsObject:settings[@"aa"]];
+}
+
+static NSDictionary *CanonicalSettings(NSDictionary *settings) {
+    if (settings[@"prewarm"] == (__bridge id)kCFBooleanFalse)
+        return @{@"version": @1, @"aa": settings[@"aa"]};
+    return settings;
 }
 
 static int Directory(int parent, const char *path) {
@@ -49,12 +58,13 @@ static NSDictionary *DecodeSettings(NSData *bytes) {
     if (!text || [text hasPrefix:@"\ufeff"] || !FOYValidSettings(settings)) return nil;
     // Foundation collapses duplicate JSON keys and permits trailing commas.
     // No valid key or value in this flat schema contains either separator.
-    if ([text componentsSeparatedByString:@":"].count != 3 || [text componentsSeparatedByString:@","].count != 2)
+    if ([text componentsSeparatedByString:@":"].count != settings.count + 1 ||
+        [text componentsSeparatedByString:@","].count != settings.count)
         return nil;
-    return settings;
+    return CanonicalSettings(settings);
 }
 
-static BOOL Playable(int dir) {
+static BOOL Playable(int dir, BOOL *supportsPrewarm) {
     NSData *appID = ReadFile(dir, "steam_appid.txt", 64, NULL);
     NSString *steam = appID ? [[NSString alloc] initWithData:appID encoding:NSASCIIStringEncoding] : nil;
     if (![[steam stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] isEqual:FOY_STEAM_ID])
@@ -65,6 +75,8 @@ static BOOL Playable(int dir) {
         || ![fixes isKindOfClass:NSDictionary.class] || ![fixes[@"version"] isEqual:@1]
         || fixes[@"aa"] != (__bridge id)kCFBooleanTrue
         || ![manifest[@"arch"] isEqual:@"arm64"] || ![manifest[@"bundle_identifier"] isEqual:FOYPlayerID]) return NO;
+    NSArray *controls = fixes[@"controls"];
+    *supportsPrewarm = [controls isKindOfClass:NSArray.class] && [controls containsObject:@"prewarm"];
     int app = Directory(dir, (FOY_NAME @".app").fileSystemRepresentation);
     if (app < 0) return NO;
     int contents = Directory(app, "Contents");
@@ -122,16 +134,20 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
         struct stat transaction;
         if (!fstatat(dir, ".foy-transaction.json", &transaction, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
             return @"Finish the interrupted upgrade with the converter, then reopen the launcher.";
-        if (!Playable(dir)) return @"Keep the launcher beside the playable game, manifest and Steam app ID.";
+        BOOL supportsPrewarm = NO;
+        if (!Playable(dir, &supportsPrewarm)) return @"Keep the launcher beside the playable game, manifest and Steam app ID.";
         BOOL missing;
         NSData *bytes = ReadFile(dir, fileName, 4096, &missing);
         if (!bytes && !missing) return @"Cannot read foy-fixes.json. Check the file and its permissions.";
         if (!pending) {
             NSDictionary *loaded = missing ? FOYDefaults() : DecodeSettings(bytes);
             if (!FOYValidSettings(loaded)) return @"Check foy-fixes.json. Use the converter to update older settings.";
+            if (!supportsPrewarm && loaded[@"prewarm"]) return @"Update the game with the converter to use shader warm-up.";
+            _supportsPrewarm = supportsPrewarm;
             _snapshot = bytes;
             _values = loaded;
         } else {
+            if (!supportsPrewarm && pending[@"prewarm"]) return @"Update the game with the converter to use shader warm-up.";
             if (!(_snapshot == bytes || [_snapshot isEqualToData:bytes]))
                 return @"Settings changed outside this window. Reopen the launcher to load them.";
             if ([_values isEqual:pending]) return nil;
@@ -148,11 +164,12 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
 
 - (NSString *)load {
     _values = nil;
+    _supportsPrewarm = NO;
     return [self access:nil];
 }
 
 - (NSString *)save:(NSDictionary *)values {
-    if (!_values || !FOYValidSettings(values)) return @"Choose an anti-aliasing option before saving.";
-    return [self access:values];
+    if (!_values || !FOYValidSettings(values)) return @"Check the rendering options before saving.";
+    return [self access:CanonicalSettings(values)];
 }
 @end

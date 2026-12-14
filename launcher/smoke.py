@@ -20,9 +20,10 @@ def main():
         folder = Path(work)
         (folder / ".foy-test-only").touch()
         (folder / "manifest.json").write_text(json.dumps(dict(
-            game=NAME, diagnostic=False, bundle_identifier=identifier, arch="arm64", fixes=dict(version=1, aa=True))))
+            game=NAME, diagnostic=False, bundle_identifier=identifier, arch="arm64",
+            fixes=dict(version=1, aa=True, controls=["aa", "prewarm"]))))
         (folder / "steam_appid.txt").write_text(STEAM_ID + "\n")
-        settings.write(folder, dict(settings.DEFAULTS, aa="taa"))
+        settings.write(folder, dict(settings.DEFAULTS, aa="taa", prewarm=True))
         for app, exe, bundle_id, source, extra in (
             (APP_NAME, "FountainOfYouth", identifier, "Smoke.m", ["-DFOY_STUB"]),
             (APP, EXE, identifier + ".launcher", "Launcher.m", [HERE / "Smoke.m"]),
@@ -41,14 +42,14 @@ def main():
             if receipt.exists():
                 break
             time.sleep(0.05)
-        if settings.read(folder) != {"version": 1, "aa": "taa"}:
-            raise RuntimeError("Play did not save the selected AA override")
+        if settings.read(folder) != {"version": 1, "aa": "taa", "prewarm": True}:
+            raise RuntimeError("Play did not save both rendering options")
         if not receipt.is_file() or json.loads(receipt.read_text()) != []:
             raise RuntimeError("Expected the disposable player to start with zero launch arguments")
         with tempfile.NamedTemporaryFile(prefix="panel-", suffix=".png", dir=scratch, delete=False) as image:
             with (folder / "panel.png").open("rb") as source:
                 shutil.copyfileobj(source, image)
-        print("All five AA choices passed. Play supplied no launch arguments. Panel snapshot:", image.name)
+        print("AA and shader warm-up passed. Play supplied no launch arguments. Panel snapshot:", image.name)
 
 
 if __name__ == "__main__":

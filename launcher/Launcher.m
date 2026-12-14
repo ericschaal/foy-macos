@@ -14,8 +14,8 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     FOYSettings *_store;
     NSWindow *_window;
     NSPopUpButton *_aa;
-    NSButton *_save, *_reset, *_play;
-    NSTextField *_status;
+    NSButton *_prewarm, *_save, *_reset, *_play;
+    NSTextField *_warmupHint, *_status;
 }
 
 - (void)add:(NSView *)view frame:(NSRect)frame {
@@ -25,10 +25,13 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
 
 - (void)select:(NSDictionary *)settings {
     [_aa selectItemAtIndex:[_aa indexOfItemWithRepresentedObject:settings[@"aa"]]];
+    _prewarm.state = [settings[@"prewarm"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
 }
 
 - (NSDictionary *)selected {
-    return @{@"version": @1, @"aa": _aa.selectedItem.representedObject};
+    id mode = _aa.selectedItem.representedObject;
+    if (_prewarm.state == NSControlStateValueOn) return @{@"version": @1, @"aa": mode, @"prewarm": @YES};
+    return @{@"version": @1, @"aa": mode};
 }
 
 - (void)status:(NSString *)message error:(BOOL)error {
@@ -36,6 +39,10 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     _status.stringValue = message;
     BOOL enabled = !_preview && _store.values != nil;
     _aa.enabled = _play.enabled = enabled;
+    _prewarm.enabled = enabled && _store.supportsPrewarm;
+    _warmupHint.stringValue = enabled && !_store.supportsPrewarm ?
+        @"Update the game with the converter to enable this option." :
+        @"May reduce stutter. Loading may take longer.";
     _save.title = _store && !_store.values ? @"Retry" : @"Save";
     _save.enabled = !_preview && (!_store.values || ![_store.values isEqual:self.selected]);
     _reset.enabled = enabled && ![self.selected isEqual:FOYDefaults()];
@@ -43,7 +50,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
 
 - (void)changed:(id)sender {
     [self status:[_store.values isEqual:self.selected] ? @"Sign in to Steam before playing."
-        : @"Play also saves this choice." error:NO];
+        : @"Play also saves these settings." error:NO];
 }
 
 - (void)save:(id)sender {
@@ -56,7 +63,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     }
     if (sender == _reset) [self select:FOYDefaults()];
     NSString *error = [_store save:self.selected];
-    [self status:error ?: @"Saved. This choice applies the next time you play." error:error != nil];
+    [self status:error ?: @"Saved. Changes apply the next time you play." error:error != nil];
 }
 
 - (void)play:(id)sender {
@@ -68,7 +75,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     NSString *error = [_store save:self.selected];
     if (error) { [self status:error error:YES]; return; }
     [self status:@"Opening the game…" error:NO];
-    _aa.enabled = _save.enabled = _reset.enabled = _play.enabled = NO;
+    _aa.enabled = _prewarm.enabled = _save.enabled = _reset.enabled = _play.enabled = NO;
     NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
     config.allowsRunningApplicationSubstitution = NO;
     [NSWorkspace.sharedWorkspace openApplicationAtURL:_store.player configuration:config
@@ -97,7 +104,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
         error = [_store load];
     }
     NSDictionary *values = _store.values ?: FOYDefaults();
-    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 440, 252)
+    _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 440, 310)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
         backing:NSBackingStoreBuffered defer:NO];
     _window.title = @"FOY Launcher";
@@ -106,18 +113,18 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
         [NSWorkspace.sharedWorkspace iconForFile:_store.player.path] :
         [NSImage imageWithSystemSymbolName:@"display" accessibilityDescription:nil]];
     icon.imageScaling = NSImageScaleProportionallyUpOrDown;
-    [self add:icon frame:NSMakeRect(19, 183, 52, 52)];
+    [self add:icon frame:NSMakeRect(19, 241, 52, 52)];
     NSTextField *title = [NSTextField labelWithString:FOY_NAME];
     title.font = [NSFont systemFontOfSize:19 weight:NSFontWeightSemibold];
-    [self add:title frame:NSMakeRect(81, 209, 340, 24)];
+    [self add:title frame:NSMakeRect(81, 267, 340, 24)];
     NSTextField *subtitle = [NSTextField labelWithString:@"The game controls graphics presets and resolution."];
     subtitle.textColor = NSColor.secondaryLabelColor;
-    [self add:subtitle frame:NSMakeRect(81, 186, 340, 18)];
+    [self add:subtitle frame:NSMakeRect(81, 244, 340, 18)];
     NSBox *rule = [NSBox new];
     rule.boxType = NSBoxSeparator;
-    [self add:rule frame:NSMakeRect(24, 168, 392, 1)];
+    [self add:rule frame:NSMakeRect(24, 226, 392, 1)];
 
-    [self add:[NSTextField labelWithString:@"Anti-aliasing"] frame:NSMakeRect(25, 132, 115, 18)];
+    [self add:[NSTextField labelWithString:@"Anti-aliasing"] frame:NSMakeRect(25, 190, 115, 18)];
     _aa = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     _aa.accessibilityLabel = @"Anti-aliasing";
     _aa.target = self;
@@ -128,18 +135,23 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     Option(_aa, @"FXAA", @"fxaa");
     Option(_aa, @"SMAA", @"smaa");
     Option(_aa, @"Off", @"off");
-    [self add:_aa frame:NSMakeRect(150, 126, 269, 28)];
-    [self select:values];
+    [self add:_aa frame:NSMakeRect(150, 184, 269, 28)];
 
     NSTextField *hint = [NSTextField wrappingLabelWithString:
         @"“Use game setting” follows the in-game menu.\nTAA stays active when you switch graphics presets."];
     hint.textColor = NSColor.secondaryLabelColor;
-    [self add:hint frame:NSMakeRect(25, 83, 390, 38)];
+    [self add:hint frame:NSMakeRect(25, 141, 390, 38)];
+    _prewarm = [NSButton checkboxWithTitle:@"Warm up shaders" target:self action:@selector(changed:)];
+    [self add:_prewarm frame:NSMakeRect(24, 110, 390, 20)];
+    _warmupHint = [NSTextField labelWithString:@""];
+    _warmupHint.textColor = NSColor.secondaryLabelColor;
+    [self add:_warmupHint frame:NSMakeRect(44, 87, 370, 18)];
+    [self select:values];
     _status = [NSTextField wrappingLabelWithString:@""];
     _status.font = [NSFont systemFontOfSize:12];
     [self add:_status frame:NSMakeRect(25, 48, 390, 33)];
     _reset = [NSButton buttonWithTitle:@"Restore Defaults" target:self action:@selector(save:)];
-    _reset.toolTip = @"Return anti-aliasing control to the game.";
+    _reset.toolTip = @"Return anti-aliasing control to the game and turn off shader warm-up.";
     [self add:_reset frame:NSMakeRect(18, 14, 146, 32)];
     _save = [NSButton buttonWithTitle:@"Save" target:self action:@selector(save:)];
     [self add:_save frame:NSMakeRect(226, 14, 88, 32)];

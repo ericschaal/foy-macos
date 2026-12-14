@@ -69,7 +69,9 @@ class CommandTests(unittest.TestCase):
             def create(folder, *, launcher, memory):
                 fixture(folder, launcher=launcher)
                 manifest = folder / publish.MANIFEST
-                manifest.write_text(json.dumps(dict(json.loads(manifest.read_text()), memory=memory)))
+                meta = json.loads(manifest.read_text())
+                meta.update(memory=memory, fixes=dict(version=1, aa=True, controls=["aa", "prewarm"]))
+                manifest.write_text(json.dumps(meta))
                 return 1
             job.return_value.build.side_effect = create
             job.return_value.verify.return_value = {"format": 1}
@@ -77,17 +79,26 @@ class CommandTests(unittest.TestCase):
             first = self.invoke(*args)
             self.assertFalse(first["launcher"])
             self.assertEqual((first["memory"], first["fixes"]), ("game", settings.DEFAULTS))
-            self.invoke(*args, "--launcher", "--memory", "compact", "--aa", "taa")
+            self.invoke(*args, "--launcher", "--memory", "compact", "--aa", "taa", "--prewarm")
             kept = self.invoke(*args)
             self.assertTrue(kept["launcher"])
-            self.assertEqual((kept["memory"], kept["fixes"]), ("compact", dict(settings.DEFAULTS, aa="taa")))
+            self.assertEqual((kept["memory"], kept["fixes"]),
+                             ("compact", dict(settings.DEFAULTS, aa="taa", prewarm=True)))
+            off = self.invoke(*args, "--no-prewarm")
+            self.assertEqual(off["fixes"], dict(settings.DEFAULTS, aa="taa"))
+            self.invoke(*args, "--prewarm")
             reset = self.invoke(*args, "--reset", "--no-launcher", "--memory", "game")
             self.assertFalse(reset["launcher"])
             self.assertEqual((reset["memory"], reset["fixes"]), ("game", settings.DEFAULTS))
+            with patch.object(publish.subprocess, "run"):
+                self.invoke("rollback", *self.args)
+            self.assertEqual(settings.read(self.out), kept["fixes"])
 
     def test_json_usage_errors_respect_stdout_contract(self):
         for args in (["fixes", "--aa", "unknown"], ["convert", "--resolution", "1920x1080"],
-                     ["fixes", "--window", "windowed"], ["fixes", "--reset", "--aa", "taa"], ["unsupported"]):
+                     ["fixes", "--window", "windowed"], ["fixes", "--reset", "--aa", "taa"],
+                     ["fixes", "--reset", "--no-prewarm"], ["convert", "--prewarm", "--reset"],
+                     ["unsupported"]):
             output = StringIO()
             with redirect_stdout(output):
                 self.assertEqual(cli.main([*args, "--json"]), 2)
@@ -127,6 +138,35 @@ class CommandTests(unittest.TestCase):
             self.invoke("fixes", *self.args, "--aa", "taa")
             self.assertEqual(self.invoke("fixes", *self.args)["fixes"]["aa"], "taa")
             self.invoke("play", *self.args, "--launcher", success=False)
+            run.assert_not_called()
+            self.invoke("play", *self.args)
+            run.assert_called_once_with(["/usr/bin/open", self.out / APP_NAME], check=True)
+        self.assertEqual(self.invoke("fixes", *self.args, "--reset")["fixes"], settings.DEFAULTS)
+
+    def test_shader_warmup_is_capability_gated_and_preserves_aa(self):
+        fixture(self.out)
+        manifest = self.out / publish.MANIFEST
+        meta = json.loads(manifest.read_text())
+        settings.write(self.out, dict(settings.DEFAULTS, aa="taa"))
+        prior = (self.out / settings.FILE).read_bytes()
+        for controls in (None, ["aa"], "prewarm"):
+            meta["fixes"] = dict(version=1, aa=True)
+            if controls is not None:
+                meta["fixes"]["controls"] = controls
+            manifest.write_text(json.dumps(meta))
+            self.invoke("fixes", *self.args, "--prewarm", success=False)
+            self.assertEqual((self.out / settings.FILE).read_bytes(), prior)
+        meta["fixes"]["controls"] = ["aa", "prewarm"]
+        manifest.write_text(json.dumps(meta))
+        with patch.object(cli.subprocess, "run") as run:
+            on = self.invoke("fixes", *self.args, "--prewarm")
+            self.assertEqual(on["fixes"], dict(settings.DEFAULTS, aa="taa", prewarm=True))
+            self.assertFalse(self.invoke("fixes", *self.args, "--prewarm")["changed"])
+            self.invoke("fixes", *self.args, "--aa", "game")
+            self.assertEqual(settings.read(self.out), dict(settings.DEFAULTS, prewarm=True))
+            self.invoke("fixes", *self.args, "--aa", "fxaa", "--no-prewarm")
+            self.assertEqual(settings.read(self.out), dict(settings.DEFAULTS, aa="fxaa"))
+            self.invoke("fixes", *self.args, "--aa", "taa", "--prewarm")
             run.assert_not_called()
             self.invoke("play", *self.args)
             run.assert_called_once_with(["/usr/bin/open", self.out / APP_NAME], check=True)

@@ -45,14 +45,15 @@ def test(work):
     (player / "Info.plist").write_bytes(plistlib.dumps(dict(
         CFBundleIdentifier=identity, CFBundleExecutable=executable.name, CFBundleName=NAME)))
     (folder / "manifest.json").write_text(json.dumps(
-        dict(game=NAME, diagnostic=False, bundle_identifier=identity, arch="arm64", fixes=dict(version=1, aa=True))))
+        dict(game=NAME, diagnostic=False, bundle_identifier=identity, arch="arm64",
+             fixes=dict(version=1, aa=True, controls=["aa", "prewarm"]))))
     (folder / "steam_appid.txt").write_text(STEAM_ID + "\n")
     with settings.locked(folder):
-        settings.write(folder, dict(settings.DEFAULTS, aa="taa"))
+        settings.write(folder, dict(settings.DEFAULTS, aa="taa", prewarm=True))
         subprocess.run([binary, "--locked"], cwd=folder, check=True)
     subprocess.run([binary], cwd=folder, check=True)
-    if settings.read(folder) != {"version": 1, "aa": "smaa"}:
-        raise ValueError("Launcher and converter disagree on the saved anti-aliasing setting")
+    if settings.read(folder) != {"version": 1, "aa": "smaa", "prewarm": True}:
+        raise ValueError("Launcher and converter disagree on the saved rendering settings")
 
 
 def build(output):

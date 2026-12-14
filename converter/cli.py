@@ -18,10 +18,12 @@ def _output(parser):
 
 
 def _fixes(parser):
-    options = parser.add_mutually_exclusive_group()
-    options.add_argument("--aa", choices=settings.AA,
-                         help="Follow the game preset or override only anti-aliasing")
-    options.add_argument("--reset", action="store_true", help="Return anti-aliasing to the game")
+    parser.add_argument("--aa", choices=settings.AA,
+                        help="Follow the game preset or override only anti-aliasing")
+    parser.add_argument("--prewarm", action=argparse.BooleanOptionalAction, default=None,
+                        help="Warm up shaders at launch. May increase loading time. Off by default")
+    parser.add_argument("--reset", action="store_true",
+                        help="Return anti-aliasing to the game and turn off shader warm-up")
 
 
 class _UsageError(ValueError):
@@ -70,7 +72,10 @@ def parse(argv=None):
         if action == "clean":
             cmd.add_argument("--apply", action="store_true", help="Remove only the recognized artifacts in the preview")
             cmd.add_argument("--captures", action="store_true", help="Include completed raw test frames and shadow planes")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.command in ("convert", "fixes") and args.reset and (args.aa is not None or args.prewarm is not None):
+        parser.error("--reset cannot be combined with --aa, --prewarm or --no-prewarm")
+    return args
 
 
 def direct(args):
@@ -85,10 +90,18 @@ def direct(args):
         report = publish.installed(out)
         legacy = publish.legacy_settings(report)
         initial = settings.read(out, legacy=legacy)
+        capabilities = report.get("fixes", {})
+        if not isinstance(capabilities, dict):
+            raise ValueError("Invalid settings capabilities in the installation manifest")
+        result = initial
         if args.command == "fixes":
-            result = settings.update(initial, aa=args.aa, reset=args.reset)
-            if result["aa"] != "game" and not report.get("fixes", {}).get("aa"):
+            result = settings.update(initial, aa=args.aa, prewarm=args.prewarm, reset=args.reset)
+            if result["aa"] != "game" and not capabilities.get("aa"):
                 raise ValueError("This app predates AA overrides. Run 'foy convert' to update it first.")
+        controls = capabilities.get("controls")
+        if result.get("prewarm") and not (isinstance(controls, list) and "prewarm" in controls):
+            raise ValueError("This app predates shader warm-up. Run 'foy convert' to update it first.")
+        if args.command == "fixes":
             if result != initial:
                 settings.write(out, result, legacy=legacy)
             return dict(fixes=result, changed=result != initial)
@@ -135,7 +148,7 @@ def dispatch(args):
     with settings.locked(build):
         if args.command == "convert":
             return pipeline.convert(game, out, offline=args.offline, launcher=args.launcher, memory=args.memory,
-                                    overrides=dict(aa=args.aa, reset=args.reset))
+                                    overrides=dict(aa=args.aa, prewarm=args.prewarm, reset=args.reset))
         with settings.locked(out):
             source = source_check.verify(game)
             job = pipeline.Pipeline(game, offline=args.offline)

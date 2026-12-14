@@ -1,4 +1,4 @@
-"""Shared configuration for the CLI, optional launcher and camera policy."""
+"""Shared configuration for the CLI, optional launcher and rendering policy."""
 from contextlib import contextmanager
 import fcntl
 import json
@@ -31,10 +31,14 @@ def locked(directory):
 
 
 def validate(value):
-    if (type(value) is not dict or value.keys() != DEFAULTS.keys()
+    if (type(value) is not dict or value.keys() - {"prewarm"} != DEFAULTS.keys()
             or type(value["version"]) is not int or value["version"] != 1
+            or type(value.get("prewarm", False)) is not bool
             or value["aa"] not in AA):
         raise ValueError(f"Invalid or unsupported {FILE}. Preserve it before replacing it.")
+    # Keep the original two-key representation whenever warm-up is off.
+    if value.get("prewarm") is False:
+        return {key: value[key] for key in DEFAULTS}
     return value
 
 
@@ -80,6 +84,8 @@ def read(directory, *, legacy=False):
 def write(directory, value, *, legacy=False):
     """Call under locked(directory) when modifying an existing installation."""
     value = validate(value)
+    if legacy and value.get("prewarm"):
+        raise ValueError("This launcher predates shader warm-up. Run 'foy convert' to update it first.")
     before = _read(directory)
     if before is not None and _decode(before, legacy) == value:
         return
@@ -105,7 +111,14 @@ def write(directory, value, *, legacy=False):
         raise ValueError("Failed to verify saved launcher settings")
 
 
-def update(old, *, aa=None, reset=False):
-    if reset and aa is not None:
-        raise ValueError("Choose --reset or --aa")
-    return validate(DEFAULTS.copy() if reset else dict(old, aa=old["aa"] if aa is None else aa))
+def update(old, *, aa=None, prewarm=None, reset=False):
+    if reset:
+        if aa is not None or prewarm is not None:
+            raise ValueError("Use --reset on its own")
+        return DEFAULTS.copy()
+    result = old.copy()
+    if aa is not None:
+        result["aa"] = aa
+    if prewarm is not None:
+        result["prewarm"] = prewarm
+    return validate(result)

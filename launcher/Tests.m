@@ -21,7 +21,8 @@ int main(void) {
             return 0;
         }
         NSDictionary *custom = @{@"version": @1, @"aa": @"taa"};
-        CHECK(![store load] && [store.values isEqual:custom]);
+        NSDictionary *warm = @{@"version": @1, @"aa": @"taa", @"prewarm": @YES};
+        CHECK(![store load] && store.supportsPrewarm && [store.values isEqual:warm]);
         CHECK([FOYDefaults() isEqual:@{@"version": @1, @"aa": @"game"}]);
         for (NSString *key in @[@"aa", @"version"]) {
             NSMutableDictionary *invalid = [custom mutableCopy];
@@ -33,6 +34,12 @@ int main(void) {
         }
 
         NSString *file = @"foy-fixes.json";
+        NSDictionary *off = @{@"version": @1, @"aa": @"taa", @"prewarm": @NO};
+        CHECK(![store save:off] && [store.values isEqual:custom]);
+        NSData *bytes = [NSData dataWithContentsOfFile:file];
+        CHECK([[NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] isEqual:custom]);
+        CHECK(Write(file, @"{\"prew\\u0061rm\":false,\"aa\":\"taa\",\"version\":1}"));
+        CHECK(![store load] && [store.values isEqual:custom]);
         CHECK(![store save:FOYDefaults()]);
         CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
         CHECK(!unlink(file.fileSystemRepresentation));
@@ -59,6 +66,13 @@ int main(void) {
                                 @"{\"version\":1,\"aa\":null}", @"{\"version\":1,\"aa\":\"taa\",}",
                                 @"{\"version\":1,\"version\":1,\"aa\":\"taa\"}",
                                 @"{\"version\":1,\"aa\":\"off\",\"aa\":\"taa\"}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"prewarm\":1}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"prewarm\":0}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"prewarm\":\"true\"}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"prewarm\":null}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"prewarm\":true,}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"prewarm\":true,\"prew\\u0061rm\":false}",
+                                @"{\"version\":1,\"aa\":\"taa\",\"future\":true}",
                                 @"{\"version\":1,\"aa\":\"game\",\"resolution\":\"game\",\"window\":\"game\"}"]) {
             CHECK(Write(file, raw) && [store load] && [store save:custom]);
             CHECK([[NSData dataWithContentsOfFile:file] isEqualToData:[raw dataUsingEncoding:NSUTF8StringEncoding]]);
@@ -73,12 +87,19 @@ int main(void) {
             @"\"fixes\":{\"version\":1,\"aa\":true},\"bundle_identifier\":\"local.foy.prototype\"}") && [store save:custom]);
         CHECK(Write(@"manifest.json", @"{\"game\":\"" FOY_NAME @"\",\"arch\":\"arm64\",\"diagnostic\":false,"
             @"\"bundle_identifier\":\"local.foy.prototype\"}") && [store save:custom]);
+        CHECK(Write(@"manifest.json", @"{\"game\":\"" FOY_NAME @"\",\"arch\":\"arm64\",\"diagnostic\":false,"
+            @"\"fixes\":{\"version\":1,\"aa\":true,\"controls\":[\"aa\"]},\"bundle_identifier\":\"local.foy.prototype\"}"));
+        CHECK([store save:warm] && ![store load] && !store.supportsPrewarm);
+        CHECK([store save:warm] && ![store save:custom] && ![store load] && [store.values isEqual:custom]);
         CHECK([manifest writeToFile:@"manifest.json" atomically:YES]);
         CHECK(Write(@"steam_appid.txt", @"wrong") && [store save:custom]);
         CHECK(Write(@"steam_appid.txt", FOY_STEAM_ID @"\n") && ![store load]);
         NSMutableDictionary *settings = [custom mutableCopy];
         for (NSString *aa in @[@"game", @"taa", @"off", @"fxaa", @"smaa"]) {
             settings[@"aa"] = aa;
+            [settings removeObjectForKey:@"prewarm"];
+            CHECK(![store save:settings] && ![store load] && [store.values isEqual:settings]);
+            settings[@"prewarm"] = @YES;
             CHECK(![store save:settings] && ![store load] && [store.values isEqual:settings]);
         }
     }

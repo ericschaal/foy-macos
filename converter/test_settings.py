@@ -26,6 +26,34 @@ class SettingsTest(unittest.TestCase):
             self.assertEqual(s.read(self.folder), s.DEFAULTS)
         self.assertEqual(user.read_text(), '{"Antialiasing": 0, "other": 27}')
 
+    def test_shader_warmup_is_independent_and_off_is_canonical(self):
+        on = s.update(s.DEFAULTS, prewarm=True)
+        self.assertIs(on["prewarm"], True)
+        self.assertEqual(s.DEFAULTS, {"version": 1, "aa": "game"})
+        with s.locked(self.folder):
+            s.write(self.folder, on)
+            s.write(self.folder, s.update(s.read(self.folder), aa="taa"))
+            self.assertEqual(s.read(self.folder), dict(on, aa="taa"))
+            off = s.update(s.read(self.folder), prewarm=False)
+            s.write(self.folder, off)
+        self.assertEqual(json.loads(self.file.read_bytes()), {"version": 1, "aa": "taa"})
+        self.file.write_bytes(b'{"prew\\u0061rm":false,"aa":"taa","version":1}')
+        self.assertEqual(s.read(self.folder), off)
+        self.assertEqual(s.update(on, reset=True), s.DEFAULTS)
+        for choice in (True, False):
+            with self.assertRaises(ValueError):
+                s.update(on, prewarm=choice, reset=True)
+
+    def test_shader_warmup_rejects_non_booleans_and_duplicate_keys(self):
+        for value in (0, 1, 1.0, "true", "false", None, [], {}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                s.validate(dict(s.DEFAULTS, prewarm=value))
+        raw = b'{"version":1,"aa":"game","prewarm":true,"prew\\u0061rm":false}'
+        self.file.write_bytes(raw)
+        with self.assertRaises(ValueError):
+            s.write(self.folder, s.DEFAULTS)
+        self.assertEqual(self.file.read_bytes(), raw)
+
     def test_do_not_clobber_invalid_linked_or_future_settings(self):
         other = self.folder / "other"
         other.write_text(json.dumps(s.DEFAULTS))
@@ -54,6 +82,8 @@ class SettingsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.read(self.folder)
         self.assertEqual(s.read(self.folder, legacy=True), dict(s.DEFAULTS, aa="taa"))
+        with self.assertRaises(ValueError):
+            s.write(self.folder, dict(s.DEFAULTS, prewarm=True), legacy=True)
         with self.assertRaises(ValueError):
             s.write(self.folder, s.DEFAULTS)
         self.assertEqual(json.loads(self.file.read_bytes()), old)
