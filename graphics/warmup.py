@@ -33,10 +33,50 @@ def _ref(file, ref):
     return (file.externals[index-1].path if index else file.name, ref["m_PathID"])
 
 
+def _compressed_layout(mesh):
+    """Reconstruct only the single-stream static layout from Unity 2022.3.7f1.
+
+    CompressedMesh::Decompress starts from VertexAttributeFormats::kDefault.
+    Each UV nibble uses bit 2 for presence and bits 0–1 for dimension minus
+    one. Mesh::ResizeVertices can split skinned or blend-shape streams.
+    Restrict inference to XYZ, normal, tangent and one or two float2 UVs.
+    """
+    packed = mesh.get("m_CompressedMesh")
+    vertex = mesh["m_VertexData"]
+    if (not packed or mesh["m_MeshCompression"] not in (1, 2, 3)
+            or vertex["m_VertexCount"] or vertex["m_DataSize"] or mesh["m_IndexBuffer"]
+            or len(vertex["m_Channels"]) != 14 or any(any(c.values()) for c in vertex["m_Channels"])
+            or any(mesh["m_StreamData"].values()) or any(mesh["m_Shapes"].values())
+            or mesh["m_BindPose"] or mesh["m_BoneNameHashes"] or mesh["m_RootBoneNameHash"] or mesh["m_BonesAABB"]
+            or mesh["m_VariableBoneCountWeights"]["m_Data"]):
+        return None
+
+    uv = {0x5: 1, 0x55: 2}.get(packed["m_UVInfo"])
+    count = packed["m_Vertices"]["m_NumItems"] // 3
+    indices = packed["m_Triangles"]["m_NumItems"]
+    if (not uv or count <= 0 or indices <= 0 or indices % 3
+            or sum(s["indexCount"] for s in mesh["m_SubMeshes"]) != indices):
+        return None
+    expected = dict(m_Vertices=3 * count, m_Normals=2 * count, m_NormalSigns=count,
+                    m_Tangents=2 * count, m_TangentSigns=2 * count, m_UV=2 * uv * count,
+                    m_FloatColors=0, m_Weights=0, m_BoneIndices=0, m_Triangles=indices)
+    for key, items in expected.items():
+        vector = packed[key]
+        bits = vector["m_BitSize"]
+        if (vector["m_NumItems"] != items or (items and not 1 <= bits <= 32)
+                or len(vector["m_Data"]) != (items * bits + 7) // 8):
+            return None
+    # Float32 (format zero) survives VertexUtility::CalcChannelLayoutForCaps.
+    channels = [(0, 3), (1, 3), (2, 4)] + [(4 + i, 2) for i in range(uv)]
+    return bytes(x for attribute, width in channels for x in (attribute, 0, width, 0)).hex()
+
+
 def layout(mesh):
     """The Metal PSO path uses the authored stride for stream zero only."""
-    if mesh["m_MeshCompression"] or any(s["topology"] != 0 for s in mesh["m_SubMeshes"]):
+    if not mesh["m_SubMeshes"] or any(s["topology"] != 0 for s in mesh["m_SubMeshes"]):
         return None
+    if mesh["m_MeshCompression"]:
+        return _compressed_layout(mesh)
     packed = bytearray()
     offset = 0
     # ChannelInfo stores flags above the low four dimension bits.
@@ -286,7 +326,7 @@ def build(data: Path, destination: Path):
     count = len(build_settings["scenes"])
     if not 0 < count <= 63:
         raise ValueError("Scene count outside supported warmup bitmask")
-    stats = Counter(references=0, covered_references=0)
+    stats = Counter(references=0, covered_references=0, compressed_references=0)
     skipped, other = Counter(), Counter()
     scenes = []
     for index in range(count):
@@ -294,7 +334,7 @@ def build(data: Path, destination: Path):
         gc.collect()
     meshes, materials, shaders, duplicates = _catalog(data, scenes)
     weights, masks = Counter(), Counter()
-    combinations, common = set(), set()
+    combinations, common, compressed = set(), set(), set()
     for index, uses in enumerate(scenes):
         for (mesh, mat, *flags), n in uses.items():
             packed, reason = meshes.get(mesh, (None, "missing_mesh"))
@@ -316,6 +356,9 @@ def build(data: Path, destination: Path):
                 continue
             if label in duplicates:
                 common.update(rows)
+            if reason == "compressed_mesh":
+                compressed.add(mesh)
+                stats["compressed_references"] += n
             stats["covered_references"] += n
             combinations.add((mat, packed))
             for key in rows:
@@ -327,5 +370,6 @@ def build(data: Path, destination: Path):
     return dict(stats, rows=len(weights), bytes=len(payload), sha256=sha256(payload).hexdigest(),
                 scenes=count, scene_rows=[sum(bool(m & (1 << i)) for m in masks.values()) for i in range(count)],
                 material_combinations=len(combinations), shared_name_rows=len(common),
+                compressed_meshes=len(compressed),
                 skipped=dict(skipped), backend="metal-async",
                 other_renderers=dict(other), pass_rows=dict(sorted(Counter(str(row[0]) for row in weights).items())))

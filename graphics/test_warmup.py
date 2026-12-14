@@ -17,6 +17,25 @@ def mesh(*channels, compression=0):
                 m_VertexData=dict(m_Channels=attrs))
 
 
+def compressed_mesh(uv=1, count=7, quality=2):
+    def packed(n, bits=8):
+        return dict(m_NumItems=n, m_BitSize=bits, m_Data=[0] * ((n * bits + 7) // 8))
+
+    shape = mesh(*[(0, 0, 0, 0)] * 14, compression=quality)
+    shape["m_SubMeshes"][0]["indexCount"] = 6
+    shape["m_VertexData"].update(m_VertexCount=0, m_DataSize=[])
+    shape.update(m_IndexBuffer=[], m_StreamData=dict(path="", size=0, offset=0),
+                 m_Shapes=dict(channels=[], vertices=[]), m_BindPose=[], m_BonesAABB=[],
+                 m_VariableBoneCountWeights=dict(m_Data=[]), m_BoneNameHashes=[], m_RootBoneNameHash=0)
+    shape["m_CompressedMesh"] = dict(
+        m_Vertices=packed(3 * count, 16), m_Normals=packed(2 * count), m_NormalSigns=packed(count, 1),
+        m_Tangents=packed(2 * count), m_TangentSigns=packed(2 * count, 1),
+        m_UV=packed(2 * count * uv, 10), m_UVInfo=0x5 if uv == 1 else 0x55,
+        m_Weights=packed(0, 0), m_BoneIndices=packed(0, 0), m_FloatColors=packed(0, 0),
+        m_Triangles=packed(6, 3))
+    return shape
+
+
 def shader(name, tag, vertex, fragment, *, metal=True, channels=((0, 13),)):
     names = sorted({key for stage in (vertex, fragment) for tier in stage for keys in tier for key in keys})
 
@@ -53,6 +72,51 @@ class LayoutTests(unittest.TestCase):
                       mesh((0, 3, 0, 4)), mesh((0, 3, 0, 0), (0, 2, 0, 1)), mesh((1, 3, 0, 0)), mesh((13, 1, 0, 0)),
                       mesh((0, 0, 0, 0), (0, 3, 0, 0))):
             self.assertIsNone(w.layout(shape))
+
+    def test_compressed_static_mesh_uses_unpacked_floats_and_skips_color(self):
+        first = "00000300010003000200040004000200"
+        for quality in (1, 2, 3):
+            self.assertEqual(w.layout(compressed_mesh(quality=quality)), first)
+            self.assertEqual(w.layout(compressed_mesh(2, 19, quality)), first + "05000200")
+
+    def test_invalid_compressed_vectors_and_unknown_uv_dimensions_are_excluded(self):
+        for field in ("m_Vertices", "m_Normals", "m_Tangents", "m_NormalSigns", "m_TangentSigns",
+                      "m_UV", "m_Triangles", "m_FloatColors", "m_Weights", "m_BoneIndices"):
+            with self.subTest(field=field):
+                shape = compressed_mesh()
+                shape["m_CompressedMesh"][field]["m_NumItems"] += 1
+                self.assertIsNone(w.layout(shape))
+        for info in (0, 4, 6, 0x50, 0x555, 0x55, 0xD):
+            shape = compressed_mesh()
+            shape["m_CompressedMesh"]["m_UVInfo"] = info
+            self.assertIsNone(w.layout(shape))
+        for bits in (0, 33):
+            shape = compressed_mesh()
+            shape["m_CompressedMesh"]["m_NormalSigns"]["m_BitSize"] = bits
+            self.assertIsNone(w.layout(shape))
+        shape = compressed_mesh()
+        shape["m_CompressedMesh"]["m_UV"]["m_Data"].pop()
+        self.assertIsNone(w.layout(shape))
+        self.assertIsNone(w.layout(compressed_mesh(count=0)))
+        self.assertIsNone(w.layout(compressed_mesh(quality=4)))
+
+    def test_compressed_skin_blend_shapes_and_conflicting_streams_are_excluded(self):
+        for key, value in (("m_BindPose", [1]), ("m_BoneNameHashes", [1]), ("m_BonesAABB", [1]),
+                           ("m_RootBoneNameHash", 1), ("m_SubMeshes", [dict(topology=0, indexCount=3)]),
+                           ("m_VariableBoneCountWeights", dict(m_Data=[1])), ("m_IndexBuffer", [1]),
+                           ("m_StreamData", dict(size=1)), ("m_Shapes", dict(channels=[1])),
+                           ("m_SubMeshes", [dict(topology=1)]), ("m_SubMeshes", [])):
+            with self.subTest(field=key):
+                shape = compressed_mesh()
+                shape[key] = value
+                self.assertIsNone(w.layout(shape))
+        for key, value in (("m_DataSize", [1]), ("m_VertexCount", 1), ("m_Channels", [dict(dimension=3)])):
+            shape = compressed_mesh()
+            shape["m_VertexData"][key] = value
+            self.assertIsNone(w.layout(shape))
+        shape = compressed_mesh()
+        shape["m_VertexData"]["m_Channels"][4]["stream"] = 1
+        self.assertIsNone(w.layout(shape))
 
 
 class VariantTests(unittest.TestCase):
@@ -125,7 +189,8 @@ class BuilderTests(unittest.TestCase):
         objects = {"example.assets": self.assets, "globalgamemanagers": self.settings}.get(name, {})
         if name in ("level0", "level2"):
             materials = [ref(2, 1)] if name == "level2" else [ref(2, 1), ref(3, 1), ref(0)]
-            objects = {1: obj("MeshFilter", dict(m_GameObject=ref(4), m_Mesh=ref(1, 1))),
+            mesh_id = 4 if name == "level2" and 4 in self.assets else 1
+            objects = {1: obj("MeshFilter", dict(m_GameObject=ref(4), m_Mesh=ref(mesh_id, 1))),
                        2: obj("MeshRenderer", dict(m_GameObject=ref(4), m_Enabled=True,
                           m_Materials=materials, m_StaticBatchInfo=dict(subMeshCount=0),
                           m_AdditionalVertexStreams=ref(0), m_LightmapIndex=65535,
@@ -154,6 +219,16 @@ class BuilderTests(unittest.TestCase):
         report = self.plan()
         self.assertEqual(report["skipped"]["ambiguous_shader"], 2)
         self.assertEqual(self.target.read_text(), "1\t0\tA\t00000300\t\n")
+
+    def test_compressed_inference_and_skips_are_counted_separately(self):
+        self.assets[1] = obj("Mesh", compressed_mesh())
+        self.assets[4] = obj("Mesh", compressed_mesh(quality=4))
+        report = self.plan()
+        self.assertEqual(report["compressed_meshes"], 1)
+        self.assertEqual(report["compressed_references"], 2)
+        self.assertEqual(report["covered_references"], 2)
+        self.assertEqual(report["skipped"]["compressed_mesh"], 1)
+        self.assertEqual(self.target.read_text().count("00000300010003000200040004000200"), 2)
 
     def test_parallel_path_supports_instance_probes_and_skips_procedural_draws(self):
         for flags, safe in ((["INSTANCING_ON", "LIGHTPROBE_SH"], True),
