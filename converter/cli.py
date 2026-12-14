@@ -160,6 +160,7 @@ def dispatch(args):
                     if recorded.get(key) != report[key]:
                         raise ValueError(f"Verification receipt mismatch: {key}")
             return dict(verified=True, app=str(out / APP_NAME), crossplay=report["crossplay"],
+                        warmup=report.get("warmup"),
                         hardware=args.gpu, native_files=len(report["compatibility"]["bundle"]["native"]))
 
 

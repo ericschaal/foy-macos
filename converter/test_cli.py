@@ -1,5 +1,6 @@
 """No game, GUI, account, network or GPU required."""
 from contextlib import redirect_stdout, redirect_stderr
+import hashlib
 from io import StringIO
 import json
 from pathlib import Path
@@ -224,3 +225,25 @@ class CommandTests(unittest.TestCase):
         for bad in ([], ok[:1], ok + [ok[0]], [ok[0], dict(ok[1], error="failed")], [dict(ok[1], job=0)]):
             with self.assertRaises(ValueError):
                 verify(bad)
+
+    def test_shader_plan_must_match_declared_capability_and_receipt(self):
+        resources = self.out / APP_NAME / "Contents/Resources"
+        resources.mkdir(parents=True)
+        path = resources / "FOYWarmup.tsv"
+        old = dict(fixes=dict(controls=["aa"]))
+        self.assertIsNone(pipeline._warmup(self.out, old, scenes=2))
+        payload = b"1\t4\tExample\t00000300\tLIGHT\n"
+        meta = dict(rows=1, scenes=2, scene_rows=[1, 0], sha256=hashlib.sha256(payload).hexdigest(),
+                    bytes=len(payload), covered_references=3, references=4)
+        current = dict(fixes=dict(controls=["aa", "prewarm"]), warmup=meta)
+        with self.assertRaises(ValueError):
+            pipeline._warmup(self.out, current, scenes=2)
+        path.write_bytes(payload)
+        self.assertEqual(pipeline._warmup(self.out, current, scenes=2)["rows"], 1)
+        for manifest in (old, dict(current, warmup=dict(meta, rows=2)), dict(current, warmup=dict(meta, scenes=1)),
+                         dict(current, warmup=dict(meta, covered_references=5)), dict(current, warmup=None)):
+            with self.assertRaises(ValueError):
+                pipeline._warmup(self.out, manifest, scenes=2)
+        path.write_bytes(payload.replace(b"LIGHT", b"OTHER"))
+        with self.assertRaises(ValueError):
+            pipeline._warmup(self.out, current, scenes=2)

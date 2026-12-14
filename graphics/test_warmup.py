@@ -1,0 +1,210 @@
+"""Synthetic Unity materials and player tables, with no game, compiler or GPU."""
+from collections import Counter
+from hashlib import sha256
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from . import warmup as w
+
+
+def mesh(*channels, compression=0):
+    attrs = [dict(format=f, dimension=d, offset=o, stream=s) for f, d, o, s in channels]
+    return dict(m_MeshCompression=compression, m_SubMeshes=[dict(topology=0)],
+                m_VertexData=dict(m_Channels=attrs))
+
+
+def shader(name, tag, vertex, fragment, *, metal=True, channels=((0, 13),)):
+    names = sorted({key for stage in (vertex, fragment) for tier in stage for keys in tier for key in keys})
+
+    def program(stage, kind):
+        return dict(m_PlayerSubPrograms=[
+            [dict(m_BlobIndex=0, m_GpuProgramType=kind, m_KeywordIndices=[names.index(k) for k in keys])
+             for keys in tier] for tier in stage])
+
+    state = dict(m_Tags=dict(tags=[("LIGHTMODE", tag)]))
+    row = dict(m_Type=0, m_State=state, progVertex=program(vertex, 23 if metal else 15),
+               progFragment=program(fragment, 24 if metal else 17))
+    tree = dict(m_Name=name, m_KeywordNames=names, m_SubShaders=[dict(m_Passes=[row])])
+    blob = w.unityblob.write_program(dict(version=w.unityblob.VERSION, type=23, stats=[0]*4, keywords=[],
+                                         code=b"shader", sourceMap=0, channels=channels, tail=b""))
+    chunk = w.unityblob.pack_entries([blob])
+    compressed = w.lz4.block.compress(chunk, store_size=False)
+    return dict(platforms=[4, 14] if metal else [4], m_ParsedForm=tree,
+                compressedBlob=list(compressed), offsets=[[], [0]], compressedLengths=[[], [len(compressed)]],
+                decompressedLengths=[[], [len(chunk)]])
+
+
+def candidates(tree, keys=(), *, procedural=False, cast=1, receive=1, lights=(), disabled=()):
+    material = dict(m_ValidKeywords=keys, m_EnableInstancingVariants=False, disabledShaderPasses=disabled)
+    return set(w.variants(w.passes(tree["m_ParsedForm"]), material, cast, receive, 0, lights, procedural))
+
+
+class LayoutTests(unittest.TestCase):
+    def test_packed_channels_preserve_precision_and_skip_unused_attributes(self):
+        shape = mesh((0, 3, 0, 0), (1, 0x34, 12, 0), (1, 4, 20, 0), (0, 0, 0, 0), (0, 2, 0, 1))
+        self.assertEqual(w.layout(shape), "00000300010104000201040004000201")
+
+    def test_reject_partial_or_unrepresentable_streams(self):
+        for shape in (mesh(), mesh((0, 3, 0, 0), compression=1), mesh((0, 3, 4, 0)),
+                      mesh((0, 3, 0, 4)), mesh((1, 3, 0, 0)), mesh((13, 1, 0, 0)),
+                      mesh((0, 0, 0, 0), (0, 3, 0, 0))):
+            self.assertIsNone(w.layout(shape))
+
+
+class VariantTests(unittest.TestCase):
+    def test_exact_stage_intersection_and_material_features(self):
+        vs = [[["DIRECTIONAL"], ["DIRECTIONAL", "SHADOWS_SCREEN"]]]
+        fs = [[["DIRECTIONAL", "DETAIL"], ["DIRECTIONAL", "SHADOWS_SCREEN", "DETAIL"],
+               ["DIRECTIONAL", "ALTERNATE"]]]
+        tree = shader("A", "ForwardBase", vs, fs)
+        self.assertEqual(candidates(tree, ["DETAIL"]), {
+            (4, ("DETAIL", "DIRECTIONAL")), (4, ("DETAIL", "DIRECTIONAL", "SHADOWS_SCREEN"))})
+        self.assertFalse(candidates(tree, ["DETAIL", "ALTERNATE"]))
+        self.assertFalse(candidates(tree, ["DETAIL"], cast=3))
+        self.assertFalse(candidates(tree, ["DETAIL"], disabled=["ForwardBase"]))
+        self.assertEqual(candidates(tree, ["DETAIL"], receive=0), {(4, ("DETAIL", "DIRECTIONAL"))})
+
+    def test_reject_cross_tier_matches_stripped_and_wrong_platform(self):
+        self.assertFalse(candidates(shader("A", "", [[[]], []], [[], [[]]])))
+        self.assertFalse(candidates(shader("A", "", [[[]]], [[[]]], metal=False)))
+        self.assertFalse(candidates(shader("A", "Deferred", [[[]]], [[[]]])))
+
+    def test_invariant_legacy_mode_and_required_lod_per_stage(self):
+        tree = shader("A", "ShadowCaster", [[["SHADOWS_DEPTH", "LOD_FADE_PERCENTAGE"],
+                                            ["SHADOWS_DEPTH", "LOD_FADE_CROSSFADE"]]],
+                      [[["SHADOWS_DEPTH", "FIXED"]]])
+        self.assertEqual(candidates(tree), {(8, ("FIXED", "LOD_FADE_PERCENTAGE", "SHADOWS_DEPTH"))})
+        self.assertFalse(candidates(tree, cast=0))
+
+    def test_forward_add_uses_authored_lights_and_gpui_needs_procedural_variant(self):
+        stage = [[["POINT"], ["SPOT"], ["POINT", "PROCEDURAL_INSTANCING_ON"]]]
+        tree = shader("A", "FORWARDADD", stage, stage)
+        self.assertFalse(candidates(tree))
+        self.assertFalse(candidates(tree, lights=["SPOT"], procedural=True))
+        self.assertEqual(candidates(tree, lights=["POINT"], procedural=True),
+                         {(5, ("POINT", "PROCEDURAL_INSTANCING_ON"))})
+
+    def test_lower_subshader_does_not_strip_material_features(self):
+        tree = shader("A", "", [[[], ["DETAIL"]]], [[[]]])
+        lower = shader("A", "", [[[]]], [[[]]])
+        tree["m_ParsedForm"]["m_SubShaders"].extend(lower["m_ParsedForm"]["m_SubShaders"])
+        self.assertEqual(candidates(tree, ["DETAIL"]), {(0, ("DETAIL",))})
+
+
+def obj(kind, tree):
+    return SimpleNamespace(type=SimpleNamespace(name=kind), read_typetree=lambda: tree,
+                           get_raw_data=lambda: json.dumps(tree, sort_keys=True).encode())
+
+
+def ref(pid, file=0):
+    return dict(m_FileID=file, m_PathID=pid)
+
+
+class BuilderTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="Warm plan ")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.data = self.root / "Data"
+        self.data.mkdir()
+        (self.data / "example.assets").touch()
+        self.target = self.root / "output" / "plan.tsv"
+        self.settings = {1: obj("BuildSettings", dict(scenes=["First", "Empty", "Third"]))}
+        self.assets = {1: obj("Mesh", mesh((0, 3, 0, 0)))}
+        for idx, name in [(2, "Z surface"), (3, "A")]:
+            self.assets[idx] = obj("Material", dict(m_Shader=ref(idx+10), m_ValidKeywords=[],
+                                                  m_EnableInstancingVariants=False, disabledShaderPasses=[]))
+            self.assets[idx+10] = obj("Shader", shader(name, "", [[[]]], [[[]]]))
+        self.assets[42] = self.assets[12]
+
+    def load(self, path):
+        name = Path(path).name
+        objects = {"example.assets": self.assets, "globalgamemanagers": self.settings}.get(name, {})
+        if name in ("level0", "level2"):
+            materials = [ref(2, 1)] if name == "level2" else [ref(2, 1), ref(3, 1), ref(0)]
+            objects = {1: obj("MeshFilter", dict(m_GameObject=ref(4), m_Mesh=ref(1, 1))),
+                       2: obj("MeshRenderer", dict(m_GameObject=ref(4), m_Enabled=True,
+                          m_Materials=materials, m_StaticBatchInfo=dict(subMeshCount=0),
+                          m_AdditionalVertexStreams=ref(0), m_LightmapIndex=65535,
+                          m_CastShadows=1, m_ReceiveShadows=1, m_LightProbeUsage=0))}
+        file = SimpleNamespace(name=name, objects=objects, externals=[SimpleNamespace(path="example.assets")])
+        return SimpleNamespace(file=file)
+
+    def plan(self):
+        with patch.object(w.UnityPy, "load", side_effect=self.load), patch.object(w, "_bindings", return_value={}):
+            return w.build(self.data, self.target)
+
+    def test_stable_ranking_identical_duplicates_union_scene_mask_and_empty_keywords(self):
+        report = self.plan()
+        payload = b"5\t0\tZ surface\t00000300\t\n1\t0\tA\t00000300\t\n"
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertEqual(report["sha256"], sha256(payload).hexdigest())
+        self.assertEqual(report["references"], 4)
+        self.assertEqual(report["covered_references"], 3)
+        self.assertEqual(report["material_combinations"], 2)
+        self.assertEqual(report["skipped"], {"unassigned": 1})
+        self.assertEqual(report["scene_rows"], [2, 0, 1])
+        self.assertEqual(self.plan(), report)
+
+    def test_conflicting_names_skip_all_references(self):
+        self.assets[42] = obj("Shader", shader("Z surface", "", [[["DIFFERENT"]]], [[[]]]))
+        report = self.plan()
+        self.assertEqual(report["skipped"]["ambiguous_shader"], 2)
+        self.assertEqual(self.target.read_text(), "1\t0\tA\t00000300\t\n")
+
+    def test_same_name_intersects_actual_keywords_and_vertex_channels(self):
+        self.assets[42] = obj("Shader", shader("Z surface", "", [[[], ["DETAIL"]]], [[[]]]))
+        report = self.plan()
+        self.assertEqual(report["shared_name_rows"], 1)
+        self.assertEqual(report["covered_references"], 3)
+        self.assets[42] = obj("Shader", shader("Z surface", "", [[[]]], [[[]]], channels=((1, 13),)))
+        self.assertEqual(self.plan()["skipped"]["ambiguous_shader"], 2)
+
+    def test_duplicate_without_metal_is_not_safe_even_with_same_pass(self):
+        self.assets[42] = obj("Shader", shader("Z surface", "", [[[]]], [[[]]], metal=False))
+        self.assertEqual(self.plan()["skipped"]["ambiguous_shader"], 2)
+
+    def test_failure_does_not_replace_old_plan_or_follow_a_link(self):
+        self.plan()
+        before = self.target.read_bytes()
+        self.assets[13] = obj("Shader", shader("A\tB", "", [[[]]], [[[]]]))
+        with self.assertRaises(ValueError):
+            self.plan()
+        self.assertEqual(self.target.read_bytes(), before)
+        self.assets[13] = obj("Shader", shader("A", "", [[[]]], [[[]]]))
+        alias = self.root / "alias"
+        alias.symlink_to(self.target)
+        self.target = alias
+        with self.assertRaises(ValueError):
+            self.plan()
+        self.assertEqual(alias.read_bytes(), before)
+
+    def test_empty_or_malformed_plan_is_rejected(self):
+        for key in (None, (0, "A", "00000300", ("bad keyword",)), (0, "A\n", "00000300", ())):
+            counts = Counter() if key is None else Counter({key: 1})
+            with self.assertRaises(ValueError):
+                w._serialize(counts, counts)
+
+    def test_runtime_limits_are_inclusive_and_count_utf8_bytes_separately(self):
+        def encode(n, name=lambda i: str(i)):
+            rows = {(4, name(i), "00000300", ()): 1 for i in range(n)}
+            return w._serialize(rows, rows)
+
+        self.assertEqual(encode(8192).count(b"\n"), 8192)
+        with self.assertRaisesRegex(ValueError, "row count"):
+            encode(8193)
+        overhead = len(encode(1)) - 2  # Exclude name and newline.
+        self.assertEqual(len(encode(1, lambda i: "a" * (1024 - overhead))), 1025)
+        with self.assertRaisesRegex(ValueError, "line"):
+            encode(1, lambda i: "a" * (1025 - overhead))
+        # Nine-byte unique prefix and two-byte letters make 1024 bytes including LF.
+        def padded(i):
+            return f"{i:09d}" + "é" * ((1024 - overhead - 10) // 2)
+
+        self.assertEqual(len(encode(1024, padded)), 1024 * 1024)
+        with self.assertRaisesRegex(ValueError, "byte"):
+            encode(1025, padded)

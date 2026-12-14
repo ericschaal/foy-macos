@@ -20,7 +20,8 @@ TESTS = (
     "compatibility.test_audit", "compatibility.test_mesh_access", "compatibility.test_managed_mesh",
     "compatibility.test_gpui", "diagnostics.test_lobby", "diagnostics.test_host",
     "diagnostics.test_crossplay", "diagnostics.test_errors", "diagnostics.test_flicker", "diagnostics.test_pan",
-    "diagnostics.test_performance", "diagnostics.test_warm_timing", "diagnostics.test_shimmer", "diagnostics.test_shadow_trace",
+    "diagnostics.test_performance", "diagnostics.test_warm_timing", "diagnostics.test_shimmer",
+    "diagnostics.test_shadow_trace", "graphics.test_warmup",
     "diagnostics.test_cascade_edge", "diagnostics.test_overrides", "input.test_build",
     "text.test_build", "postprocessing.test_build", "renderer.test_camera_fixture",
     "renderer.test_check", "renderer.test_companions", "renderer.test_daylight", "renderer.test_water",
@@ -60,6 +61,29 @@ def _links():
     if not seen or len(seen) != len(jobs):
         raise ValueError("Incomplete Metal link results")
     return len(seen)
+
+
+def _warmup(directory, manifest, *, scenes):
+    """Check that the signed local plan and the advertised player feature agree."""
+    plan = directory / APP_NAME / "Contents/Resources/FOYWarmup.tsv"
+    controls = manifest.get("fixes", {}).get("controls", [])
+    if "prewarm" not in controls and "warmup" not in manifest and not os.path.lexists(plan):
+        return None  # Older conversions have no plan.
+    meta = manifest.get("warmup")
+    if ("prewarm" not in controls or not isinstance(meta, dict) or not plan.is_file()
+            or plan.is_symlink() or plan.stat().st_size > 1024 * 1024):
+        raise ValueError("Missing or unexpected Metal warmup plan")
+    payload = plan.read_bytes()
+    rows = payload.splitlines()
+    counts = meta.get("scene_rows")
+    covered, total = meta.get("covered_references"), meta.get("references")
+    if (len(payload) != meta.get("bytes") or hashlib.sha256(payload).hexdigest() != meta.get("sha256")
+            or not 0 < len(rows) <= 8192 or len(rows) != meta.get("rows")
+            or not isinstance(counts, list) or len(counts) != scenes or meta.get("scenes") != scenes
+            or not all(type(n) is int and 0 <= n <= len(rows) for n in counts)
+            or type(covered) is not int or type(total) is not int or not 0 < covered <= total):
+        raise ValueError("Metal warmup plan differs from its build manifest")
+    return dict(rows=len(rows), scenes=scenes, covered_references=covered, references=total)
 
 
 class Pipeline:
@@ -130,7 +154,9 @@ class Pipeline:
             raise ValueError("The source installation differs from the verified release")
         if manifest["graphics"]["unique_msl"] != audit["assets"]["packedMSL"]["distinctSources"]:
             raise ValueError("The packed shaders do not match the compiler inventory")
+        warmup = _warmup(directory, manifest, scenes=crossplay["matching_scenes"])
         return dict(format=1, source=source, crossplay=crossplay, compatibility=audit,
+                    warmup=warmup,
                     manifest_sha256=hashlib.sha256((directory / publish.MANIFEST).read_bytes()).hexdigest(),
                     launcher=(directory / publish.LAUNCHER).is_dir())
 
@@ -171,4 +197,5 @@ def convert(game, destination, *, offline, launcher, memory, overrides):
         if not os.path.lexists(out / publish.JOURNAL) and stage.is_dir() and not stage.is_symlink():
             shutil.rmtree(stage)
     return dict(app=str(out / APP_NAME), backup=str(backup) if backup else None, launcher=launch,
+                warmup=receipt.get("warmup"),
                 memory=memory, fixes=policy, verified=True, metal_pipelines=count, report=str(out / publish.RECEIPT))
