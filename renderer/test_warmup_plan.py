@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-from .warmup_plan import first_frames, for_islands, trial_settings
+from .warmup_plan import first_frames, for_islands, sweep_report, trial_settings
 from converter import settings
 
 
@@ -28,9 +28,21 @@ class LabPlanTests(unittest.TestCase):
         self.receipt = dict(rows=4, bytes=len(self.payload), sha256=sha256(self.payload).hexdigest(),
                             scenes=4, scene_rows=[1, 2, 2, 0])
 
-    def test_selected_islands_retain_order_keywords_and_empty_columns(self):
+    def test_selected_islands_keep_non_island_rows_for_startup_only(self):
         self.assertEqual(for_islands(self.payload, self.receipt, [2, 1]),
-                         b"3\t4\tA\t00000300\tLIGHT\n1\t0\tC\t00000300\t\n2\t0\tD\t00000300\t\n")
+                         b"3\t4\tA\t00000300\tLIGHT\n4\t8\tB\t00000300\t\n"
+                         b"1\t0\tC\t00000300\t\n2\t0\tD\t00000300\t\n")
+
+    def test_full_sweep_counts_extra_instances_separately_and_rejects_bad_evidence(self):
+        path = Mock()
+        stats = dict(smoke_only=True, enabled=True, variants=4)
+        path.read_text.return_value = "0\n3\n2\n0\n"
+        self.assertEqual(sweep_report(path, self.payload, stats),
+                         dict(rows=4, submitted_rows=3, extra_instances=1, unavailable_rows=1))
+        for invalid in ("", "0\n3\n", "0\n1\n2\n4", "0\n1\n2\n-1"):
+            path.read_text.return_value = invalid
+            with self.assertRaises(ValueError):
+                sweep_report(path, self.payload, stats)
 
     def test_plan_must_agree_with_inventory(self):
         for islands in ([], [0, 0], [1, 3], [-1], [4]):
@@ -47,6 +59,7 @@ class LabPlanTests(unittest.TestCase):
         path.read_text.return_value = "\n".join(row + "110000," + "33000," * 58 + "20000" for row in data)
         result = first_frames(path, [2, 1], True)
         self.assertEqual([x["calls"] for x in result["islands"]], [22, 13])
+        self.assertEqual([x["warmup_ms"] for x in result["islands"]], [4, 2])
         self.assertEqual(result["cut_over_100_ms"], 1)
         with self.assertRaises(ValueError):
             first_frames(path, [2, 1], False)
@@ -61,6 +74,7 @@ class LabPlanTests(unittest.TestCase):
         path.read_text.return_value = "0 0 310 0 22 22 0 0 4 0 89000\n"
         result = first_frames(path, [1], True, offscreen=True)
         self.assertEqual(result["calls_by_island"], [22])
+        self.assertEqual(result["warmup_ms_by_island"], [4])
         self.assertTrue(result["smoke_only"])
         path.read_text.return_value = "0 0 310 0 22 22 0 0 4 0 81 89000\n"
         self.assertEqual(first_frames(path, [1], True, offscreen=True)["variants_by_island"], [81])
@@ -70,3 +84,13 @@ class LabPlanTests(unittest.TestCase):
         path.read_text.return_value = "0 0 310 0 0 0 0 0 0 0 89000\n"
         with self.assertRaises(ValueError):
             first_frames(path, [1], True, offscreen=True)
+
+    def test_batch_time_never_runs_backward_or_increases_during_a_camera_cut(self):
+        path = Mock()
+        start = "0 0 310 0 22 22 0 1 4 0 81 89000\n"
+        for line, sizes in [("1 0 310 200 22 23 0 1 3 0 82 89000", [1, 1]),
+                            ("0 1 310 0 22 22 0 1 5 0 81 90000", [2]),
+                            ("1 0 310 200 22 23 0 0 5 0 82 90000", [1, 1])]:
+            path.read_text.return_value = start + line
+            with self.assertRaises(ValueError):
+                first_frames(path, sizes, True, offscreen=True)

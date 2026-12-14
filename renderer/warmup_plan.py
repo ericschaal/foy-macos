@@ -27,7 +27,7 @@ def trial_settings(directory, enabled):
 
 
 def for_islands(plan, receipt, islands):
-    """Keep the original order and only change Unity's build-index bitmask."""
+    """Keep all startup rows, remapping scene callbacks to actual lab indices."""
     if (len(plan) != receipt["bytes"] or sha256(plan).hexdigest() != receipt["sha256"]
             or len(plan.splitlines()) != receipt["rows"]):
         raise ValueError("Warmup plan differs from its converter receipt")
@@ -44,11 +44,26 @@ def for_islands(plan, receipt, islands):
             if old & (1 << island):
                 mask |= 1 << i
                 totals[i] += 1
-        if mask:
-            result.extend(str(mask).encode() + sep + body)
+        # A bit beyond the last lab scene matches only the all-scenes startup
+        # scan. No island should trigger scene-specific work for a menu asset.
+        if not mask:
+            mask = 1 << len(islands)
+        result.extend(str(mask).encode() + sep + body)
     if not all(totals) or totals != [receipt["scene_rows"][i] for i in islands]:
         raise ValueError("Warmup plan does not cover the requested route")
     return bytes(result)
+
+
+def sweep_report(path, plan, stats):
+    """Count distinct plan lines separately from submissions to duplicate instances."""
+    rows = len(plan.splitlines())
+    submitted = [int(x) for x in path.read_text().splitlines()]
+    if (not stats.get("smoke_only") or not stats["enabled"] or not submitted
+            or len(submitted) != stats["variants"] or not all(0 <= i < rows for i in submitted)):
+        raise ValueError("Invalid warmup sweep evidence")
+    distinct = len(set(submitted))
+    return dict(rows=rows, submitted_rows=distinct, unavailable_rows=rows - distinct,
+                extra_instances=len(submitted) - distinct)
 
 
 def first_frames(path, expected, enabled, *, offscreen=False):
@@ -58,7 +73,7 @@ def first_frames(path, expected, enabled, *, offscreen=False):
     if not route or len(lines) != len(route):
         raise ValueError("Incomplete warmup tour")
     loads, cuts, first_frames = [], [], []
-    previous = previous_variants = 0
+    previous = previous_variants = previous_ms = previous_limited = 0
     for (i, j), line in zip(route, lines, strict=True):
         parts = line.split()
         if len(parts) not in (11, 12) or tuple(map(int, parts[:2])) != (i, j):
@@ -68,7 +83,8 @@ def first_frames(path, expected, enabled, *, offscreen=False):
         time = float(parts[8])
         variants = int(parts[10]) if len(parts) == 12 else calls
         us = list(map(int, parts[-1].split(",")))
-        if (len(us) != (1 if offscreen else 60) or min(us) <= 0 or int(parts[9]) or failures or limited < 0
+        if (len(us) != (1 if offscreen else 60) or min(us) <= 0 or int(parts[9]) or failures
+                or limited < previous_limited or time < previous_ms
                 or not all(math.isfinite(x) and x >= 0 for x in (initial, transition, time))
                 or not 0 <= startup <= calls <= variants <= 8 * calls or calls < previous
                 or not 0 <= variants - previous_variants <= 8 * (calls - previous)
@@ -77,18 +93,22 @@ def first_frames(path, expected, enabled, *, offscreen=False):
         if j == 0:
             loads.append(dict(index=i, load_ms=transition if i else initial, calls=calls - previous,
                               variants=variants - previous_variants,
+                              warmup_ms=round(time - previous_ms, 3),
                               first_ms=us[0] / 1000, worst_ms=max(us) / 1000))
         else:
-            if transition or calls != previous:
+            if transition or calls != previous or time != previous_ms or limited != previous_limited:
                 raise ValueError("Unexpected loading or warmup during a camera turn")
             cuts.extend(us)
             first_frames.append(us[0] / 1000)
         previous = calls
         previous_variants = variants
+        previous_ms = time
+        previous_limited = limited
     result = dict(enabled=enabled, startup=startup, calls=calls, variants=variants,
                   limited=limited, total_ms=time, views=len(route))
     if offscreen:
         return dict(result, smoke_only=True, calls_by_island=[r["calls"] for r in loads],
+                    warmup_ms_by_island=[r["warmup_ms"] for r in loads],
                     variants_by_island=[r["variants"] for r in loads])
     return dict(result,
                 islands=loads, cut_first_ms=first_frames,

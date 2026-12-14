@@ -230,12 +230,40 @@ namespace Renderer
             Application.Quit(errors > 0 ? 1 : 0);
         }
 
+        const System.Reflection.BindingFlags HiddenStatic = System.Reflection.BindingFlags.NonPublic |
+                                                           System.Reflection.BindingFlags.Static;
+
+        static object WarmCounter(string key) =>
+            typeof(UnityEngine.Rendering.PostProcessing.RuntimeUtilities).GetField(key, HiddenStatic)?.GetValue(null);
+
+        // The lab can repeat the production startup scan until it finishes
+        // a pass over all resident shaders. No additional entry points,
+        // overrides or diagnostic switches are built into the playable DLL.
+        IEnumerator SweepResident()
+        {
+            var scan = typeof(UnityEngine.Rendering.PostProcessing.RuntimeUtilities)
+                .GetMethod("WarmResident", HiddenStatic);
+            while (Application.isBatchMode && scan != null && WarmCounter("s_WarmRows") is string[][])
+            {
+                int previous = (int)WarmCounter("s_WarmVariants");
+                int limited = (int)WarmCounter("s_WarmLimited");
+                try { scan.Invoke(null, new object[] { -1L, Time.realtimeSinceStartupAsDouble }); }
+                catch (Exception) { break; }
+                if ((int)WarmCounter("s_WarmFailed") != 0) break;
+                if ((int)WarmCounter("s_WarmLimited") == limited) yield break;
+                if ((int)WarmCounter("s_WarmVariants") <= previous) break;
+                yield return null;
+            }
+            ++errors;
+        }
+
         // A separate lab route records the first use of every viewpoint,
         // including the initial frame. PNG encoding and readbacks stay off.
         IEnumerator MeasureFirstFrames()
         {
             double entry = Time.realtimeSinceStartupAsDouble;
             int count = SceneManager.sceneCountInBuildSettings;
+            bool sweep = Environment.GetEnvironmentVariable("FOY_WARMUP_SWEEP") == "1";
             var output = new System.Text.StringBuilder();
             for (int island = 0; island < count; ++island)
             {
@@ -258,15 +286,18 @@ namespace Renderer
                         us[n] = (int)Math.Round((now - before) * 1000000);
                         before = now;
                     }
-                    var type = typeof(UnityEngine.Rendering.PostProcessing.RuntimeUtilities);
-                    object Counter(string key) => type.GetField(key, System.Reflection.BindingFlags.NonPublic |
-                        System.Reflection.BindingFlags.Static)?.GetValue(null);
+                    if (sweep && i == 0) yield return SweepResident();
                     output.AppendFormat(Inv, "{0} {1} {2:F3} {3:F3} {4} {5} {6} {7} {8:F3} {9} {10} {11}\n",
-                        island, i, entry * 1000, i == 0 ? transition * 1000 : 0, Counter("s_WarmStartup"),
-                        Counter("s_WarmCalls"), Counter("s_WarmFailed"), Counter("s_WarmLimited"),
-                        (double)Counter("s_WarmTime") * 1000, errors,
-                        Counter("s_WarmVariants") ?? Counter("s_WarmCalls"), string.Join(",", us));
+                        island, i, entry * 1000, i == 0 ? transition * 1000 : 0, WarmCounter("s_WarmStartup"),
+                        WarmCounter("s_WarmCalls"), WarmCounter("s_WarmFailed"), WarmCounter("s_WarmLimited"),
+                        (double)WarmCounter("s_WarmTime") * 1000, errors,
+                        WarmCounter("s_WarmVariants") ?? WarmCounter("s_WarmCalls"), string.Join(",", us));
                 }
+            }
+            if (sweep && WarmCounter("s_WarmIds") is System.Collections.Generic.HashSet<long> ids)
+            {
+                using var file = new StreamWriter(Path.Combine(directory, "sweep.txt"));
+                foreach (long id in ids) file.WriteLine((id >> 32).ToString(Inv));
             }
             File.WriteAllText(Path.Combine(directory, "first-frames.txt"), output.ToString());
         }

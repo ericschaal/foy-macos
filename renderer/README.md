@@ -48,10 +48,10 @@ index and fresh capture.
 
 Build the temporary lab from a conversion with shader warmup support.
 The [remapper](warmup_plan.py) checks the source plan and maps the original
-game scene indices to the chosen lab order. The reduced list contains
-1,451 distinct combinations for all five islands. It keeps trigger counts
-of 710, 809, 771, 849 and 690 in the default order. Some combinations
-occur on multiple islands.
+game scene indices to the chosen lab order. It retains all 1,496 startup
+entries, including 149 with no island trigger. The five islands reference
+1,347 distinct entries. Trigger counts are 621, 696, 675, 719 and 608 in
+the default order. Some combinations occur on multiple islands.
 
 ```sh
 python renderer/build.py --warmup-lab --linked-test
@@ -70,6 +70,20 @@ order. Metal may already have cached programs on this device.
 Use `--validate` separately to check Apple diagnostics. `--offscreen`
 requests one manual camera render per view in batch mode. This only tests
 execution and cannot establish interactive frame rates or visual parity.
+
+```sh
+python -m renderer.run --warmup-tour sweep --low-memory --validate
+```
+
+The **sweep** always runs offscreen. The lab repeats the renderer's
+startup scan on each island until all available entries have been tried.
+The test calls the same bounded method as the game. It does not modify
+the player DLL, advance the game or force a level into the playable app.
+The report separates distinct rows, additional live shader instances and
+rows whose shaders were unavailable. Each run also records the time
+spent submitting requests, wall time and process memory peaks. The
+converter's plan is an inventory of candidates. A submission cannot
+establish that a real draw used the same Metal pipeline.
 
 ```sh
 python renderer/build.py --linked-test --island 8 10

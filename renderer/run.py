@@ -6,6 +6,7 @@ import plistlib
 import resource
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 if __package__:
@@ -44,8 +45,8 @@ def main():
     parser.add_argument("--low-memory", action="store_true", help="Exercise the smaller viewer preset")
     parser.add_argument("--temporal", action="store_true", help="Require active temporal AA on all settled views")
     parser.add_argument("--validate", action="store_true", help="Enable Apple Metal API and shader validation")
-    parser.add_argument("--warmup-tour", choices=("on", "off"),
-                        help="Measure the first 60 frames of every lab view without capturing images")
+    parser.add_argument("--warmup-tour", choices=("on", "off", "sweep"),
+                        help="Measure first frames, or sweep the full plan in batch mode")
     parser.add_argument("--offscreen", action="store_true", help="Only smoke-test warmup with manual camera draws")
     parser.add_argument("--island", nargs="+", type=int, choices=check.ISLANDS, help="Expect these lab islands in order")
     parser.add_argument("--cycles", type=int, default=1, help="Repeat the scene sequence in one player process")
@@ -60,13 +61,15 @@ def main():
         parser.error("--warmup-tour uses a single route through the isolated lab")
     if args.offscreen and not args.warmup_tour:
         parser.error("--offscreen requires a warmup tour")
+    if args.warmup_tour == "sweep":
+        args.offscreen = True
     exe = executable(VIEWER if args.viewer else LAB)
     policy = nullcontext()
     if args.warmup_tour:
         from renderer.warmup_plan import trial_settings
         if not (LAB / "Contents/Resources/FOYWarmup.tsv").is_file():
             parser.error("Build with renderer/build.py --warmup-lab first")
-        policy = trial_settings(LAB.parent, args.warmup_tour == "on")
+        policy = trial_settings(LAB.parent, args.warmup_tour != "off")
     logs = BUILD / "logs"
     logs.mkdir(exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="water-" if args.water else "tour-", dir=logs))
@@ -76,25 +79,35 @@ def main():
                FOY_VIEWER_TEMPORAL=str(int(args.temporal)),
                FOY_GEOMETRY_CHECKS=str(int(args.validate)),
                FOY_LOW_MEMORY=str(int(args.low_memory)), FOY_MESH_TEST="1", FOY_PREVIEW_HUD="0",
-               FOY_WARMUP_TOUR="1" if args.warmup_tour else "0")
+               FOY_WARMUP_TOUR="1" if args.warmup_tour else "0",
+               FOY_WARMUP_SWEEP="1" if args.warmup_tour == "sweep" else "0")
     if args.validate:
         # Collect all failing draws in the disposable player. The offline
         # check rejects any validation errors even if Unity exits cleanly.
         env.update(ENVIRONMENT)
     width, height = (1280, 720) if args.low_memory or args.water else (1920, 1080)
     with policy, (directory / "console.log").open("xb") as console:
-        result = subprocess.run([exe, *(["-batchmode"] if args.offscreen else []),
+        timer = ["/usr/bin/time", "-l", "-o", directory / "usage.txt"] if args.warmup_tour else []
+        start = time.monotonic()
+        result = subprocess.run([*timer, exe, *(["-batchmode"] if args.offscreen else []),
                                  "-screen-fullscreen", "0", "-screen-width", str(width),
                                  "-screen-height", str(height), "-logFile", directory / "Player.log"],
                                 stdout=console, stderr=subprocess.STDOUT, env=env)
+        elapsed = time.monotonic() - start
     if args.warmup_tour:
-        from renderer.warmup_plan import first_frames
+        from diagnostics.host import memory_report
+        from renderer.warmup_plan import first_frames, sweep_report
         problems = []
         report = dict(problems=problems, diagnostics=check.logs(directory, problems, require_validation=args.validate))
+        report.update(memory_report((directory / "usage.txt").read_text()), wall_seconds=round(elapsed, 3))
         sizes = [len(check.ISLANDS[i][2]) for i in args.island or check.ISLANDS]
         try:
-            report["first_frames"] = first_frames(directory / "first-frames.txt", sizes, args.warmup_tour == "on",
+            report["first_frames"] = first_frames(directory / "first-frames.txt", sizes, args.warmup_tour != "off",
                                                   offscreen=args.offscreen)
+            if args.warmup_tour == "sweep":
+                report["sweep"] = sweep_report(directory / "sweep.txt",
+                                               (LAB / "Contents/Resources/FOYWarmup.tsv").read_bytes(),
+                                               report["first_frames"])
         except (ValueError, OSError):
             problems.append("Invalid first frame measurements or warmup counters")
     elif args.water:
@@ -102,8 +115,8 @@ def main():
     else:
         report = check.check(directory, args.island, require_meshes=True,
                              require_validation=args.validate, cycles=args.cycles, require_temporal=args.temporal)
-    report.update(return_code=result.returncode, validation=args.validate,
-                  peak_rss_bytes=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+    report.update(return_code=result.returncode, validation=args.validate)
+    report.setdefault("peak_rss_bytes", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
     if result.returncode:
         report["problems"].append("Test player exited abnormally")
     report["ok"] = not report["problems"]
