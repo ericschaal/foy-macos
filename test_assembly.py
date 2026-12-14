@@ -11,6 +11,7 @@ import unittest
 import UnityPy
 
 import assemble
+from graphics import warmup
 from paths import APP_NAME
 
 
@@ -72,7 +73,7 @@ class PlayerDefaults(unittest.TestCase):
             self.assertTrue(1 <= i <= len(files))
             selected[files[i - 1]].add(ref["m_PathID"])
         self.assertEqual(sum(map(len, selected.values())), len(aliases))
-        found = {}
+        found, programs = {}, {}
         for filename, ids in selected.items():
             path = data / filename
             if filename.casefold() == "library/unity default resources":
@@ -81,18 +82,29 @@ class PlayerDefaults(unittest.TestCase):
             for pid in ids:
                 obj = file.objects[pid]
                 self.assertEqual(obj.type.name, "Shader")
-                found[filename, pid] = obj.read_typetree()["m_ParsedForm"]["m_Name"]
+                tree = obj.read_typetree()
+                parsed = tree["m_ParsedForm"]
+                found[filename, pid] = parsed["m_Name"]
+                if receipt.get("format") == 2:
+                    self.assertIn(14, tree["platforms"])
+                    programs[filename, pid] = list(warmup.passes(parsed))
             del obj, file
             gc.collect()
         self.assertEqual(names, set(found.values()))
         self.assertEqual(len(names), receipt["shader_names"])
         if receipt.get("format") == 2:
-            catalog = {key: found[files[ref["m_FileID"] - 1], ref["m_PathID"]] for key, ref in aliases}
+            catalog = {key: (files[ref["m_FileID"] - 1], ref["m_PathID"]) for key, ref in aliases}
             used = set()
-            for _, _, name, _, _, slot in rows:
+            for _, kind, name, _, keywords, slot in rows:
                 self.assertRegex(slot, r"^[0-9]{4}$")
                 key = "foyshaderwarmup/" + slot
                 self.assertIn(key, catalog)
-                self.assertEqual(catalog[key], name, key)
+                source = catalog[key]
+                self.assertEqual(found[source], name, key)
+                # Same-name assets can have incompatible programs. Check the
+                # pass on the object Unity will actually load for this key.
+                keys = tuple(keywords.split())
+                self.assertTrue(any(warmup.PASSES[g.tag] == int(kind) and g.match(set(keys)) == keys
+                                    for g in programs[source]), key)
                 used.add(key)
             self.assertEqual(used, set(catalog))
