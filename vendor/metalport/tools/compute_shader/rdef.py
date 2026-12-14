@@ -155,7 +155,7 @@ def build_rdef(params, major, minor, shader_type, extra_resources=()):
         elif b["kind"] == 2:
             resources.append((b["name"], 5, 6, 1, 0, b["index"], 1, 0))
         elif b["kind"] == 3:
-            resources.append((b["name"], 6, 6, 1, 0, b["index"], 1, 0))
+            resources.append((b["name"], b.get("uav_type", 6), 6, 1, 0, b["index"], 1, 0))
     resources.extend(extra_resources)
 
     sm5 = major >= 5

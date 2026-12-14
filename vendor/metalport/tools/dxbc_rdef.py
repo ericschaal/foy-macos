@@ -1,5 +1,4 @@
-"""Rebuild a minimal RDEF chunk (HLSLcc needs it) for a DXBC whose reflection Unity stripped.
-Everything is derived from the dcl_* declarations in SHDR/SHEX."""
+"""Rebuild Unity's stripped DXBC reflection from SHDR/SHEX declarations and counter use."""
 import struct
 
 DIM_MAP = {1: 1, 2: 2, 3: 4, 4: 6, 5: 8, 6: 9, 7: 3, 8: 5, 9: 7, 10: 10}   # SHDR resource dim -> RDEF SRV dim (2DMS != 2D array)
@@ -12,27 +11,121 @@ def chunks(dx):
         out.append((dx[o:o+4], dx[o+8:o+8+struct.unpack_from('<I', dx, o+4)[0]]))
     return out
 
-def parse_decls(shdr):
-    ver = struct.unpack_from('<I', shdr, 0)[0]
-    major = (ver >> 4) & 0xf; minor = ver & 0xf
-    words = struct.unpack('<%dI' % (len(shdr)//4), shdr)
-    i = 2; cbs = {}; texs = {}; samps = {}; buffers = []
+_COUNTER_OPS = (0xb2, 0xb3)  # imm_atomic_alloc, imm_atomic_consume
+_DCL_UAV_STRUCTURED = 0x9e
+_HAS_ORDER_PRESERVING_COUNTER = 0x00800000
+_BUFFER_TYPES = {0x9c: 4, 0x9d: 8, _DCL_UAV_STRUCTURED: 6, 0xa1: 7, 0xa2: 5}
+_REFLECTION_OPS = frozenset((0x58, 0x59, 0x5a, *_BUFFER_TYPES, *_COUNTER_OPS))
+RWSTRUCTURED_WITH_COUNTER = 11  # D3D_SIT_UAV_RWSTRUCTURED_WITH_COUNTER
+
+
+def _after_token(words, pos, end):
+    """Skip an opcode or operand token and its extension chain within this instruction."""
+    while pos < end:
+        pos += 1
+        if not words[pos - 1] & 0x80000000:
+            return pos
+    raise ValueError('Missing or truncated DXBC token')
+
+
+def _after_destination(words, pos, end):
+    """Skip the destination of a counter instruction, including indexable temporaries."""
+    cursor = _after_token(words, pos, end)
+    token = words[pos]
+    kind, dims = (token >> 12) & 0xff, (token >> 20) & 3
+    if (kind, dims) not in ((0, 1), (2, 1), (3, 2), (13, 0)):  # r#, o#, x#[...], null
+        raise ValueError('Invalid counter instruction destination')
+    for axis in range(dims):
+        mode = (token >> (22 + 3 * axis)) & 7
+        if mode not in (0, 2, 3):
+            raise ValueError('Unsupported counter destination index')
+        if mode in (0, 3):  # immediate32 or immediate32 + relative
+            cursor += 1
+        if mode in (2, 3):
+            index = cursor
+            cursor = _after_token(words, index, end)
+            if (words[index] >> 20) & 0x1f != 1:
+                raise ValueError('Invalid relative register index')
+            cursor += 1
+    return cursor
+
+
+def _uav_slot(words, pos, end):
+    index = _after_token(words, pos, end)
+    # SM5.0 uN is a UAV operand (type 30) with one immediate32 index.
+    # Reject relative addressing instead of treating its last word as a slot.
+    if (words[pos] >> 12) & 0xff != 30 or (words[pos] >> 20) & 0x1f != 1 or index + 1 != end:
+        raise ValueError('Expected a direct structured UAV operand')
+    return words[index]
+
+
+def _reflection_ops(words):
+    """Visit instruction boundaries only. Literals and custom data may resemble opcodes."""
+    i = 2
     while i < len(words):
-        t = words[i]; op = t & 0x7ff; ln = (t >> 24) & 0x7f
-        if op == 0x35: ln = words[i + 1]      # customdata block: length lives in the next dword
-        if ln == 0: break
-        if op == 0x59:   cbs[words[i+2]] = words[i+3]                       # dcl_constantbuffer cbN[size]
-        elif op == 0x58: texs[words[i+2]] = ((t >> 11) & 0x1f, words[i+ln-1] & 0xf)
-        elif op == 0x5a: samps[words[i+2]] = (t >> 11) & 0xf              # dcl_sampler sN, mode
-        elif op in (0x9c, 0x9d, 0x9e, 0xa1, 0xa2):  # typed/raw/structured UAVs and buffer SRVs
-            r = words[i+2]
-            ty = {0x9c: 4, 0x9d: 8, 0x9e: 6, 0xa1: 7, 0xa2: 5}[op]
-            if op == 0x9e and t & 0x800000: ty = 11  # structured UAV with counter
-            ret = words[i+ln-1] & 0xf if op == 0x9c else 6
-            dim = DIM_MAP[(t >> 11) & 0x1f] if op == 0x9c else 1
-            name = f'uav{r}' if op in (0x9c, 0x9d, 0x9e) else f'buf{r}'
-            buffers.append((name, ty, ret, dim, 0, r, 1, 0))
-        i += ln
+        t = words[i]
+        op, length = t & 0x7ff, (t >> 24) & 0x7f
+        if op == 0x35:  # Custom data stores the full block length in its second word.
+            if i + 1 >= len(words) or not 2 <= words[i + 1] <= len(words) - i:
+                raise ValueError('Invalid DXBC custom-data length')
+            i += words[i + 1]
+            continue
+        end = i + length
+        if not length or end > len(words):
+            raise ValueError(f'Invalid DXBC instruction length at word {i}')
+        if op in _REFLECTION_OPS:
+            yield op, t, _after_token(words, i, end), end
+        i = end
+
+
+def parse_decls(shdr):
+    if len(shdr) < 8 or len(shdr) % 4:
+        raise ValueError('Malformed DXBC shader token stream')
+    words = struct.unpack('<%dI' % (len(shdr)//4), shdr)
+    if words[1] != len(words):
+        raise ValueError('DXBC shader length mismatch')
+    major, minor = (words[0] >> 4) & 0xf, words[0] & 0xf
+    cbs, texs, samps, buffers = {}, {}, {}, []
+    counters, uavs = set(), {}
+    for op, token, operand, end in _reflection_ops(words):
+        if op in _COUNTER_OPS:
+            source = _after_destination(words, operand, end)
+            counters.add(_uav_slot(words, source, end))
+            continue
+        index = _after_token(words, operand, end)
+        if index + (1 if op in (0x5a, 0x9d, 0xa1) else 2) > end:
+            raise ValueError(f'Truncated DXBC declaration at word {operand}')
+        r = words[index]
+        if op == 0x59:
+            cbs[r] = words[index + 1]
+        elif op == 0x58:
+            texs[r] = ((token >> 11) & 0x1f, words[end - 1] & 0xf)
+        elif op == 0x5a:
+            samps[r] = (token >> 11) & 0xf
+        else:
+            if op == _DCL_UAV_STRUCTURED:
+                r = _uav_slot(words, operand, end - 1)  # Last word is the stride.
+                if token & _HAS_ORDER_PRESERVING_COUNTER:
+                    counters.add(r)
+            uav = op in (0x9c, 0x9d, _DCL_UAV_STRUCTURED)
+            if uav:
+                if r in uavs:
+                    raise ValueError(f'Duplicate UAV declaration u{r}')
+                uavs[r] = len(buffers)
+            ret = words[end - 1] & 0xf if op == 0x9c else 6
+            dim = DIM_MAP.get((token >> 11) & 0x1f) if op == 0x9c else 1
+            if dim is None:
+                raise ValueError(f'Invalid typed UAV dimension for u{r}')
+            name = f'uav{r}' if uav else f'buf{r}'
+            buffers.append((name, _BUFFER_TYPES[op], ret, dim, 0, r, 1, 0))
+    # Append/consume shaders can omit the order-preserving declaration flag.
+    # Match the UAV namespace only, even when tN and uN share the same index.
+    for slot in counters:
+        index = uavs.get(slot)
+        if index is None or buffers[index][1] != _BUFFER_TYPES[_DCL_UAV_STRUCTURED]:
+            raise ValueError(f'Counter u{slot} has no structured UAV declaration')
+        row = buffers[index]
+        buffers[index] = (row[0], RWSTRUCTURED_WITH_COUNTER, *row[2:])
     return major, minor, cbs, texs, samps, buffers
 
 def build_rdef(major, minor, cbs, texs, samps, buffers):
@@ -78,11 +171,25 @@ def build_rdef(major, minor, cbs, texs, samps, buffers):
     data += bytes(strs); data += b'\0' * (-len(data) % 4)
     return data
 
-def add_rdef(dx):
+def add_rdef(dx, min_registers=None):
+    """Rebuild reflection, optionally expanding cbN_data for remapped scalar reads."""
+    if min_registers is not None and not isinstance(min_registers, dict):
+        raise ValueError('min_registers must map constant-buffer slots to register counts')
     ch = chunks(dx)
-    if any(f == b'RDEF' for f, _ in ch): return dx
+    if any(f == b'RDEF' for f, _ in ch):
+        if min_registers:
+            raise ValueError('Cannot expand an existing RDEF chunk')
+        return dx
     shdr = next(d for f, d in ch if f in (b'SHDR', b'SHEX'))
-    rdef = (b'RDEF', build_rdef(*parse_decls(shdr)))
+    decls = parse_decls(shdr)
+    cbs = decls[2]
+    for slot, minimum in (min_registers or {}).items():
+        if type(slot) is not int or slot not in cbs:
+            raise ValueError(f'Missing constant buffer cb{slot}')
+        if type(minimum) is not int or not 0 <= minimum <= 4096 or cbs[slot] > 4096:
+            raise ValueError(f'Invalid cb{slot} size, expected at most 4096 registers')
+        cbs[slot] = max(minimum, cbs[slot])
+    rdef = (b'RDEF', build_rdef(*decls))
     new = [rdef] + [(f, d) for f, d in ch]
     n = len(new); off = 32 + 4 * n; body = b''; offs = []
     for f, d in new:

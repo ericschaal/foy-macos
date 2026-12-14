@@ -6,7 +6,7 @@ import struct
 
 from . import metal
 from . import rdef as R
-from dxbc_rdef import parse_decls
+from dxbc_rdef import parse_decls, RWSTRUCTURED_WITH_COUNTER
 
 D3D11_RENDERER, METAL_RENDERER = 2, 16
 # Unity TextureDimension codes used by kernel bindings -> blob-style "tex" field
@@ -46,9 +46,19 @@ def fixed_dxbc(variant, kv):
     major, minor, ptype, chunks = R.dxbc_info(dx)
     _, _, _, textures, _, buffers = parse_decls(chunks.get(b"SHDR") or chunks[b"SHEX"])
     uav_return_types = {entry[5]: entry[2] for entry in buffers if entry[1] == _UAV_TEX}
+    counters = {entry[5] for entry in buffers if entry[1] == RWSTRUCTURED_WITH_COUNTER}
+    matched = set()
     for binding in params["bindings"]:
         if binding["kind"] == 0 and binding["index"] in textures:
             binding["return_type"] = textures[binding["index"]][1]
+        elif binding["kind"] == 3 and binding["index"] in counters:
+            slot = binding["index"]
+            if slot in matched:
+                raise ValueError(f"Duplicate Unity counter binding u{slot}")
+            binding["uav_type"] = RWSTRUCTURED_WITH_COUNTER
+            matched.add(slot)
+    if counters != matched:
+        raise ValueError(f"Missing Unity counter UAV slots {sorted(counters - matched)}")
     rd = R.build_rdef(params, major, minor, ptype, extra_resources=[
         (u["name"], _UAV_TEX, uav_return_types[u["bindPoint"]], _srv_dim(u["texDimension"]),
          0, u["bindPoint"], 1, 0) for u in uav_textures])
