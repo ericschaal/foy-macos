@@ -18,16 +18,19 @@ REFS = ("mscorlib", "System", "System.Core", "netstandard", "UnityEngine.CoreMod
         "Assembly-CSharp", "Photon.Realtime", "PhotonClient", "com.rlabrecque.steamworks.net")
 
 
-def build(managed):
+def compile_library(managed, output, source, references):
     sdk = subprocess.check_output(["dotnet", "--version"], text=True).strip()
     versions = subprocess.check_output(["dotnet", "--list-sdks"], text=True)
     home = next(row.split("[", 1)[1][:-1] for row in versions.splitlines() if row.startswith(sdk + " ["))
     csc = Path(home) / sdk / "Roslyn/bincore/csc.dll"
-    BUILD.mkdir(parents=True, exist_ok=True)
+    output.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["dotnet", csc, "-nologo", "-noconfig", "-nostdlib+", "-langversion:9.0",
-                    "-target:library", "-optimize+", "-deterministic+", "-out:" + str(BUILD / DLL),
-                    *[f"-r:{managed / (name + '.dll')}" for name in REFS],
-                    ROOT / "diagnostics/StartupProbe.cs"], check=True)
+                    "-target:library", "-optimize+", "-deterministic+", "-out:" + str(output),
+                    *[f"-r:{managed / (name + '.dll')}" for name in references], source], check=True)
+
+
+def build(managed):
+    compile_library(managed, BUILD / DLL, ROOT / "diagnostics/StartupProbe.cs", REFS)
     return (BUILD / DLL).read_bytes()
 
 
