@@ -74,6 +74,12 @@ def _warmup(directory, manifest, *, scenes):
     if ("prewarm" not in controls or not isinstance(meta, dict) or not plan.is_file()
             or plan.is_symlink() or plan.stat().st_size > 1024 * 1024):
         raise ValueError("Missing or unexpected Metal warmup plan")
+    entry = manifest.get("entry")
+    executable = directory / APP_NAME / "Contents/MacOS/FountainOfYouth"
+    if (not isinstance(entry, dict) or entry.get("option") != "-max-async-pso-job-count"
+            or entry.get("value") != "1" or not executable.is_file() or executable.is_symlink()
+            or entry.get("sha256") != hashlib.sha256(executable.read_bytes()).hexdigest()):
+        raise ValueError("Metal warmup requires the matching parallel player entry")
     payload = plan.read_bytes()
     rows = payload.splitlines()
     counts = meta.get("scene_rows")
@@ -103,7 +109,7 @@ def _warmup(directory, manifest, *, scenes):
             actual[i] += (bits >> i) & 1
     if actual != counts:
         raise ValueError("Metal warmup plan has inconsistent scene coverage")
-    return dict(rows=len(rows), scenes=scenes, covered_references=covered, references=total)
+    return dict(backend=meta["backend"], rows=len(rows), scenes=scenes, covered_references=covered, references=total)
 
 
 class Pipeline:

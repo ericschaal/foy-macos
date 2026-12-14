@@ -345,6 +345,8 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
     print("Signing local app and checking resource seals", flush=True)
     run("codesign", "--force", "--timestamp=none", "-s", "-", app)
     run("codesign", "--verify", "--strict", "--deep", app)
+    if fixes:
+        report["entry"]["sha256"] = digest(contents / "MacOS" / EXE)
     return report
 
 

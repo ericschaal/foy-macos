@@ -235,12 +235,18 @@ class CommandTests(unittest.TestCase):
         payload = b"1\t4\tExample\t00000300\tLIGHT\n"
         meta = dict(backend="metal-async", rows=1, scenes=2, scene_rows=[1, 0], sha256=hashlib.sha256(payload).hexdigest(),
                     bytes=len(payload), covered_references=3, references=4)
-        current = dict(fixes=dict(controls=["aa", "prewarm"]), warmup=meta)
+        executable = resources.parent / "MacOS/FountainOfYouth"
+        executable.parent.mkdir()
+        executable.write_bytes(b"fixture")
+        entry = dict(option="-max-async-pso-job-count", value="1", sha256=hashlib.sha256(b"fixture").hexdigest())
+        current = dict(fixes=dict(controls=["aa", "prewarm"]), warmup=meta, entry=entry)
         with self.assertRaises(ValueError):
             pipeline._warmup(self.out, current, scenes=2)
         path.write_bytes(payload)
         self.assertEqual(pipeline._warmup(self.out, current, scenes=2)["rows"], 1)
         for manifest in (old, dict(current, warmup=dict(meta, rows=2)), dict(current, warmup=dict(meta, scenes=1)),
+                         dict(current, entry=None), dict(current, entry=dict(entry, value="0")),
+                         dict(current, entry=dict(entry, sha256="stale")),
                          dict(current, warmup=dict(meta, backend="legacy")),
                          dict(current, warmup=dict(meta, covered_references=5)), dict(current, warmup=None)):
             with self.assertRaises(ValueError):
