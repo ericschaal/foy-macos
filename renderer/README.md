@@ -75,5 +75,22 @@ total pixels and worst frame by group. The deliberately steep alternating
 signals can expose single pixels at a tile edge due to finite sampler and
 raster precision. The check reports those too.
 
+For each affected frame the lab saves a one-bit coverage mask in
+`gaps-<case>-<sample>.bin` after the sea-plane test. Bits run left to right,
+most significant first. Rows and reported zero-based `[x, y]` examples start
+at the PNG's top left. Unity readback starts at the bottom left, so its
+row is `719 - y`. The report shows up to eight frames per group and eight
+pixels per frame. Ring counts cover the 2×, 4×, 8×, 16× and 32× boundaries
+within the measured 48× ocean scale radius.
+
+`largest_component_px` counts pixels connected by sides or corners.
+`aligned_components` flags possible dotted lines by counting at least three
+separate component centers in a four-pixel-wide band spanning at least
+32 pixels. The offline check scans angles in 0.25° steps and marks frames
+with more than 512 centers as sampled for alignment. Neither measurement
+changes the zero-gap rule. For legacy runs only matching first and worst
+PNGs can supply shapes. `unknown_frames` counts affected frames without
+verified shapes. Their gaps still contribute to the totals.
+
 For an offline reread, pass a completed run directory to
 `python renderer/check_water.py` or `python renderer/check.py --require-meshes`.

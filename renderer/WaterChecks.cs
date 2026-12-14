@@ -26,7 +26,7 @@ namespace Renderer
             if (!waterTarget.Create()) throw new InvalidOperationException("No ocean readback target");
             eye.targetTexture = waterTarget;
             eye.aspect = (float)waterTarget.width / waterTarget.height;
-            Emit($"coverageWidth={waterTarget.width} coverageHeight={waterTarget.height}");
+            Emit($"coverageWidth={waterTarget.width} coverageHeight={waterTarget.height} gapMask=top-left-msb");
         }
 
         void EndWaterReadback()
@@ -51,7 +51,9 @@ namespace Renderer
             var pixels = frame.GetPixels32();
             // Sky lies above the measured region. A fully uncovered pixel
             // retains the camera's distinctive clear color.
-            int gaps = 0, near = 0, middle = 0, far = 0, outside = 0;
+            int gaps = 0, outside = 0;
+            int[] lod = new int[5];
+            byte[] mask = null;
             int first = width, last = -1, water = 0;
             for (int y = height / 20; y < height * 89 / 100; ++y)
             for (int x = 1; x < width - 1; ++x)
@@ -68,12 +70,21 @@ namespace Renderer
                 ++gaps;
                 first = Math.Min(x, first);
                 last = Math.Max(x, last);
-                if (Mathf.Abs(radius - 2) < .18f) ++near;
-                else if (Mathf.Abs(radius - 4) < .35f) ++middle;
-                else if (Mathf.Abs(radius - 8) < .65f) ++far;
+                // Include every tile boundary within the radius limit.
+                if (Mathf.Abs(radius - 2) < .18f) ++lod[0];
+                else if (Mathf.Abs(radius - 4) < .35f) ++lod[1];
+                else if (Mathf.Abs(radius - 8) < .65f) ++lod[2];
+                else if (Mathf.Abs(radius - 16) < 1.3f) ++lod[3];
+                else if (Mathf.Abs(radius - 32) < 2.6f) ++lod[4];
                 else ++outside;
+                // Save only the post-ray-test coverage bits. GetPixels32 uses
+                // a bottom-left origin. Match the PNG's top-left row order.
+                if (mask == null) mask = new byte[(width * height + 7) / 8];
+                int bit = (height - 1 - y) * width + x;
+                mask[bit >> 3] |= (byte)(0x80 >> (bit & 7));
             }
-            Emit($"case={key} sample={sample} gaps={gaps} extent={Math.Max(0, last-first+1)} lod0={near} lod1={middle} lod2={far} other={outside} water={water} scale={ocean.Scale} alpha={ocean.ViewerAltitudeLevelAlpha:F3}");
+            if (mask != null) File.WriteAllBytes(Path.Combine(directory, $"gaps-{key}-{sample}.bin"), mask);
+            Emit($"case={key} sample={sample} gaps={gaps} extent={Math.Max(0, last-first+1)} lod0={lod[0]} lod1={lod[1]} lod2={lod[2]} lod3={lod[3]} lod4={lod[4]} other={outside} water={water} scale={ocean.Scale} alpha={ocean.ViewerAltitudeLevelAlpha:F3}");
             if (water < width * height / 10) Debug.LogError("Insufficient ocean coverage in readback");
             if (sample == 0 || gaps > furthestGap)
             {
