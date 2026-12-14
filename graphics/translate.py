@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / ".build" / "graphics"
 TOOLS = BUILD / "metalport" / "tools"
 DATA = ROOT / "game" / "Survival Fountain of Youth_Data"
+VR_BLIT = "Hidden/VR/BlitFromTex2DToTexArraySlice"
 sys.path.insert(0, str(TOOLS))
 
 import xlate_all
@@ -28,12 +29,17 @@ def main():
         issues = report["issues"]
         allowed_vr = path.name == "unity_builtin_extra" and all(
             issue.get("path_id") == 15312 and issue["code"] == "unsupported_stage"
-            and issue["detail"] == "DX11GeometrySM40" for issue in issues)
+            and issue["name"] == VR_BLIT and issue["detail"] == "DX11GeometrySM40"
+            for issue in issues)
         if issues and not allowed_vr:
             raise RuntimeError(f"{path.name}: {report['issues']}")
         assets[str(path.relative_to(DATA))] = report["files"][0]["shaders"]
-        required = {item["hash"] for row in report["files"][0]["shaders"] if not row["issues"]
-                    for item in row["programs"]}
+        # The VR blit's SM5 subshader writes the array layer directly.
+        # Its SM4 subshader needs a geometry stage and remains D3D-only.
+        required = {item["hash"] for row in report["files"][0]["shaders"]
+                    for item in row["programs"] if not row["issues"] or item["stage"].endswith("SM50")}
+        if not required.issubset(programs):
+            raise RuntimeError(f"Missing D3D bytecode in {path.name}")
         for key, program in programs.items():
             if key not in required:
                 continue

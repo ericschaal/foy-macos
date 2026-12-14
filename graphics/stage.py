@@ -9,7 +9,7 @@ import struct
 import sys
 from unittest.mock import patch
 
-from translate import ROOT, BUILD, DATA
+from translate import ROOT, BUILD, DATA, VR_BLIT
 
 sys.path.insert(0, str(ROOT))
 import UnityPy
@@ -45,18 +45,6 @@ def compute(tree):
         return compute_support.convert(tree)
 
 
-def entries(tree):
-    rows = collections.Counter()
-    for sub in tree["m_ParsedForm"]["m_SubShaders"]:
-        for render_pass in sub["m_Passes"]:
-            for stage in ("progVertex", "progFragment"):
-                st = render_pass[stage]
-                for group, params in zip(st["m_PlayerSubPrograms"], st["m_ParameterBlobIndices"], strict=True):
-                    for entry, _ in zip(group, params, strict=True):
-                        rows[entry["m_GpuProgramType"]] += 1
-    return rows
-
-
 def packed_programs(obj, sources, stats):
     tree = obj.read_typetree()
     hashes = []
@@ -79,6 +67,13 @@ def packed_programs(obj, sources, stats):
         slots = tree["platforms"].index(14)
         programs, _ = inject.read_subs(tree, slots, bytes(tree["compressedBlob"]))
         counts = bindings.validate_stage_bindings(tree, programs)
+        if not programs and not counts and not any(bindings.pass_stages(tree)):
+            stats["stripped_shader_tables"] += 1
+            return []
+        if tree["m_ParsedForm"]["m_Name"] == VR_BLIT:
+            if counts != {15: 1, 16: 1, 17: 1, 18: 1, 23: 1, 24: 1} or len(programs) != 4:
+                raise RuntimeError("Unexpected VR blit variant counts")
+            counts.subtract({15: 1, 17: 1})  # Only the D3D geometry fallback.
         if (counts[23] != counts[15] + counts[16] or counts[24] != counts[17] + counts[18]
                 or not counts[23] + counts[24]):
             raise RuntimeError(f"Graphics stage count mismatch on {obj.path_id}: {counts}")
@@ -114,15 +109,14 @@ def append_asset(path, index, sources):
         obj = before.file.objects[pid]
         if obj.type.name != row["kind"]:
             raise ValueError(f"Index is stale on {path}, {pid}")
-        if path == "Resources/unity_builtin_extra" and pid == 15312:
-            preserved[pid] = "VR geometry stage"
-            continue
         tree = obj.read_typetree()
         if row["kind"] == "Shader":
-            if not row["programs"] and not entries(tree):
-                preserved[pid] = "Empty shader"
-                continue
-            if not bindings.patch_graphics(tree, stats):
+            if not row["programs"]:
+                bindings.patch_empty(tree)
+            elif path == "Resources/unity_builtin_extra" and pid == 15312 and row["name"] == VR_BLIT:
+                bindings.patch_vr_blit(tree, stats)
+                preserved[pid] = "D3D-only SM4 geometry fallback. The direct SM5 pass has Metal."
+            elif not bindings.patch_graphics(tree, stats):
                 raise RuntimeError(f"{path}, {pid}, {row['name']} incomplete. Stats {stats}")
         else:
             tree = compute(tree)

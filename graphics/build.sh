@@ -53,6 +53,7 @@ if [ ! -x "$mp/tools/h2m" ]; then
 fi
 "$PYTHON" -u graphics/translate.py
 "$PYTHON" -u graphics/stage.py
+"$PYTHON" graphics/test_staging.py
 clang -fobjc-arc -framework Foundation -framework Metal graphics/check.m -o "$work/check"
 (cd "$work/msl" && ../check > ../validation.ndjson)
 "$PYTHON" graphics/publish.py
