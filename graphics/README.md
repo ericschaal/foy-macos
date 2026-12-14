@@ -58,6 +58,24 @@ include `index.json`, `translation-failures.json`, `staging.json`,
 `msl/sources.json` and `validation.ndjson`. A later build may leave cached
 programs in `msl/`. Only the manifest identifies the current set.
 
+## Optional pipeline linking
+
+After building the overlay, run `python graphics/links.py` with the graphics
+Python environment. It samples 3,769 synthetic triangle pipeline descriptors
+with emphasis on island graphics, including multiple camera color formats for
+Light Streaks. Use `python graphics/links.py --all` for all 27,033 matched
+requests. The job list and result rows are `.build/graphics/link-requests.json`
+and `.build/graphics/link-report.ndjson`. To separate preparation from GPU
+access, pass `--prepare-only` and run `./check-links > link-report.ndjson`
+from `.build/graphics`.
+
+The test pairs stages within each pass by hardware tier and shared keywords,
+selecting one vertex program per matching output interface. Three fragment
+entries in the original `Particles/Standard Surface` data have no exact shared
+keyword match. The test reports and skips these pairs. It does compile those
+fragments individually during the regular build. This test exercises linking
+with synthetic attribute layouts and target formats. It does not submit draws.
+
 ## Game-specific changes
 
 * **Compute counters.** `probe_metalport.recover_counters` reads DXBC allocation
