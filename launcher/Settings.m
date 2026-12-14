@@ -4,7 +4,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-NSString *const FOYPlayerID = @"local.foy.prototype";
+NSString *const FOYPlayerID = FOY_PLAYER_ID;
 static const char fileName[] = "foy-fixes.json";
 
 NSDictionary *FOYDefaults(void) {

@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 from converter import settings
+from converter.publish import IDENTIFIER as PLAYER_ID
 from paths import APP_NAME, NAME, STEAM_ID
 
 APP = "FOY Launcher.app"
@@ -19,12 +20,13 @@ EXE = "FOYLauncher"
 IDENTIFIER = "local.foy.launcher"
 
 
-def compile_program(output, source, frameworks):
+def compile_program(output, source, frameworks, *, player_id=PLAYER_ID, extra=()):
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
     subprocess.run(["xcrun", "clang", "-isysroot", sdk, "-target", "arm64-apple-macos11.0",
                     "-O2", "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
                     "-DFOY_NAME=@" + json.dumps(NAME), "-DFOY_STEAM_ID=@" + json.dumps(STEAM_ID),
-                    HERE / "Settings.m", HERE / source, "-framework", "Foundation",
+                    "-DFOY_PLAYER_ID=@" + json.dumps(player_id),
+                    HERE / "Settings.m", HERE / source, *extra, "-framework", "Foundation",
                     *[arg for name in frameworks for arg in ("-framework", name)], "-o", output], check=True)
 
 
@@ -39,7 +41,7 @@ def test(work):
     executable = player / "MacOS/FountainOfYouth"
     executable.write_bytes(b"fixture")
     executable.chmod(0o700)
-    identity = "local.foy.prototype"
+    identity = PLAYER_ID
     (player / "Info.plist").write_bytes(plistlib.dumps(dict(
         CFBundleIdentifier=identity, CFBundleExecutable=executable.name, CFBundleName=NAME)))
     (folder / "manifest.json").write_text(json.dumps(
