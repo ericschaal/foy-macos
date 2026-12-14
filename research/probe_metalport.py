@@ -57,7 +57,7 @@ def main():
     parser.add_argument("out", type=Path, help="New directory for temporary output")
     parser.add_argument("--data", type=Path, default=Path("game/Survival Fountain of Youth_Data"))
     args = parser.parse_args()
-    sys.path.insert(0, str(Path(__file__).resolve().parent / "vendor/metalport/tools"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vendor/metalport/tools"))
     import compute_support as converter
 
     args.out.mkdir(mode=0o700)

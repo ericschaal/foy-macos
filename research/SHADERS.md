@@ -59,14 +59,14 @@ cmake -S "$work/cross" -B "$work/cross/build" -G Ninja -DCMAKE_BUILD_TYPE=Debug 
   -DSPIRV_CROSS_ENABLE_TESTS=OFF -DSPIRV_CROSS_ENABLE_C_API=OFF
 cmake --build "$work/cross/build" --target spirv-cross
 export PATH="$work/dxbc/build/tools:$work/cross/build:$PATH"
-clang -fobjc-arc -framework Metal -framework Foundation check_metal.m -o "$work/check-metal"
-python probe_shaders.py "$work/compute"
+clang -fobjc-arc -framework Metal -framework Foundation research/check_metal.m -o "$work/check-metal"
+python research/probe_shaders.py "$work/compute"
 "$work/check-metal" "$work/compute" > "$work/compute.json"
-python probe_shaders.py --graphics "$work/graphics"
+python research/probe_shaders.py --graphics "$work/graphics"
 "$work/check-metal" "$work/graphics" > "$work/graphics.json"
 ```
 
 The comparison probe now records undeclared workgroup sizes and preserves
 the generated files exactly. The historical edited-source experiment remains
-in Git history. The active [MetalPort pipeline](graphics/README.md) lowers
+in Git history. The active [MetalPort pipeline](../graphics/README.md) lowers
 the original DXBC in the compiler and validates the serialized Metal output.

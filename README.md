@@ -132,6 +132,6 @@ may require several full copies of the game.
   The [Windows co-op checklist](diagnostics/CROSSPLAY.md) separates the
   evidence from a single host from the remaining two-player tests.
 
-[Initial feasibility study](PORTING.md), [framework survey](FRAMEWORKS.md)
-and [early shader experiments](SHADERS.md) describe the research phase. The
+[Initial feasibility study](research/PORTING.md), [framework survey](research/FRAMEWORKS.md)
+and [early shader experiments](research/SHADERS.md) describe the research phase. The
 current build and test commands above supersede the early prototypes.

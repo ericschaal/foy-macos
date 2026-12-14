@@ -6,7 +6,7 @@ Tested on Steam build 26728037, Coop_1842, Unity 2022.3.7f1, on an Apple M5 Pro.
 
 Use specific components from the MIT-licensed toolkit. The full default command still has blockers for this game. The Mac player runs the supplied managed assemblies through ARM64 Mono with JIT. For a strict no-JIT experiment, evaluate DAISY separately.
 
-This is the initial framework evaluation. See [the current graphics build](graphics/README.md) for the integrated source forks and their validation.
+This is the initial framework evaluation. See [the current graphics build](../graphics/README.md) for the integrated source forks and their validation.
 
 ## What worked locally
 
@@ -57,15 +57,15 @@ Only MetalPort, HLSLcc, the existing SPIR-V route and SPIRV-Reflect were exercis
 
 ## Check the current MetalPort fork
 
-Build the [local compiler](graphics/README.md) first. The optional probe routes
+Build the [local compiler](../graphics/README.md) first. The optional probe routes
 the fork's validation callback into a comparison of the serialized programs.
 Counter bindings come from the compiler's DXBC reflection pass. The independent
 checker compiles the serialized results.
 
 ```sh
 work=$(mktemp -d)
-python probe_metalport.py "$work/mp"
-clang -fobjc-arc -framework Metal -framework Foundation check_metal.m -o "$work/check-metal"
+python research/probe_metalport.py "$work/mp"
+clang -fobjc-arc -framework Metal -framework Foundation research/check_metal.m -o "$work/check-metal"
 "$work/check-metal" "$work/mp" > "$work/mp.json"
 ```
 

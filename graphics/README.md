@@ -288,5 +288,5 @@ The revisions above identify upstream sources. Local changes are tracked under
 `vendor/` from the import in `2912079`. See the [HLSLcc license](../vendor/hlslcc/license.txt),
 [MetalPort license](../vendor/metalport/LICENSE), [upstream notices](../vendor/metalport/THIRD-PARTY-NOTICES.md)
 and [compute helper license](../vendor/metalport/tools/shaderconv-LICENSE.txt).
-The earlier experiments in [PORTING.md](../PORTING.md) and [SHADERS.md](../SHADERS.md)
+The earlier experiments in [PORTING.md](../research/PORTING.md) and [SHADERS.md](../research/SHADERS.md)
 document the comparison that preceded these local forks.

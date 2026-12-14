@@ -23,7 +23,7 @@ def check_group(spv, group):
 
 def graphics_samples(root):
     """First vertex and fragment entries for six named shaders in this build."""
-    inventory = json.loads(Path(__file__).with_name("build-inventory.json").read_text())
+    inventory = json.loads((Path(__file__).resolve().parents[1] / "build-inventory.json").read_text())
     for name in ("UI/Default", "Nature/SpeedTree8", "GPUInstancer/Islander/Vegetation V2",
                  "Crest/Ocean", "MegaSplat/Terrain", "Standard (Specular setup)"):
         entry = next(s for s in inventory["shaders"] if s["name"] == name)
