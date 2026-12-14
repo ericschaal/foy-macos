@@ -40,7 +40,7 @@ Compare one known shader from a matched Unity Metal build to establish the requi
 
 Only the primary toolchain was built and tested against this game. The other entries are research leads.
 
-## Reproduce the test
+## Reproduce the unmodified SPIR-V path
 
 The [Python probe](probe_shaders.py) uses UnityPy 1.25.4 and lz4. The [Metal checker](check_metal.m) uses the system Metal framework. Scratch folders contain derived shader files and should remain local. The checked-in report contains metadata only. From the workspace, with the Python environment described in [PORTING.md](PORTING.md) active, CMake, Ninja, [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools) and a working Xcode SDK available, run the following.
 
@@ -66,4 +66,7 @@ python probe_shaders.py --graphics "$work/graphics"
 "$work/check-metal" "$work/graphics" > "$work/graphics.json"
 ```
 
-For the original failure case use `python probe_shaders.py --baseline "$work/baseline"` and run the checker on that directory. The checker returns 1 for any failed program and 2 for a missing Metal device or invalid input. The original run used Xcode 26.6.0 with its matched macOS 26.5 SDK and SPIRV-Tools v2026.4.
+The comparison probe now records undeclared workgroup sizes and preserves
+the generated files exactly. The historical edited-source experiment remains
+in Git history. The active [MetalPort pipeline](graphics/README.md) lowers
+the original DXBC in the compiler and validates the serialized Metal output.

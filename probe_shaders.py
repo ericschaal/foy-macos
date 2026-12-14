@@ -3,7 +3,6 @@ import argparse
 from collections import Counter
 import hashlib
 import json
-import math
 from pathlib import Path
 import re
 import struct
@@ -74,7 +73,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path, help="New local scratch directory")
     parser.add_argument("--data", type=Path, default=Path("game/Survival Fountain of Youth_Data"))
-    parser.add_argument("--baseline", action="store_true", help="Leave generated MSL unchanged")
     parser.add_argument("--graphics", action="store_true", help="Sample six graphics shaders instead")
     args = parser.parse_args()
     if not (args.data / "resources.assets").is_file():
@@ -106,12 +104,8 @@ def main():
             source = msl.read_text()
             if "kernel void" not in source:
                 row["failed"] = "missing kernel"
-            # The pinned SPIRV-Cross emits this stride with no gl_WorkGroupSize
-            # declaration when initializing shared memory in some kernels.
-            stride = "gl_WorkGroupSize.x * gl_WorkGroupSize.y * gl_WorkGroupSize.z"
-            if not args.baseline and stride in source and "uint3 gl_WorkGroupSize" not in source:
-                row["stride_fixes"] = source.count(stride)
-                msl.write_text(source.replace(stride, f"{math.prod(row['thread_group'])}u"))
+            if "gl_WorkGroupSize." in source and "uint3 gl_WorkGroupSize" not in source:
+                row["failed"] = "undeclared gl_WorkGroupSize"
     if not rows:
         parser.error("No D3D11 programs found")
     (args.out / "programs.json").write_text(json.dumps(rows, indent=2) + "\n")

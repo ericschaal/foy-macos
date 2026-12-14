@@ -2,12 +2,8 @@
 import argparse
 import json
 import re
-import struct
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
-from unittest.mock import patch
 
 import UnityPy
 from UnityPy.helpers import TypeTreeHelper
@@ -23,46 +19,10 @@ def round_trip(obj, tree):
                                         assetsfile=obj.assets_file)
 
 
-def recover_counters(dxbc, rdef):
-    """Reclassify structured UAVs whose DXBC instructions use the hidden counter."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "kernel.dxbc"
-        path.write_bytes(dxbc)
-        asm = subprocess.check_output(["dxbc_disasm", path], text=True, timeout=15)
-    counters = set()
-    for line in asm.splitlines():
-        if re.search(r"\bimm_atomic_(alloc|consume)\b", line):
-            slot = re.search(r",\s*u(\d+)\s*$", line)
-            if not slot:
-                raise ValueError("unexpected counter operand")
-            counters.add(int(slot[1]))
-    if not counters:
-        return dxbc
-    data = bytearray(rdef.dxbc_info(dxbc)[3][b"RDEF"])
-    count, start = struct.unpack_from("<II", data, 8)
-    for i in range(count):
-        offset = start + i * 32  # Shader Model 5.0 resource binding
-        _, kind, _, _, _, slot, _, _ = struct.unpack_from("<8I", data, offset)
-        if kind == 6 and slot in counters:  # RWStructuredBuffer with counter
-            struct.pack_into("<I", data, offset + 4, 11)
-            counters.remove(slot)
-    if counters:
-        raise ValueError(f"unmatched counter UAV slots {sorted(counters)}")
-    return rdef.with_rdef(dxbc, data)
-
-
-def stage(obj, source, converter, baseline):
-    # Separate the external compiler from GPU access. Only the exact bytes
-    # read back from serialized objects go to our independent Metal checker.
+def stage(obj, source, converter):
+    # Collect the exact serialized payloads through the fork's validation interface.
     pending = []
-    original_dxbc = converter.C.fixed_dxbc
-
-    def fixed(variant, descriptor):
-        dxbc = original_dxbc(variant, descriptor)
-        return dxbc if baseline else recover_counters(dxbc, converter.C.R)
-
-    with patch.object(converter, "require_valid", pending.extend), patch.object(converter.C, "fixed_dxbc", fixed):
-        converted = converter.convert(source)
+    converted = converter.convert(source, validate=pending.extend)
     result = round_trip(obj, converted)
     converter.info(result)
     before = list(converter.descriptors(source))
@@ -94,12 +54,10 @@ def stage(obj, source, converter, baseline):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("metalport", type=Path, help="Local MetalPort checkout")
     parser.add_argument("out", type=Path, help="New directory for temporary output")
     parser.add_argument("--data", type=Path, default=Path("game/Survival Fountain of Youth_Data"))
-    parser.add_argument("--baseline", action="store_true", help="Use upstream RDEF unchanged")
     args = parser.parse_args()
-    sys.path.insert(0, str(args.metalport.resolve() / "tools"))
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "vendor/metalport/tools"))
     import compute_support as converter
 
     args.out.mkdir(mode=0o700)
@@ -113,7 +71,7 @@ def main():
             name = tree["m_Name"]
             meta = dict(asset=name, file=path.name, path_id=obj.path_id)
             try:
-                variants = stage(obj, tree, converter, args.baseline)
+                variants = stage(obj, tree, converter)
             except (ValueError, KeyError, TypeError, IndexError) as error:
                 failures.append(dict(**meta, error=str(error)[:200]))
                 continue

@@ -6,6 +6,8 @@ Tested on Steam build 26728037, Coop_1842, Unity 2022.3.7f1, on an Apple M5 Pro.
 
 Use specific components from the MIT-licensed toolkit. The full default command still has blockers for this game. The Mac player runs the supplied managed assemblies through ARM64 Mono with JIT. For a strict no-JIT experiment, evaluate DAISY separately.
 
+This is the initial framework evaluation. See [the current graphics build](graphics/README.md) for the integrated source forks and their validation.
+
 ## What worked locally
 
 | Test | Result |
@@ -53,18 +55,20 @@ The probe finds the affected registers from the DXBC allocation and consumption 
 
 Only MetalPort, HLSLcc, the existing SPIR-V route and SPIRV-Reflect were exercised for these local shader checks. The other project assessments come from documentation or source review.
 
-## Repeat the comparison
+## Check the current MetalPort fork
 
-Use the Python and compiler setup in [SHADERS.md](SHADERS.md), including the matching `dxbc_disasm` on PATH. The following assumes the earlier `$work/compute` output exists. Both probes generate temporary local shader files. Use the same game build and inventory ordering for the visibility fixture.
+Build the [local compiler](graphics/README.md) first. The optional probe routes
+the fork's validation callback into a comparison of the serialized programs.
+Counter bindings come from the compiler's DXBC reflection pass. The independent
+checker compiles the serialized results.
 
 ```sh
-git clone https://github.com/zeriaxdev/metalport.git "$work/metalport"
-git -C "$work/metalport" checkout b1c006bd5b59985a47bb9a93dc695355236e9b2b
-python probe_metalport.py "$work/metalport" "$work/mp"
+work=$(mktemp -d)
+python probe_metalport.py "$work/mp"
 clang -fobjc-arc -framework Metal -framework Foundation check_metal.m -o "$work/check-metal"
 "$work/check-metal" "$work/mp" > "$work/mp.json"
-clang++ -std=c++17 -fobjc-arc -framework Metal -framework Foundation check_visibility.mm -o "$work/check-visibility"
-"$work/check-visibility" "$work/compute" "$work/mp"
 ```
 
-The Python step uses MetalPort's pinned HLSLcc build, which downloads compiler source on first use. It separates conversion from Metal validation so the local checker can compile the exact serialized payload and create pipelines. Staging alone is not a pass. Run the Python step with `--baseline` and another new directory to reproduce the upstream counter failures. The correction is confined to the probe. No upstream repository was changed.
+The original two-translator comparison is preserved in Git history. The
+current build never rewrites generated shader text. Use
+`sh compatibility/check.sh` for current dispatch tests.
