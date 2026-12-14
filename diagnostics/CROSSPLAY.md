@@ -12,30 +12,53 @@ reported zero errors. Unity still reported errors during loading and exit.
 
 ## Repeat the offline comparison
 
-After assembling the [playable app](../README.md), run these commands from
-the repository root with the build's Python environment.
+After assembling the [playable app](../README.md), run the check from the
+repository root in the project's Python environment. It uses `out/` by
+default and reads the Windows installation from `FOY_GAME_DIR` or `game/`.
+The generated build cache can be removed before running the check.
 
 ```sh
 python -m diagnostics.crossplay
 python -m unittest diagnostics.test_crossplay
 ```
 
-The first command reads the Windows files, the Mac app and the build
-inventories. It prints a JSON report and exits with status 1 if a required
-check fails. It launches no app, contacts no services and reads no saves.
-The second command checks the verifier against synthetic files, including
-changed assemblies, reordered scenes, an injected probe and stale metadata.
+For a pre-promotion check, supply the directory containing the candidate
+`Survival Fountain of Youth.app`, `manifest.json` and `steam_appid.txt`.
+The source and output directories can both be outside the repository.
 
-The report compares the six assemblies below, startup manifests, `app.info`,
-ordered scenes and scene streams. It resolves the Photon version through
-Unity's resource table on each side. It also checks the playable bundle's
-identity, the adjacent `steam_appid.txt`, the Mac wrapper digest and the
-presence of the native Steam library. If the copied installation includes
-its Steam manifest, the report checks its public app and build numbers.
-Otherwise `source_steam_manifest` is false and the tracked inventory supplies
-the expected numbers. The [native compatibility checks](../compatibility/README.md)
-cover ARM64 slices separately. A passing report still leaves the two-player
-tests below open.
+```sh
+python -m diagnostics.crossplay --game "/path/to/Windows installation" --candidate "/path/to/candidate"
+```
+
+The verifier prints a JSON report and returns status 1 on a failed check.
+It launches no app, contacts no service and reads no saves. It verifies
+the app's local code signature and nested resource seals through macOS
+`codesign`. The signature establishes local integrity. The following
+checks compare the signed contents with independent release inputs.
+
+* The [tracked release checksums](../checksums/windows-26728037.json) cover
+  the original managed DLLs, startup files, Windows Steam library, scene
+  files, streams and two Unity files used to resolve the build name.
+  Changing the same file on both sides fails this comparison.
+* The supplied and packaged managed assembly lists must match. Every
+  packaged DLL must match the generated manifest. The six gameplay and
+  networking assemblies below, both startup manifests, `app.info`, levels
+  and scene streams must match the original bytes. The two Unity resource
+  files are compared with the converter's output hashes. The check resolves
+  the Photon version, scene order and Unity player identity on each side.
+* The [Steamworks.NET build](../steam/README.md) pins the wrapper and
+  original universal Steam library. The checker compares native import
+  names and callback packing in the actual wrapper. It hashes the ARM64
+  library against the upstream slice, excluding the local signature and
+  three signature-dependent size fields. It checks the plug-in metadata,
+  license notice, recorded export coverage and adjacent Steam app ID.
+* An optional Steam manifest under the supplied installation is checked
+  for its public app and build numbers. If absent, `source_steam_manifest`
+  is false and the tracked inventory supplies the expected numbers.
+
+The [native compatibility checks](../compatibility/README.md) cover other
+ARM64 binaries and GPU requirements. Passing these offline checks leaves
+both two-player tests below open.
 
 ## What matched in the playable bundle
 

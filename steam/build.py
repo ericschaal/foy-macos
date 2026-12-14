@@ -11,11 +11,17 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+from paths import DATA_NAME, get_game
+from runtime import ROSLYN, COMPILER_FILES, check_compiler
+
 BUILD = ROOT / ".build/steam"
 SOURCE = BUILD / "source"
 ASM = "com.rlabrecque.steamworks.net"
 REV = "53d17180582752d7d8c9a757742da3a52dfc33d4"
 NATIVE_SHA = "162b0c71e1e724582a884c95f2748cb20944a003e858c017dc6bdd10c18e1536"
+MANAGED_SHA = "134a6d2e1005e36922866029d96dfae32077827d37f3a5195acf9a834cd1a7a4"
 MACROS = "UNITY_STANDALONE_OSX,UNITY_STANDALONE,UNITY_64,UNITY_2017_1_OR_NEWER,UNITY_2022_3_OR_NEWER"
 
 
@@ -46,16 +52,9 @@ def checkout():
             f"Expected an unchanged source checkout in {SOURCE}")
 
 
-def compiler():
-    version = output("dotnet", "--version")
-    for line in output("dotnet", "--list-sdks").splitlines():
-        if line.startswith(version + " ["):
-            return Path(line.split("[", 1)[1][:-1]) / version / "Roslyn/bincore/csc.dll"
-    raise SystemExit("Install a .NET SDK with Roslyn C# support")
-
-
-def compile_dll(csc, path, refs, sources):
-    run("dotnet", csc, "-nologo", "-noconfig", "-nostdlib+", "-langversion:9.0",
+def compile_dll(path, refs, sources):
+    run("dotnet", "--roll-forward", "Major", ROSLYN / "csc.dll",
+        "-nologo", "-noconfig", "-nostdlib+", "-langversion:9.0",
         "-target:library", "-optimize+", "-deterministic+", "-define:" + MACROS,
         *[f"-r:{ref}" for ref in refs], f"-out:{path}", *sources)
 
@@ -78,7 +77,7 @@ def validate_api(payload, windows, managed, mac_refs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", type=Path, default=ROOT / "game/Survival Fountain of Youth_Data")
+    parser.add_argument("--data", type=Path, default=get_game() / DATA_NAME)
     parser.add_argument("--payload", type=Path,
                         default=ROOT / ".build/runtime/module/TargetSupport.pkg.tmp/Payload")
     args = parser.parse_args()
@@ -103,12 +102,13 @@ def main():
     managed.mkdir(parents=True, exist_ok=True)
     native.parent.mkdir(parents=True, exist_ok=True)
     wrapper = managed / (ASM + ".dll")
-    csc = compiler()
+    check_compiler()
     refs = [windows / "mscorlib.dll", windows / "System.dll", windows / "netstandard.dll",
             mac_refs / "UnityEngine.CoreModule.dll"]
     sources = output("git", "-C", SOURCE, "ls-files", "--", f"{ASM}/Runtime/*.cs").splitlines()
-    compile_dll(csc, wrapper, refs, [SOURCE / path for path in sources])
-    compile_dll(csc, BUILD / "CheckLayout.dll", refs + [wrapper], [ROOT / "steam/CheckLayout.cs"])
+    compile_dll(wrapper, refs, [SOURCE / path for path in sources])
+    require(digest(wrapper) == MANAGED_SHA, "Unexpected Steamworks.NET source build")
+    compile_dll(BUILD / "CheckLayout.dll", refs + [wrapper], [ROOT / "steam/CheckLayout.cs"])
     api, imports = validate_api(payload, windows, managed, mac_refs)
 
     shutil.copyfile(bundle / "Info.plist", plugin / "Contents/Info.plist")
@@ -127,6 +127,8 @@ def main():
     shutil.copyfile(package / "LICENSE.md", notices / "Steamworks.NET.txt")
     report = {
         "revision": REV, "macos_library_sha256_before_thinning": NATIVE_SHA,
+        "compiler_sha256": COMPILER_FILES["csc.dll"], "native_sha256": digest(native),
+        "notice_sha256": digest(notices / "Steamworks.NET.txt"),
         "managed_sha256": digest(wrapper), "assembly": api[0].removeprefix("assembly "),
         "exported_types": sum(row.startswith("type ") for row in api),
         "public_member_signatures": sum(row.startswith("member ") for row in api),
