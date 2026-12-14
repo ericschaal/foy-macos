@@ -5,7 +5,12 @@ import json
 import math
 from pathlib import Path
 import re
+import sys
 import tempfile
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from compatibility.metal_log import Validation
 
 try:
     from PIL import Image, ImageStat
@@ -61,7 +66,7 @@ def logs(directory, problems, *, require_validation=False):
     """Return counts only. Unity logs contain local paths and object names."""
     counts = Counter()
     streams = set()
-    enabled = set()
+    validation = Validation()
     for name in ("Player.log", "console.log"):
         path = directory / name
         if name == "console.log" and not path.exists():
@@ -82,19 +87,9 @@ def logs(directory, problems, *, require_validation=False):
                 else:
                     counts["omitted_layout_lines"] += 1
                 continue
+            if validation.receive(line):
+                continue
             text = line.lower()
-            layer = re.search(r"\bmetal (api|gpu) validation enabled\s*$", text)
-            if layer:
-                enabled.add(layer[1])
-                continue
-            if re.search(r"\bmissing (?:sampler|texture|buffer|acceleration structure) binding at index\b", text):
-                counts["missing_metal_bindings"] += 1
-                continue
-            if re.search(r"\b(?:draw|dispatch|blit) errors validation\b|\bshader validation (?:error|fault)|"
-                         r"\b(?:vertex|fragment|compute|kernel) function\(.*?\).*?"
-                         r"(?:invalid|missing|failed|out.of.bounds|unbound|not bound)", text):
-                counts["metal_validation_errors"] += 1
-                continue
             if re.search(r"\b\w*exception\b", text):
                 counts["exceptions"] += 1
             if re.search(r"segmentation fault|sig(?:abrt|bus|segv|kill|ill|term|trap)\b|fatal error|"
@@ -116,7 +111,8 @@ def logs(directory, problems, *, require_validation=False):
                     and re.search(r"warn|error|fail|invalid|unsupported|not supported|"
                                   r"could not|cannot|validation|timed out", text)):
                 counts["graphics_diagnostics"] += 1
-    if require_validation and enabled != {"api", "gpu"}:
+    counts.update(validation.counts)
+    if require_validation and not validation.active():
         problems.append("Metal API and GPU validation must both be active")
     counts["missing_texture_streams"] = len(streams)
     for category, count in counts.items():

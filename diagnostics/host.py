@@ -5,12 +5,15 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 if __package__:
     from .lobby import BUILD, TEST, check_bundle
 else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from lobby import BUILD, TEST, check_bundle
+from compatibility.metal_log import ENVIRONMENT, Validation
 
 
 def verify_profile(root, reload):
@@ -61,7 +64,7 @@ def evaluate(events, version, reload):
                 closed=len(events_of("quitting")) == 1 and not events_of("probe_error"))
 
 
-def run(seconds, reload, capture):
+def run(seconds, reload, capture, validate=False):
     exe, version, identifier = check_bundle(host=True)
     verify_profile(Path.home() / "Library/Application Support" / identifier, reload)
     logs = BUILD / "logs"
@@ -71,6 +74,8 @@ def run(seconds, reload, capture):
     env = dict(os.environ, FOY_PROBE_DIR=str(directory), FOY_PROBE_SECONDS=str(seconds),
                FOY_PROBE_MENU="private-reload" if reload else "private-host",
                FOY_PROBE_SCREENSHOTS="1" if capture else "0")
+    if validate:
+        env.update(ENVIRONMENT)
     with (directory / "console.log").open("xb") as f:
         result = subprocess.run([exe, "-screen-fullscreen", "0", "-screen-width", "1920",
                                  "-screen-height", "1080", "-logFile", directory / "Player.log"],
@@ -85,6 +90,9 @@ def run(seconds, reload, capture):
                   stages=[e["stage"] for e in events if e["event"] == "host"],
                   stop=[e["reason"] for e in events if e["event"] == "host_stop"],
                   ok=all(tests.values()) and result.returncode == 0 and not errors)
+    if validate:
+        report["metal_validation"] = Validation.report(directory)
+        report["ok"] &= report["metal_validation"]["ok"]
     text = json.dumps(report, indent=2)
     (directory / "summary.json").write_text(text + "\n")
     print(text)
@@ -96,7 +104,8 @@ if __name__ == "__main__":
     parser.add_argument("--reload", action="store_true", help="Reload this test profile's quicksave")
     parser.add_argument("--seconds", type=int, default=190, help="In-game timeout in seconds")
     parser.add_argument("--capture", action="store_true", help="Keep local game frames in the private logs directory")
+    parser.add_argument("--validate", action="store_true", help="Require Apple Metal API and shader validation")
     args = parser.parse_args()
     if not 60 <= args.seconds <= 600:
         parser.error("Use a timeout from 60 through 600 seconds")
-    raise SystemExit(run(args.seconds, args.reload, args.capture))
+    raise SystemExit(run(args.seconds, args.reload, args.capture, args.validate))

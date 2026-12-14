@@ -24,6 +24,7 @@ namespace FoyDiagnostics
             "ArgumentException", "OutOfMemoryException", "IndexOutOfRangeException",
             "Access to GameManagerAdapter before Init", "Access to game level instance before invoke Init",
             "Failed to retreive ocean collison data", "Empty EntityName", "No rigidbody",
+            "SceneInstance: PlayerController not specified", "Can't find position for player placement",
             "Failed to join room", "OnJoinRoomFailed", "Host rejoin failed",
             "character-only player file missing", "No interpolation",
             "negative scale or size", "different heightmap", "MeshTopology.Points",
@@ -239,29 +240,15 @@ namespace FoyDiagnostics
         IEnumerator Capture()
         {
             yield return new WaitForEndOfFrame();
-            Texture2D full = null, small = null;
+            Texture2D full = null;
             try
             {
                 if (stopping || Screen.width <= 0 || Screen.height <= 0) yield break;
                 full = ScreenCapture.CaptureScreenshotAsTexture();
                 if (full == null) throw new InvalidOperationException();
-                float scale = Mathf.Min(1f, Mathf.Min(1280f / full.width, 720f / full.height));
-                int w = Math.Max(1, (int)(full.width * scale)), h = Math.Max(1, (int)(full.height * scale));
-                if (scale < 1)
-                {
-                    int sw = full.width, sh = full.height;
-                    var input = full.GetPixels32();
-                    var output = new Color32[w*h];
-                    for (int y = 0; y < h; ++y)
-                        for (int x = 0; x < w; ++x)
-                            output[y*w+x] = input[(y*sh/h)*sw + x*sw/w];
-                    small = new Texture2D(w, h, TextureFormat.RGBA32, false);
-                    small.SetPixels32(output);
-                    small.Apply(false, false);
-                }
                 string file = "frame-" + (++images).ToString("00", Inv) + ".png";
-                File.WriteAllBytes(Path.Combine(directory, file), ImageConversion.EncodeToPNG(small ?? full));
-                Emit("screenshot", $"\"file\":\"{file}\",\"width\":{w},\"height\":{h}");
+                File.WriteAllBytes(Path.Combine(directory, file), ImageConversion.EncodeToPNG(full));
+                Emit("screenshot", $"\"file\":\"{file}\",\"width\":{full.width},\"height\":{full.height}");
             }
             catch (Exception)
             {
@@ -270,7 +257,6 @@ namespace FoyDiagnostics
             }
             finally
             {
-                if (small != null) Destroy(small);
                 if (full != null) Destroy(full);
                 capturing = false;
             }

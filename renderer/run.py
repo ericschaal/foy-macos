@@ -12,6 +12,7 @@ if __package__:
 else:
     import check
     import check_water
+from compatibility.metal_log import ENVIRONMENT
 
 BUILD = Path(__file__).resolve().parents[1] / ".build"
 LAB = BUILD / "renderlab/FOY Render Test.app"
@@ -55,8 +56,7 @@ def main():
     if args.validate:
         # Collect all failing draws in the disposable player. The offline
         # check rejects any validation errors even if Unity exits cleanly.
-        env.update(MTL_DEBUG_LAYER="1", MTL_DEBUG_LAYER_ERROR_MODE="nslog", MTL_SHADER_VALIDATION="1",
-                   MTL_SHADER_VALIDATION_REPORT_TO_STDERR="1", MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING="1")
+        env.update(ENVIRONMENT)
     width, height = (1280, 720) if args.low_memory or args.water else (1920, 1080)
     with (directory / "console.log").open("xb") as console:
         result = subprocess.run([exe, "-screen-fullscreen", "0", "-screen-width", str(width),

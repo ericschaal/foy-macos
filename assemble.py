@@ -152,7 +152,7 @@ def managed(dest):
     return sources
 
 
-def build(app, work, diagnostic, fresh_profile=False):
+def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False):
     contents = app / "Contents"
     resources = contents / "Resources"
     data = resources / "Data"
@@ -225,6 +225,13 @@ def build(app, work, diagnostic, fresh_profile=False):
     identifier = "local.foy.prototype" + (".test" if diagnostic else "")
     if fresh_profile:
         identifier += "." + secrets.token_hex(6)
+    if reuse_profile:
+        # A rebuild for a reload test can only inherit a verified, previously
+        # generated diagnostic identity. Never accept a path or a caller's ID.
+        from diagnostics.lobby import check_bundle
+        require(diagnostic and not fresh_profile, "Expected an existing test profile")
+        _, version_tag, identifier = check_bundle(host=True)
+        require(version_tag == report["photon_version"], "Incompatible diagnostic world version")
     report["bundle_identifier"] = identifier
     info.update(CFBundleExecutable=EXE, CFBundleName=NAME, CFBundleDisplayName=NAME,
                 CFBundleIdentifier=identifier,
@@ -246,10 +253,12 @@ def build(app, work, diagnostic, fresh_profile=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--diagnostic", action="store_true", help="Build a separate instrumented test app")
-    parser.add_argument("--fresh-profile", action="store_true", help="Use a new private host test save root")
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument("--fresh-profile", action="store_true", help="Use a new private host test save root")
+    profile.add_argument("--reuse-profile", action="store_true", help="Keep the last signed private test profile")
     args = parser.parse_args()
-    if args.fresh_profile and not args.diagnostic:
-        parser.error("--fresh-profile requires --diagnostic")
+    if (args.fresh_profile or args.reuse_profile) and not args.diagnostic:
+        parser.error("Test profile options require --diagnostic")
     app = PROBE if args.diagnostic else APP
     app.parent.mkdir(parents=True, exist_ok=True)
     # Unity sets its working directory to the directory containing the .app
@@ -263,7 +272,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD) as d:
         work = Path(d)
         new = work / app.name
-        report = build(new, work, args.diagnostic, args.fresh_profile)
+        report = build(new, work, args.diagnostic, args.fresh_profile, args.reuse_profile)
         if app.exists():
             old_info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
             require(old_info.get("CFBundleIdentifier", "").startswith("local.foy.prototype"),

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from .host import evaluate, verify_profile
+from compatibility.metal_log import Validation
 
 
 class PrivateProfileTests(unittest.TestCase):
@@ -31,6 +32,20 @@ class PrivateProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_profile(self.root, False)
         self.assertEqual(save.read_bytes(), b"test")
+
+    def test_validation_requires_both_layers_and_reports_only_counts(self):
+        path = self.base / "Player.log"
+        path.write_text("Metal API Validation Enabled\n")
+        self.assertFalse(Validation.report(self.base)["ok"])
+        (self.base / "console.log").write_text("Metal GPU Validation Enabled\n")
+        self.assertTrue(Validation.report(self.base)["ok"])
+        with path.open("a") as out:
+            out.write("Invalid Metal usage: INF or NAN detected in interpolant 'private'\n")
+            out.write("Invalid Metal usage: Invalid store in 'device' at GPU address private\n")
+            out.write("Vertex Function(private): missing Buffer binding at index 2\n")
+        self.assertEqual(Validation.report(self.base), dict(
+            ok=False, active=True, diagnostics=dict(nonfinite_interpolants=1,
+                invalid_memory_accesses=1, missing_metal_bindings=1)))
 
     def test_no_overwriting_single_player_saves(self):
         single = self.root / "saves" / "world_coop.sav"

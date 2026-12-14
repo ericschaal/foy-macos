@@ -39,6 +39,14 @@ python diagnostics/host.py
 python diagnostics/host.py --reload
 ```
 
+For a graphics comparison on the same saved world, rebuild the diagnostic
+app with `python assemble.py --diagnostic --reuse-profile`. This requires
+the previous, signed diagnostic bundle. Then run
+`python diagnostics/host.py --reload --validate --seconds 360` to collect
+Metal API and GPU diagnostics inside the live game. This requires the
+signed-in client again. Validation slows down rendering and compilation.
+Keep those measurements separate from normal gameplay timing.
+
 Each fresh build creates a random diagnostic bundle identifier. The host
 runner checks the app signature and rejects linked paths, existing saves and
 profiles outside that identifier. The observer checks the actual Unity save
@@ -69,7 +77,7 @@ This observer is for **disposable test copies**. Leave it out of the playable bu
 1. After copying the Mac assemblies, run `python3 diagnostics/install.py "/absolute/path/Disposable.app"`. The helper compiles against the app's managed references and atomically replaces each of two registration manifests and the observer DLL. Sign the app after this step.
 2. Set `FOY_PROBE_DIR` to an absolute, private, writable directory for each run. Without this variable the observer stays dormant. Use a fresh folder because `events.jsonl` is appended and PNG names restart at 01.
 3. Optionally set `FOY_PROBE_SECONDS=65` to request Unity's normal quit after 65 seconds of player time. Without a timeout the game continues running. A startup hang that prevents frame updates also prevents this timeout.
-4. Set `FOY_PROBE_SCREENSHOTS=0` for telemetry alone. Otherwise, when Unity is rendering interactively, it takes game-frame PNGs at roughly 5, 15, 30 and 60 seconds and three seconds after a scene change. It coalesces rapid changes and caps output at 12 images, each at most 1280 × 720. Images can include any visible game UI, such as a username or invite code. Keep them private.
+4. Set `FOY_PROBE_SCREENSHOTS=0` for telemetry alone. Otherwise, when Unity is rendering interactively, it takes game-frame PNGs at roughly 5, 15, 30 and 60 seconds and three seconds after a scene change. It coalesces rapid changes and caps output at 12 images at the actual render resolution. Images can include any visible game UI, such as a username or invite code. Keep them private.
 
 Each JSON line records elapsed seconds and an event. Scene changes and five-second FPS windows show forward progress. Each error and the first warning in each category are recorded, with cumulative counts in frame reports. Raw messages, addresses, stack traces, IDs, player names and room codes are never logged by the observer. The game's own Unity log is independent and may include private data.
 
