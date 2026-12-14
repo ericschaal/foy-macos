@@ -199,22 +199,32 @@ conversion preserves the original keyword sets.
   outputs keep their authored value. The compiler reflects both cases, and
   the packer clears bit zero of Metal header word 9 when a point size is
   present. Unity 2022 checks this inverted flag before a point draw.
-  One vertex program qualified in this build. A separate offscreen draw
-  on the M5 Pro covered the center pixel of a 9×9 target and wrote all
-  84 expected values to its structured buffer.
+  One vertex program qualified in this build.
+* **Random write targets.** The player supplies
+  [graphics random write buffers](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Rendering.CommandBuffer.SetRandomWriteTarget.html)
+  to the Metal fragment stage. A Windows pass used a vertex store with
+  an inputless point and a constant color. The [stage planner](../vendor/metalport/tools/point_storage.py)
+  moves deterministic stores and their uniform inputs into the fragment
+  program before HLSLcc translation. It preserves the point's clip position
+  and color and keeps the original D3D programs intact. It rejects ambiguous
+  stage pairings, counters, atomics and unsupported interfaces. Reflection
+  and readback check the original target number against the fragment slot.
+  The synthetic Metal regression checks indexed records, guard regions,
+  even and odd targets, and depth rejection. Testing the converted game
+  pair separately on the M5 Pro verified 21,168 words in 252 draws.
 
 ## Measured coverage
 
 On the inspected build, 13 files contain 341 graphics shaders with programs,
 three stripped shader tables and 51 compute shaders. The build produced
 20,586 vertex entries, 34,546 fragment entries and 126 compute records. All
-25,521 distinct packed Metal sources passed compilation on an M5 Pro, including
-4,094 vertex, 21,303 fragment and 124 compute programs. The build checked
+25,522 distinct packed Metal sources passed compilation on an M5 Pro, including
+4,094 vertex, 21,304 fragment and 124 compute programs. The build checked
 158,409 unchanged objects byte for byte.
 
 On the same Mac, all 27,033 synthetic render pipelines linked successfully
 across 328 shader names, including one point pipeline and 27,032 triangle
-pipelines. All 59 MetalPort tests passed with
+pipelines. All 63 MetalPort tests passed with
 `RUN_METAL_TESTS=1`, including a synthetic pixel shader that reads one moved
 scalar twice through a mixed swizzle. The test verifies both neighboring
 registers and a separate buffer at the same offset retain their original reads.

@@ -86,8 +86,20 @@ def validate_stage_bindings(tree, programs):
                 code = blob["code"]
                 if src["m_BlobIndex"] in selected.layer_programs and b"render_target_array_index" not in code:
                     raise ValueError("Missing Metal vertex array layer output")
-                slots[shader] = {(inject.BINDING_KIND[prefix, space], int(target))
-                                 for prefix, _, space, target in inject.METAL_SLOT.findall(code)}
+                slots[shader] = set()
+                occupied = set()
+                for prefix, register, space, target in inject.METAL_SLOT.findall(code):
+                    kind, slot = inject.BINDING_KIND[prefix, space], int(target)
+                    if (space, slot) in occupied:
+                        raise ValueError("Overlapping Metal arguments")
+                    occupied.add((space, slot))
+                    if kind == 3:
+                        # SetRandomWriteTarget(N) binds directly to fragment slot N.
+                        # It has no property entry in a serialized parameter table.
+                        if blob["type"] != metalsub.METAL["PS"] or slot != int(register) or slot >= 8:
+                            raise ValueError("Unbound graphics random write target")
+                    else:
+                        slots[shader].add((kind, slot))
             if params not in param_slots:
                 table = merge(common, parse_params(programs[params]))
                 if any(b["kind"] == 4 for b in table["bindings"]):

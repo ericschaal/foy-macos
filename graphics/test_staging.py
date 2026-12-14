@@ -12,6 +12,7 @@ import capabilities
 import compute_support
 import inject
 import links
+import point_storage
 from compute_shader.rdef import params_from_common, merge
 from compute_shader.unityblob import parse_params, parse_program
 from dxbc_rdef import sampler_name
@@ -179,6 +180,7 @@ class StagingTest(unittest.TestCase):
 
     def test_named_constants(self):
         moved = Counter()
+        transfers = 0
         for path in json.loads((BUILD / "staging.json").read_text()):
             for obj in objects(BUILD / "staged", path).values():
                 if obj.type.name != "Shader":
@@ -189,9 +191,29 @@ class StagingTest(unittest.TestCase):
                 for render_pass, stage in bindings.pass_stages(tree):
                     names = {i: n for n, i in render_pass["m_NameIndices"]}
                     common = params_from_common(stage["m_CommonParameters"], names)
-                    for src, a, dst, b in bindings.pairs(render_pass, stage, selected.omit):
+                    vertices = render_pass["progVertex"]
+                    producers = {i: (src, a, dst) for i, (src, a, dst, _) in
+                                 enumerate(bindings.pairs(render_pass, vertices, selected.omit))
+                                 if stage is render_pass["progFragment"]
+                                 and point_storage.has_vertex_storage(old[src["m_BlobIndex"]])}
+                    for i, (src, a, dst, b) in enumerate(bindings.pairs(render_pass, stage, selected.omit)):
                         before = merge(common, parse_params(old[a]))
                         after = merge(common, parse_params(new[b]))
+                        if i in producers:
+                            # The Metal fragment now consumes the original vertex
+                            # constants. Check both the transfer and its ordering.
+                            old_vertex, param, new_vertex = producers[i]
+                            self.assertEqual(before["bindings"], [])
+                            self.assertEqual(old_vertex["m_KeywordIndices"], src["m_KeywordIndices"])
+                            vert = parse_program(new[new_vertex["m_BlobIndex"]])["code"]
+                            frag = parse_program(new[dst["m_BlobIndex"]])["code"]
+                            self.assertNotIn(b"device ", vert)
+                            self.assertIn(b"device ", frag)
+                            self.assertTrue(links.writes_point_size(vert))
+                            before = merge(params_from_common(vertices["m_CommonParameters"], names),
+                                           parse_params(old[param]))
+                            self.assertEqual(before["bindings"], after["bindings"])
+                            transfers += 1
                         for orig, group in zip(before["groups"], after["groups"], strict=True):
                             name = group["name"]
                             if name.startswith("Unity"):
@@ -211,6 +233,7 @@ class StagingTest(unittest.TestCase):
                                 self.assertIn(read, code)
                                 moved["global" if name == "$Globals" else "named"] += 1
         self.assertEqual(moved, {"global": 1621, "named": 40})
+        self.assertGreater(transfers, 0)
 
 
 if __name__ == "__main__":

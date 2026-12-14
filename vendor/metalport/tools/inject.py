@@ -8,6 +8,7 @@ from UnityPy.enums import ShaderGpuProgramType as T
 
 import layout
 import capabilities
+import point_storage
 from compute_shader.unityblob import VERSION, parse_params, write_params
 from metal_check import require_valid
 from metalsub import METAL, PS_TYPES, VS_TYPES, build_metal_sub
@@ -42,11 +43,13 @@ def pack_chunks(subs, multi, limit=8 * 1024 * 1024):
     return [table] + segs
 
 # HLSLcc allocates Metal slots independently for each translated program.
-METAL_SLOT = re.compile(rb"\b(cb|buf|tex|sampler_s)(\d+)\s*\[\[\s*(buffer|texture|sampler)\s*\(\s*(\d+)\s*\)")
+METAL_SLOT = re.compile(rb"\b(cb|buf|tex|uav|sampler_s)(\d+)\s*\[\[\s*(buffer|texture|sampler)\s*\(\s*(\d+)\s*\)")
 BINDING_KIND = {
     (b"tex", b"texture"): 0,
     (b"cb", b"buffer"): 1,
     (b"buf", b"buffer"): 2,
+    (b"uav", b"buffer"): 3,
+    (b"uav", b"texture"): 3,
     (b"sampler_s", b"sampler"): 4,
 }
 
@@ -129,12 +132,21 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map):
                         if program not in users[pidx]:
                             users[pidx].append(program)
     variants, uses = sampler_variants(subs, users)
+    points = point_storage.plan(tt, subs, params, selected.omit)
+    if points:
+        stats["point_storage_fragments"] += sum(p.constants is not None for p in points.values())
     for i in ids:
         variants.setdefault(i, (i, ()))
 
     def translate(i):
         source, samplers = variants[i]
-        result = compile_program(subs[source], plans.get(source, ()), samplers)
+        stage = points.get(source)
+        dx = stage.program if stage else subs[source]
+        moves = plans.get(stage.constants if stage else source, ())
+        result = compile_program(dx, moves, samplers)
+        for (kind, reg), slot in result.bindings.items():
+            if kind == 3 and (types[source] not in PS_TYPES or reg != slot or slot >= 8):
+                raise ValueError("Metal random write targets require matching fragment slots")
         if source in selected.layer_programs and b"render_target_array_index" not in result.source:
             raise ValueError(f"Vertex program {source} lost its array layer output")
         return i, result
@@ -149,7 +161,9 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map):
     metal_params = {}
     for pidx, programs in users.items():
         for program in programs:
-            data = remap_metal_params(new[pidx], compiled[uses[program][pidx]].bindings)
+            stage = points.get(program)
+            table = stage.parameters if stage and stage.parameters is not None else new[pidx]
+            data = remap_metal_params(table, compiled[uses[program][pidx]].bindings)
             if data != new[pidx]:
                 metal_params[pidx, program] = len(new)
                 new.append(data)
