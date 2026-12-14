@@ -1,6 +1,14 @@
-"""Provision the exact ARM64 Mono runtime locally without installing Unity."""
+"""Provision the exact ARM64 Mono runtime locally without installing Unity.
+
+Use --check for a read-only cache audit. To reproduce the tracked hashes,
+run python runtime.py --write-checksums .build/runtime/review.json after
+the initial download and compare that file with checksums/unity-runtime.json.
+Regeneration reads both pinned archives into a clean temporary directory.
+"""
+import argparse
 import gzip
 import hashlib
+import json
 from pathlib import Path
 import stat
 import struct
@@ -9,10 +17,15 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zlib
 
-ROOT = Path(__file__).resolve().parent
+from paths import DATA_NAME, ROOT, get_game
+
 RUNTIME = ROOT / ".build/runtime"
-PAYLOAD = RUNTIME / "module/TargetSupport.pkg.tmp/Payload"
-PLAYER = PAYLOAD / "Variations/macos_arm64_player_nondevelopment_mono/UnityPlayer.app/Contents"
+MANAGED = get_game() / DATA_NAME / "Managed"
+CHECKSUMS = ROOT / "checksums/unity-runtime.json"
+MODULE_ROOT = Path("module/TargetSupport.pkg.tmp/Payload")
+PLAYER_ROOT = MODULE_ROOT / "Variations/macos_arm64_player_nondevelopment_mono/UnityPlayer.app/Contents"
+PAYLOAD = RUNTIME / MODULE_ROOT
+PLAYER = RUNTIME / PLAYER_ROOT
 PATCHED = RUNTIME / "patched/UnityPlayer.dylib"
 LIBS = RUNTIME / "monolibs"
 ROSLYN = RUNTIME / "roslyn"
@@ -58,17 +71,20 @@ def fetch(path, url, expected):
 def check_compiler(directory=ROSLYN):
     for name, expected in COMPILER_FILES.items():
         path = directory / name
-        if not path.is_file() or path.is_symlink() or digest(path) != expected:
+        if directory.is_symlink() or not path.is_file() or path.is_symlink() or digest(path) != expected:
             raise ValueError(f"Unexpected Unity compiler component {name}")
 
 
-def extract_editor_components(pkg):
+def extract_editor_components(pkg, directory=RUNTIME):
     """Read the editor's gzip-compressed cpio payload inside the signed XAR.
 
     Only copy regular class library and compiler files into the cache. No package
     scripts, installer plug-ins, symlinks or editor application are installed.
     """
-    with pkg.open("rb") as src, tempfile.TemporaryDirectory(dir=RUNTIME) as temp:
+    libraries = directory / "monolibs"
+    roslyn = directory / "roslyn"
+    reference_dll = directory / "unity-4.8-api/mscorlib.dll"
+    with pkg.open("rb") as src, tempfile.TemporaryDirectory(dir=directory) as temp:
         magic, header_size, _, toc_size, _, _ = struct.unpack(">4sHHQQI", src.read(28))
         if magic != b"xar!":
             raise ValueError("Unexpected editor package")
@@ -113,15 +129,15 @@ def extract_editor_components(pkg):
         check_compiler(compiler)
         if not reference.is_file() or digest(reference) != REFERENCE_SHA:
             raise ValueError("Missing or unexpected editor reference assembly")
-        if REFERENCE.is_symlink() or REFERENCE.parent.is_symlink():
+        if reference_dll.is_symlink() or reference_dll.parent.is_symlink():
             raise ValueError("Linked editor references are not supported")
-        if not REFERENCE.exists():
-            REFERENCE.parent.mkdir(exist_ok=True)
-            reference.rename(REFERENCE)
-        if not LIBS.exists():
-            dest.rename(LIBS)
-        if not ROSLYN.exists():
-            compiler.rename(ROSLYN)
+        if not reference_dll.exists():
+            reference_dll.parent.mkdir(exist_ok=True)
+            reference.rename(reference_dll)
+        if not libraries.exists():
+            dest.rename(libraries)
+        if not roslyn.exists():
+            compiler.rename(roslyn)
 
 
 def editor_reference():
@@ -136,19 +152,113 @@ def editor_reference():
     return REFERENCE
 
 
+def _file_hash(directory, path):
+    """Only hash ordinary files at the expected location inside this cache."""
+    relative = path.relative_to(directory)
+    if not path.is_file() or path.resolve() != directory.resolve() / relative:
+        raise ValueError(f"Missing or linked Unity component: {relative}")
+    return digest(path)
+
+
+def _runtime_files(directory, names):
+    """Follow the assembly's copy rules without hashing unrelated Unity modules."""
+    player = directory / PLAYER_ROOT
+    payload = directory / MODULE_ROOT
+    template = payload / "Source/Player/MacPlayer/MacPlayerEntryPoint"
+    files = [player / "MacOS/UnityPlayer", player / "Resources/unity default resources",
+             template / "Info.plist", *(player / "Frameworks").glob("*.dylib")]
+    for folder in (payload / "MonoBleedingEdge", template / "Resources/MainMenu.nib"):
+        for path in folder.rglob("*"):
+            if path.is_symlink():
+                raise ValueError(f"Linked Unity resource: {path.relative_to(directory)}")
+            if path.is_file():
+                files.append(path)
+
+    def selected(folder, needed):
+        found = {}
+        for path in folder.rglob("*.dll"):
+            if path.name in needed:
+                if path.name in found:
+                    raise ValueError(f"Duplicate Unity assembly: {path.name}")
+                found[path.name] = path
+        return found
+
+    engine = selected(payload / "Variations/mono/Managed", names | {"UnityEngine.CoreModule.dll"})
+    win = selected(directory / "monolibs/unityjit-win32", names - engine.keys())
+    mac = selected(directory / "monolibs/unityjit-macos", win.keys())
+    if mac.keys() != win.keys():
+        raise ValueError("Incomplete Mac Mono library set")
+    files.extend([*engine.values(), *win.values(), *mac.values()])
+    return {path.relative_to(directory).as_posix(): _file_hash(directory, path) for path in files}
+
+
+def _managed_names(managed):
+    return {path.name for path in managed.glob("*.dll")}
+
+
+def check_runtime(directory=RUNTIME, managed=MANAGED, checksums=CHECKSUMS):
+    """Validate all inputs reused from the cache, including on direct assembly."""
+    manifest = json.loads(checksums.read_bytes())
+    if manifest["module_sha256"] != MODULE_SHA or manifest["editor_sha256"] != EDITOR_SHA:
+        raise ValueError("Runtime checksums are for different Unity archives")
+    expected = manifest["files"]
+    # Provisioning can also be run before a game is copied into the workspace.
+    names = {Path(p).name for p in expected if p.endswith(".dll")} | _managed_names(managed)
+    actual = _runtime_files(directory, names)
+    for path in sorted(expected.keys() | actual.keys()):
+        if expected.get(path) != actual.get(path):
+            raise ValueError(f"Missing, extra or changed Unity runtime component: {path}")
+    check_compiler(directory / "roslyn")
+    for path, expected_hash in ((REFERENCE, REFERENCE_SHA), (PATCHED, PATCH_SHA)):
+        component = directory / path.relative_to(RUNTIME)
+        if _file_hash(directory, component) != expected_hash:
+            raise ValueError(f"Unexpected Unity component: {component.name}")
+
+
+def write_checksums(output, directory=RUNTIME, managed=MANAGED):
+    """Rebuild the digest list from verified packages, never from the working cache."""
+    names = _managed_names(managed)
+    if not names:
+        raise ValueError("The original Windows Managed folder is needed to select the runtime libraries")
+    module, editor = directory / "module.pkg", directory / "editor.pkg"
+    for pkg, expected in ((module, MODULE_SHA), (editor, EDITOR_SHA)):
+        if _file_hash(directory, pkg) != expected:
+            raise ValueError(f"Wrong Unity archive: {pkg.name}")
+    with tempfile.TemporaryDirectory(dir=directory) as temp:
+        clean = Path(temp)
+        subprocess.run(["pkgutil", "--expand-full", module, clean / "module"], check=True)
+        extract_editor_components(editor, clean)
+        files = _runtime_files(clean, names)
+    report = dict(module_sha256=MODULE_SHA, editor_sha256=EDITOR_SHA, files=files)
+    output.parent.mkdir(exist_ok=True, parents=True)
+    with output.open("x", encoding="utf-8") as f:
+        json.dump(report, f, indent=2, sort_keys=True)
+        f.write("\n")
+    print(f"Wrote {len(files)} verified runtime digests to {output}")
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--check", action="store_true", help="Verify extracted inputs without downloading")
+    options.add_argument("--write-checksums", type=Path, help="Re-extract pinned archives into a clean directory")
+    args = parser.parse_args()
+    if args.write_checksums:
+        return write_checksums(args.write_checksums)
+    if args.check:
+        check_runtime()
+        print("Verified cached Unity runtime and compiler inputs")
+        return
     if not PLAYER.exists():
         pkg = RUNTIME / "module.pkg"
         fetch(pkg, MODULE_URL, MODULE_SHA)
         subprocess.run(["pkgutil", "--expand-full", pkg, RUNTIME / "module"], check=True)
-    if digest(PLAYER / "Frameworks/UnityPlayer.dylib") != "97e1c382586b3052c86d7b83c800391548e7d6783004127d6779a2454a4cc802":
-        raise ValueError("The support module has the wrong UnityPlayer build")
     fetch(PATCHED, PATCH_URL, PATCH_SHA)
-    if not LIBS.exists() or not ROSLYN.exists():
+    if not LIBS.exists() or not ROSLYN.exists() or not REFERENCE.exists():
         pkg = RUNTIME / "editor.pkg"
         fetch(pkg, EDITOR_URL, EDITOR_SHA)
         extract_editor_components(pkg)
-    check_compiler()
+    check_runtime()
     print("Unity 2022.3.7f1 ARM64 player, security update, C# compiler and Mono libraries ready")
 
 
