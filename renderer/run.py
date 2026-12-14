@@ -41,10 +41,13 @@ def main():
     parser.add_argument("--viewer", action="store_true", help="Test the self-contained viewer under out")
     parser.add_argument("--water", action="store_true", help="Run the fixed-resolution water seam test")
     parser.add_argument("--low-memory", action="store_true", help="Exercise the smaller viewer preset")
+    parser.add_argument("--temporal", action="store_true", help="Require active temporal AA on all settled views")
     parser.add_argument("--validate", action="store_true", help="Enable Apple Metal API and shader validation")
     parser.add_argument("--island", nargs="+", type=int, choices=check.ISLANDS, help="Expect these lab islands in order")
     parser.add_argument("--cycles", type=int, default=1, help="Repeat the scene sequence in one player process")
     args = parser.parse_args()
+    if args.temporal and args.water:
+        parser.error("The offscreen water measurement disables all post-processing")
     if args.cycles < 1 or args.water and args.cycles != 1:
         parser.error("Use a positive cycle count for island tours. The water diagnostic runs once.")
     if args.island and (args.viewer or args.water and args.island[0] != 6):
@@ -56,6 +59,7 @@ def main():
     print(f"Testing in {directory}", flush=True)
     env = dict(os.environ, FOY_RENDER_DIR=str(directory), FOY_WATER_TEST=str(int(args.water)),
                FOY_TOUR_CYCLES=str(args.cycles),
+               FOY_VIEWER_TEMPORAL=str(int(args.temporal)),
                FOY_GEOMETRY_CHECKS=str(int(args.validate)),
                FOY_LOW_MEMORY=str(int(args.low_memory)), FOY_MESH_TEST="1", FOY_PREVIEW_HUD="0")
     if args.validate:
@@ -71,7 +75,7 @@ def main():
         report = check_water.check(directory, require_validation=args.validate)
     else:
         report = check.check(directory, args.island, require_meshes=True,
-                             require_validation=args.validate, cycles=args.cycles)
+                             require_validation=args.validate, cycles=args.cycles, require_temporal=args.temporal)
     report.update(return_code=result.returncode, validation=args.validate,
                   peak_rss_bytes=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
     if result.returncode:

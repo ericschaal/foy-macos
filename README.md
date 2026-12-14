@@ -74,6 +74,7 @@ Use the playable app to assess gameplay fidelity.
 | Tab | Next viewpoint |
 | WASD, Q / E, Shift | Fly, descend or ascend, move faster |
 | Drag or arrows | Look around |
+| T | Switch between temporal AA and the preset’s FXAA or SMAA |
 | H, Esc | Toggle help, quit |
 
 ## Build from a local installation

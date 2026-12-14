@@ -116,12 +116,18 @@ namespace Renderer
             pitch = v.rot.x;
             yaw = v.rot.y;
             eye.transform.SetPositionAndRotation(v.pos, Quaternion.Euler(v.rot));
+            if (Temporal) ChooseTemporal(true);
             samples = failed = invalid = 0;
             for (int k = 0; k < grid.Length; k++)
                 grid[k] = v.pos + new Vector3((k % 32 - 16) * 2f, 0, (k / 32 - 8) * 2f);
             low = float.MaxValue;
             high = float.MinValue;
             maxSpeed = 0;
+        }
+
+        void LateUpdate()
+        {
+            if (automated) ObserveAA();
         }
 
         void Count(string message, string stack, LogType type)
@@ -251,8 +257,9 @@ namespace Renderer
                 var managers = FindObjectsByType<GPUInstancerManager>(FindObjectsSortMode.None);
                 foreach (var m in managers) if (m.isInitialized) ++active;
                 var name = prefix + views[i].name;
+                if (Temporal && consecutiveJitters < 8) Debug.LogError("Inactive temporal AA on a settled view");
                 Emit($"textures={Texture.currentTextureMemory} target={Texture.targetTextureMemory} fixed={Texture.nonStreamingTextureMemory} desired={Texture.desiredTextureMemory} budget_mb={QualitySettings.streamingMipmapsMemoryBudget}");
-                Emit($"view={name} fps={fps:F1} managers={managers.Length} initialized={active} water={samples} missed={failed} invalid={invalid} min={(samples > 5 ? low : 0):F5} max={(samples > 5 ? high : 0):F5} speed={maxSpeed:F5} errors={errors} warnings={warnings}");
+                Emit($"view={name} fps={fps:F1} aa={AAName} jittered={consecutiveJitters} managers={managers.Length} initialized={active} water={samples} missed={failed} invalid={invalid} min={(samples > 5 ? low : 0):F5} max={(samples > 5 ? high : 0):F5} speed={maxSpeed:F5} errors={errors} warnings={warnings}");
                 Capture(name);
                 CheckGeometry(name);
             }

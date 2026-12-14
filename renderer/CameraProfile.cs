@@ -3,6 +3,7 @@ using System.IO;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.PostProcessing;
+using AA = UnityEngine.Rendering.PostProcessing.PostProcessLayer.Antialiasing;
 
 namespace Renderer
 {
@@ -32,6 +33,40 @@ namespace Renderer
 #pragma warning restore CS0649
 
         CameraProfile profile;
+        PostProcessLayer post;
+        AA presetAA;
+        bool supportsTemporal;
+        int jitterIndex = -1;
+        int consecutiveJitters;
+
+        void ChooseTemporal(bool enabled)
+        {
+            if (enabled && !supportsTemporal)
+            {
+                if (automated) throw new InvalidOperationException("Temporal AA unavailable");
+                enabled = false;
+            }
+            post.antialiasingMode = enabled ? AA.TemporalAntialiasing : presetAA;
+            // The layer creates its post-process bundles in OnEnable.
+            if (post.isActiveAndEnabled) post.ResetHistory();
+            jitterIndex = -1;
+            consecutiveJitters = 0;
+        }
+
+        bool Temporal => post && post.antialiasingMode == AA.TemporalAntialiasing;
+        string AAName => Temporal ? "TAA" : presetAA == AA.FastApproximateAntialiasing ? "FXAA" :
+                         presetAA == AA.SubpixelMorphologicalAntialiasing ? "SMAA" : presetAA.ToString();
+
+        void ObserveAA()
+        {
+            if (!Temporal || !post.isActiveAndEnabled) return;
+            var taa = post.temporalAntialiasing;
+            var flags = DepthTextureMode.Depth | DepthTextureMode.MotionVectors;
+            bool active = RuntimeUtilities.IsTemporalAntialiasingActive(post) &&
+                          (post.cameraDepthFlags & flags) == flags && taa.jitter.sqrMagnitude > 0;
+            consecutiveJitters = active && taa.sampleIndex == (jitterIndex + 1) % 8 ? consecutiveJitters + 1 : 0;
+            jitterIndex = taa.sampleIndex;
+        }
 
         void ConfigureCamera()
         {
@@ -66,7 +101,7 @@ namespace Renderer
 
             // Initialize while the camera is inactive. OnEnable then registers the
             // built-in pipeline's command buffers and the volumes in each scene.
-            var layer = eye.gameObject.AddComponent<PostProcessLayer>();
+            var layer = post = eye.gameObject.AddComponent<PostProcessLayer>();
             layer.Init(resources);
             layer.volumeTrigger = eye.transform;
             layer.volumeLayer = profile.volumeLayer;
@@ -80,9 +115,11 @@ namespace Renderer
                 (SubpixelMorphologicalAntialiasing.Quality)profile.smaaQuality;
             // The High preset starts at 16 GB with 1 GB reporting tolerance.
             // Use the lighter single pass on machines with less unified memory.
-            layer.antialiasingMode = lowMemory
-                ? PostProcessLayer.Antialiasing.FastApproximateAntialiasing
-                : (PostProcessLayer.Antialiasing)quality.antialiasingMode;
+            presetAA = lowMemory ? AA.FastApproximateAntialiasing : (AA)quality.antialiasingMode;
+            var temporalShader = resources.shaders.temporalAntialiasing;
+            supportsTemporal = temporalShader && temporalShader.isSupported &&
+                               temporalShader.passCount >= 2 && layer.temporalAntialiasing.IsSupported();
+            ChooseTemporal(!automated || Environment.GetEnvironmentVariable("FOY_VIEWER_TEMPORAL") == "1");
             Debug.Log($"Viewer camera aa={layer.antialiasingMode} hdr={eye.allowHDR} mask={eye.cullingMask:X8} volume_mask={profile.volumeLayer:X8}");
         }
 

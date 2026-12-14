@@ -97,6 +97,7 @@ namespace Renderer
             if (keys == null || !Application.isFocused) return;
             if (keys.escapeKey.wasPressedThisFrame) Application.Quit();
             if (keys.hKey.wasPressedThisFrame) help = !help;
+            if (keys.tKey.wasPressedThisFrame && supportsTemporal) ChooseTemporal(!Temporal);
             for (int i = 0; i < SceneManager.sceneCountInBuildSettings; ++i)
                 if (keys[(Key)((int)Key.Digit1 + i)].wasPressedThisFrame)
                 {
@@ -150,9 +151,9 @@ namespace Renderer
                                                              Mathf.Round(w*scale), Mathf.Round(h*scale));
             var previous = GUI.color;
             GUI.color = new Color(.024f,.067f,.09f,.87f);
-            GUI.DrawTexture(Area(18,18,344,loading ? 44 : 116),Texture2D.whiteTexture);
+            GUI.DrawTexture(Area(18,18,344,loading ? 44 : 140),Texture2D.whiteTexture);
             GUI.color = new Color(.2f,.81f,.72f);
-            GUI.DrawTexture(Area(18,18,3,loading ? 44 : 116),Texture2D.whiteTexture);
+            GUI.DrawTexture(Area(18,18,3,loading ? 44 : 140),Texture2D.whiteTexture);
             GUI.color = Color.white;
             GUI.Label(Area(34,26,312,28),loading ? "Loading island…" : title, heading);
             if (!loading)
@@ -160,6 +161,8 @@ namespace Renderer
                 GUI.Label(Area(34,53,318,22),"1–5   Islands      Tab   Next view      H   Hide",hints);
                 GUI.Label(Area(34,77,318,22),"WASD   Fly      Q / E   Height      Shift   Fast",hints);
                 GUI.Label(Area(34,101,318,22),"Drag or arrow keys   Look      Esc   Quit",hints);
+                GUI.Label(Area(34,125,318,22),supportsTemporal ? $"T   Toggle anti-aliasing      {AAName}" :
+                          $"Anti-aliasing   {AAName}",hints);
             }
             GUI.color = previous;
         }

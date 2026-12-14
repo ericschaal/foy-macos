@@ -216,6 +216,7 @@ def measurements(path, islands, report, cycles=1):
                     problems.append(f"{name} has inconsistent event counters")
                 report[key] = max(report[key], value)
             report["views"][name] = dict(fps=fps, managers=managers, initialized=active,
+                                        aa=view.get("aa"), jittered=int(view.get("jittered", 0)),
                                         batches=batches, missed=missed, invalid=invalid,
                                         low=low, high=high, speed=speed,
                                         checked_probes=max(0, batches - WARMUP) * max(0, probes))
@@ -260,7 +261,8 @@ def mesh_results(path, required, problems):
     return counts
 
 
-def check(directory, island=None, require_meshes=False, *, require_validation=False, cycles=1):
+def check(directory, island=None, require_meshes=False, *, require_validation=False, cycles=1,
+          require_temporal=False):
     islands = [island] if isinstance(island, int) else list(island or ISLANDS)
     if cycles < 1 or len(set(islands)) != len(islands):
         raise ValueError("A tour needs a positive cycle count and distinct scenes")
@@ -274,6 +276,10 @@ def check(directory, island=None, require_meshes=False, *, require_validation=Fa
         problems.append("Incomplete or malformed measurements")
     if not report["finished"]:
         problems.append("Missing clean finish or extra run data")
+    if require_temporal:
+        for name, view in report["views"].items():
+            if view["aa"] != "TAA" or view["jittered"] < 8:
+                problems.append(f"{name} did not complete a temporal AA sequence")
     if report["errors"]:
         problems.append(f"Unity recorded {report['errors']} error event{'s' if report['errors'] != 1 else ''}")
     report["log"] = logs(directory, problems, require_validation=require_validation)
@@ -310,8 +316,10 @@ def main():
     parser.add_argument("--cycles", type=int, default=1, help="Expected number of full tour cycles")
     parser.add_argument("--json", type=Path, help="Write a summary under .build")
     parser.add_argument("--require-meshes", action="store_true", help="Require a complete FOY_MESH_TEST run")
+    parser.add_argument("--require-temporal", action="store_true", help="Require active temporal AA on all views")
     args = parser.parse_args()
-    report = check(args.run_dir, args.island, args.require_meshes, cycles=args.cycles)
+    report = check(args.run_dir, args.island, args.require_meshes, cycles=args.cycles,
+                   require_temporal=args.require_temporal)
     if args.json:
         try:
             write_summary(args.json, report)

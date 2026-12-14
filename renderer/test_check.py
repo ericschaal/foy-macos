@@ -58,6 +58,17 @@ class TourTests(unittest.TestCase):
         self.assertEqual(list(report["views"]), names)
         self.assertEqual(len(names), 14)
 
+    def test_taa_requires_a_complete_sampling_period_at_every_view(self):
+        def result():
+            return check.check(self.run_dir, 12, require_temporal=True)["ok"]
+        self.assertFalse(result())
+        text = self.metrics.read_text().replace("fps=2.3", "fps=2.3 aa=TAA jittered=8")
+        self.metrics.write_text(text)
+        self.assertTrue(result())
+        for key, new in (("TAA", "FXAA"), ("jittered=8", "jittered=7")):
+            self.metrics.write_text(text.replace(key, new, 1))
+            self.assertFalse(result())
+
     def test_subset_counts_batches_after_warmup_and_separates_script_noise(self):
         report = check.check(self.run_dir, 12)
         self.assertTrue(report["ok"], report["problems"])

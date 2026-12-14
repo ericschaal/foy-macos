@@ -210,6 +210,15 @@ conversion preserves the original keyword sets.
   the packer clears bit zero of Metal header word 9 when a point size is
   present. Unity 2022 checks this inverted flag before a point draw.
   One vertex program qualified in this build.
+* **Zero vertex normals.** Opposing faces can cancel when a simulation
+  rebuilds normals. The viewer observed zero-length normals on a live
+  renderer, and Metal reported nonfinite lighting interpolants. HLSLcc
+  checks for a `NORMAL` input or a normal transformed by three matrix
+  rows, followed by a self-dot, reciprocal square root and multiplication
+  by the same components. The single-use scalar chain must be unambiguous.
+  At exactly zero it selects one before the reciprocal, keeping the zero
+  vector finite. All positive lengths use their original value. The rule
+  added one check to each of 1,221 vertex programs in this build.
 * **Random write targets.** The player supplies
   [graphics random write buffers](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Rendering.CommandBuffer.SetRandomWriteTarget.html)
   to the Metal fragment stage. A Windows pass used a vertex store with
@@ -251,7 +260,7 @@ three stripped shader tables and 51 compute shaders. The build produced
 
 On the same Mac, all 27,033 synthetic render pipelines linked successfully
 across 328 shader names, including one point pipeline and 27,032 triangle
-pipelines. All 65 MetalPort tests passed with
+pipelines. All 70 MetalPort tests passed with
 `RUN_METAL_TESTS=1`, including a synthetic pixel shader that reads one moved
 scalar twice through a mixed swizzle. The test verifies both neighboring
 registers and a separate buffer at the same offset retain their original reads.

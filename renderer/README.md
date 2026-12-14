@@ -15,6 +15,7 @@ active, after assembling the game.
 python renderer/build.py --viewer
 python renderer/run.py --viewer
 python renderer/run.py --viewer --low-memory
+python renderer/run.py --viewer --temporal --validate
 python renderer/run.py --viewer --water --validate
 ```
 
@@ -64,12 +65,18 @@ as an explicit resource and uses the island's original directional light.
   shader failures, missing texture streams, blank frames and error colors.
   The stripped viewer emits messages about missing gameplay components in
   prefabs. Those counts are reported separately from renderer failures.
-* The ordinary viewer chooses the authored Very High and Low presets based
+* The viewer chooses the authored Very High and Low presets based
   on system memory. Below 15 GiB it limits the initial window to 720p,
-  targets 30 FPS and uses FXAA. Low omits two top texture mips, reduces
-  detail distance to 30% and turns off detail shadows. The full preset
-  uses SMAA and a 60 FPS target. `--low-memory` forces the smaller preset
+  targets 30 FPS and uses FXAA as the fallback. Low omits two top texture
+  mips, reduces detail distance to 30% and turns off detail shadows. The
+  full preset uses SMAA as the fallback and targets 60 FPS.
+  `--low-memory` forces the smaller preset
   on a larger Mac. It does not emulate an M1 or constrain physical memory.
+* Interactive viewing starts with temporal AA when supported. Press T to
+  switch between temporal AA and the preset fallback. Changing islands
+  or viewpoints resets history. Automated tours use the preset unless
+  `--temporal` is set. With that option each view must show motion-vector
+  and depth requests and a complete eight-frame jitter sequence.
 * `--validate` enables [Metal API validation](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-api-usage)
   and [shader validation](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-shader-usage)
   only for the test process. Both startup banners must be present. The
