@@ -11,7 +11,7 @@ import unittest
 import UnityPy
 
 from compatibility import gpui
-from paths import DATA_NAME, get_game
+from paths import APP_NAME, DATA_NAME, get_game
 
 
 SOURCE = get_game() / DATA_NAME
@@ -19,6 +19,14 @@ OVERLAY = gpui.ROOT / ".build/graphics/overlay"
 
 
 class DispatchPlanning(unittest.TestCase):
+    def test_only_a_private_build_can_write_under_the_output_folder(self):
+        out = gpui.ROOT / "out"
+        data = Path(APP_NAME) / "Contents/Resources/Data"
+        gpui.require_private(out / ".foy-stage-example/tmp123" / data)
+        for root in (out, out / ".foy-backup-example", out / ".foy-stage-example", SOURCE, OVERLAY):
+            with self.subTest(root=root), self.assertRaisesRegex(ValueError, "private assembly"):
+                gpui.require_private(root / data)
+
     def setUp(self):
         # Synthetic enum values deliberately differ from the installed package.
         self.api = gpui.Contract("presets/default", frozenset({"effects/compute"}),

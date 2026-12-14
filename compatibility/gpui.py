@@ -202,12 +202,25 @@ def inspect(data, native=True):
     return _inspect(Path(data), native)[0]
 
 
+def require_private(data):
+    """Only a private candidate may sit under the default output directory."""
+    from paths import APP_NAME, get_game
+    resolved = Path(data).resolve()
+    for protected in (get_game(), ROOT / "game", ROOT / ".build/graphics"):
+        require(not resolved.is_relative_to(protected.resolve()), "expected a private assembly copy")
+    out = (ROOT / "out").resolve()
+    if resolved.is_relative_to(out):
+        parts = resolved.relative_to(out).parts
+        # assemble.py builds under <stage>/<temporary directory>/<app> before signing.
+        require(len(parts) == 6 and parts[0].startswith(".foy-stage-") and parts[1].startswith("tmp")
+                and parts[2:] == (APP_NAME, "Contents", "Resources", "Data"),
+                "expected a private assembly copy")
+
+
 def patch(data):
     """Convert the settings in a private assembled Data directory. Compatible inputs are a no-op."""
-    from paths import get_game
     data = Path(data)
-    for protected in (get_game(), ROOT / "game", ROOT / ".build/graphics", ROOT / "out"):
-        require(not data.resolve().is_relative_to(protected.resolve()), "expected a private assembly copy")
+    require_private(data)
     report, obj, node, settings, updated = _inspect(data, native=True)
     path = data / report["file"]
     require(not path.is_symlink() and path.is_file() and path.stat().st_nlink == 1, "expected a private file")
