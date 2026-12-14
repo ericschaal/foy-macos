@@ -101,10 +101,19 @@ class TimingOptions(unittest.TestCase):
                for row in events]
         self.assertTrue(warmup_report(off, enabled=False)["ok"])
         self.assertFalse(warmup_report(off, enabled=True)["ok"])
+        full = [dict(row, prepare=True, submitted_rows=40, rows=40) for row in events]
+        self.assertTrue(warmup_report(full, enabled=True, prepare=True)["ok"])
+        self.assertFalse(warmup_report(full, enabled=True)["ok"])
+        for n in (39, 41, None):
+            full[0]["submitted_rows"] = n
+            self.assertFalse(warmup_report(full, enabled=True, prepare=True)["ok"])
 
     def test_isolated_measurement(self):
         self.assertFalse(parse_args([]).warm_timing)
         self.assertTrue(parse_args(["--warm-timing", "--reload", "--low-memory"]).warm_timing)
+        self.assertTrue(parse_args(["--warm-timing", "--prepare-shaders"]).prepare_shaders)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            parse_args(["--prepare-shaders"])
         for flag in ("--capture", "--validate", "--look", "--trace-errors"):
             with self.subTest(flag=flag), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 parse_args(["--warm-timing", "--reload", flag])

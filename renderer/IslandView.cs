@@ -294,7 +294,7 @@ namespace Renderer
                         WarmCounter("s_WarmVariants") ?? WarmCounter("s_WarmCalls"), string.Join(",", us));
                 }
             }
-            if (sweep && WarmCounter("s_WarmIds") is System.Collections.Generic.HashSet<long> ids)
+            if (Application.isBatchMode && WarmCounter("s_WarmIds") is System.Collections.Generic.HashSet<long> ids)
             {
                 using var file = new StreamWriter(Path.Combine(directory, "sweep.txt"));
                 foreach (long id in ids) file.WriteLine((id >> 32).ToString(Inv));

@@ -45,7 +45,7 @@ def main():
     parser.add_argument("--low-memory", action="store_true", help="Exercise the smaller viewer preset")
     parser.add_argument("--temporal", action="store_true", help="Require active temporal AA on all settled views")
     parser.add_argument("--validate", action="store_true", help="Enable Apple Metal API and shader validation")
-    parser.add_argument("--warmup-tour", choices=("on", "off", "sweep"),
+    parser.add_argument("--warmup-tour", choices=("on", "off", "prepare", "sweep"),
                         help="Measure first frames, or sweep the full plan in batch mode")
     parser.add_argument("--offscreen", action="store_true", help="Only smoke-test warmup with manual camera draws")
     parser.add_argument("--island", nargs="+", type=int, choices=check.ISLANDS, help="Expect these lab islands in order")
@@ -65,11 +65,15 @@ def main():
         args.offscreen = True
     exe = executable(VIEWER if args.viewer else LAB)
     policy = nullcontext()
+    launch_options = ()
     if args.warmup_tour:
+        from converter.settings import PREPARE_ARGS
         from renderer.warmup_plan import trial_settings
         if not (LAB / "Contents/Resources/FOYWarmup.tsv").is_file():
             parser.error("Build with renderer/build.py --warmup-lab first")
-        policy = trial_settings(LAB.parent, args.warmup_tour != "off")
+        if args.warmup_tour == "prepare":
+            launch_options = PREPARE_ARGS
+        policy = trial_settings(LAB.parent, args.warmup_tour in ("on", "sweep"))
     logs = BUILD / "logs"
     logs.mkdir(exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="water-" if args.water else "tour-", dir=logs))
@@ -89,7 +93,7 @@ def main():
     with policy, (directory / "console.log").open("xb") as console:
         timer = ["/usr/bin/time", "-l", "-o", directory / "usage.txt"] if args.warmup_tour else []
         start = time.monotonic()
-        result = subprocess.run([*timer, exe, *(["-batchmode"] if args.offscreen else []),
+        result = subprocess.run([*timer, exe, *launch_options, *(["-batchmode"] if args.offscreen else []),
                                  "-screen-fullscreen", "0", "-screen-width", str(width),
                                  "-screen-height", str(height), "-logFile", directory / "Player.log"],
                                 stdout=console, stderr=subprocess.STDOUT, env=env)
@@ -104,10 +108,12 @@ def main():
         try:
             report["first_frames"] = first_frames(directory / "first-frames.txt", sizes, args.warmup_tour != "off",
                                                   offscreen=args.offscreen)
-            if args.warmup_tour == "sweep":
+            if args.offscreen and args.warmup_tour != "off":
                 report["sweep"] = sweep_report(directory / "sweep.txt",
                                                (LAB / "Contents/Resources/FOYWarmup.tsv").read_bytes(),
                                                report["first_frames"])
+                if args.warmup_tour in ("prepare", "sweep") and report["sweep"]["unavailable_rows"]:
+                    problems.append("Full shader list was not submitted")
         except (ValueError, OSError):
             problems.append("Invalid first frame measurements or warmup counters")
     elif args.water:

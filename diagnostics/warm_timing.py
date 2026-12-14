@@ -17,7 +17,7 @@ def _one(events, event, stage=None):
     return rows[0]
 
 
-def warmup_report(events, *, enabled):
+def warmup_report(events, *, enabled, prepare=False):
     """Measure Unity submissions, without inferring actual Metal pipeline cache hits."""
     try:
         rows = [r for r in events if r.get("event") == "shader_warmup"]
@@ -29,6 +29,10 @@ def warmup_report(events, *, enabled):
             _check(all(type(r[k]) in (float, int) and math.isfinite(r[k]) for k in ("total_ms", "longest_ms")))
             _check(0 <= r["longest_ms"] <= r["total_ms"] and r["startup"] <= r["calls"])
             _check(r["calls"] <= r["variants"] <= 8 * r["calls"])
+            _check(r.get("prepare", False) is prepare)
+            if prepare or "submitted_rows" in r:
+                _check(type(r["submitted_rows"]) is int and
+                       0 <= r["submitted_rows"] <= min(r["rows"], r["variants"]))
         timing = {k: last[k] for k in (*fields, "total_ms", "longest_ms")}
         ok = (all(r["enabled"] is enabled and r["failed"] == 0 for r in rows)
               and rows[0]["calls"] <= rows[1]["calls"] == last["calls"]
@@ -37,7 +41,10 @@ def warmup_report(events, *, enabled):
             ok &= (last["rows"] > 0 and last["calls"] > 0 and rows[0]["startup"] > 0)
         else:
             ok &= all(not r[k] for r in rows for k in timing)
-        return dict(ok=ok, requested=enabled, title_calls=rows[0]["calls"], **timing)
+        if prepare:
+            ok &= enabled and all(r["submitted_rows"] == last["rows"] for r in rows)
+        return dict(ok=ok, requested=enabled, prepare=prepare, title_calls=rows[0]["calls"],
+                    title_rows=rows[0].get("submitted_rows"), submitted_rows=last.get("submitted_rows"), **timing)
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         return dict(ok=False, reason="Invalid or incomplete shader warmup observation")
 
