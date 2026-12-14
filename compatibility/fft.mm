@@ -12,12 +12,18 @@ namespace {
 using Complex = std::array<float, 2>;
 using Pixel = std::array<_Float16, 4>;
 constexpr double tau = 6.283185307179586;
+constexpr unsigned cascades = 16;
+// Distinct amplitudes detect swapped, repeated and missing texture-array layers.
+constexpr float gain(unsigned layer) { return float(cascades-layer)/cascades; }
 struct Frequency {unsigned x, y; float re, im;};
 constexpr Frequency modes[]={{1,2,0.5f,0.25f}, {3,1,1.f,-0.5f}, {2,3,-0.25f,0.125f}};
 
 static id<MTLTexture> tex(id<MTLDevice> gpu, MTLPixelFormat format, unsigned n, unsigned height, bool array) {
     auto desc=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:n height:height mipmapped:NO];
-    if (array) desc.textureType=MTLTextureType2DArray;
+    if (array) {
+        desc.textureType=MTLTextureType2DArray;
+        desc.arrayLength=cascades;
+    }
     desc.usage=array ? MTLTextureUsageShaderRead|MTLTextureUsageShaderWrite : MTLTextureUsageShaderRead;
     desc.storageMode=MTLStorageModeShared;
     return [gpu newTextureWithDescriptor:desc];
@@ -75,12 +81,13 @@ static bool test(id<MTLDevice> gpu, id<MTLCommandQueue> queue, NSString *folder,
         if (!source[channel] || !temp[channel]) return false;
         const auto &m=modes[channel];
         std::vector<Complex> data(n*n);
-        data[m.y*n+m.x]={m.re,m.im};
-        [source[channel] replaceRegion:region mipmapLevel:0 slice:0 withBytes:data.data()
-                    bytesPerRow:n*sizeof(Complex) bytesPerImage:n*n*sizeof(Complex)];
+        for (unsigned l=0; l<cascades; ++l) {
+            data[m.y*n+m.x]={gain(l)*m.re,gain(l)*m.im};
+            [source[channel] replaceRegion:region mipmapLevel:0 slice:l withBytes:data.data()
+                        bytesPerRow:n*sizeof(Complex) bytesPerImage:n*n*sizeof(Complex)];
+        }
     }
 
-    // One cascade instead of the full 16. The shader does no inter-slice reads.
     auto command=[queue commandBuffer];
     auto enc=[command computeCommandEncoder];
     if (!enc) return false;
@@ -90,7 +97,7 @@ static bool test(id<MTLDevice> gpu, id<MTLCommandQueue> queue, NSString *folder,
         [enc setTexture:source[i] atIndex:i+3];
     }
     [enc setTexture:butterfly atIndex:6];
-    [enc dispatchThreadgroups:MTLSizeMake(1,n,1) threadsPerThreadgroup:MTLSizeMake(n,1,1)];
+    [enc dispatchThreadgroups:MTLSizeMake(1,n,cascades) threadsPerThreadgroup:MTLSizeMake(n,1,1)];
     [enc endEncoding];
     enc=[command computeCommandEncoder];
     if (!enc) return false;
@@ -98,7 +105,7 @@ static bool test(id<MTLDevice> gpu, id<MTLCommandQueue> queue, NSString *folder,
     [enc setTexture:pixels atIndex:0];
     for (unsigned i=0;i<3;++i) [enc setTexture:temp[i] atIndex:i+1];
     [enc setTexture:butterfly atIndex:4];
-    [enc dispatchThreadgroups:MTLSizeMake(n,1,1) threadsPerThreadgroup:MTLSizeMake(1,n,1)];
+    [enc dispatchThreadgroups:MTLSizeMake(n,1,cascades) threadsPerThreadgroup:MTLSizeMake(1,n,1)];
     [enc endEncoding];
     [command commit];
     [command waitUntilCompleted];
@@ -107,21 +114,24 @@ static bool test(id<MTLDevice> gpu, id<MTLCommandQueue> queue, NSString *folder,
         return false;
     }
     std::vector<Pixel> output(n*n);
-    [pixels getBytes:output.data() bytesPerRow:n*sizeof(Pixel) bytesPerImage:n*n*sizeof(Pixel)
-              fromRegion:region mipmapLevel:0 slice:0];
     double worst=0;
-    for (unsigned y=0;y<n;++y) for (unsigned x=0;x<n;++x) for (int c=0;c<3;++c) {
-        auto &m=modes[c];
-        double phase=tau*(x*m.x+y*m.y)/n;
-        double expected=((x+y)%2 ? -1 : 1)*(m.re*cos(phase)-m.im*sin(phase));
-        float actual=output[y*n+x][c==0 ? 1 : c==1 ? 0 : 2];
-        if (!std::isfinite(actual) || fabs(actual-expected)>0.001) {
-            fprintf(stderr,"%u FFT mismatch at %u,%u channel %d: expected %g observed %g\n",n,x,y,c,expected,actual);
-            return false;
+    for (unsigned l=0; l<cascades; ++l) {
+        [pixels getBytes:output.data() bytesPerRow:n*sizeof(Pixel) bytesPerImage:n*n*sizeof(Pixel)
+                  fromRegion:region mipmapLevel:0 slice:l];
+        for (unsigned y=0;y<n;++y) for (unsigned x=0;x<n;++x) for (int c=0;c<3;++c) {
+            auto &m=modes[c];
+            double phase=tau*(x*m.x+y*m.y)/n;
+            double expected=gain(l)*((x+y)%2 ? -1 : 1)*(m.re*cos(phase)-m.im*sin(phase));
+            float actual=output[y*n+x][c==0 ? 1 : c==1 ? 0 : 2];
+            if (!std::isfinite(actual) || fabs(actual-expected)>0.001) {
+                fprintf(stderr,"%u FFT mismatch at %u,%u layer %u channel %d: expected %g observed %g\n",
+                        n,x,y,l,c,expected,actual);
+                return false;
+            }
+            worst=std::max(worst,fabs(actual-expected));
         }
-        worst=std::max(worst,fabs(actual-expected));
     }
-    [results addObject:@{@"size":@(n),@"vectors":@(n*n),@"maxAbsError":@(worst),
+    [results addObject:@{@"size":@(n),@"cascades":@(cascades),@"vectors":@(n*n*cascades),@"maxAbsError":@(worst),
         @"staticThreadgroupBytes":@(std::max(horizontal.staticThreadgroupMemoryLength,
                                             vertical.staticThreadgroupMemoryLength))}];
     return true;

@@ -21,7 +21,7 @@ local. A failing check returns a nonzero exit status.
 | `pipelines.json` | All 126 converted game compute records compiled as Metal 2.3. Measures reflected binding spans, static threadgroup memory and thread limits on the current GPU. |
 | `engine.json` | The same test for 36 stock compute records in the Mac Unity player. |
 | `crest.json` | 256 displacement queries on flat, constant, layered and sloped water. Compares every XYZ component to a CPU calculation with an absolute tolerance of 0.002. |
-| `fft.json` | Horizontal and vertical ocean FFT passes for seven sizes from 8 to 512. Compares 349,504 XYZ vectors in a single cascade to an analytic single-frequency reference with an absolute tolerance of 0.001. |
+| `fft.json` | Horizontal and vertical ocean FFT passes for seven sizes from 8 to 512. Compares 5,592,064 XYZ vectors across all 16 cascades to an analytic single-frequency reference with an absolute tolerance of 0.001. Distinct amplitudes check the layer addressing. |
 
 The baseline is [Apple GPU family 7](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf).
 The game uses up to 512 threads and 24 KiB of static memory per compute group
