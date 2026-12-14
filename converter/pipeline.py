@@ -25,6 +25,7 @@ TESTS = (
     "diagnostics.test_cascade_edge", "diagnostics.test_overrides", "input.test_build",
     "text.test_build", "postprocessing.test_build", "renderer.test_camera_fixture",
     "renderer.test_check", "renderer.test_companions", "renderer.test_daylight", "renderer.test_water",
+    "renderer.test_warmup_plan",
 )
 
 

@@ -15,6 +15,7 @@ from assemble import APP, EXE, clone, run, require
 from diagnostics.install import compile_library
 from renderer.camera_fixture import register_camera, register_resource
 from renderer.companions import Companions
+from renderer.warmup_plan import for_islands
 import UnityPy
 
 HERE = ROOT / "renderer"
@@ -110,7 +111,7 @@ def settings(source, data, plan, manifest):
     (data / "app.info").write_text("FOY-test\n" + TITLE)
 
 
-def build(bundle, scenes, linked_test=False, *, player=APP):
+def build(bundle, scenes, linked_test=False, *, player=APP, warmup_lab=False):
     src = player / "Contents"
     require((src / "Resources/unity default resources").is_file(), "Build the Mac app first")
     root = bundle / "Contents"
@@ -143,6 +144,11 @@ def build(bundle, scenes, linked_test=False, *, player=APP):
         if stream.exists():
             asset(stream, data / stream.name)
     settings(source, data, plan, player.parent / "manifest.json")
+    if warmup_lab:
+        receipt = json.loads((player.parent / "manifest.json").read_bytes()).get("warmup")
+        require(receipt, "Reconvert with a version that supports shader warmup")
+        payload = (src / "Resources/FOYWarmup.tsv").read_bytes()
+        (resources / "FOYWarmup.tsv").write_bytes(for_islands(payload, receipt, tuple(scenes)))
     managed(source, data)
     info = plistlib.loads((src / "Info.plist").read_bytes())
     info.update(CFBundleName=TITLE, CFBundleDisplayName=TITLE, CFBundleIdentifier=IDENTIFIER,
@@ -164,10 +170,11 @@ def main():
     mode.add_argument("--island", nargs="+", type=int, choices=ISLANDS, help="Build the selected islands in order")
     mode.add_argument("--viewer", action="store_true", help="Install all five islands beside the game in out")
     parser.add_argument("--linked-test", action="store_true", help="Link read-only data into the temporary lab")
+    parser.add_argument("--warmup-lab", action="store_true", help="Remap the local shader plan into the isolated lab")
     parser.add_argument("--refresh", action="store_true", help="Regenerate the island fixture")
     args = parser.parse_args()
-    if args.viewer and args.linked_test:
-        parser.error("The interactive viewer must remain self-contained")
+    if args.viewer and (args.linked_test or args.warmup_lab):
+        parser.error("The interactive viewer must remain independent of lab settings")
     scenes = {}
     for i in (args.island or ISLANDS):
         if i in scenes:
@@ -181,7 +188,7 @@ def main():
     target = VIEWER if args.viewer else BUNDLE
     with tempfile.TemporaryDirectory(dir=LAB) as tmp:
         bundle = Path(tmp) / target.name
-        build(bundle, scenes, args.linked_test)
+        build(bundle, scenes, args.linked_test, warmup_lab=args.warmup_lab)
         previous = bundle.parent / "old.app"
         if target.exists():
             old = plistlib.loads((target / "Contents/Info.plist").read_bytes())

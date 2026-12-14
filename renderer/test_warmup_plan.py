@@ -1,0 +1,70 @@
+from hashlib import sha256
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+from .warmup_plan import first_frames, for_islands, trial_settings
+from converter import settings
+
+
+class LabPlanTests(unittest.TestCase):
+    def test_isolated_trial_restores_original_settings_even_on_failure(self):
+        with tempfile.TemporaryDirectory() as work:
+            lab = Path(work)
+            with trial_settings(lab, True):
+                self.assertTrue(settings.read(lab)["prewarm"])
+            self.assertFalse((lab / settings.FILE).exists())
+            source = dict(version=1, aa="taa", prewarm=True)
+            settings.write(lab, source)
+            with self.assertRaises(RuntimeError), trial_settings(lab, False):
+                self.assertEqual(settings.read(lab), settings.DEFAULTS)
+                raise RuntimeError("Simulated launch failure")
+            self.assertEqual(settings.read(lab), source)
+
+    def setUp(self):
+        self.payload = (b"6\t4\tA\t00000300\tLIGHT\n1\t8\tB\t00000300\t\n"
+                        b"4\t0\tC\t00000300\t\n2\t0\tD\t00000300\t\n")
+        self.receipt = dict(rows=4, bytes=len(self.payload), sha256=sha256(self.payload).hexdigest(),
+                            scenes=4, scene_rows=[1, 2, 2, 0])
+
+    def test_selected_islands_retain_order_keywords_and_empty_columns(self):
+        self.assertEqual(for_islands(self.payload, self.receipt, [2, 1]),
+                         b"3\t4\tA\t00000300\tLIGHT\n1\t0\tC\t00000300\t\n2\t0\tD\t00000300\t\n")
+
+    def test_plan_must_agree_with_inventory(self):
+        for islands in ([], [0, 0], [1, 3], [-1], [4]):
+            with self.assertRaises(ValueError):
+                for_islands(self.payload, self.receipt, islands)
+        with self.assertRaises(ValueError):
+            for_islands(self.payload.replace(b"LIGHT", b"OTHER"), self.receipt, [2, 1])
+        with self.assertRaises(ValueError):
+            for_islands(self.payload, dict(self.receipt, scene_rows=[1, 0, 2, 0]), [1])
+
+    def test_timing_separates_loads_from_cuts_and_fails_on_unexpected_work(self):
+        data = ["0 0 310 0 22 22 0 0 4 0 ", "0 1 310 0 22 22 0 0 4 0 ", "1 0 310 620 22 35 0 1 6 0 "]
+        path = Mock()
+        path.read_text.return_value = "\n".join(row + "110000," + "33000," * 58 + "20000" for row in data)
+        result = first_frames(path, [2, 1], True)
+        self.assertEqual([x["calls"] for x in result["islands"]], [22, 13])
+        self.assertEqual(result["cut_over_100_ms"], 1)
+        with self.assertRaises(ValueError):
+            first_frames(path, [2, 1], False)
+        with self.assertRaises(ValueError):
+            first_frames(path, [2], True)
+        path.read_text.return_value = path.read_text.return_value.replace(data[1], data[1].replace("22 22", "22 25"))
+        with self.assertRaises(ValueError):
+            first_frames(path, [2, 1], True)
+
+    def test_batch_smoke_requires_a_real_warmup_but_never_reports_frame_times(self):
+        path = Mock()
+        path.read_text.return_value = "0 0 310 0 22 22 0 0 4 0 89000\n"
+        result = first_frames(path, [1], True, offscreen=True)
+        self.assertEqual(result["calls_by_island"], [22])
+        self.assertTrue(result["smoke_only"])
+        self.assertNotIn("cut_worst_ms", result)
+        with self.assertRaises(ValueError):
+            first_frames(path, [1], True)
+        path.read_text.return_value = "0 0 310 0 0 0 0 0 0 0 89000\n"
+        with self.assertRaises(ValueError):
+            first_frames(path, [1], True, offscreen=True)

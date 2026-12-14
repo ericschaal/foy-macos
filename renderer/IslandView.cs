@@ -200,6 +200,12 @@ namespace Renderer
         IEnumerator Start()
         {
             if (!automated) yield break;
+            if (Environment.GetEnvironmentVariable("FOY_WARMUP_TOUR") == "1")
+            {
+                yield return MeasureFirstFrames();
+                Application.Quit(errors > 0 ? 1 : 0);
+                yield break;
+            }
             yield return null;
             if (Environment.GetEnvironmentVariable("FOY_WATER_TEST") == "1")
             {
@@ -222,6 +228,64 @@ namespace Renderer
             }
             Emit($"finished=true errors={errors} warnings={warnings}");
             Application.Quit(errors > 0 ? 1 : 0);
+        }
+
+        // A separate lab route records the first use of every viewpoint,
+        // including the initial frame. PNG encoding and readbacks stay off.
+        IEnumerator MeasureFirstFrames()
+        {
+            double entry = Time.realtimeSinceStartupAsDouble;
+            int count = SceneManager.sceneCountInBuildSettings;
+            var output = new System.Text.StringBuilder();
+            for (int island = 0; island < count; ++island)
+            {
+                double start = Time.realtimeSinceStartupAsDouble;
+                if (island > 0) yield return LoadIsland(island);
+                double transition = Time.realtimeSinceStartupAsDouble - start;
+                for (int i = 0; i < views.Length; ++i)
+                {
+                    if (i > 0) SetView(i);
+                    // Batch mode can initialize Metal without ever drawing a
+                    // camera. Force one offscreen draw per view for smoke tests.
+                    // These intervals must never enter interactive benchmarks.
+                    var us = new int[Application.isBatchMode ? 1 : 60];
+                    double before = Time.realtimeSinceStartupAsDouble;
+                    for (int n = 0; n < us.Length; ++n)
+                    {
+                        if (Application.isBatchMode) RenderWarmupProbe();
+                        yield return null;
+                        double now = Time.realtimeSinceStartupAsDouble;
+                        us[n] = (int)Math.Round((now - before) * 1000000);
+                        before = now;
+                    }
+                    var type = typeof(UnityEngine.Rendering.PostProcessing.RuntimeUtilities);
+                    object Counter(string key) => type.GetField(key, System.Reflection.BindingFlags.NonPublic |
+                        System.Reflection.BindingFlags.Static)?.GetValue(null);
+                    output.AppendFormat(Inv, "{0} {1} {2:F3} {3:F3} {4} {5} {6} {7} {8:F3} {9} {10}\n",
+                        island, i, entry * 1000, i == 0 ? transition * 1000 : 0, Counter("s_WarmStartup"),
+                        Counter("s_WarmCalls"), Counter("s_WarmFailed"), Counter("s_WarmLimited"),
+                        (double)Counter("s_WarmTime") * 1000, errors, string.Join(",", us));
+                }
+            }
+            File.WriteAllText(Path.Combine(directory, "first-frames.txt"), output.ToString());
+        }
+
+        void RenderWarmupProbe()
+        {
+            var old = eye.targetTexture;
+            var active = RenderTexture.active;
+            var target = RenderTexture.GetTemporary(320, 180, 24, RenderTextureFormat.DefaultHDR);
+            try
+            {
+                eye.targetTexture = target;
+                eye.Render();
+            }
+            finally
+            {
+                eye.targetTexture = old;
+                RenderTexture.active = active;
+                RenderTexture.ReleaseTemporary(target);
+            }
         }
 
         IEnumerator MeasureIsland(string prefix)

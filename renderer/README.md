@@ -44,6 +44,33 @@ back to the starting island. Later screenshots have a `cycle2-` or
 similar prefix. The checker requires every visit and verifies its scene
 index and fresh capture.
 
+### Shader warmup tour
+
+Build the temporary lab from a conversion with shader warmup support.
+The [remapper](warmup_plan.py) checks the source plan and maps the original
+game scene indices to the chosen lab order. The reduced list contains
+1,512 distinct combinations for all five islands. It keeps trigger counts
+of 733, 813, 779, 857 and 730 in the default order. Some combinations
+occur on multiple islands.
+
+```sh
+python renderer/build.py --warmup-lab --linked-test
+python -m renderer.run --warmup-tour off --low-memory
+python -m renderer.run --warmup-tour on --low-memory
+```
+
+These runs use only the lab's own settings file and restore the previous
+choices afterward. The camera visits 14 positions. Each collects the first
+60 frame intervals, without a settling delay, PNG encoding or the separate
+mesh readback test. The first island entry starts at Unity startup. Later
+transitions include the scene switch. Inspect the first frames and worst
+intervals after camera cuts separately from the loads. Repeat in reverse
+order. Metal may already have cached programs on this device.
+
+Use `--validate` separately to check Apple diagnostics. `--offscreen`
+requests one manual camera render per view in batch mode. This only tests
+execution and cannot establish interactive frame rates or visual parity.
+
 ```sh
 python renderer/build.py --linked-test --island 8 10
 python renderer/run.py --island 8 10 --cycles 3 --validate

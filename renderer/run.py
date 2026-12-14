@@ -1,5 +1,6 @@
 """Exercise an isolated viewer build. Runs no game, Steam, Photon or save code."""
 import argparse
+from contextlib import nullcontext
 import os
 import plistlib
 import resource
@@ -43,6 +44,9 @@ def main():
     parser.add_argument("--low-memory", action="store_true", help="Exercise the smaller viewer preset")
     parser.add_argument("--temporal", action="store_true", help="Require active temporal AA on all settled views")
     parser.add_argument("--validate", action="store_true", help="Enable Apple Metal API and shader validation")
+    parser.add_argument("--warmup-tour", choices=("on", "off"),
+                        help="Measure the first 60 frames of every lab view without capturing images")
+    parser.add_argument("--offscreen", action="store_true", help="Only smoke-test warmup with manual camera draws")
     parser.add_argument("--island", nargs="+", type=int, choices=check.ISLANDS, help="Expect these lab islands in order")
     parser.add_argument("--cycles", type=int, default=1, help="Repeat the scene sequence in one player process")
     args = parser.parse_args()
@@ -52,7 +56,17 @@ def main():
         parser.error("Use a positive cycle count for island tours. The water diagnostic runs once.")
     if args.island and (args.viewer or args.water and args.island[0] != 6):
         parser.error("The full viewer contains every island. The water test needs Island of Hope first.")
+    if args.warmup_tour and (args.viewer or args.water or args.temporal or args.cycles != 1):
+        parser.error("--warmup-tour uses a single route through the isolated lab")
+    if args.offscreen and not args.warmup_tour:
+        parser.error("--offscreen requires a warmup tour")
     exe = executable(VIEWER if args.viewer else LAB)
+    policy = nullcontext()
+    if args.warmup_tour:
+        from renderer.warmup_plan import trial_settings
+        if not (LAB / "Contents/Resources/FOYWarmup.tsv").is_file():
+            parser.error("Build with renderer/build.py --warmup-lab first")
+        policy = trial_settings(LAB.parent, args.warmup_tour == "on")
     logs = BUILD / "logs"
     logs.mkdir(exist_ok=True)
     directory = Path(tempfile.mkdtemp(prefix="water-" if args.water else "tour-", dir=logs))
@@ -61,17 +75,29 @@ def main():
                FOY_TOUR_CYCLES=str(args.cycles),
                FOY_VIEWER_TEMPORAL=str(int(args.temporal)),
                FOY_GEOMETRY_CHECKS=str(int(args.validate)),
-               FOY_LOW_MEMORY=str(int(args.low_memory)), FOY_MESH_TEST="1", FOY_PREVIEW_HUD="0")
+               FOY_LOW_MEMORY=str(int(args.low_memory)), FOY_MESH_TEST="1", FOY_PREVIEW_HUD="0",
+               FOY_WARMUP_TOUR="1" if args.warmup_tour else "0")
     if args.validate:
         # Collect all failing draws in the disposable player. The offline
         # check rejects any validation errors even if Unity exits cleanly.
         env.update(ENVIRONMENT)
     width, height = (1280, 720) if args.low_memory or args.water else (1920, 1080)
-    with (directory / "console.log").open("xb") as console:
-        result = subprocess.run([exe, "-screen-fullscreen", "0", "-screen-width", str(width),
+    with policy, (directory / "console.log").open("xb") as console:
+        result = subprocess.run([exe, *(["-batchmode"] if args.offscreen else []),
+                                 "-screen-fullscreen", "0", "-screen-width", str(width),
                                  "-screen-height", str(height), "-logFile", directory / "Player.log"],
                                 stdout=console, stderr=subprocess.STDOUT, env=env)
-    if args.water:
+    if args.warmup_tour:
+        from renderer.warmup_plan import first_frames
+        problems = []
+        report = dict(problems=problems, diagnostics=check.logs(directory, problems, require_validation=args.validate))
+        sizes = [len(check.ISLANDS[i][2]) for i in args.island or check.ISLANDS]
+        try:
+            report["first_frames"] = first_frames(directory / "first-frames.txt", sizes, args.warmup_tour == "on",
+                                                  offscreen=args.offscreen)
+        except (ValueError, OSError):
+            problems.append("Invalid first frame measurements or warmup counters")
+    elif args.water:
         report = check_water.check(directory, require_validation=args.validate)
     else:
         report = check.check(directory, args.island, require_meshes=True,
