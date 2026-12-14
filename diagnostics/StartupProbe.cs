@@ -1,0 +1,231 @@
+// Optional development observer. No Steam initialization, Photon operations or input.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.RegularExpressions;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace FoyDiagnostics
+{
+    public sealed class StartupProbe : MonoBehaviour
+    {
+        static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+        static readonly double[] CaptureTimes = { 5, 15, 30, 60 };
+        static readonly string[] ErrorKinds = {
+            "DllNotFoundException", "EntryPointNotFoundException", "BadImageFormatException",
+            "TypeLoadException", "MissingMethodException", "MissingFieldException",
+            "FileNotFoundException", "NullReferenceException", "InvalidOperationException",
+            "ArgumentException", "OutOfMemoryException", "IndexOutOfRangeException",
+            "SteamAPI_Init", "Steamworks.NET", "Photon", "ComputeShader", "Shader", "Metal", "Burst"
+        };
+        readonly HashSet<string> reported = new HashSet<string>();
+        static string directory;
+        string log;
+        double started, nextStatus, lastStats, timeout, captureAfter = double.PositiveInfinity;
+        double lastCapture = -100;
+        int frames, captureIndex, images, errors, warnings;
+        bool capturing, stopping, screenshots;
+        string previousStatus;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        public static void Boot()
+        {
+            if (directory != null) return;
+            string path = Environment.GetEnvironmentVariable("FOY_PROBE_DIR");
+            if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path)) return;
+            try
+            {
+                directory = Directory.CreateDirectory(path).FullName;
+                var root = new GameObject("FOY startup diagnostics");
+                DontDestroyOnLoad(root);
+                root.AddComponent<StartupProbe>();
+            }
+            catch (Exception) { Debug.LogWarning("FOY startup diagnostics unavailable"); }
+        }
+
+        double Now => Time.realtimeSinceStartupAsDouble - started;
+        static string Number(double n) => n.ToString("0.000", Inv);
+        static string Bool(bool b) => b ? "true" : "false";
+        static string Version(string value) =>
+            value != null && Regex.IsMatch(value, @"\ACoop_[0-9]{1,9}\z") ? value : "";
+
+        void Awake()
+        {
+            started = Time.realtimeSinceStartupAsDouble;
+            log = Path.Combine(directory, "events.jsonl");
+            screenshots = Environment.GetEnvironmentVariable("FOY_PROBE_SCREENSHOTS") != "0"
+                          && !Application.isBatchMode;
+            double.TryParse(Environment.GetEnvironmentVariable("FOY_PROBE_SECONDS"),
+                            NumberStyles.AllowDecimalPoint, Inv, out timeout);
+            Application.logMessageReceived += OnLog;
+            SceneManager.sceneLoaded += Loaded;
+            SceneManager.sceneUnloaded += Unloaded;
+            SceneManager.activeSceneChanged += Changed;
+            Emit("started", $"\"renderer\":\"{SystemInfo.graphicsDeviceType}\",\"screenshots\":{Bool(screenshots)}");
+        }
+
+        void Emit(string kind, string fields)
+        {
+            if (log == null) return;
+            try
+            {
+                File.AppendAllText(log, $"{{\"t\":{Number(Now)},\"event\":\"{kind}\",{fields}}}\n",
+                                   new UTF8Encoding(false));
+            }
+            catch (Exception) { log = null; }
+        }
+
+        void SceneEvent(string action, Scene scene)
+        {
+            // Only project scenes, never dynamically created room or player names.
+            string path = scene.buildIndex >= 0 ? SceneUtility.GetScenePathByBuildIndex(scene.buildIndex) : "";
+            string name = Regex.Replace(Path.GetFileNameWithoutExtension(path) ?? "", @"[^A-Za-z0-9_ -]", "");
+            Emit(action, $"\"index\":{scene.buildIndex},\"scene\":\"{name}\"");
+            captureAfter = Now + 3;
+        }
+        void Loaded(Scene scene, LoadSceneMode mode) => SceneEvent("loaded", scene);
+        void Unloaded(Scene scene) => SceneEvent("unloaded", scene);
+        void Changed(Scene previous, Scene current) => SceneEvent("active", current);
+
+        void OnLog(string message, string stack, LogType type)
+        {
+            if (type == LogType.Log) return;
+            if (type == LogType.Warning) ++warnings;
+            else ++errors;
+            // Never copy raw logs, stack traces, IDs, exception messages or room codes.
+            string category = "other";
+            foreach (string kind in ErrorKinds)
+                if (message != null && message.IndexOf(kind, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    category = kind;
+                    break;
+                }
+            if (reported.Add(type + category))
+                Emit("unity_log", $"\"severity\":\"{type}\",\"category\":\"{category}\"");
+        }
+
+        void Status()
+        {
+            // Read only the live client's state after the game initializes Steamworks.
+            bool ready = Steamworks.CallbackDispatcher.IsInitialized;
+            bool joined = Platforms.Platform.Current is Platforms.SteamPlatform steam && steam.IsOnline;
+            bool app = false, loggedOn = false, valid = false;
+            if (ready && joined)
+            {
+                app = Steamworks.SteamUtils.GetAppID().m_AppId == 1967630;
+                loggedOn = Steamworks.SteamUser.BLoggedOn();
+                var id = Steamworks.SteamUser.GetSteamID();
+                valid = id.IsValid() && id.BIndividualAccount();
+            }
+            var manager = PhoGa.PhotonNetworkManager.Instance;
+            var client = manager?.Client;
+            string version = Version(client?.AppSettings?.AppVersion);
+            string configured = Version(manager?.AppSettings?.AppVersion);
+            string state = client == null ? "absent" : client.State.ToString();
+            string fields = $"\"steam_initialized\":{Bool(ready)},\"platform_joined\":{Bool(joined)}," +
+                            $"\"steam_app_matches\":{Bool(app)},\"steam_logged_on\":{Bool(loggedOn)}," +
+                            $"\"steam_identity_verified\":{Bool(app && loggedOn && valid)}," +
+                            $"\"photon_state\":\"{state}\",\"photon_version\":\"{version}\"," +
+                            $"\"configured_version\":\"{configured}\",\"in_room\":{Bool(client?.InRoom == true)}," +
+                            $"\"players\":{client?.CurrentRoom?.PlayerCount ?? 0}";
+            if (fields != previousStatus) Emit("status", fields);
+            previousStatus = fields;
+        }
+
+        void Update()
+        {
+            if (stopping) return;
+            double t = Now;
+            ++frames;
+            if (t >= nextStatus)
+            {
+                nextStatus = t + 0.5;
+                try { Status(); }
+                catch (Exception)
+                {
+                    if (reported.Add("status_failure")) Emit("probe_error", "\"stage\":\"status\"");
+                }
+            }
+            if (t - lastStats >= 5 || (timeout > 0 && t >= timeout))
+            {
+                Emit("frames", $"\"fps\":{Number(frames / Math.Max(0.001, t - lastStats))}," +
+                               $"\"width\":{Screen.width},\"height\":{Screen.height}," +
+                               $"\"errors\":{errors},\"warnings\":{warnings}");
+                frames = 0;
+                lastStats = t;
+            }
+            if (timeout > 0 && t >= timeout)
+            {
+                stopping = true;
+                Emit("quit_requested", "\"reason\":\"timeout\"");
+                Application.Quit();
+                return;
+            }
+            if (!screenshots || capturing || images >= 12 || t - lastCapture < 2) return;
+            if (t < captureAfter && (captureIndex == CaptureTimes.Length || t < CaptureTimes[captureIndex])) return;
+            while (captureIndex < CaptureTimes.Length && t >= CaptureTimes[captureIndex]) ++captureIndex;
+            if (t >= captureAfter) captureAfter = double.PositiveInfinity;
+            lastCapture = t;
+            capturing = true;
+            StartCoroutine(Capture());
+        }
+
+        IEnumerator Capture()
+        {
+            yield return new WaitForEndOfFrame();
+            Texture2D full = null, small = null;
+            try
+            {
+                if (stopping || Screen.width <= 0 || Screen.height <= 0) yield break;
+                full = ScreenCapture.CaptureScreenshotAsTexture();
+                if (full == null) throw new InvalidOperationException();
+                float scale = Mathf.Min(1f, Mathf.Min(1280f / full.width, 720f / full.height));
+                int w = Math.Max(1, (int)(full.width * scale)), h = Math.Max(1, (int)(full.height * scale));
+                if (scale < 1)
+                {
+                    int sw = full.width, sh = full.height;
+                    var input = full.GetPixels32();
+                    var output = new Color32[w*h];
+                    for (int y = 0; y < h; ++y)
+                        for (int x = 0; x < w; ++x)
+                            output[y*w+x] = input[(y*sh/h)*sw + x*sw/w];
+                    small = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                    small.SetPixels32(output);
+                    small.Apply(false, false);
+                }
+                string file = "frame-" + (++images).ToString("00", Inv) + ".png";
+                File.WriteAllBytes(Path.Combine(directory, file), ImageConversion.EncodeToPNG(small ?? full));
+                Emit("screenshot", $"\"file\":\"{file}\",\"width\":{w},\"height\":{h}");
+            }
+            catch (Exception)
+            {
+                screenshots = false;
+                Emit("probe_error", "\"stage\":\"screenshot\"");
+            }
+            finally
+            {
+                if (small != null) Destroy(small);
+                if (full != null) Destroy(full);
+                capturing = false;
+            }
+        }
+
+        void OnApplicationQuit()
+        {
+            stopping = true;
+            Emit("quitting", $"\"errors\":{errors},\"warnings\":{warnings}");
+        }
+
+        void OnDestroy()
+        {
+            Application.logMessageReceived -= OnLog;
+            SceneManager.sceneLoaded -= Loaded;
+            SceneManager.sceneUnloaded -= Unloaded;
+            SceneManager.activeSceneChanged -= Changed;
+        }
+    }
+}

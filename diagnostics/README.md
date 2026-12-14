@@ -1,0 +1,12 @@
+# Optional Unity startup observer
+
+This observer is for **disposable test copies**. Leave it out of the playable build. Run `python3 diagnostics/install.py --check` from the workspace for a compile and manifest check using the supplied game assemblies, without modifying an app. Installing a probe requires a Mac player whose data and managed directories are real directories in the copy.
+
+1. After copying the Mac assemblies, run `python3 diagnostics/install.py "/absolute/path/Disposable.app"`. The helper compiles against the app's managed references and atomically replaces each of two registration manifests and the observer DLL. Sign the app after this step.
+2. Set `FOY_PROBE_DIR` to an absolute, private, writable directory for each run. Without this variable the observer stays dormant. Use a fresh folder because `events.jsonl` is appended and PNG names restart at 01.
+3. Optionally set `FOY_PROBE_SECONDS=65` to request Unity's normal quit after 65 seconds of player time. Without a timeout the game continues running. A startup hang that prevents frame updates also prevents this timeout.
+4. Set `FOY_PROBE_SCREENSHOTS=0` for telemetry alone. Otherwise, when Unity is rendering interactively, it takes game-frame PNGs at roughly 5, 15, 30 and 60 seconds and three seconds after a scene change. It coalesces rapid changes and caps output at 12 images, each at most 1280 × 720. Images can include any visible game UI, such as a username or invite code. Keep them private.
+
+Each JSON line records elapsed seconds and an event. Scene changes and five-second FPS windows show forward progress. Warning and error categories appear once per severity, with cumulative counts in frame reports. Raw messages, addresses, stack traces, IDs, player names and room codes are never logged by the observer. The game's own Unity log is independent and may include private data.
+
+`steam_identity_verified` means the game has initialized callbacks and joined its platform, the local client reports app 1967630 and a logged-in valid individual identity. This checks local client state only. It does not authenticate a remote session or prove ownership. Photon state comes from the game's existing client. The active and configured version fields stay empty until the client supplies a recognized `Coop_<digits>` value. Idle main-menu state may legitimately be disconnected. The observer never initiates networking, opens menus or changes saved data.
