@@ -220,6 +220,7 @@ static void Inspect(void *context) {
     }
     int result = SelfSample(fd);
     Finished(m, result == 0);
+    FOYFinishManagedRanges(fd);
     dprintf(fd, "\nFOY sample exit status %d\n", result);
     fsync(fd);
     close(fd);

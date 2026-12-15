@@ -239,11 +239,11 @@ def _stacks(graph, images, intro=""):
             while stack and stack[-1][0] >= depth:
                 stack.pop()
             module = next((k for k, v in IMAGES.items() if v == name), "other")
-            value = None
-            if module in IMAGES:
-                value = int(address, 16)
-            elif name == "<unknown binary>":
-                module, value = "unknown", int(address, 16)
+            # Keep even unrecognized native locations distinct until
+            # worker grouping. Only allowlisted labels leave this function.
+            value = int(address, 16)
+            if name == "<unknown binary>":
+                module = "unknown"
                 unknown += role == "main"
             elif label in SYSTEM.get(name, ()):
                 module, value = "system", label
@@ -311,7 +311,9 @@ def summarize(path=None):
     wrong_pid = any(p != pid for p in re.findall(
         r"^(?:Sampling process |Analysis of sampling [^\n]+ \(pid |Process: +[^\n]+ \[)([0-9]+)\b",
         intro, re.M))
-    data = _stacks("", "") if wrong_pid else _stacks(graph, images, intro)
+    # A domain or code buffer can disappear during the sampling interval.
+    index = "FOY managed invalidated\n" if "\nFOY managed invalidated\n" in sample else intro
+    data = _stacks("", "") if wrong_pid else _stacks(graph, images, index)
     if limited:
         reason = "size_limit"
     elif wrong_pid:

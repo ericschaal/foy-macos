@@ -146,3 +146,9 @@ void FOYWriteManagedRanges(int fd) {
     fprintf(stream, "FOY managed end %u\n", atomic_load(&invalidated) ? 0 : written);
     fclose(stream);
 }
+
+void FOYFinishManagedRanges(int fd) {
+    // Code may have been released while macOS was collecting stacks.
+    // Leave the native sample intact and revoke the earlier snapshot.
+    if (observing && atomic_load(&invalidated)) dprintf(fd, "\nFOY managed invalidated\n");
+}

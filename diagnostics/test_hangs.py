@@ -169,6 +169,18 @@ class HangReportTests(unittest.TestCase):
         self.assertEqual([x["samples"] for x in jobs["dominant_stacks"]], [10, 9, 8])
         self.assertTrue(all(x["frames"] == ["unity!Worker::Run"] for x in jobs["dominant_stacks"]))
 
+    def test_worker_grouping_precedes_redaction_of_unrecognized_native_callers(self):
+        extra = "".join(f"""    12 Thread_{n}: Job.worker {n}
+    + 12 PrivateLabel  (in PrivateLabel) + 10  [{hex(address)}]
+    +   12 semaphore_wait_trap  (in libsystem_kernel.dylib) + 1  [0x5555]
+""" for n, address in enumerate((0x1234, 0x1234, 0x5678)))
+        sample = self.read(REPORT.replace("Total number", extra + "Total number"))["sample"]
+        jobs = sample["workers"]["job"]
+        self.assertEqual(jobs["distinct_stacks"], 2)
+        self.assertEqual([x["threads"] for x in jobs["dominant_stacks"]], [2, 1])
+        self.assertTrue(all(x["frames"] == ["other", "system!semaphore_wait_trap"]
+                            for x in jobs["dominant_stacks"]))
+
     def test_incomplete_capture_still_has_watchdog_history(self):
         for body, reason in [("", "missing_footer"), (STACK, "missing_footer"),
                              (STACK.split("Binary Images:")[0] + END, "incomplete_sample"),
@@ -220,6 +232,15 @@ class HangReportTests(unittest.TestCase):
         with patch("diagnostics.managed_symbols.resolve") as lookup:
             self.read(HEADER + ROWS + INDEX + STACK.replace("pid 54321", "pid 1") + END)
             lookup.assert_not_called()
+
+    def test_runtime_unload_during_sampling_discards_managed_names_only(self):
+        report = HEADER + ROWS + INDEX + STACK + "\nFOY managed invalidated\n" + END
+        with patch("diagnostics.managed_symbols.resolve") as lookup:
+            sample = self.read(report)["sample"]
+            lookup.assert_not_called()
+        self.assertTrue(sample["complete"])
+        self.assertEqual(sample["managed"]["status"], "invalidated")
+        self.assertEqual(sample["representative_main_stacks"][-1]["frames"][-1], "unknown")
 
     def test_deep_wait_keeps_managed_caller_even_when_another_branch_dominates(self):
         wait = "".join("    +" + " " * n + "3 PrivateLabel  (in PrivateLabel)  [0x100]\n"

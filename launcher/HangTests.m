@@ -27,14 +27,15 @@ static void CheckManagedRanges(void) {
     ++reserved; // A compiler thread stopped before publishing a row.
     Remember(0x2000, 12, 0x06000002, id);
     FOYWriteManagedRanges(fd);
+    FOYFinishManagedRanges(fd);
     Unloading(NULL, NULL);
-    FOYWriteManagedRanges(fd);
+    FOYFinishManagedRanges(fd);
     char text[512] = {0};
     assert(pread(fd, text, sizeof text - 1, 0) > 0);
     assert(!strcmp(text, "FOY managed v1 3\n"
                    "J 1000 8 12345678-9abc-4def-8012-3456789abcde 1\n"
                    "J 2000 12 12345678-9abc-4def-8012-3456789abcde 2\n"
-                   "FOY managed end 2\nFOY managed invalidated\n"));
+                   "FOY managed end 2\n\nFOY managed invalidated\n"));
     fclose(fixture);
     invalidated = false;
     reserved = 0;
