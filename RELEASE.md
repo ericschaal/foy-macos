@@ -87,11 +87,22 @@ the Windows input and a matching conversion. Set `FOY_CANDIDATE_DIR` to
 the output directory if it differs from `out/`. Neither command starts
 Unity or connects to a lobby.
 
-Use `git archive` for the production source package. Git excludes the
-experimental tree. Test the unpacked package with `./foy test --offline`
-when the dependency cache is present, or use `tools/test_source.py` with
-an existing Python environment. Keep the game and build cache outside
-the archive.
+### Package the converter
+
+Start from the reviewed commit. Git includes only tracked sources and
+uses `.gitattributes` to omit the experimental tree. The following commands
+write a local archive and a checksum that can be verified from `dist/`.
+
+```sh
+mkdir -p dist
+archive="foy-macos-$(git rev-parse --short=12 HEAD).tar.gz"
+git archive --format=tar.gz --prefix=foy-macos/ -o "dist/$archive" HEAD
+(cd dist && shasum -a 256 "$archive" > "$archive.sha256" && shasum -a 256 -c "$archive.sha256")
+```
+
+Test the unpacked package with `./foy test --offline` when the dependency
+cache is present, or use `python -B tools/test_source.py` with an existing
+Python environment. Keep the game and build cache outside the archive.
 
 ## Supporting another build
 

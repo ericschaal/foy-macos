@@ -139,6 +139,20 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(cli.main([*args, "--json"]), 2)
             self.assertFalse(json.loads(output.getvalue())["ok"])
 
+    def test_release_build_keeps_production_checks_without_the_observer_or_viewer(self):
+        with patch.object(environment, "prepare", return_value=("python", "/sdk")):
+            job = pipeline.Pipeline(self.game, offline=True)
+        with patch.object(job, "run") as run, patch.object(pipeline, "_links", return_value=1), \
+                patch.object(pipeline, "progress"):
+            job.build(self.out, launcher=True, memory="game")
+
+        args = {str(arg) for call in run.call_args_list for arg in call.args}
+        self.assertTrue({"test_assembly", "diagnostics.test_crossplay", "diagnostics.test_hangs",
+                         "diagnostics.test_managed_symbols", "graphics.test_warmup"} <= args)
+        self.assertFalse({"--diagnostic", "diagnostics/install.py"} & args)
+        for arg in args:
+            self.assertFalse(arg.startswith(("experiments.", "experiments/", "renderer.", "renderer/")), arg)
+
     def test_coop_failure_reports_the_check(self):
         fixture(self.out)
         report = {"ok": False, "failures": ["scene_order"]}
