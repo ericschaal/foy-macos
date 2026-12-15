@@ -93,3 +93,25 @@ Focused control runs at 3456 × 1924 varied from 47.52 to 55.79 FPS.
 Discard any comparison window that loses focus. The isolated perspective
 draw saved about 0.14 ms, but these runs cannot establish a repeatable
 change to whole-game FPS.
+
+## Offline compilation for G13 GPUs
+
+After a full conversion, select Xcode with the Metal toolchain installed.
+Run the following from the checkout when the Mac is idle. Use the same
+output directory and graphics cache as the conversion.
+
+```sh
+.build/venv/bin/python -B -m experiments.renderer.metal_targets out --workers 4
+```
+
+The check uses [Apple's pipeline scripts](https://developer.apple.com/documentation/metal/compiling-binary-archives-from-a-custom-configuration-script)
+and the synthetic layouts from the converter. It verifies the exported
+functions and each archive's pipeline table for `applegpu_g13g`,
+`applegpu_g13s` and `applegpu_g13d`. The macOS 13 archive target is
+specific to this experiment. Temporary libraries stay outside the app.
+
+The final JSON counts identical configurations once. Unpaired stages
+receive an intermediate representation (AIR) check only. Interrupting
+the run cancels pending work and omits the final report. A successful
+run still leaves live Unity layouts, frame timings and underwater
+rendering to be tested on a physical M1.
