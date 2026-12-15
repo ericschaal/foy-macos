@@ -12,7 +12,7 @@ game or Steam. App assembly separately installs Unity's macOS default resources.
 The converter translates DXBC into Metal Shading Language ahead of time.
 The Unity assets contain Metal source. [Compiler checks](check.m) compile
 25,522 distinct programs on the build Mac and the [link test](links.m)
-creates 27,033 requested graphics pipelines with synthetic descriptors.
+creates 27,035 requested graphics pipelines with synthetic descriptors.
 Those tests discard the libraries and pipeline objects after validation.
 The app does not ship a `.metallib` or a Metal binary archive.
 
@@ -281,8 +281,9 @@ Developers running only the graphics stage can also sample a smaller set.
 After building the overlay, run `python graphics/links.py` with the graphics
 Python environment. It samples up to 32 pairs across each shader's variants
 and always checks RGB-only color declarations with multiple render target
-formats. This selected 2,650 requests on the inspected build.
-Use `python graphics/links.py --all` for all 27,033 matched
+formats. Two extra single-color layouts validate the
+[shared TAA preview](../postprocessing/README.md#shared-temporal-color).
+Use `python graphics/links.py --all` for all 27,035 matched
 requests. The job list and result rows are `.build/graphics/link-requests.json`
 and `.build/graphics/link-report.ndjson`. To separate preparation from GPU
 access, pass `--prepare-only` and run `./check-links > link-report.ndjson`
@@ -426,8 +427,8 @@ three stripped shader tables and 51 compute shaders. The build produced
 4,094 vertex, 21,304 fragment and 124 compute programs. The build checked
 158,409 unchanged objects byte for byte.
 
-On the same Mac, all 27,033 synthetic render pipelines linked successfully
-across 328 shader names, including one point pipeline and 27,032 triangle
+On the same Mac, all 27,035 synthetic render pipelines linked successfully
+across 328 shader names, including one point pipeline and 27,034 triangle
 pipelines. All 70 MetalPort tests passed with
 `RUN_METAL_TESTS=1`, including a synthetic pixel shader that reads one moved
 scalar twice through a mixed swizzle. The test verifies both neighboring

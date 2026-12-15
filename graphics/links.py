@@ -15,6 +15,7 @@ import UnityPy
 import bindings
 import capabilities
 import inject
+import targets
 from compute_shader.unityblob import parse_program
 from metal_check import atomic_write
 
@@ -50,7 +51,7 @@ def variants(stage, programs, cache):
 
 
 def inventory():
-    pairs, unmatched, widened = defaultdict(dict), defaultdict(int), {}
+    pairs, unmatched, widened, identical = defaultdict(dict), defaultdict(int), {}, set()
     for path in json.loads((BUILD / "coverage.json").read_text())["files"]:
         assets = UnityPy.load(str(BUILD / "overlay" / asset_name(path)))
         for obj in assets.file.objects.values():
@@ -61,16 +62,21 @@ def inventory():
             programs, _ = inject.read_subs(tree, tree["platforms"].index(14), bytes(tree["compressedBlob"]))
             d3d, _ = inject.read_subs(tree, tree["platforms"].index(4), bytes(tree["compressedBlob"]))
             selected = capabilities.select(tree, d3d)
+            shared_color = targets.marked(tree)
+            if shared_color and not targets.eligible(tree, programs):
+                raise ValueError("Invalid color-target capability in overlay")
             cache = {}
             for render_pass, stage in bindings.pass_stages(tree):
                 if stage is not render_pass["progVertex"]:
                     continue
                 vertex, vk = variants(stage, programs, cache)
                 fragment, fk = variants(render_pass["progFragment"], programs, cache)
+                if shared_color:
+                    identical.update(digest for _, _, _, digest, _ in fragment)
                 for src, _, dst, _ in bindings.pairs(render_pass, render_pass["progFragment"], selected.omit):
-                    targets = capabilities.rgb_targets(d3d[src["m_BlobIndex"]])
-                    if targets:
-                        widened[cache[dst["m_BlobIndex"]][1]] = targets
+                    rgb_slots = capabilities.rgb_targets(d3d[src["m_BlobIndex"]])
+                    if rgb_slots:
+                        widened[cache[dst["m_BlobIndex"]][1]] = rgb_slots
                 # Stage-specific keywords need not occur on the opposite stage.
                 shared = vk & fk
                 by_key = defaultdict(dict)
@@ -79,13 +85,15 @@ def inventory():
                 for tier, keys, inputs, pixel, _ in fragment:
                     candidates = by_key[tier, keys & shared]
                     if not candidates:
+                        if shared_color:
+                            raise ValueError(f"{name} cannot validate a shared color pass without its vertex interface")
                         unmatched[name] += 1
                     for (outputs, point), geometry in candidates.items():
                         if not inputs <= outputs:
                             raise ValueError(f"{name} has incompatible varyings on {geometry} and {pixel}")
                         pairs[name][geometry, pixel] = point
     print("Fragment entries without an exact keyword match", dict(unmatched))
-    return pairs, widened
+    return pairs, widened, identical
 
 
 def slots(digest, pattern, marker):
@@ -99,19 +107,23 @@ def slots(digest, pattern, marker):
 
 
 def requests(all_pairs):
-    pairs, widened = inventory()
+    pairs, widened, identical = inventory()
     # Neighboring variants often share one stage. Discard its parsed interface
     # after this run so a subsequent conversion still verifies the MSL on disk.
     interface = lru_cache(maxsize=256)(slots)
     for name, candidates in pairs.items():
-        # Sample across each shader's variant set. Always test widened outputs.
+        # Always test every widened and shared-color output, even in a sample.
         stride = 1 if all_pairs else (len(candidates) + 31) // 32
         for i, ((vertex, fragment), point) in enumerate(candidates.items()):
-            if i % stride and fragment not in widened:
+            if i % stride and fragment not in widened and fragment not in identical:
                 continue
             attributes = interface(vertex, ATTRIBUTE, b"[[ attribute(")
             colors = interface(fragment, COLOR, b"[[ color(")
             yield [name, vertex, fragment, attributes, colors, point]
+            if fragment in identical:
+                if colors != [["float4", 0], ["float4", 1]]:
+                    raise ValueError("Unexpected shared color output layout")
+                yield [name, vertex, fragment, attributes, colors[:1], point]
             if fragment in widened:
                 for fmt in ("rgb11", "rgba8", "bgra8"):
                     outputs = [[fmt if slot in widened[fragment] else kind, slot] for kind, slot in colors]

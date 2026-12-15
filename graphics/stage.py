@@ -17,6 +17,7 @@ import compute_support
 import inject
 import metalsub
 import bindings
+import targets
 from metal_check import atomic_write
 
 STAGE = BUILD / "staged"
@@ -56,6 +57,8 @@ def packed_programs(obj, sources, stats):
         slots = tree["platforms"].index(14)
         programs, _ = inject.read_subs(tree, slots, bytes(tree["compressedBlob"]))
         counts = bindings.validate_stage_bindings(tree, programs)
+        if targets.marked(tree) != targets.eligible(tree, programs):
+            raise RuntimeError(f"Unverified color-target capability on {obj.path_id}")
         if not programs and not counts and not any(bindings.pass_stages(tree)):
             stats["stripped_shader_tables"] += 1
             return []
@@ -108,6 +111,7 @@ def append_asset(path, index, sources, pool):
             elif not inject.patch_shader(tree, stats, validate=schedule_validation, map_programs=pool.map,
                                          symbols=True):
                 raise RuntimeError(f"{path}, {pid}, {row['name']} incomplete. Stats {stats}")
+            targets.annotate(tree, stats)
             if row.get("alternatives"):
                 preserved[pid] = row["alternatives"]
         else:
