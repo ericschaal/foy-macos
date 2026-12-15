@@ -7,6 +7,7 @@ available. A missing footer can mean an unfinished write, force quit or
 truncation. It never proves which one occurred.
 """
 import argparse
+from bisect import bisect_left
 from collections import Counter, defaultdict
 import json
 import os
@@ -26,6 +27,9 @@ HEADER = re.compile(
     r"threshold ([1-9][0-9]{0,9}) ms\n"
     r"Elapsed ms, main queue delay ms, cumulative process CPU ms, physical footprint MiB\n")
 READING = re.compile(r"([0-9]{1,20}), ([0-9]{1,20}), ([0-9]{1,20}), ([0-9]{1,20})\n")
+JIT_RANGE = re.compile(r"J ([0-9a-f]{1,16}) ([1-9][0-9]{0,9}) "
+                       r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) ([1-9][0-9]{0,7})\n")
+JIT_END = re.compile(r"FOY managed end ([0-9]{1,5})\n")
 THREAD = re.compile(r"^ +([0-9]{1,9}) Thread_\w+\b")
 WORKERS = {"UnityGfxDeviceWorker": "graphics", "Metal Submission Thread": "metal_submission",
            "Finalizer": "finalizer"}
@@ -131,6 +135,45 @@ def _symbols(module, pcs, images):
     return ("resolved" if len(resolved) == len(pcs) else "partial" if resolved else "unknown"), resolved
 
 
+def _managed(intro, pcs):
+    """Map only addresses sampled here. A JIT location has no meaning in another process."""
+    info = dict(status="absent", ranges=0, matched=0, resolved=0)
+    if not intro.startswith("FOY managed "):
+        return info, {}
+    if intro.startswith("FOY managed invalidated\n"):
+        return dict(info, status="invalidated"), {}
+    invalid = dict(info, status="malformed"), {}
+    header = re.match(r"FOY managed v1 ([0-9]{1,20})\n", intro)
+    if not header:
+        return invalid
+    expected = int(header[1])
+    cursor, count = header.end(), 0
+    candidates = {}
+    pcs = sorted(pcs)
+    while m := JIT_RANGE.match(intro, cursor):
+        start, size, row = int(m[1], 16), int(m[2]), int(m[4])
+        if (count >= min(expected, 65536) or not start or start + size >= 2**64
+                or size >= 2**31 or row >= 2**24):
+            return invalid
+        method = (m[3], row)
+        for pc in pcs[bisect_left(pcs, start):bisect_left(pcs, start + size)]:
+            if candidates.setdefault(pc, method) != method:
+                candidates[pc] = None  # Overlapping ranges with conflicting metadata.
+        cursor = m.end()
+        count += 1
+    end = JIT_END.match(intro, cursor)
+    if not end or int(end[1]) != count:
+        return invalid
+    requested = set(candidates.values()) - {None}
+    labels = {}
+    if requested:
+        from .managed_symbols import resolve
+        names = resolve(requested)
+        labels = {pc: names[key] for pc, key in candidates.items() if key in names}
+    return dict(status="captured" if count == expected else "partial", ranges=count,
+                matched=sum(m is not None for m in candidates.values()), resolved=len(labels)), labels
+
+
 def _role(suffix):
     if re.search(r"\bcom\.apple\.main-thread(?:\s|$)", suffix):
         return "main"
@@ -140,7 +183,7 @@ def _role(suffix):
     return WORKERS.get(label)
 
 
-def _stacks(graph, images):
+def _stacks(graph, images, intro=""):
     # Retain the most sampled leaf per worker and the most sampled main
     # branches through Unity and Mono. Never join separate call paths.
     threads = main_samples = unknown = 0
@@ -154,11 +197,14 @@ def _stacks(graph, images):
         if not stack:
             return
         count = stack[-1][1]
-        path = tuple((m, value) for _, _, m, value in stack[-14:])
+        # A nested native call can have a managed caller many frames
+        # above the wait. Keep more of the main thread in that case.
+        limit = 32 if role == "main" else 14
+        path = tuple((m, value) for _, _, m, value in stack[-limit:])
         keys = {"all"}
         if role == "main":
-            keys.update(m for m, _ in path if m in IMAGES)
-        for key in ("all", *IMAGES):
+            keys.update(m for m, _ in path)
+        for key in ("all", *IMAGES, "unknown"):
             if key in keys and (key not in best or count > best[key][0]):
                 best[key] = (count, path)
 
@@ -194,7 +240,7 @@ def _stacks(graph, images):
             if module in IMAGES:
                 value = int(address, 16)
             elif name == "<unknown binary>":
-                module = "unknown"
+                module, value = "unknown", int(address, 16)
                 unknown += role == "main"
             elif label in SYSTEM.get(name, ()):
                 module, value = "system", label
@@ -212,11 +258,15 @@ def _stacks(graph, images):
     for module in IMAGES:
         pcs = {v for path in paths for m, v in path if m == module}
         statuses[module], names[module] = _symbols(module, pcs, images)
+    managed, methods = _managed(intro, {v for path in paths for m, v in path if m == "unknown"})
 
     def labels(path):
         frames = []
         for module, value in path:
             if module == "other" and frames and frames[-1] == "other":
+                continue
+            if module == "unknown" and value in methods:
+                frames.append(methods[value])
                 continue
             label = value if module == "system" else names.get(module, {}).get(value)
             frames.append(f"{module}!{label}" if label else module)
@@ -232,7 +282,7 @@ def _stacks(graph, images):
         if branch not in branches:
             branches.append(branch)
     return dict(threads=threads, main_samples=main_samples, unknown_main_frame_nodes=unknown,
-                symbols=statuses, representative_main_stacks=branches, workers=workers)
+                symbols=statuses, representative_main_stacks=branches, workers=workers, managed=managed)
 
 
 def summarize(path=None):
@@ -258,7 +308,7 @@ def summarize(path=None):
     wrong_pid = any(p != pid for p in re.findall(
         r"^(?:Sampling process |Analysis of sampling [^\n]+ \(pid |Process: +[^\n]+ \[)([0-9]+)\b",
         intro, re.M))
-    data = _stacks("", "") if wrong_pid else _stacks(graph, images)
+    data = _stacks("", "") if wrong_pid else _stacks(graph, images, intro)
     if limited:
         reason = "size_limit"
     elif wrong_pid:

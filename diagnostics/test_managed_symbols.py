@@ -1,5 +1,6 @@
 """Use synthetic metadata and tiny files to test the offline managed resolver."""
 import hashlib
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -86,6 +87,25 @@ class ManagedSymbolsTests(unittest.TestCase):
         self.add("Other.dll", b"third")
         self.parser.side_effect = [tables(), tables(name="Another"), tables(OTHER, "Other")]
         self.assertEqual(symbols.resolve({(GUID, 1), (OTHER, 1)}), {(OTHER, 1): "Other!Player.Walk"})
+
+    def test_signed_runtime_inputs_cover_local_mac_classes_without_a_windows_match(self):
+        root = self.installed.parents[5]
+        library = Path("monolibs/unityjit-macos/mscorlib.dll")
+        runtime = root / ".build/runtime" / library
+        runtime.parent.mkdir(parents=True)
+        lock = root / "checksums/unity-runtime.json"
+        lock.parent.mkdir()
+        digest = hashlib.sha256(b"mac").hexdigest()
+        lock.write_text(json.dumps({"files": {library.as_posix(): digest, "../outside.dll": digest}}))
+        (self.installed / "outside.dll").write_bytes(b"mac")
+        runtime.write_bytes(b"bad")
+        self.assertEqual(symbols.resolve({(GUID, 2)}), {})
+        self.parser.assert_not_called()
+        runtime.write_bytes(b"mac")
+        self.assertEqual(symbols.resolve({(GUID, 2)}), {(GUID, 2): "Sample.Game!Player.Move"})
+        (self.installed / library.name).write_bytes(b"mac")
+        runtime.unlink()
+        self.assertEqual(symbols.resolve({(GUID, 2)}), {(GUID, 2): "Sample.Game!Player.Move"})
 
     def test_only_canonical_guids_and_valid_rows_trigger_io(self):
         self.add()

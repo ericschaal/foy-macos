@@ -51,6 +51,9 @@ Sample analysis of process 54321 written to file /dev/fd/1
 """
 END = "\nFOY sample exit status 0\n"
 REPORT = HEADER + ROWS + STACK + END
+GUID = "0abc0000-1111-2222-3333-444444444444"
+RANGE = f"J abcde0 16 {GUID} 7\n"
+INDEX = f"FOY managed v1 1\n{RANGE}FOY managed end 1\n"
 
 
 class HangReportTests(unittest.TestCase):
@@ -177,6 +180,56 @@ class HangReportTests(unittest.TestCase):
                 if reason == "pid_mismatch":
                     self.assertFalse(result["sample"]["representative_main_stacks"])
         self.assertIsNone(self.read(HEADER + "1000, 1")["main_delay_ms"])
+
+    def test_only_unique_sampled_managed_ranges_are_resolved(self):
+        body = HEADER + ROWS + INDEX + STACK
+        with patch("diagnostics.managed_symbols.resolve", return_value={(GUID, 7): "Game!Example.Update"}) as names:
+            sample = self.read(body)["sample"]  # Forced exit can prevent the footer.
+            self.assertEqual(sample["status"], "missing_footer")
+            self.assertEqual(sample["managed"], dict(status="captured", ranges=1, matched=1, resolved=1))
+            self.assertEqual(sample["representative_main_stacks"][-1]["frames"][-1], "Game!Example.Update")
+            self.assertNotIn(GUID, json.dumps(sample))
+            names.assert_called_once_with({(GUID, 7)})
+        with patch("diagnostics.managed_symbols.resolve", return_value={}):
+            sample = self.read(body + END)["sample"]
+            self.assertTrue(sample["complete"])
+            self.assertEqual(sample["managed"]["matched"], 1)
+            self.assertEqual(sample["managed"]["resolved"], 0)
+            self.assertEqual(sample["representative_main_stacks"][-1]["frames"][-1], "unknown")
+
+    def test_managed_index_fails_closed_without_losing_native_evidence(self):
+        ambiguous = f"FOY managed v1 2\n{RANGE}{RANGE.replace(' 7', ' 8')}FOY managed end 2\n"
+        for index, status in [
+                ("", "absent"), ("FOY managed invalidated\n", "invalidated"),
+                (INDEX.replace(" 16 ", " 15 "), "captured"),  # end is exclusive
+                (INDEX.replace("abcde0", "abcdf0"), "captured"), (ambiguous, "captured"),
+                (INDEX.replace(" end 1", " end 2"), "malformed"),
+                (INDEX.replace(GUID, "PrivateLabel"), "malformed"),
+                (INDEX.replace(" 7\n", " 16777216\n"), "malformed"),
+                (INDEX.replace("abcde0", "ffffffffffffffff"), "malformed"),
+                (INDEX.replace(" v1 1", " v1 0"), "malformed")]:
+            with self.subTest(status=status), patch("diagnostics.managed_symbols.resolve") as lookup:
+                report = self.read(HEADER + ROWS + index + STACK + END)["sample"]
+                self.assertEqual(report["managed"]["status"], status)
+                self.assertEqual(report["managed"]["resolved"], 0)
+                self.assertTrue(report["complete"])
+                self.assertEqual(report["representative_main_stacks"][-1]["frames"][-1], "unknown")
+                lookup.assert_not_called()
+        with patch("diagnostics.managed_symbols.resolve") as lookup:
+            self.read(HEADER + ROWS + INDEX + STACK.replace("pid 54321", "pid 1") + END)
+            lookup.assert_not_called()
+
+    def test_deep_wait_keeps_managed_caller_even_when_another_branch_dominates(self):
+        wait = "".join("    +" + " " * n + "3 PrivateLabel  (in PrivateLabel)  [0x100]\n"
+                       for n in range(8, 29))
+        stack = STACK.replace("    12 Thread_4322", wait + "    12 Thread_4322")
+        # Partial index, e.g. one JIT callback still running during capture.
+        index = INDEX.replace(" v1 1", " v1 2")
+        with patch("diagnostics.managed_symbols.resolve", return_value={(GUID, 7): "Game!Example.Update"}):
+            sample = self.read(HEADER + ROWS + index + stack + END)["sample"]
+            self.assertEqual(sample["managed"]["status"], "partial")
+            self.assertEqual(sample["representative_main_stacks"][-1]["frames"][-2:],
+                             ["Game!Example.Update", "other"])
 
     def test_invalid_input_and_absent_tools_never_emit_private_fields(self):
         for text in [STACK, REPORT.replace("v1", "v2"), REPORT.replace("game PID", "PID"),

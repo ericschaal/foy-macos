@@ -2,6 +2,7 @@
 from bisect import bisect_right
 from collections import defaultdict
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -16,27 +17,51 @@ GUID = re.compile(r"(?![0-]+$)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
 NAME = re.compile(r"[a-zA-Z0-9_.$+<>`|=,\[\]()-]{1,160}")
 
 
+def _candidates():
+    managed = Path(DATA_NAME) / "Managed"
+    installed = ROOT / "out" / APP_NAME / "Contents/Resources/Data/Managed"
+    source = get_game() / managed
+    for relative, (size, digest) in inventory().items():
+        path = Path(relative)
+        if path.parent == managed and path.suffix == ".dll":
+            yield (source, installed), path.name, size, digest
+
+    # Unity's Mac class libraries have different MVIDs from the Windows
+    # versions. The converter already pins them independently.
+    lock = ROOT / "checksums/unity-runtime.json"
+    if not lock.is_file():
+        return
+    for relative, digest in json.loads(lock.read_bytes())["files"].items():
+        path = Path(relative)
+        if (path.is_absolute() or ".." in path.parts or path.suffix != ".dll"
+                or not (relative.startswith("monolibs/unityjit-macos/")
+                        or relative.startswith("module/TargetSupport.pkg.tmp/Payload/Variations/mono/Managed/"))):
+            continue
+        yield (ROOT / ".build/runtime" / path.parent, installed), path.name, None, digest
+
+
 def _verified_images():
     # All filenames come from the release inventory. Never load a path from
     # the sample or execute managed code, even when using the installed copy.
-    managed = Path(DATA_NAME) / "Managed"
-    roots = (get_game() / managed, ROOT / "out" / APP_NAME / "Contents/Resources/Data/Managed")
-    locations = [root for root in roots if root.is_dir() and root.resolve() == root]
-    for relative, (size, digest) in inventory().items():
-        path = Path(relative)
-        if path.parent != managed or path.suffix != ".dll":
+    seen = set()
+    for roots, name, size, digest in _candidates():
+        if digest in seen:
             continue
-        for root in locations:
+        for root in roots:
             try:
-                fd = os.open(root / path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+                if not root.is_dir() or root.resolve() != root:
+                    continue
+                fd = os.open(root / name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
                 with os.fdopen(fd, "rb") as stream:
                     info = os.fstat(fd)
-                    if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+                    if (not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 64 * 1024 * 1024
+                            or size is not None and info.st_size != size):
                         continue
-                    data = stream.read(size + 1)
+                    data = stream.read(info.st_size + 1)
             except OSError:
                 continue
-            if len(data) == size and hashlib.sha256(data).hexdigest() == digest:
+            if len(data) == info.st_size and hashlib.sha256(data).hexdigest() == digest:
+                seen.add(digest)
                 yield data
                 break
 
