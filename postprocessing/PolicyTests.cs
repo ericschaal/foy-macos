@@ -178,6 +178,9 @@ namespace UnityEngine.Rendering.PostProcessing
             Expect(taa);
             Restart("{\"a\\u0061\":\"\\u0074aa\",\"\\u0076ersion\":1}");
             Expect(taa);
+            Restart(Config("taa-shared"));
+            Expect(taa);
+            Check(RuntimeUtilities.LocalAntialiasing() == "taa-shared", "preserve shared color opt-in");
             Restart(Config("taa").PadRight(4096));
             Expect(taa);
             Check(layer.temporalAntialiasing.resets == 1, "history was not reset on entry");

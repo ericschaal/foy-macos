@@ -11,6 +11,12 @@ anti-aliasing active through graphics preset changes. **FXAA**, **SMAA**
 and **Off** are also available. With an [override](../postprocessing/README.md)
 active, the menu can still show the game's saved value.
 
+Launcher 1.2.0 adds **TAA (shared color, preview)** when the converted
+player reports support. It keeps TAA across preset changes and can reuse
+the [HDR history output](../postprocessing/README.md#shared-temporal-color).
+Select **TAA** for the original two-output path. Replacing the launcher
+alone cannot enable shared color on an older conversion.
+
 Both checkboxes are off by default. **Warm up shaders** can move some
 first-use work to startup. **Save local hang reports** can capture a stack
 sample if the game stops responding. Either can be used with any AA choice.

@@ -84,11 +84,14 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
         if (!bytes && !missing) return @"Cannot read foy-fixes.json. Check the file and its permissions.";
         NSDictionary *values = pending ?: (missing ? FOYDefaults() : FOYDecodeSettings(bytes));
         if (!FOYValidSettings(values)) return @"Check foy-fixes.json. Use the converter to update older settings.";
+        if ([values[@"aa"] isEqual:FOYSharedTAA] && ![controls containsObject:FOYSharedTAA])
+            return @"Update the game with the converter to use shared TAA, or run foy fixes --aa taa.";
         if (values[@"prewarm"] && ![controls containsObject:@"prewarm"])
             return @"Update the game with the converter to use shader warm-up.";
         if (values[@"hang_reports"] && ![controls containsObject:@"hang-reports"])
             return @"Update the game with the converter to save local hang reports.";
         if (!pending) {
+            _supportsSharedTAA = [controls containsObject:FOYSharedTAA];
             _supportsPrewarm = [controls containsObject:@"prewarm"];
             _supportsHangReports = [controls containsObject:@"hang-reports"];
             _snapshot = bytes;

@@ -20,7 +20,7 @@ from runtime import ROOT, PLAYER, PAYLOAD, LIBS, PATCHED, COMPILER_FILES, check_
 from steam import build as steam_package
 import source_check
 from compatibility import gpui, meshes
-from converter import preparation
+from converter import preparation, settings as options
 from input import build as input_package
 
 BUILD = ROOT / ".build"
@@ -242,6 +242,8 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
     package = None
     if fixes:
         report["fixes"]["controls"].extend((preparation.CAPABILITY, "hang-reports"))
+        if report["graphics"]["stats"].get("identical_color_shaders", 0) > 0:
+            report["fixes"]["controls"].append(options.SHARED_TAA)
         from postprocessing import build as post
         package = post.verify_stage()
         report["postprocessing"] = read_json(post.BUILD / "verification.json")

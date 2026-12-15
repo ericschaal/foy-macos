@@ -44,7 +44,7 @@ namespace UnityEngine.Rendering.PostProcessing
                 return false;
             if (requested == "off")
                 return true;
-            if (requested == "taa")
+            if (requested == "taa" || requested == "taa-shared")
             {
                 mode = Antialiasing.TemporalAntialiasing;
                 return temporalAntialiasing.IsSupported();
@@ -122,7 +122,7 @@ namespace UnityEngine.Rendering.PostProcessing
             // Version and AA are required. Validate both optional Boolean
             // flags, including escaped keys. The native entry owns hang reports.
             const string space = @"[ \t\r\n]*";
-            const string word = @"""(?:[a-z_]|\\u[0-9a-fA-F]{4}){2,12}""";
+            const string word = @"""(?:[a-z_-]|\\u[0-9a-fA-F]{4}){2,12}""";
             const string member = "(" + word + ")" + space + ":" + space + "(1|true|false|" + word + ")";
             const string optional = "(?:," + space + member + space + ")?";
             const string schema = @"\A" + space + @"\{" + space + member + space +
@@ -149,7 +149,8 @@ namespace UnityEngine.Rendering.PostProcessing
                 else
                     return "game";
             }
-            if (!version || !(mode == "game" || mode == "taa" || mode == "fxaa" || mode == "smaa" || mode == "off"))
+            if (!version || !(mode == "game" || mode == "taa" || mode == "taa-shared" ||
+                              mode == "fxaa" || mode == "smaa" || mode == "off"))
                 return "game";
             s_Prewarm = warm == true;
             return mode;

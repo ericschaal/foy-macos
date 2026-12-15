@@ -156,6 +156,8 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     _aa.toolTip = @"With an override, the menu can still show the game’s saved value.";
     Option(_aa, @"Use game setting", @"game");
     Option(_aa, @"TAA", @"taa");
+    if (_store.supportsSharedTAA)
+        Option(_aa, @"TAA (shared color, preview)", FOYSharedTAA);
     Option(_aa, @"FXAA", @"fxaa");
     Option(_aa, @"SMAA", @"smaa");
     Option(_aa, @"Off", @"off");

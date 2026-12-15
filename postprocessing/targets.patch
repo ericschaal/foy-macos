@@ -1,0 +1,46 @@
+--- a/PostProcessLayer.cs
++++ b/PostProcessLayer.cs
+@@ -1023,7 +1023,1 @@
+-                    var taaTarget = m_TargetPool.Get();
+-                    var finalDestination = context.destination;
+-                    context.GetScreenSpaceTemporaryRT(cmd, taaTarget, 0, context.sourceFormat);
+-                    context.destination = taaTarget;
+-                    temporalAntialiasing.Render(context);
+-                    context.source = taaTarget;
+-                    context.destination = finalDestination;
++                    var taaTarget = RenderTemporal(context);
+--- a/Effects/TemporalAntialiasing.cs
++++ b/Effects/TemporalAntialiasing.cs
+@@ -233,2 +233,7 @@
+         internal void Render(PostProcessRenderContext context)
++        {
++            RenderTargets(context, null);
++        }
++
++        internal RenderTexture RenderTargets(PostProcessRenderContext context, int? temporary)
+         {
+@@ -253,9 +258,19 @@
+             int pass = context.camera.orthographic ? (int)Pass.SolverNoDilate : (int)Pass.SolverDilate;
+-            m_Mrt[0] = context.destination;
+-            m_Mrt[1] = historyWrite;
+-
+-            cmd.BlitFullscreenTriangle(context.source, m_Mrt, context.source, sheet, pass);
++            bool share = temporary.HasValue && RuntimeUtilities.CanShareColor(
++                context, sheet.material.shader, historyRead, historyWrite);
++            if (share)
++            {
++                cmd.BlitFullscreenTriangle(context.source, historyWrite, sheet, pass);
++            }
++            else
++            {
++                if (temporary.HasValue)
++                    context.GetScreenSpaceTemporaryRT(cmd, temporary.Value, 0, context.sourceFormat);
++                m_Mrt[0] = context.destination;
++                m_Mrt[1] = historyWrite;
++                cmd.BlitFullscreenTriangle(context.source, m_Mrt, context.source, sheet, pass);
++            }
+             cmd.EndSample("TemporalAntialiasing");
+-
+             m_ResetHistory = false;
++            return share ? historyWrite : null;
+         }

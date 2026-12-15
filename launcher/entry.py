@@ -117,6 +117,8 @@ def _fixture(work):
     check(False, "-" + OPTION + "=0")
     sidecar.write_bytes(b'{"prewarm":true,"aa":"taa","version":1,"hang_reports":true}')
     check(True)
+    sidecar.write_bytes(b'{"prewarm":true,"aa":"taa-shared","version":1,"hang_reports":true}')
+    check(True)
     sidecar.write_bytes(b'{"version":1,"aa":"taa","hang_reports":true}')
     check(False)
     sidecar.write_bytes(b'{"prewarm":true,"aa":"taa","version":1}'.ljust(4096))

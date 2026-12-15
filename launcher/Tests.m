@@ -106,6 +106,7 @@ int main(void) {
         CHECK(Write(@"manifest.json", @"{\"game\":\"" FOY_NAME @"\",\"arch\":\"arm64\",\"diagnostic\":false,"
             @"\"fixes\":{\"version\":1,\"aa\":true,\"controls\":[\"aa\"]},\"bundle_identifier\":\"local.foy.prototype\"}"));
         CHECK([store save:warm] && ![store load] && !store.supportsPrewarm && !store.supportsHangReports);
+        CHECK(!store.supportsSharedTAA && [store save:@{@"version": @1, @"aa": @"taa-shared"}]);
         CHECK([store save:warm] && ![store save:custom] && ![store load] && [store.values isEqual:custom]);
         CHECK(Write(@"manifest.json", @"{\"game\":\"" FOY_NAME @"\",\"arch\":\"arm64\",\"diagnostic\":false,"
             @"\"fixes\":{\"version\":1,\"aa\":true,\"controls\":[\"aa\",\"prewarm\"]},\"bundle_identifier\":\"local.foy.prototype\"}"));
@@ -120,7 +121,8 @@ int main(void) {
         CHECK(Write(@"steam_appid.txt", @"wrong") && [[store save:custom] containsString:@"steam_appid.txt"]);
         CHECK(!unlink("steam_appid.txt") && [[store load] containsString:@"steam_appid.txt"]);
         CHECK(Write(@"steam_appid.txt", FOY_STEAM_ID @"\n") && ![store load]);
-        for (NSString *aa in @[@"game", @"taa", @"off", @"fxaa", @"smaa"]) {
+        CHECK(store.supportsSharedTAA);
+        for (NSString *aa in @[@"game", @"taa", @"taa-shared", @"off", @"fxaa", @"smaa"]) {
             for (NSDictionary *choice in @[custom, warm, reports, both]) {
                 NSMutableDictionary *settings = [choice mutableCopy];
                 settings[@"aa"] = aa;

@@ -21,7 +21,7 @@ changing this file. The complete default file is
 {"version":1,"aa":"game"}
 ```
 
-The file requires `version` (the integer `1`) and `aa` (`game`, `taa`, `fxaa`,
+The file requires `version` (the integer `1`) and `aa` (`game`, `taa`, `taa-shared`, `fxaa`,
 `smaa` or `off`). Optional `prewarm` and `hang_reports` fields accept only
 JSON booleans. The renderer validates both. The [native entry](../launcher/PlayerEntry.mm)
 handles hang reporting independently.
@@ -48,6 +48,38 @@ read the same effective mode. The layer resets its temporal history when an
 override causes a transition into or out of TAA. It never writes game preferences.
 The menu can show a different mode from the effective choice while an override
 is active. All other graphics settings continue to follow the selected preset.
+
+## Shared temporal color
+
+Only `./foy fixes --aa taa-shared` or the matching launcher preview
+can reuse the new history image as the current
+frame's color. The solver still samples the previous image and alternates
+two history textures. Bloom and the remaining stack read the new image.
+Only the separate, identical temporary color is omitted. At 3456 × 1928
+this avoids one 50.84 MiB logical RGBA16Float store per frame. Actual memory
+traffic depends on the GPU caches and lossless compression.
+
+The [converter](../graphics/targets.py) checks every packed fragment variant
+and pass for two complete writes from the same float4 with fixed overwrite
+state. It marks the single eligible subshader and verifies the marker on
+readback. The renderer queries that subshader on the actual material.
+No object names, scene IDs or shader hashes select the optimization.
+
+[TemporalTargets.cs](TemporalTargets.cs) checks format, size, filtering,
+sample count and texture lifetime after history creation or resize. A missing
+marker, dynamic resolution, stereo, incompatible history or a different
+pipeline keeps the original dual output. Both **Use game setting** and
+**TAA** keep the original output path, including when the game selects TAA.
+
+In a full developer checkout, after the [pipeline checks](../graphics/README.md#pipeline-linking),
+run `python experiments/renderer/temporal_readback.py` to compare raw HDR output for
+both solver variants under Metal validation. Use `--benchmark` separately
+for alternating full-size draws with validation disabled. The fixture
+uses synthetic input and the actual packaged programs. Its GPU times
+describe the isolated pass. Two runs of 40 paired 3456 × 1928 draws each
+saved a median 0.142 and 0.137 ms in the perspective solver on an M5 Pro.
+The first four full-size frames and 16 smaller frames per solver matched
+byte for byte. No physical M1 was available for these tests.
 
 ## Shader warmup
 
@@ -123,7 +155,7 @@ python -m unittest -v postprocessing.test_build
 The builder verifies the [Unity 3.0.1 archive](https://download.packages.unity.com/com.unity.postprocessing/-/com.unity.postprocessing-3.0.1.tgz)
 against its pinned SHA-256 and the [Unity registry](https://packages.unity.com/com.unity.postprocessing)
 SHA-1. It extracts the C# sources into a temporary directory, reconstructs the
-55-file, 97-type MonoScript table from the local game and compiles three versions
+55-file, 97-type MonoScript table from the local game and compiles four versions
 with Unity's Roslyn 4.1.0.
 
 1. The original package establishes the upstream build.
@@ -141,6 +173,11 @@ with Unity's Roslyn 4.1.0.
    and private static settings and warmup data. The verifier checks the
    exact field and method lists and the three private `__Internal` imports
    by name, signature and flags. No additional managed dependency is required.
+4. [The target patch](targets.patch) builds from that independently pinned
+   intermediate. The verifier checks the two changed render methods, the
+   order of the surrounding effects, history setup and the original fallback
+   calls. Other methods and declarations must still match. The builder
+   checks the final assembly digest before publication.
 
 [CPU fixtures](PolicyTests.cs) use synthetic camera and resource stand-ins
 to exercise the actual policy source. They cover configuration parsing,
@@ -149,7 +186,9 @@ resets, live preset changes and preference preservation.
 The [warmup fixtures](WarmupTests.cs) exercise a second shader arriving
 later, duplicate names, reloading, combined AA settings and a limited time
 budget. They also cover missing resources, automatic first launch, completion,
-manual retry and the bounded repeat path. The current build runs 258 policy
+manual retry and the bounded repeat path. The [target fixtures](TemporalTargetTests.cs)
+exercise aliasing, format changes, temporary ownership and fallback.
+The current build runs 315 policy
 checks outside Unity.
 They do not measure rendered image quality or hardware performance. See the
 [live resize and restart test](../diagnostics/README.md#verifying-the-persistent-taa-override)

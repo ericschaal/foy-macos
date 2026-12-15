@@ -51,7 +51,7 @@ def test(work):
         CFBundleIdentifier=identity, CFBundleExecutable=executable.name, CFBundleName=NAME)))
     (folder / "manifest.json").write_text(json.dumps(
         dict(game=NAME, diagnostic=False, bundle_identifier=identity, arch="arm64",
-             fixes=dict(version=1, aa=True, controls=["aa", "prewarm", "hang-reports"]))))
+             fixes=dict(version=1, aa=True, controls=["aa", "prewarm", "hang-reports", settings.SHARED_TAA]))))
     (folder / "steam_appid.txt").write_text(STEAM_ID + "\n")
     with settings.locked(folder):
         settings.write(folder, dict(settings.DEFAULTS, aa="taa", prewarm=True, hang_reports=True))
@@ -80,7 +80,7 @@ def build(output):
         binary.parent.mkdir(parents=True)
         compile_program(binary, "Launcher.m", ["AppKit"], extra=[HERE / "SteamStartup.m"])
         info = dict(CFBundleExecutable=EXE, CFBundleIdentifier=IDENTIFIER, CFBundleName="FOY Launcher",
-                    CFBundlePackageType="APPL", CFBundleVersion="3", CFBundleShortVersionString="1.1.1",
+                    CFBundlePackageType="APPL", CFBundleVersion="4", CFBundleShortVersionString="1.2.0",
                     NSPrincipalClass="NSApplication", NSHighResolutionCapable=True, LSMinimumSystemVersion="11.0")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         subprocess.run(["codesign", "--force", "--timestamp=none", "-s", "-", app], check=True)

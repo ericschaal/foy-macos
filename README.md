@@ -88,7 +88,7 @@ same `foy-fixes.json`.
 
 | Option | Choices | Effect |
 | --- | --- | --- |
-| `--aa` | `game`, `taa`, `fxaa`, `smaa`, `off` | Applied to eligible game cameras on each render. Works when opening the game directly. |
+| `--aa` | `game`, `taa`, `taa-shared`, `fxaa`, `smaa`, `off` | Applied to eligible game cameras on each render. Works when opening the game directly. |
 | Shader warmup | `--prewarm`, `--no-prewarm` | Prepare all known entries with progress on first launch, then limit subsequent work. Off by default. |
 | Local hang reports | `--hang-reports`, `--no-hang-reports` | Sample the game's threads during sustained stalls. Off by default. |
 | `play --prepare-shaders` | One launch | Start the game and submit the full shader list. Allow several minutes the first time. |
@@ -102,6 +102,14 @@ to follow the current menu selection again. `--aa off` actively disables AA.
 The override leaves texture detail, shadows, foliage, ambient occlusion
 and all other preset choices to the game. [Two live preset tests](diagnostics/README.md#changing-presets-with-and-without-taa)
 compared the saved choices and active camera on Low, High and Ultra.
+
+**Shared TAA is an opt-in preview.** After converting with this version,
+use `./foy fixes --aa taa-shared` or **TAA (shared color, preview)** to
+[avoid a duplicate HDR output](postprocessing/README.md#shared-temporal-color).
+Use `./foy fixes --aa taa` to return to regular TAA. Regular TAA and
+**Use game setting** retain their existing render paths. The preview saved
+about 0.14 ms in an isolated M5 Pro test. A gameplay FPS gain and physical
+M1 behavior are unconfirmed.
 
 TAA reduced rapid brightness variation in a stationary foliage crop by 66% at
 720p and 68% at 1080p against FXAA on Low on the test M5 Pro. Sudden turns

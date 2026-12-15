@@ -13,7 +13,8 @@ from .files import move_exclusive
 
 FILE = "foy-fixes.json"
 DEFAULTS = {"version": 1, "aa": "game"}
-AA = ("game", "taa", "fxaa", "smaa", "off")
+SHARED_TAA = "taa-shared"
+AA = ("game", "taa", SHARED_TAA, "fxaa", "smaa", "off")
 FLAGS = ("prewarm", "hang_reports")
 PREPARE_ARGS = ("-foy-prepare-shaders", "-max-async-pso-job-count", "1")
 

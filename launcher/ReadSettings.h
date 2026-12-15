@@ -2,6 +2,7 @@
 
 // Shared by the launcher and the read-only Unity entry point.
 FOUNDATION_EXPORT const char FOYSettingsFile[];
+FOUNDATION_EXPORT NSString *const FOYSharedTAA;
 enum { FOYSettingsLimit = 4096 };
 FOUNDATION_EXPORT BOOL FOYValidSettings(NSDictionary *settings);
 FOUNDATION_EXPORT NSDictionary *FOYCanonicalSettings(NSDictionary *settings);

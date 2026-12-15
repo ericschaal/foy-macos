@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 const char FOYSettingsFile[] = "foy-fixes.json";
+NSString *const FOYSharedTAA = @"taa-shared";
 
 BOOL FOYValidSettings(NSDictionary *settings) {
     if (![settings isKindOfClass:NSDictionary.class]) return NO;
@@ -18,7 +19,7 @@ BOOL FOYValidSettings(NSDictionary *settings) {
     NSNumber *version = settings[@"version"];
     return [version isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)version) == CFNumberGetTypeID()
         && !CFNumberIsFloatType((__bridge CFNumberRef)version) && [version isEqual:@1]
-        && [@[@"game", @"taa", @"fxaa", @"smaa", @"off"] containsObject:settings[@"aa"]];
+        && [@[@"game", @"taa", FOYSharedTAA, @"fxaa", @"smaa", @"off"] containsObject:settings[@"aa"]];
 }
 
 NSDictionary *FOYCanonicalSettings(NSDictionary *settings) {

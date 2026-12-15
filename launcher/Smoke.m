@@ -80,7 +80,7 @@ static void Exercise(void) {
     CHECK(prewarm.enabled && prewarm.state == NSControlStateValueOn);
     CHECK(reports.enabled && reports.state == NSControlStateValueOn);
     NSPopUpButton *aa = menus[@"Anti-aliasing"];
-    CHECK([[aa.itemArray valueForKey:@"representedObject"] isEqual:@[@"game", @"taa", @"fxaa", @"smaa", @"off"]]);
+    CHECK([[aa.itemArray valueForKey:@"representedObject"] isEqual:@[@"game", @"taa", @"taa-shared", @"fxaa", @"smaa", @"off"]]);
     CHECK([aa.itemArray.firstObject.title isEqual:@"Use game setting"]);
     CHECK([aa.selectedItem.representedObject isEqual:@"taa"]);
     CHECK(!buttons[@"Save"].enabled && buttons[@"Play"].enabled && buttons[@"Restore Defaults"].enabled);
@@ -99,7 +99,7 @@ static void Exercise(void) {
     [buttons[@"Save"] performClick:nil];
     CHECK(![store load] && [store.values[@"aa"] isEqual:@"game"] && [store.values[@"prewarm"] boolValue]);
     CHECK([store.values[@"hang_reports"] boolValue]);
-    for (NSString *choice in @[@"fxaa", @"smaa", @"off", @"game"]) {
+    for (NSString *choice in @[@"taa-shared", @"fxaa", @"smaa", @"off", @"game"]) {
         Choose(aa, choice);
         CHECK(buttons[@"Save"].enabled);
         [buttons[@"Save"] performClick:nil];

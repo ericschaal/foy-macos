@@ -25,7 +25,7 @@ def main():
         (folder / ".foy-test-only").touch()
         (folder / "manifest.json").write_text(json.dumps(dict(
             game=NAME, diagnostic=False, bundle_identifier=identifier, arch="arm64",
-            fixes=dict(version=1, aa=True, controls=["aa", "prewarm", "hang-reports"]))))
+            fixes=dict(version=1, aa=True, controls=["aa", "prewarm", "hang-reports", settings.SHARED_TAA]))))
         (folder / "steam_appid.txt").write_text(STEAM_ID + "\n")
         enabled = dict(settings.DEFAULTS, aa="taa", prewarm=True, hang_reports=True)
         settings.write(folder, enabled)

@@ -19,7 +19,7 @@ def _output(parser):
 
 def _fixes(parser):
     parser.add_argument("--aa", choices=settings.AA,
-                        help="Follow the game preset or override only anti-aliasing")
+                        help="Follow the game preset or override AA. taa-shared previews shared HDR output")
     parser.add_argument("--prewarm", action=argparse.BooleanOptionalAction, default=None,
                         help="Prepare the shader list on first launch with progress, then use bounded warm-up. Off by default")
     parser.add_argument("--hang-reports", action=argparse.BooleanOptionalAction, default=None,
@@ -109,6 +109,9 @@ def direct(args):
             if result["aa"] != "game" and not capabilities.get("aa"):
                 raise ValueError("This app predates AA overrides. Run 'foy convert' to update it first.")
         controls = capabilities.get("controls")
+        if result["aa"] == settings.SHARED_TAA and not (
+                capabilities.get("aa") is True and isinstance(controls, list) and settings.SHARED_TAA in controls):
+            raise ValueError("This app lacks shared TAA. Run 'foy convert' or choose '--aa taa'.")
         if result.get("prewarm") and not (isinstance(controls, list) and "prewarm" in controls):
             raise ValueError("This app predates shader warm-up. Run 'foy convert' to update it first.")
         if result.get("hang_reports") and not (isinstance(controls, list) and "hang-reports" in controls):

@@ -236,6 +236,29 @@ class CommandTests(unittest.TestCase):
             run.assert_called_once_with(["/usr/bin/open", self.out / APP_NAME], check=True)
         self.assertEqual(self.invoke("fixes", *self.args, "--reset")["fixes"], settings.DEFAULTS)
 
+    def test_shared_taa_requires_a_capable_app_and_preserves_other_fixes(self):
+        fixture(self.out)
+        manifest = self.out / publish.MANIFEST
+        meta = json.loads(manifest.read_text())
+        meta["fixes"] = dict(version=1, aa=True, controls=["aa", "prewarm", "hang-reports"])
+        manifest.write_text(json.dumps(meta))
+        flags = ["fixes", *self.args, "--aa", "taa-shared"]
+        self.invoke(*flags, success=False)
+        self.assertEqual(settings.read(self.out), settings.DEFAULTS)
+        self.invoke("fixes", *self.args, "--aa", "taa", "--prewarm", "--hang-reports")
+        meta["fixes"]["controls"].append("taa-shared")
+        manifest.write_text(json.dumps(meta))
+        enabled = self.invoke(*flags)["fixes"]
+        self.assertEqual(enabled, dict(settings.DEFAULTS, aa="taa-shared", prewarm=True, hang_reports=True))
+        self.assertEqual(settings.read(self.out), enabled)
+        meta["fixes"]["controls"].remove("taa-shared")
+        manifest.write_text(json.dumps(meta))
+        with patch("converter.cli.subprocess.run") as run:
+            self.invoke("play", *self.args, success=False)
+            run.assert_not_called()
+        self.invoke("fixes", *self.args, "--aa", "taa")
+        self.assertEqual(settings.read(self.out), dict(enabled, aa="taa"))
+
     def test_hang_report_toggle_needs_new_app(self):
         fixture(self.out)
         manifest = self.out / publish.MANIFEST
