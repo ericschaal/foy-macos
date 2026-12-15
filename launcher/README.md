@@ -16,7 +16,8 @@ first-use work to startup. **Save local hang reports** can capture a stack
 sample if the game stops responding. Either can be used with any AA choice.
 If an option is unavailable, update the game with the converter.
 
-**Play** saves your choices and opens the game through Launch Services.
+**Play** checks for the Steam client, saves your choices and opens the game
+through Launch Services.
 **Save** records them for the next launch. **Restore Defaults** saves
 **Use game setting** and unchecks both options. The game controls graphics
 presets, resolution and window mode.
@@ -40,6 +41,27 @@ The optional `prewarm` and `hang_reports` fields accept only JSON booleans.
 Omitting a flag or setting it to `false` disables it. Use a regular UTF-8 file
 up to 4 KiB. Rerun the converter to migrate an older
 installation. The launcher never writes inside a game bundle or profile.
+
+## When Steam is closed
+
+Launcher 1.1 keeps your selections on screen and leaves the settings file
+alone if it cannot find the running Mac client. Choose **Open Steam**,
+sign in and wait for your Library, then click **Play** again here.
+**Cancel** keeps the launcher open. You can use **Save** without Steam.
+If macOS cannot locate Steam, the alert explains how to proceed.
+
+The [startup check](SteamStartup.m) looks for the running Mac application.
+Steamworks handles account and license checks. The button opens the
+client without asking Steam to launch the Windows game.
+
+To upgrade an existing installation with the same settings format, close
+the launcher and replace only `FOY Launcher.app` beside the game. This
+adds the early warning when using the launcher. New conversions also
+check before starting Unity from Finder or the CLI. If Steamworks
+initialization later fails, the player explains the error once before
+the game's normal shutdown. Batch, no-graphics and silent-crash launches
+write to standard error without showing a dialog. See the
+[Steam integration notes](../steam/README.md#live-checks).
 
 ## First launch preparation
 
@@ -145,10 +167,12 @@ contents. If an upgrade was interrupted, use the converter's recovery command
 
 ## Developer checks
 
-The game [entry builder](entry.py) runs 23 checks with a
+The game [entry builder](entry.py) runs 29 checks with a
 [stand-in for PlayerMain](EntryFixture.cpp). They cover the app folder,
 missing or invalid settings, argument preservation, explicit overrides
-and return codes. The converter records a digest of the signed executable
+and return codes. A [Steam fixture](SteamFixture.m) checks missing and
+running clients, duplicate failure notifications and unattended modes.
+The converter records a digest of the signed executable
 and checks it when verifying the warmup plan.
 
 Build in a fresh staging directory on Apple silicon with Xcode selected.
@@ -176,6 +200,11 @@ both checkboxes and all three buttons. It reads back the settings
 and verifies that Launch Services supplied no game arguments. Only the test
 panel is captured. Its PNG stays under `.build/launcher/`. The recorder
 contains no game or Steam code.
+
+Use `python3.13 -B launcher/smoke.py --offscreen` to test the controls
+without ordering a window or opening another app. Both modes simulate
+a missing Steam client, check that Play leaves unsaved choices intact,
+then verify the retry with the client present.
 
 ```sh
 python3.13 -B launcher/progress_smoke.py

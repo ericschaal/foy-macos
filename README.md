@@ -38,6 +38,11 @@ Steam client with an account that owns the game before using the third command.
 Use the local app or launcher. Steam's Play button tries the publisher's
 Windows launch configuration and reports “Invalid platform” on macOS.
 
+If **Open Steam to play** appears, choose **Open Steam**, sign in and wait
+for your Library. Click **Play** in FOY Launcher or reopen the Mac game
+in Finder. If an earlier build closes during loading, check the
+[Steam startup notes](steam/README.md#live-checks) before changing graphics settings.
+
 Allow time for the first launch after conversion. Two newly signed test
 builds took 45–55 seconds to reach Unity on an M5 Pro, before the optional
 shader progress window could appear. The next two launches of the compact

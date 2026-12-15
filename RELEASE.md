@@ -40,6 +40,7 @@ export FOY_GAME_DIR="/path/to/Windows install"
 ./foy test
 ./foy convert -o "out/Release Test" --launcher --aa taa --memory compact
 ./foy verify -o "out/Release Test" --offline --gpu --json
+.build/venv/bin/python -B launcher/smoke.py --offscreen
 .build/venv/bin/python -B launcher/smoke.py
 .build/venv/bin/python -B launcher/progress_smoke.py
 .build/venv/bin/python -B launcher/hang_smoke.py
@@ -50,7 +51,11 @@ export FOY_GAME_DIR="/path/to/Windows install"
    Steam and Photon build, empty co-op failure list, successful compatibility
    result, device name and requested pipeline count. The report describes
    the build machine. Run `verify --gpu` again on the target Mac.
-2. On this disposable installation, change a launcher setting and reopen it.
+2. With Steam closed on a test Mac, change a launcher option and click
+   **Play**. Confirm that the prompt preserves the selection without
+   writing to disk. Check a direct Finder launch too. Choose **Open Steam**,
+   sign in, then retry from the launcher and confirm the game reaches the menu.
+   On this disposable installation, change a launcher setting and reopen it.
    Reconvert without new options. Confirm the previous preferences and
    launcher remain. Use `--reset --memory game --no-launcher` on another
    conversion to exercise the defaults. Run `rollback` with the same `-o`
