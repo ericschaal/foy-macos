@@ -57,6 +57,10 @@ On the repeat, the detector fired after 8.029 seconds without a heartbeat.
 All 150 main-thread samples showed the planned Mono `Thread.Sleep` call.
 The report included 72 threads. CPU use during that pause averaged 2.96%
 of a core across the process, down from 81.83% over the preceding window.
+The graphics and Metal submission threads waited for commands. All 16
+foreground and 16 background job workers waited on semaphores. This is
+a baseline for a deliberate main-thread sleep. A similar wait on its own
+would be insufficient evidence of a graphics fault.
 A separate synthetic process confirmed that the blocked function remained
 in the call graph after a forced exit. Full shader preparation did not
 produce a report.

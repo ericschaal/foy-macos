@@ -110,6 +110,60 @@ class HangReportTests(unittest.TestCase):
         self.assertEqual(report["representative_main_stacks"][0]["frames"],
                          ["unity!Loop::Update", "unity", "system!nanosleep"])
 
+    def test_graphics_jobs_and_submission_do_not_merge_with_the_main_thread(self):
+        wait = """    + 12 PrivateLabel  (in UnityPlayer.dylib) + 10  [0x1038]
+    +   12 semaphore_wait_trap  (in libsystem_kernel.dylib) + 1  [0x5555]
+"""
+        extra = "".join(f"    12 Thread_{100 + n}: {role}\n{wait}" for n, role in enumerate((
+            "Job.worker 0", "Job.worker 1", "Background Job.worker 0", "Metal Submission Thread",
+            "UnityGfxDeviceWorker PrivateLabel", "PrivateLabel Job.worker 0", "Job.worker 2 PrivateLabel")))
+        extra += """    12 Thread_200: Job.worker 2
+    + 12 PrivateLabel  (in UnityPlayer.dylib) + 10  [0x1010]
+    12 Thread_201: UnityGfxDeviceWorker
+    + 12 PrivateLabel  (in UnityPlayer.dylib) + 20  [0x1020]
+    +   8 PrivateLabel  (in PrivateLabel) + 1  [0x3333]
+    +   4 sleep  (in libsystem_c.dylib) + 2  [0x4444]
+    12 Thread_202: Finalizer
+"""
+        base = self.read(REPORT)["sample"]
+        report = REPORT.replace("Total number", extra + "Total number")
+        sample = self.read(report)["sample"]
+        self.assertEqual(sample["representative_main_stacks"], base["representative_main_stacks"])
+        self.assertEqual(sample["threads"], 12)
+        workers = sample["workers"]
+        self.assertEqual(set(workers), {"job", "background_job", "graphics", "metal_submission", "finalizer"})
+        self.assertEqual(workers["job"]["threads"], 3)
+        self.assertEqual(workers["job"]["dominant_stacks"], [
+            dict(threads=2, samples=24, frames=["unity", "system!semaphore_wait_trap"]),
+            dict(threads=1, samples=12, frames=["unity"])])
+        self.assertEqual(workers["graphics"]["dominant_stacks"],
+                         [dict(threads=1, samples=8, frames=["unity", "other"])])
+        self.assertEqual(workers["finalizer"]["dominant_stacks"], [])
+        self.assertEqual(workers["metal_submission"]["threads"], 1)
+        self.assertEqual(workers["background_job"]["threads"], 1)
+        self.assertEqual(self.read(report.replace("pid 54321", "pid 1"))["sample"]["workers"], {})
+        self.assertEqual(self.read(report.split("Binary Images:")[0])["sample"]["workers"], workers)
+
+    def test_worker_symbols_use_the_same_uuid_checks_and_bounded_output(self):
+        self.local_symbols()
+        extra = "".join(f"    12 Thread_{n}: Job.worker {n}\n"
+                        f"    + {n+1} PrivateLabel  (in UnityPlayer.dylib) + 1  [{hex(0x1080+n)}]\n"
+                        for n in range(10))
+
+        def run(tool, *args):
+            if tool == "dwarfdump":
+                return [f"UUID: {UNITY} (arm64) /PrivateLabel"]
+            return ["Worker::Run() (in UnityPlayer.dylib) (/PrivateLabel:100)"
+                    for _ in args[args.index("-offset")+1:]]
+
+        with patch.object(hangs, "_tool", side_effect=run):
+            sample = self.read(REPORT.replace("Total number", extra + "Total number"))["sample"]
+        jobs = sample["workers"]["job"]
+        self.assertEqual(jobs["threads"], 10)
+        self.assertEqual(jobs["distinct_stacks"], 10)
+        self.assertEqual([x["samples"] for x in jobs["dominant_stacks"]], [10, 9, 8])
+        self.assertTrue(all(x["frames"] == ["unity!Worker::Run"] for x in jobs["dominant_stacks"]))
+
     def test_incomplete_capture_still_has_watchdog_history(self):
         for body, reason in [("", "missing_footer"), (STACK, "missing_footer"),
                              (STACK.split("Binary Images:")[0] + END, "incomplete_sample"),

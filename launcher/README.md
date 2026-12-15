@@ -103,6 +103,11 @@ For a local summary run `./foy hangs`. The [analyzer](../diagnostics/hangs.py)
 uses only the specified sample or the most recently modified report.
 It checks image identifiers before resolving native names with the Mac
 toolchain. The output excludes raw addresses, paths and thread labels.
+Under `sample.workers`, the graphics, Metal submission, foreground job,
+background job and finalizer groups appear when recognized. Each thread
+contributes its most sampled branch. The summary combines matching paths
+and shows up to three groups of paths per role, ranked by thread count and
+then by summed sample count. A worker waiting for new work can be normal.
 A complete sample means that macOS returned thread evidence. It does
 not prove that the busiest stack caused the hang.
 

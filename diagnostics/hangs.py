@@ -7,6 +7,7 @@ available. A missing footer can mean an unfinished write, force quit or
 truncation. It never proves which one occurred.
 """
 import argparse
+from collections import Counter, defaultdict
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,8 @@ HEADER = re.compile(
     r"Elapsed ms, main queue delay ms, cumulative process CPU ms, physical footprint MiB\n")
 READING = re.compile(r"([0-9]{1,20}), ([0-9]{1,20}), ([0-9]{1,20}), ([0-9]{1,20})\n")
 THREAD = re.compile(r"^ +([0-9]{1,9}) Thread_\w+\b")
+WORKERS = {"UnityGfxDeviceWorker": "graphics", "Metal Submission Thread": "metal_submission",
+           "Finalizer": "finalizer"}
 FRAME = re.compile(r"^([ +!:|\t]+)([0-9]{1,9}) (.+?) +\(in ([^)]+)\).*\[(0x[0-9a-fA-F]{1,16})\] *$")
 # Never copy arbitrary frame names, module names, paths or thread labels.
 SYSTEM = {
@@ -128,34 +131,58 @@ def _symbols(module, pcs, images):
     return ("resolved" if len(resolved) == len(pcs) else "partial" if resolved else "unknown"), resolved
 
 
+def _role(suffix):
+    if re.search(r"\bcom\.apple\.main-thread(?:\s|$)", suffix):
+        return "main"
+    label = suffix.strip().removeprefix(":").strip()
+    if match := re.fullmatch(r"(Background )?Job\.worker [0-9]{1,4}", label):
+        return "background_job" if match[1] else "job"
+    return WORKERS.get(label)
+
+
 def _stacks(graph, images):
-    # Show the most sampled leaf, plus the most sampled Unity and Mono
-    # leaves if different. Do not mix frames from independent branches.
+    # Retain the most sampled leaf per worker and the most sampled main
+    # branches through Unity and Mono. Never join separate call paths.
     threads = main_samples = unknown = 0
-    is_main = False
-    stack, best = [], {}
+    role = None
+    stack, best, main = [], {}, {}
+    counts = Counter()
+    groups = defaultdict(Counter)
+    samples = Counter()
 
     def record():
         if not stack:
             return
         count = stack[-1][1]
-        branch = stack[-14:]
+        path = tuple((m, value) for _, _, m, value in stack[-14:])
+        keys = {"all"}
+        if role == "main":
+            keys.update(m for m, _ in path if m in IMAGES)
         for key in ("all", *IMAGES):
-            if key != "all" and not any(m == key for _, _, m, _ in branch):
-                continue
-            if key not in best or count > best[key][-1][1]:
-                best[key] = branch
+            if key in keys and (key not in best or count > best[key][0]):
+                best[key] = (count, path)
+
+    def finish():
+        record()
+        if role == "main":
+            main.update(best)
+        elif role and best:
+            count, path = best["all"]
+            groups[role][path] += 1
+            samples[role, path] += count
+        stack.clear()
+        best.clear()
 
     for line in graph.splitlines():
         if match := THREAD.match(line):
+            finish()
             threads += 1
-            if is_main:
-                record()
-                stack.clear()
-            is_main = bool(re.search(r"\bcom\.apple\.main-thread(?:\s|$)", line))
-            if is_main:
+            role = _role(line[match.end():])
+            if role == "main":
                 main_samples = int(match[1])
-        elif is_main and len(line) <= 8192 and (frame := FRAME.match(line)):
+            elif role:
+                counts[role] += 1
+        elif role and len(line) <= 8192 and (frame := FRAME.match(line)):
             indent, count, label, name, address = frame.groups()
             depth = len(indent)
             if stack and stack[-1][0] >= depth:
@@ -168,28 +195,44 @@ def _stacks(graph, images):
                 value = int(address, 16)
             elif name == "<unknown binary>":
                 module = "unknown"
-                unknown += 1
+                unknown += role == "main"
             elif label in SYSTEM.get(name, ()):
                 module, value = "system", label
             stack.append((depth, int(count), module, value))
-    record()
+    finish()
+
+    # Group matching locations before symbolication so a single unusual
+    # job remains visible beside a pool of workers on the same semaphore.
+    # Limit the number of addresses sent to atos even for large reports.
+    selected = {k: sorted(groups[k], key=lambda p: (groups[k][p], samples[k, p]), reverse=True)[:3]
+                for k in counts}
+    paths = [path for count, path in main.values()]
+    paths.extend(path for group in selected.values() for path in group)
     statuses, names = {}, {}
     for module in IMAGES:
-        pcs = {v for branch in best.values() for _, _, m, v in branch if m == module}
+        pcs = {v for path in paths for m, v in path if m == module}
         statuses[module], names[module] = _symbols(module, pcs, images)
-    branches = []
-    for path in best.values():
+
+    def labels(path):
         frames = []
-        for _, _, module, value in path:
+        for module, value in path:
             if module == "other" and frames and frames[-1] == "other":
                 continue
             label = value if module == "system" else names.get(module, {}).get(value)
             frames.append(f"{module}!{label}" if label else module)
-        branch = dict(samples=path[-1][1], frames=frames)
+        return frames
+
+    workers = {}
+    for key, chosen in selected.items():
+        dominant = [dict(threads=groups[key][p], samples=samples[key, p], frames=labels(p)) for p in chosen]
+        workers[key] = dict(threads=counts[key], distinct_stacks=len(groups[key]), dominant_stacks=dominant)
+    branches = []
+    for count, path in main.values():
+        branch = dict(samples=count, frames=labels(path))
         if branch not in branches:
             branches.append(branch)
     return dict(threads=threads, main_samples=main_samples, unknown_main_frame_nodes=unknown,
-                symbols=statuses, representative_main_stacks=branches)
+                symbols=statuses, representative_main_stacks=branches, workers=workers)
 
 
 def summarize(path=None):
