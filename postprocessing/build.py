@@ -21,8 +21,7 @@ DLL = "Unity.Postprocessing.Runtime.dll"
 ORIGINAL = "0a41d4ecf8a7d47a2c3e97591bfb4bd91152c31f0cc8862c99ac8f00608da5ac"
 UPSTREAM = "a005c573b4d0df8054f6289298bfd3f889fbcb7e3079348ff2a5272fd45053b7"
 BASELINE = "16eef36e9592aa60b7164f29d2a96f49de423ddd8b4401b97b674be2da95f7de"
-POLICY_SHA = "11af133a6cf20a1dd04d17fc396dc97ba93f6fab03808dc2c6a2f5542d9ae1a7"
-MAC_SHA = "7f3b74407db6517fc176030216f9bf34f1cea09fd119ddf47bc0e1f87eff651d"
+MAC_SHA = "11af133a6cf20a1dd04d17fc396dc97ba93f6fab03808dc2c6a2f5542d9ae1a7"
 PACKAGE = "com.unity.postprocessing"
 RELEASE = "3.0.1"
 REVISION = "a6dfd0808db2b14acfc32417e8c5c037ff934a28"
@@ -36,9 +35,6 @@ POLICY = HERE / "LayerPolicy.cs"
 WARMUP = HERE / "Warmup.cs"
 WARM_TESTS = HERE / "WarmupTests.cs"
 PATCH = HERE / "layer.patch"
-TARGET_PATCH = HERE / "targets.patch"
-TARGETS = HERE / "TemporalTargets.cs"
-TARGET_TESTS = HERE / "TemporalTargetTests.cs"
 TESTS = HERE / "PolicyTests.cs"
 COMPILER = ("dotnet", "--roll-forward", "Major", runtime.ROSLYN / "csc.dll")
 SYMBOLS = (
@@ -123,18 +119,13 @@ def test_policy(directory):
     libs = Path(base[1:-1]) / version
     names = ("System.Private.CoreLib", "System.Runtime", "System.Console", "System.Text.RegularExpressions",
              "System.IO.FileSystem", "System.Collections")
-    refs = [libs / (name + ".dll") for name in names]
+    fixture = directory / "Tests.dll"
+    compile_sources(fixture, [POLICY, WARMUP, TESTS, WARM_TESTS], [libs / (name + ".dll") for name in names])
     framework = {"name": "Microsoft.NETCore.App", "version": version}
-    cases = 0
-    for label, files in [("Policy", [POLICY, WARMUP, TESTS, WARM_TESTS]), ("Targets", [TARGETS, TARGET_TESTS])]:
-        fixture = directory / (label + ".dll")
-        compile_sources(fixture, files, refs)
-        config = json.dumps({"runtimeOptions": {"framework": framework}})
-        fixture.with_suffix(".runtimeconfig.json").write_text(config)
-        with tempfile.TemporaryDirectory(dir=directory, prefix="config with spaces ") as temp:
-            cases += int(subprocess.check_output(["dotnet", fixture, temp, "-max-async-pso-job-count", "1"],
-                                                 text=True, cwd=directory))
-    return cases
+    fixture.with_suffix(".runtimeconfig.json").write_text(json.dumps({"runtimeOptions": {"framework": framework}}))
+    with tempfile.TemporaryDirectory(dir=directory, prefix="config with spaces ") as temp:
+        return int(subprocess.check_output(["dotnet", fixture, temp, "-max-async-pso-job-count", "1"],
+                                           text=True, cwd=directory))
 
 
 def inputs():
@@ -142,8 +133,6 @@ def inputs():
                 registry=f"https://packages.unity.com/{PACKAGE}", archive=URL, archive_sha256=ARCHIVE_SHA,
                 registry_sha1=REGISTRY_SHA1, compiler_sha256=runtime.COMPILER_FILES["csc.dll"],
                 project_patch_sha256=runtime.digest(PROJECT), patch_sha256=runtime.digest(PATCH),
-                targets_patch_sha256=runtime.digest(TARGET_PATCH), targets_sha256=runtime.digest(TARGETS),
-                target_fixture_sha256=runtime.digest(TARGET_TESTS),
                 policy_sha256=runtime.digest(POLICY), fixture_sha256=runtime.digest(TESTS),
                 warmup_sha256=runtime.digest(WARMUP), warmup_fixture_sha256=runtime.digest(WARM_TESTS))
 
@@ -152,8 +141,7 @@ def verify_stage(directory=BUILD):
     report = json.loads((directory / "verification.json").read_bytes())
     expected = dict(**inputs(), original_sha256=ORIGINAL, upstream_sha256=UPSTREAM,
                     baseline_sha256=BASELINE, sha256=MAC_SHA, license_sha256=LICENSE_SHA,
-                    policy_build_sha256=POLICY_SHA, target_methods=sorted(verify.TARGET_METHODS),
-                    exact_baseline_bodies=591, policy_cases=299, changed_methods=sorted(verify.CHANGES),
+                    exact_baseline_bodies=591, policy_cases=258, changed_methods=sorted(verify.CHANGES),
                     field_reads=6, types=144, original_fields=770, attributes=452, method_signatures=603,
                     scripts={"files": 55, "types": 97}, symbols=list(PROJECT_SYMBOLS))
     if (any(report.get(k) != v for k, v in expected.items()) or runtime.digest(MANAGED / DLL) != ORIGINAL
@@ -188,15 +176,10 @@ def main():
         print(f"Matched {count} original executable IL bodies in the project baseline", flush=True)
 
         subprocess.run(["/usr/bin/patch", "-p1", "-F0", "-i", PATCH], cwd=sources, check=True)
-        policy = work / "policy" / DLL
-        compile_sources(policy, [*ordered, POLICY, WARMUP], refs, PROJECT_SYMBOLS)
-        checks = verify.candidate(clean, policy)
-        subprocess.run(["/usr/bin/patch", "-p1", "-F0", "-i", TARGET_PATCH], cwd=sources, check=True)
-        compile_sources(result, [*ordered, POLICY, WARMUP, TARGETS], refs, PROJECT_SYMBOLS)
-        targets = verify.targets(policy, result)
+        compile_sources(result, [*ordered, POLICY, WARMUP], refs, PROJECT_SYMBOLS)
+        checks = verify.candidate(clean, result)
         cases = test_policy(work)
         report = dict(**inputs(), **checks, original_sha256=ORIGINAL, upstream_sha256=runtime.digest(raw),
-                      policy_build_sha256=runtime.digest(policy), target_methods=targets,
                       baseline_sha256=runtime.digest(project), sha256=runtime.digest(result),
                       license_sha256=runtime.digest(work / "LICENSE.md"), symbols=PROJECT_SYMBOLS,
                       scripts=records, exact_baseline_bodies=count, policy_cases=cases)

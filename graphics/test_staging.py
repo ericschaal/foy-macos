@@ -4,7 +4,6 @@ import math
 import re
 import unittest
 from collections import Counter
-from copy import deepcopy
 
 from translate import BUILD, DATA
 import UnityPy
@@ -15,7 +14,6 @@ import inject
 import links
 import metalsub
 import point_storage
-import targets
 from compute_shader.rdef import params_from_common, merge
 from compute_shader.unityblob import parse_params, parse_program
 from dxbc_rdef import sampler_name
@@ -30,59 +28,6 @@ def programs(tree, platform):
 
 
 class StagingTest(unittest.TestCase):
-    def test_shared_targets_require_all_packed_variants(self):
-        marked = 0
-        for path, meta in json.loads((BUILD / "staging.json").read_text()).items():
-            count = 0
-            for obj in objects(BUILD / "staged", path).values():
-                if obj.type.name != "Shader":
-                    continue
-                tree = obj.read_typetree()
-                self.assertEqual(targets.marked(tree), targets.eligible(tree))
-                if not targets.marked(tree):
-                    continue
-                count += 1
-                with self.assertRaises(ValueError):
-                    targets.annotate(tree, Counter())
-                packed = programs(tree, 14)
-                passes = tree["m_ParsedForm"]["m_SubShaders"][0]["m_Passes"]
-                for p in passes:
-                    for group in p["progFragment"]["m_PlayerSubPrograms"]:
-                        for item in group:
-                            if item["m_GpuProgramType"] != 24:
-                                continue
-                            index = item["m_BlobIndex"]
-                            different = packed.copy()
-                            different[index] = packed[index].replace(b"SV_Target1 = ", b"SV_Target1 =-")
-                            self.assertFalse(targets.eligible(tree, different))
-                for key, value in (("zWrite", 1), ("zTest", 4), ("alphaToMask", 1)):
-                    state = deepcopy(tree)
-                    state["m_ParsedForm"]["m_SubShaders"][0]["m_Passes"][-1]["m_State"][key]["val"] = value
-                    self.assertFalse(targets.eligible(state, packed))
-                for key in ("rtBlend0", "rtBlend1"):
-                    state = deepcopy(tree)
-                    blend = state["m_ParsedForm"]["m_SubShaders"][0]["m_Passes"][0]["m_State"][key]
-                    blend["colMask"]["val"] = 7
-                    self.assertFalse(targets.eligible(state, packed))
-                tree["m_ParsedForm"]["m_FallbackName"] = "untested"
-                self.assertFalse(targets.eligible(tree, packed))
-            self.assertEqual(count, meta["stats"].get("identical_color_shaders", 0))
-            marked += count
-        self.assertGreater(marked, 0)
-
-    def test_only_straight_line_duplicate_stores(self):
-        prefix = targets.OUTPUT + b"\nfragment Mtl_FragmentOut xlatMtlMain()\n{\n"
-        prefix += b"    Mtl_FragmentOut output;\n    float4 u_xlat23;\n"
-        tail = (b"    output.SV_Target0 = u_xlat23;\n    output.SV_Target1 = u_xlat23;\n"
-                b"    return output;\n}\n")
-        self.assertTrue(targets.duplicate_colors(prefix + tail))
-        for extra in (b"discard_fragment();", b"return output;", b"if (ok)", b"output.SV_Target0 = value;",
-                      b"// comment", b"if (ok) { }", b"device float* p;", b"#if DEBUG"):
-            self.assertFalse(targets.duplicate_colors(prefix + extra + b"\n" + tail))
-        for old, new in ((b"float4", b"half4"), (b"[1]", b"[0]"), (b"Target1 =", b"Target1.x ="),
-                         (b"Target1 = u_xlat23", b"Target1 = u_xlat22"), (b"return", b"u_xlat23++; return")):
-            self.assertFalse(targets.duplicate_colors((prefix + tail).replace(old, new)))
-
     def test_graphics_symbols_resolve_to_the_complete_source_set(self):
         root = BUILD / "msl"
         manifest = json.loads((root / "sources.json").read_text())

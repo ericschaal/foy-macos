@@ -32,8 +32,7 @@ def _fixed(state, **values):
                for key, value in values.items())
 
 
-def full_overwrite(p):
-    """Fixed, unblended RGBA writes without depth or stencil side effects."""
+def _overwrite(p):
     state = p["m_State"]
     keep = {"comp": 8, "fail": 0, "pass": 0, "zFail": 0}
     return (p["m_Type"] == 0 and p["m_ProgramMask"] == GRAPHICS and
@@ -201,7 +200,7 @@ def plan(tree, blobs):
             or subs[0]["m_Tags"]["tags"] or len(subs[0]["m_Passes"]) != 1):
         return {}
     p = subs[0]["m_Passes"][0]
-    if not full_overwrite(p):
+    if not _overwrite(p):
         return {}
     vs, ps = p["progVertex"], p["progFragment"]
     if any(sum(map(len, stage["m_PlayerSubPrograms"])) != 1 for stage in (vs, ps)):

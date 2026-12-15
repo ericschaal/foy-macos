@@ -27,9 +27,6 @@ HELPERS = {
            "HasParallelWarmup", "BeginWarmup", "WarmLayout", "WarmScene", "WarmResident", "WarmBatch",
            "WarmRequests", "WarmComplete", *NATIVE},
 }
-TARGET_HELPERS = {LAYER: {"RenderTemporal"}, UTIL: {"CanShareColor"},
-                  "TemporalAntialiasing": {"RenderTargets"}}
-TARGET_METHODS = {"PostProcessLayer.Render", "TemporalAntialiasing.Render"}
 FIELDS = {LAYER: {"m_HasLocalAA", "m_LocalAA"},
           UTIL: {"s_LocalAA", "s_Prewarm", "s_WarmFull", "s_WarmAutomatic", "s_WarmRows", "s_WarmMasks", "s_WarmLayouts",
                  "s_WarmIds", "s_WarmGroups", "s_WarmCalls", "s_WarmVariants", "s_WarmStartup",
@@ -124,7 +121,6 @@ class Image:
         self.tokens = {}
         self.methods = {}
         self.additions = {}
-        self.extra_rows = {}
         self.new_fields = set()
         self.api = {}
         self.types = {}
@@ -166,11 +162,10 @@ class Image:
                 for p in r.ParamList:
                     self.tokens[8, p.row_index] = (key, p.row.Sequence)
                     params.append((p.row.Sequence, str(p.row.Name), p.row.struct.Flags))
-                if policy and (name in HELPERS.get(owner, ()) or name in TARGET_HELPERS.get(owner, ())):
+                if policy and name in HELPERS.get(owner, ()):
                     require(r.Flags.mdPrivate or r.Flags.mdAssem, f"Public policy method {name}")
                     require(name not in self.additions, f"Duplicate policy method {name}")
                     self.additions[name] = key
-                    self.extra_rows[key] = r
                 else:
                     self.api[key] = (r.struct.Flags, r.struct.ImplFlags, params)
                     self.methods[key] = r
@@ -217,7 +212,7 @@ class Image:
         return self.types[key[1]][1] + "." + key[2]
 
     def body(self, key):
-        row = self.methods[key] if key in self.methods else self.extra_rows[key]
+        row = self.methods[key]
         if not row.Rva:
             return None
         body = method_body(self.pe, row)
@@ -300,43 +295,6 @@ def candidate(clean, path):
                 types=len(clean.types), original_fields=len(clean.pe.net.mdtables.Field.rows),
                 attributes=len(clean.pe.net.mdtables.CustomAttribute.rows), method_signatures=len(clean.api))
 
-
-
-def targets(policy, path):
-    """Compare the shared-output build to the separately verified AA implementation."""
-    before = Image(dnfile.dnPE(data=policy.read_bytes()), policy=True)
-    after = Image(dnfile.dnPE(data=path.read_bytes()), policy=True)
-    declarations(before, after)
-    require(before.new_fields == after.new_fields, "Unexpected shared-output fields")
-    require(after.additions.keys() == before.additions.keys() | set.union(*TARGET_HELPERS.values()),
-            "Unexpected shared-output helpers")
-    for key in before.extra_rows:
-        require(key in after.extra_rows and before.body(key) == after.body(key),
-                f"Shared-output build changed {before.name(key)}")
-    changed = {before.name(k): k for k in before.methods if before.body(k) != after.body(k)}
-    require(changed.keys() == TARGET_METHODS, "Unexpected shared-output call sites")
-
-    def calls(image, key):
-        return [v for op, v in image.body(key)[2] if op in ("newobj", "call", "callvirt")]
-
-    layer = changed["PostProcessLayer.Render"]
-    old = calls(before, layer)
-    start = next(i for i, method in enumerate(old) if method[2] == "ConfigureJitteredProjectionMatrix") + 1
-    end = next(i for i in range(start, len(old)) if old[i][2] == "ReleaseTemporaryRT")
-    require(calls(after, layer) == old[:start] + [after.additions["RenderTemporal"]] + old[end:],
-            "Shared output changed the surrounding effect stack")
-    solver = changed["TemporalAntialiasing.Render"]
-    require(calls(after, solver) == [after.additions["RenderTargets"]], "Unexpected legacy solver entry")
-    original = calls(before, solver)
-    new = calls(after, after.additions["RenderTargets"])
-    start = next(i for i, method in enumerate(original) if method[2] == "get_orthographic") + 1
-    end = next(i for i in range(start, len(new)) if new[i][2] == "get_destination")
-    require(new[:start] == original[:start] and new[end:] == original[start:] and
-            [key[2] for key in new[start:end]] == [
-                "get_HasValue", "get_material", "get_shader", "CanShareColor", "get_source", "op_Implicit",
-                "BlitFullscreenTriangle", "get_HasValue", "get_Value", "get_sourceFormat", "GetScreenSpaceTemporaryRT"],
-            "Shared output changed history setup, shader parameters or MRT fallback")
-    return sorted(changed)
 
 
 def upstream(path, clean):

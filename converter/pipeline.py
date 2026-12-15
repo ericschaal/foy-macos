@@ -22,7 +22,7 @@ TESTS = (
     "diagnostics.test_crossplay", "diagnostics.test_errors", "diagnostics.test_flicker", "diagnostics.test_pan",
     "diagnostics.test_underwater", "diagnostics.test_hangs", "diagnostics.test_managed_symbols",
     "diagnostics.test_performance", "diagnostics.test_warm_timing", "diagnostics.test_shimmer",
-    "diagnostics.test_shadow_trace", "diagnostics.test_temporal_readback", "graphics.test_warmup",
+    "diagnostics.test_shadow_trace", "graphics.test_warmup",
     "diagnostics.test_cascade_edge", "diagnostics.test_overrides", "input.test_build",
     "text.test_build", "postprocessing.test_build", "renderer.test_camera_fixture",
     "renderer.test_check", "renderer.test_companions", "renderer.test_daylight", "renderer.test_water",

@@ -46,9 +46,7 @@ class PostProcessingTests(unittest.TestCase):
         calls = [key[2] for op, key in image.body(setup)[2] if op in ("call", "callvirt") and key[0] == "method"]
         self.assertLess(calls.index("SetAntialiasing"), calls.index("SetLegacyCameraFlags"))
         self.assertEqual(image.new_fields, set.union(*verify.FIELDS.values()))
-        self.assertEqual(set(image.additions), set.union(*verify.HELPERS.values(), *verify.TARGET_HELPERS.values()))
-        self.assertEqual(self.report["target_methods"], sorted(verify.TARGET_METHODS))
-        self.assertEqual(self.report["policy_build_sha256"], build.POLICY_SHA)
+        self.assertEqual(set(image.additions), set.union(*verify.HELPERS.values()))
 
     def test_native_imports_only_use_the_exact_integer_bridge(self):
         tables = self.port.net.mdtables
