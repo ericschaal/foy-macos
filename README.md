@@ -38,6 +38,11 @@ Steam client with an account that owns the game before using the third command.
 Use the local app or launcher. Steam's Play button tries the publisher's
 Windows launch configuration and reports “Invalid platform” on macOS.
 
+Allow time for the first launch after conversion. Two newly signed test
+builds took 45–55 seconds to reach Unity on an M5 Pro, before the optional
+shader progress window could appear. The next two launches of the compact
+build reached Unity in under a second.
+
 * Omit `--launcher` on a new conversion for a game-only installation. Use
   `./foy play` or open `out/Survival Fountain of Youth.app` in Finder.
 * With the input under `game/`, simply run `./foy convert`. Alternatively set
@@ -165,9 +170,12 @@ needs testing on a physical M1.
 ```
 
 The compact build sets a 1536 MiB texture streaming budget and a 64 MiB
-upload buffer. A fresh conversion uses the game's budgets. The ARM64 game
-and launcher target macOS 11. Playing online also requires a macOS release
-supported by your Steam client.
+upload buffer. A fresh conversion uses the game's budgets. The compact
+player still [peaked at 6.85–6.86 GiB](diagnostics/README.md#compact-memory-measurements)
+on a 48 GB M5 Pro at 720p Low. Allow room for macOS and Steam.
+
+The ARM64 game and launcher target macOS 11. Playing online also requires
+a macOS release supported by your Steam client.
 
 ## Verify, update and recover
 

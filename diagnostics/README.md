@@ -202,11 +202,16 @@ restored sand, shadows and nearby vegetation. With TAA selected, Low
 1280 × 720 and Ultra 1920 × 1080 also passed with Metal API and shader
 validation active. In each, all six submerged views changed across the
 underwater pass, while air and return stayed identical across that pass.
-The tests found no nonfinite half-floats. The game exited normally with
-10 [loading messages and nine exit messages](ERRORS.md) at error severity,
-so the strict run status was still nonzero. No errors appeared during
-control. An M1 run, actual swimming transitions and direct comparisons
-with Windows remain open.
+The tests found no nonfinite half-floats.
+
+With TAA, shader warmup and hang reports enabled together, all eight
+views passed at each resolution. Low used the compact texture
+budget and Ultra used the game budget. Both exited normally without
+errors during control or a hang report. The strict checks still failed
+on [10–12 loading errors and nine exit errors](ERRORS.md). The extra
+Ultra messages concerned early manager access and an ocean query.
+An M1 run, actual swimming transitions and direct comparisons with
+Windows remain open.
 
 ### Measuring shader warmup
 
@@ -261,6 +266,34 @@ They exclude the rest of loading. A separate Launch Services test confirmed
 the progress panel appeared above the foreground Unity game and disappeared
 at completion. Both host runs returned normally with ten original loading
 errors and nine at exit. Their strict diagnostic result remained a failure.
+
+### Compact memory measurements
+
+On 15 December 2026 a single private host on the M5 Pro reloaded the same
+test world twice with `--memory compact`, TAA and hang reports enabled.
+Both runs used 720p Low, a 30 FPS limit and the movement check followed by
+45 seconds of control. Metal validation and frame captures were off.
+
+To reproduce the first run, use the [timing procedure](#measuring-shader-warmup)
+with `--memory compact` at assembly. Set `"aa":"taa"` and
+`"hang_reports":true` in the diagnostic settings. Run the host with
+`--play-seconds 45 --prepare-shaders`. For the second run, enable warmup
+in the test settings and omit `--prepare-shaders`.
+
+| Startup path | Startup shader work | Peak footprint | Median FPS | 99th percentile frame |
+| --- | ---: | ---: | ---: | ---: |
+| Full refresh | 43.916 s | 6.86 GiB | 29.18 | 37.25 ms |
+| Normal repeat | 0.366 s | 6.85 GiB | 29.24 | 36.39 ms |
+
+Both launches submitted all 1,702 entries before multiplayer. Neither
+submitted more during control. No hang report appeared. Both games
+exited normally with ten loading errors, none during control and nine
+at exit. The strict result remained a failure.
+
+Peak footprint covers the whole player process from launch to exit.
+The separate 720p underwater check peaked at 8.16 GiB with Metal
+validation and frame captures running. Use the timing runs for memory
+estimates and check swap and memory pressure on the target Mac.
 
 ### Reference frame measurements
 

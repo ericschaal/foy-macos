@@ -7,13 +7,14 @@ source control. Keep the original Windows folder available for verification.
 
 ## Evidence and open checks
 
-The reference machine on 14 December 2026 was an Apple M5 Pro with 48 GB
+The reference machine on 14–15 December 2026 was an Apple M5 Pro with 48 GB
 of unified memory. Results below include instrumented builds from the
 same source. The launcher and game checks are independent.
 
 | Area | Evidence | Still to check |
 | --- | --- | --- |
 | Conversion | Build 26728037 passed the 228-file inventory. The signed player contains seven native binaries with ARM64 support and macOS deployment targets at or below 11. | Repeat on an 8 GB M1. |
+| Compact memory | Two [720p Low host runs](diagnostics/README.md#compact-memory-measurements) with TAA and hang reports peaked at 6.85–6.86 GiB on the M5 Pro. | Measure pressure and swap during longer travel with a guest on an 8 GB M1. |
 | Metal | 25,522 distinct packed programs compiled. All 27,033 requested stage pairs linked. 126 game and 36 Unity compute records compiled. Dispatch, Crest and FFT checks passed. | Three particle fragments have no exact vertex match. Exercise mesh instancing in live scenes. [Details](graphics/README.md#pipeline-linking) |
 | Shader warmup | The [first enabled host run](diagnostics/README.md#measuring-shader-warmup) submitted all 1,702 entries before multiplayer in 42.418 s. The repeat used 0.347 s. The progress helper was visible above the Unity player. The [five-launch sequence](renderer/README.md#measurements-with-the-complete-list) confirmed coverage across all islands. | Measure first-use frames on a new installation and a physical M1. Cache retention depends on the device. |
 | Underwater | All eight [camera views](diagnostics/README.md#underwater-camera) passed at Low 720p and Ultra 1080p with Metal validation. The seabed retained scene detail before fog. | Check swimming, waterline crossings, day and night on an M1 and compare with Windows. |
