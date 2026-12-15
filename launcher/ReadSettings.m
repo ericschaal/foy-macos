@@ -46,6 +46,13 @@ NSData *FOYReadFile(int dir, const char *name, off_t limit, BOOL *missing) {
     return data.length == (NSUInteger)status.st_size ? data : nil;
 }
 
+BOOL FOYValidSteamID(int dir, BOOL *missing) {
+    NSData *file = FOYReadFile(dir, "steam_appid.txt", 64, missing);
+    NSString *value = file ? [[NSString alloc] initWithData:file encoding:NSASCIIStringEncoding] : nil;
+    return [[value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+            isEqualToString:FOY_STEAM_ID];
+}
+
 NSDictionary *FOYJSON(NSData *data) {
     id result = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     return [result isKindOfClass:NSDictionary.class] ? result : nil;

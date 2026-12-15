@@ -7,5 +7,6 @@ BOOL FOYSteamRunning(void) {
 
 void FOYShowSteamProblem(FOYSteamProblem problem) {
     if (problem == FOYSteamNeededByLauncher) abort();
+    if (problem == FOYSteamInvalidAppID) { puts("appid"); return; }
     puts(problem == FOYSteamInitFailed ? "init" : "player");
 }

@@ -10,6 +10,7 @@ import tempfile
 
 from converter.files import move_exclusive
 from converter.publish import IDENTIFIER as PLAYER_ID
+from paths import STEAM_ID
 from .build import HERE, ROOT, TARGET, compiler
 
 
@@ -24,6 +25,7 @@ BRIDGE = {"_FOYBeginShaderPreparation", "_FOYShaderPreparationProgress", "_FOYEn
 
 def _compile(output, player, *, steam="SteamStartup.m"):
     subprocess.run([*compiler(), "-DFOY_PLAYER_ID=@" + json.dumps(PLAYER_ID),
+                    "-DFOY_STEAM_ID=@" + json.dumps(STEAM_ID),
                     HERE / "ReadSettings.m", HERE / "PlayerEntry.mm", HERE / steam,
                     HERE / "Preparation.m", HERE / "PreparationStore.m", HERE / "HangReports.m",
                     HERE / "ManagedFrames.m", player, "-lc++",
@@ -123,6 +125,39 @@ def _fixture(work):
     # Steam discovery and the modal UI are stand-ins linked only by this test.
     (app / "Info.plist").write_bytes(plistlib.dumps(dict(
         CFBundleExecutable=binary.name, CFBundlePackageType="APPL", CFBundleIdentifier=PLAYER_ID)))
+
+    def launch(args, code, message, prompts, *, client_id=None):
+        nonlocal checks
+        env = os.environ.copy()
+        env.pop("SteamAppId", None)
+        if client_id is not None:
+            env["SteamAppId"] = client_id
+        run = subprocess.run([binary, *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=10)
+        if (run.returncode != code or message not in run.stderr or run.stdout.splitlines() != prompts
+                or (not message and "FOY:" in run.stderr)):
+            raise RuntimeError(f"Unexpected Steam startup result for fixture {checks + 1}: {run.returncode}")
+        checks += 1
+
+    # A correct file in the caller's working directory cannot repair an
+    # incomplete Finder copy. A client launch can already have an app ID.
+    app_id = work / "steam_appid.txt"
+    decoy_id = cwd / app_id.name
+    decoy_id.write_text(STEAM_ID)
+    silent = ["--fixture-client", "-batchmode"]
+    launch(["--fixture-client"], os.EX_CONFIG, app_id.name, ["appid"])
+    launch(silent, os.EX_CONFIG, app_id.name, [], client_id="0")
+    launch(silent, 42, "", [], client_id=STEAM_ID)
+    for data in (b"", b"0", STEAM_ID.encode() + b"\0", b" " * 65):
+        app_id.write_bytes(data)
+        launch(silent, os.EX_CONFIG, app_id.name, [], client_id=STEAM_ID)
+    app_id.unlink()
+    app_id.symlink_to(decoy_id)
+    launch(silent, os.EX_CONFIG, app_id.name, [])
+    app_id.unlink()
+    os.link(decoy_id, app_id)
+    launch(silent, os.EX_CONFIG, app_id.name, [])
+    app_id.unlink()
+    app_id.write_text(STEAM_ID + "\r\n")
     for args, code, message, prompts in (
         ([], os.EX_UNAVAILABLE, "Steam is not running", ["player"]),
         (["-batchmode"], os.EX_UNAVAILABLE, "Steam is not running", []),
@@ -131,11 +166,7 @@ def _fixture(work):
         (["--fixture-client", "--fixture-failure"], 42, "Steam initialization failed", ["init"]),
         (["--fixture-client", "--fixture-failure", "-NOgraphics"], 42, "Steam initialization failed", []),
     ):
-        run = subprocess.run([binary, *args], cwd=cwd, capture_output=True, text=True, timeout=10)
-        if (run.returncode != code or message not in run.stderr or run.stdout.splitlines() != prompts
-                or (not message and "FOY:" in run.stderr)):
-            raise RuntimeError(f"Unexpected Steam startup result for fixture {args}: {run.returncode}")
-        checks += 1
+        launch(args, code, message, prompts)
     return checks
 
 

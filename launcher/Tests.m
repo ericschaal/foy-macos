@@ -117,7 +117,8 @@ int main(void) {
         CHECK(![store load] && !store.supportsPrewarm && store.supportsHangReports && [store.values isEqual:reports]);
         CHECK([store save:both] && ![store save:reports]);
         CHECK([manifest writeToFile:@"manifest.json" atomically:YES]);
-        CHECK(Write(@"steam_appid.txt", @"wrong") && [store save:custom]);
+        CHECK(Write(@"steam_appid.txt", @"wrong") && [[store save:custom] containsString:@"steam_appid.txt"]);
+        CHECK(!unlink("steam_appid.txt") && [[store load] containsString:@"steam_appid.txt"]);
         CHECK(Write(@"steam_appid.txt", FOY_STEAM_ID @"\n") && ![store load]);
         for (NSString *aa in @[@"game", @"taa", @"off", @"fxaa", @"smaa"]) {
             for (NSDictionary *choice in @[custom, warm, reports, both]) {

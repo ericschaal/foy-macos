@@ -12,6 +12,13 @@ BOOL FOYSteamRunning(void) {
 static NSAlert *SteamAlert(FOYSteamProblem problem, BOOL installed) {
     NSAlert *alert = [NSAlert new];
     BOOL launcher = problem == FOYSteamNeededByLauncher;
+    if (problem == FOYSteamInvalidAppID) {
+        alert.messageText = @"The game folder is incomplete";
+        alert.informativeText = @"Restore steam_appid.txt from the original conversion folder. "
+            @"Place it beside the Mac game, then open the game again.";
+        [alert addButtonWithTitle:@"Quit"];
+        return alert;
+    }
     if (problem == FOYSteamInitFailed) {
         alert.messageText = @"The game couldn’t connect to Steam";
         alert.informativeText = @"Check that you’re signed in with an account that owns the game. "
@@ -33,7 +40,7 @@ static void Present(FOYSteamProblem problem) {
     // On a direct launch the player can enter here before creating NSApp.
     [NSApplication sharedApplication];
     NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
-    NSURL *client = [workspace URLForApplicationWithBundleIdentifier:ClientID];
+    NSURL *client = problem == FOYSteamInvalidAppID ? nil : [workspace URLForApplicationWithBundleIdentifier:ClientID];
     BOOL installed = client.isFileURL;
     NSAlert *alert = SteamAlert(problem, installed);
     if ([alert runModal] != NSAlertFirstButtonReturn || !installed) return;
@@ -52,6 +59,7 @@ void FOYShowSteamProblem(FOYSteamProblem problem) {
     @try {
         Present(problem);
     } @catch (NSException *exception) {
-        fputs("FOY: Sign in to the Mac Steam client and reopen the game.\n", stderr);
+        fputs(problem == FOYSteamInvalidAppID ? "FOY: Restore steam_appid.txt beside the game.\n"
+              : "FOY: Sign in to the Mac Steam client and reopen the game.\n", stderr);
     }
 }

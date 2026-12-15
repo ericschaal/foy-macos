@@ -11,10 +11,6 @@ NSDictionary *FOYDefaults(void) {
 }
 
 static BOOL Playable(int dir, NSArray **controls) {
-    NSData *appID = FOYReadFile(dir, "steam_appid.txt", 64, NULL);
-    NSString *steam = appID ? [[NSString alloc] initWithData:appID encoding:NSASCIIStringEncoding] : nil;
-    if (![[steam stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] isEqual:FOY_STEAM_ID])
-        return NO;
     NSDictionary *manifest = FOYJSON(FOYReadFile(dir, "manifest.json", 2 * 1024 * 1024, NULL));
     NSDictionary *fixes = manifest[@"fixes"];
     if (manifest[@"diagnostic"] != (__bridge id)kCFBooleanFalse || ![manifest[@"game"] isEqual:FOY_NAME]
@@ -80,7 +76,9 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
         if (!fstatat(dir, ".foy-transaction.json", &transaction, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
             return @"Finish the interrupted upgrade with the converter, then reopen the launcher.";
         NSArray *controls;
-        if (!Playable(dir, &controls)) return @"Keep the launcher beside the playable game, manifest and Steam app ID.";
+        if (!Playable(dir, &controls)) return @"Keep the launcher beside the game and manifest.json.";
+        if (!FOYValidSteamID(dir, NULL))
+            return @"Restore steam_appid.txt from the conversion folder beside the game, then retry.";
         BOOL missing;
         NSData *bytes = FOYReadFile(dir, FOYSettingsFile, FOYSettingsLimit, &missing);
         if (!bytes && !missing) return @"Cannot read foy-fixes.json. Check the file and its permissions.";

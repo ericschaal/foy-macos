@@ -46,7 +46,7 @@ def main():
         receipt = folder / "arguments.json"
         if settings.read(folder) != enabled:
             raise RuntimeError("Play did not save the selected launcher settings")
-        print("Missing Steam kept the panel open and preserved unsaved settings. Retry passed.")
+        print("Missing Steam and a missing app ID preserved unsaved settings. Retry passed.")
         if args.offscreen:
             if receipt.exists():
                 raise RuntimeError("Offscreen check launched an external player")

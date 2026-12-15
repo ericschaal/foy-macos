@@ -123,6 +123,18 @@ static void Exercise(void) {
     CHECK(![NSFileManager.defaultManager fileExistsAtPath:
              [Fixture() URLByAppendingPathComponent:@"arguments.json"].path]);
     clientRunning = YES;
+    // Files can change between opening Steam and returning to the panel.
+    NSURL *appID = [Fixture() URLByAppendingPathComponent:@"steam_appid.txt"];
+    NSData *original = [NSData dataWithContentsOfURL:appID];
+    CHECK(original && [NSFileManager.defaultManager removeItemAtURL:appID error:nil]);
+    [buttons[@"Play"] performClick:nil];
+    CHECK(prompts == 1 && buttons[@"Play"].enabled && buttons[@"Save"].enabled);
+    BOOL explained = NO;
+    for (NSView *child in view.subviews)
+        if ([child isKindOfClass:NSTextField.class] &&
+            [((NSTextField *)child).stringValue containsString:@"steam_appid.txt"]) explained = YES;
+    CHECK(explained && [original writeToURL:appID options:NSDataWritingWithoutOverwriting error:nil]);
+    CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
     [buttons[@"Play"] performClick:nil];
 }
 

@@ -153,6 +153,21 @@ class CommandTests(unittest.TestCase):
         for arg in args:
             self.assertFalse(arg.startswith(("experiments.", "experiments/", "renderer.", "renderer/")), arg)
 
+    def test_incomplete_steam_copy_names_the_file_before_launch(self):
+        fixture(self.out)
+        app_id = self.out / publish.ID_FILE
+        app_id.unlink()
+        with patch.object(cli.subprocess, "run") as run:
+            for value in (None, "", "0", "private-value"):
+                with self.subTest(value=value):
+                    if value is not None:
+                        app_id.write_text(value)
+                    result = self.invoke("play", *self.args, success=False)
+                    self.assertIn(app_id.name, result["error"])
+                    self.assertNotIn("private-value", result["error"])
+                    self.assertEqual(app_id.read_text() if app_id.exists() else None, value)
+            run.assert_not_called()
+
     def test_coop_failure_reports_the_check(self):
         fixture(self.out)
         report = {"ok": False, "failures": ["scene_order"]}

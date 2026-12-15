@@ -67,14 +67,15 @@ def installed(directory, *, allow_empty=False, signed=False):
     names = {name for name in MEMBERS if os.path.lexists(directory / name)}
     if not names and allow_empty:
         return None
+    if APP_NAME in names and (ID_FILE not in names or _regular(directory / ID_FILE, 64).strip() != STEAM_ID.encode()):
+        raise ValueError(f"Restore {ID_FILE} from the original conversion folder beside the game")
     if not set(REQUIRED) <= names:
         raise ValueError(f"Expected a complete local conversion under {directory}")
     _bundle(directory / APP_NAME, IDENTIFIER, "FountainOfYouth")
     report = json.loads(_regular(directory / MANIFEST, 2 * 1024 * 1024))
     if (not isinstance(report, dict) or report.get("game") != NAME or report.get("diagnostic") is not False
-            or report.get("bundle_identifier") != IDENTIFIER or report.get("arch") != "arm64"
-            or _regular(directory / ID_FILE, 64).strip() != STEAM_ID.encode()):
-        raise ValueError(f"Refusing to replace an unrelated game or Steam app ID in {directory}")
+            or report.get("bundle_identifier") != IDENTIFIER or report.get("arch") != "arm64"):
+        raise ValueError(f"Refusing to replace an unrelated game in {directory}")
     if LAUNCHER in names:
         _bundle(directory / LAUNCHER, "local.foy.launcher", "FOYLauncher")
     if RECEIPT in names:

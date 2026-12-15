@@ -4,6 +4,7 @@
 typedef NS_ENUM(NSInteger, FOYSteamProblem) {
     FOYSteamNeededByLauncher,
     FOYSteamNeededByPlayer,
+    FOYSteamInvalidAppID,
     FOYSteamInitFailed
 };
 

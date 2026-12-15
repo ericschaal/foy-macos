@@ -20,9 +20,24 @@ static bool ProductionPlayer() {
     return [NSBundle.mainBundle.bundleIdentifier isEqualToString:FOY_PLAYER_ID];
 }
 
+static bool HasAppID() {
+    NSURL *folder = NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent;
+    int dir = FOYOpenDirectory(AT_FDCWD, folder.fileSystemRepresentation);
+    if (dir < 0) return false;
+    BOOL missing = NO;
+    BOOL valid = FOYValidSteamID(dir, &missing);
+    close(dir);
+    // A client launch can supply the ID itself. A local file takes precedence.
+    // Steamworks still performs all account and ownership checks.
+    return valid || (missing && [NSProcessInfo.processInfo.environment[@"SteamAppId"] isEqual:FOY_STEAM_ID]);
+}
+
 static void ReportSteamProblem(FOYSteamProblem problem) {
-    fprintf(stderr, "FOY: %s Sign in to Steam for Mac and reopen the game.\n",
-            problem == FOYSteamInitFailed ? "Steam initialization failed." : "Steam is not running.");
+    if (problem == FOYSteamInvalidAppID)
+        fputs("FOY: Restore steam_appid.txt from the conversion folder beside the game.\n", stderr);
+    else
+        fprintf(stderr, "FOY: %s Sign in to Steam for Mac and reopen the game.\n",
+                problem == FOYSteamInitFailed ? "Steam initialization failed." : "Steam is not running.");
     if (![NSThread isMainThread]) return;
     for (NSString *arg in NSProcessInfo.processInfo.arguments) {
         NSString *flag = arg.lowercaseString;
@@ -77,9 +92,15 @@ static bool LoadOptions() {
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        if (ProductionPlayer() && !FOYSteamRunning()) {
-            ReportSteamProblem(FOYSteamNeededByPlayer);
-            return EX_UNAVAILABLE;
+        if (ProductionPlayer()) {
+            if (!HasAppID()) {
+                ReportSteamProblem(FOYSteamInvalidAppID);
+                return EX_CONFIG;
+            }
+            if (!FOYSteamRunning()) {
+                ReportSteamProblem(FOYSteamNeededByPlayer);
+                return EX_UNAVAILABLE;
+            }
         }
     }
     bool prewarm = LoadOptions();

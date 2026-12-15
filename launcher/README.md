@@ -44,7 +44,7 @@ installation. The launcher never writes inside a game bundle or profile.
 
 ## When Steam is closed
 
-Launcher 1.1 keeps your selections on screen and leaves the settings file
+Launcher 1.1 and later keep your selections on screen and leave the settings file
 alone if it cannot find the running Mac client. Choose **Open Steam**,
 sign in and wait for your Library, then click **Play** again here.
 **Cancel** keeps the launcher open. You can use **Save** without Steam.
@@ -62,6 +62,16 @@ initialization later fails, the player explains the error once before
 the game's normal shutdown. Batch, no-graphics and silent-crash launches
 write to standard error without showing a dialog. See the
 [Steam integration notes](../steam/README.md#live-checks).
+
+### Moving the game to another Mac
+
+Copy the contents of the [conversion folder](../README.md#verify-update-and-recover)
+together. Launcher 1.1.1 identifies a missing or invalid `steam_appid.txt`
+by name. Restore that file from the same conversion beside the game and
+click **Retry** or **Play**. The launcher leaves the file untouched.
+Newly converted players also explain this problem when opened directly
+in Finder. Replacing just the launcher leaves an older player's own
+startup behavior unchanged.
 
 ## First launch preparation
 
@@ -167,11 +177,13 @@ contents. If an upgrade was interrupted, use the converter's recovery command
 
 ## Developer checks
 
-The game [entry builder](entry.py) runs 29 checks with a
+The game [entry builder](entry.py) runs 38 checks with a
 [stand-in for PlayerMain](EntryFixture.cpp). They cover the app folder,
 missing or invalid settings, argument preservation, explicit overrides
 and return codes. A [Steam fixture](SteamFixture.m) checks missing and
 running clients, duplicate failure notifications and unattended modes.
+App ID tests cover missing, invalid and linked files, a conflicting
+working directory and an ID already supplied by the client.
 The converter records a digest of the signed executable
 and checks it when verifying the warmup plan.
 
@@ -203,8 +215,9 @@ contains no game or Steam code.
 
 Use `python3.13 -B launcher/smoke.py --offscreen` to test the controls
 without ordering a window or opening another app. Both modes simulate
-a missing Steam client, check that Play leaves unsaved choices intact,
-then verify the retry with the client present.
+a missing Steam client and removal of the app ID during sign-in. They
+check that Play leaves unsaved choices intact and that the retry works
+with the client and app ID present.
 
 ```sh
 python3.13 -B launcher/progress_smoke.py
