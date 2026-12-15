@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from .cache_guard import asset_name, check_cache, run_report, temporary_output
+from .cache_guard import asset_name, check_cache, matches, run_report, temporary_output
 from .publish import publish
 
 
@@ -34,6 +34,27 @@ class GraphicsCacheTests(unittest.TestCase):
         (self.work / "staging.json").write_text(json.dumps({self.source.name: metadata}))
         (self.work / "msl/sources.json").write_text(json.dumps({key: "vertex"}))
         (self.work / "validation.ndjson").write_text(json.dumps(dict(sha256=key, error="")) + "\n")
+
+    def test_require_exact_contents_for_small_sources_and_large_staged_files(self):
+        path = self.root / "generated"
+        for size in (0, 7, 1024 * 1024, 1024 * 1024 + 1):
+            with self.subTest(size=size):
+                data = bytearray(b"m" * size)
+                key = sha256(data).hexdigest()
+                self.assertFalse(matches(path, data, key))
+                path.write_bytes(data)
+                self.assertTrue(matches(path, data, key))
+                path.write_bytes(data + b"x")
+                self.assertFalse(matches(path, data, key))
+                if size:
+                    path.write_bytes(b"x" + data[1:])
+                    self.assertFalse(matches(path, data, key))
+                path.unlink()
+        for link in (path.symlink_to, path.hardlink_to):
+            link(self.source)
+            with self.assertRaises(ValueError):
+                matches(path, b"windows", sha256(b"windows").hexdigest())
+            path.unlink()
 
     def test_strict_asset_names(self):
         for name in ("Resources/unity_builtin_extra", "resources.assets", "a file.assets"):

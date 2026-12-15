@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 
 from translate import BUILD, DATA
-from cache_guard import asset_name, check_cache
+from cache_guard import asset_name, check_cache, matches
 
 import UnityPy
 import compute_support
@@ -24,18 +24,33 @@ STAGE = BUILD / "staged"
 MSL = BUILD / "msl"
 
 
-def register(sources, code, kind):
-    digest = hashlib.sha256(code).hexdigest()
-    if digest in sources:
-        if sources[digest] != kind:
+class ProgramInventory:
+    """Index the verified entry point while its packed source is in memory."""
+
+    def __init__(self):
+        self.stages = {}
+        self.symbols = {}
+
+    def register(self, code, kind, *, entry=None, shader=None):
+        digest = hashlib.sha256(code).hexdigest()
+        if digest not in self.stages:
+            path = MSL / (digest + ".metal")
+            if not matches(path, code, digest):
+                atomic_write(path, code)
+            self.stages[digest] = kind
+        elif self.stages[digest] != kind:
             raise RuntimeError(f"Conflicting stage for {digest}")
-    else:
-        atomic_write(MSL / (digest + ".metal"), code)
-        sources[digest] = kind
-    return digest
+        if kind != "compute":
+            symbol = entry.decode("ascii")
+            record = self.symbols.setdefault(symbol, dict(sha256=digest, shaders=[]))
+            if record["sha256"] != digest:
+                raise ValueError(f"Metal entry point collision for {symbol}")
+            if shader not in record["shaders"]:
+                record["shaders"].append(shader)
+        return digest
 
 
-def packed_programs(obj, sources, stats):
+def packed_programs(obj, sources, stats, name):
     tree = obj.read_typetree()
     hashes = []
     if obj.type.name == "ComputeShader":
@@ -50,7 +65,7 @@ def packed_programs(obj, sources, stats):
             dst_kernel = tree["variants"][dst[0]]["kernels"][dst[1]]
             if any(src_kernel[key] != dst_kernel[key] for key in src_kernel if key != src[2]):
                 raise RuntimeError(f"Compute kernel metadata changed on {obj.path_id}")
-            hashes.append(register(sources, bytes(dst[-1]["code"][20:]), "compute"))
+            hashes.append(sources.register(bytes(dst[-1]["code"][20:]), "compute"))
         stats["compute_programs"] += len(new)
         stats["compute_assets"] += 1
     else:
@@ -74,11 +89,12 @@ def packed_programs(obj, sources, stats):
             if tag not in (23, 24):
                 continue
             _, _, body, _, _ = metalsub.split(blob)
-            entry = metalsub.entry_name(body[60:-1], tag == 23)
+            code = body[60:-1]
+            entry = metalsub.entry_name(code, tag == 23)
             if (not body.startswith(struct.pack("<I", 0xf00dcafe)) or entry == metalsub.ENTRY or
                     body[48:60] != entry + b"\x00" or body[-1:] != b"\x00"):
                 raise ValueError(f"Incorrect Metal code header on {obj.path_id}")
-            hashes.append(register(sources, body[60:-1], "vertex" if tag == 23 else "fragment"))
+            hashes.append(sources.register(code, "vertex" if tag == 23 else "fragment", entry=entry, shader=name))
         stats["graphics_assets"] += 1
     return hashes
 
@@ -86,11 +102,15 @@ def packed_programs(obj, sources, stats):
 def append_asset(path, index, sources, pool):
     asset_name(path)
     before = UnityPy.load(str(DATA / path))
-    data = bytearray((DATA / path).read_bytes())
-    original_sha = hashlib.sha256(data).hexdigest()
     header = before.file.header
-    if header.version != 22 or header.endian != "<" or header.file_size != len(data):
-        raise ValueError(f"{path} has an unexpected serialized format")
+    with (DATA / path).open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if header.version != 22 or header.endian != "<" or header.file_size != size:
+            raise ValueError(f"{path} has an unexpected serialized format")
+        data = bytearray(size)
+        if stream.readinto(data) != size or stream.read(1):
+            raise ValueError(f"{path} changed size while reading")
+    original_sha = hashlib.sha256(data).hexdigest()
     stats = collections.Counter()
     expected = set()
 
@@ -127,8 +147,9 @@ def append_asset(path, index, sources, pool):
         data.extend(payload)
         modified[pid] = row["name"]
     struct.pack_into(">q", data, 24, len(data))
-    atomic_write(STAGE / path, data)
     sha = hashlib.sha256(data).hexdigest()
+    if not matches(STAGE / path, data, sha):
+        atomic_write(STAGE / path, data)
     del data
     after = UnityPy.load(str(STAGE / path))
     if after.file.objects.keys() != before.file.objects.keys():
@@ -139,7 +160,7 @@ def append_asset(path, index, sources, pool):
         if obj.type != original.type:
             raise RuntimeError(f"Object type mismatch on {path}, {pid}")
         if pid in modified:
-            payloads[pid] = packed_programs(obj, sources, stats)
+            payloads[pid] = packed_programs(obj, sources, stats, modified[pid])
         else:
             if (obj.byte_start != original.byte_start or obj.byte_size != original.byte_size
                     or obj.get_raw_data() != original.get_raw_data()):
@@ -155,7 +176,7 @@ def append_asset(path, index, sources, pool):
 def main():
     check_cache(BUILD, ("staged", "msl", "cache", "bin"))
     index = json.loads((BUILD / "index.json").read_text())
-    sources, files = {}, {}
+    sources, files = ProgramInventory(), {}
     # Validation is a separate step, run against MSL extracted after serialization.
     # Staged output is never published until every unique MSL digest passes.
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
@@ -163,24 +184,10 @@ def main():
             print("Staging", path, flush=True)
             files[path] = append_asset(path, rows, sources, pool)
             gc.collect()
-    symbols = {}
-    for path, meta in files.items():
-        for pid, programs in meta["programs"].items():
-            for digest in set(programs):
-                if sources[digest] == "compute":
-                    continue
-                with (MSL / (digest + ".metal")).open("rb") as stream:
-                    symbol = stream.readline().split()[-1].decode("ascii")
-                record = symbols.setdefault(symbol, dict(sha256=digest, shaders=[]))
-                if record["sha256"] != digest:
-                    raise ValueError(f"Metal entry point collision for {symbol}")
-                name = meta["modified"][pid]
-                if name not in record["shaders"]:
-                    record["shaders"].append(name)
-    atomic_write(BUILD / "symbols.json", json.dumps(symbols, sort_keys=True, indent=2).encode())
+    atomic_write(BUILD / "symbols.json", json.dumps(sources.symbols, sort_keys=True, indent=2).encode())
     atomic_write(BUILD / "staging.json", json.dumps(files, indent=2).encode())
-    atomic_write(MSL / "sources.json", json.dumps(sources, indent=2).encode())
-    print("Distinct packed sources", collections.Counter(sources.values()))
+    atomic_write(MSL / "sources.json", json.dumps(sources.stages, indent=2).encode())
+    print("Distinct packed sources", collections.Counter(sources.stages.values()))
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ import inject
 import links
 import metalsub
 import point_storage
+import stage
 import targets
 from compute_shader.rdef import params_from_common, merge
 from compute_shader.unityblob import parse_params, parse_program
@@ -34,6 +35,27 @@ def programs(tree, platform):
 
 
 class LinkPlanTests(unittest.TestCase):
+    def test_program_reuse_preserves_names_and_checks_content_and_stage(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(stage, "MSL", Path(work)):
+            programs = stage.ProgramInventory()
+            payload = b"packed source"
+            entry = b"v0123456789"
+            digest = programs.register(payload, "vertex", entry=entry, shader="A")
+            path = Path(work) / (digest + ".metal")
+            for name in ("A", "B"):
+                self.assertEqual(programs.register(payload, "vertex", entry=entry, shader=name), digest)
+            self.assertEqual(programs.symbols, {entry.decode(): dict(sha256=digest, shaders=["A", "B"])})
+            with self.assertRaisesRegex(RuntimeError, "Conflicting stage"):
+                programs.register(payload, "compute")
+            with self.assertRaisesRegex(ValueError, "collision"):
+                programs.register(b"different", "vertex", entry=entry, shader="B")
+            with patch.object(stage, "atomic_write") as write:
+                stage.ProgramInventory().register(payload, "vertex", entry=entry, shader="A")
+                write.assert_not_called()
+            path.write_bytes(b"X" * len(payload))
+            stage.ProgramInventory().register(payload, "vertex", entry=entry, shader="A")
+            self.assertEqual(path.read_bytes(), payload)
+
     def test_share_parsing_but_link_every_pair_and_recheck_the_next_batch(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)

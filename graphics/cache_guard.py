@@ -1,5 +1,6 @@
 """Keep generated graphics writes inside the converter's own directories."""
 from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
 import stat
@@ -28,6 +29,20 @@ def _check(path, directory=False):
     if not valid:
         raise ValueError(f"Linked or unexpected graphics cache entry: {path}")
     return True
+
+
+def matches(path, data, digest):
+    """Compare a freshly generated payload with an unlinked local cache file."""
+    if not _check(path):
+        return False
+    with path.open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size != len(data):
+            return False
+        # Compare small programs directly. Stream large asset files to avoid
+        # allocating another copy of a potentially hundreds-of-MiB payload.
+        if len(data) <= 1024 * 1024:
+            return stream.read(len(data) + 1) == data
+        return hashlib.file_digest(stream, "sha256").hexdigest() == digest
 
 
 def check_cache(build, trees=()):

@@ -146,6 +146,18 @@ The build rejects symlinks and hard-linked files in the generated shader
 trees. Run `python3.13 -B -m unittest graphics.test_cache` to test these
 checks with temporary files, without a game installation or GPU.
 
+On repeat conversions, staging still generates the new payloads and reads
+back the serialized programs. It compares small files byte for byte and
+streams larger files through SHA-256 before reusing them. Modified or
+missing payloads are written atomically. The symbol index comes from the
+verified entry points in the packed programs.
+
+On the M5 Pro, repeating this step on the same input avoided rewriting
+25,522 Metal sources and 13 assets, totaling 2.36 GiB. Staging took
+30.1–32.1 seconds in two runs, compared with 39.3 seconds previously.
+Peak resident memory for the step fell from 3.09 GiB to 2.51–2.53 GiB.
+The source list, staging manifest and symbol index matched byte for byte.
+
 The script runs the MetalPort unit tests and always compiles the final
 packaged shaders on the local GPU. Set `RUN_METAL_TESTS=1` to also translate
 synthetic DXBC fixtures, compile their Metal output and check rendered pixels
@@ -296,6 +308,11 @@ requested pipeline, including distinct color formats. The converter requires
 one success per job and checks each result against the SHA-256 of the entire
 request file. Regenerate both files together after changing the overlay.
 
+With the same binary and a warmed Metal cache, four runs per configuration
+on the M5 Pro took a median 3.43 seconds without function reuse and 2.62
+seconds with it. Peak resident memory rose by about 14 MiB. A cold link
+step can take much longer. These measurements cover the linker alone.
+
 Run `python -B -m unittest graphics.test_metal_tools` on a Mac with Metal
 to check stage reuse, source changes and malformed descriptors with small
 synthetic shaders. This needs neither the game nor Steam.
@@ -433,7 +450,7 @@ pipelines. All 76 MetalPort tests passed with
 `RUN_METAL_TESTS=1`, including a synthetic pixel shader that reads one moved
 scalar twice through a mixed swizzle. The test verifies both neighboring
 registers and a separate buffer at the same offset retain their original reads.
-The 11 staging and link-plan tests also check point-size declarations and header
+The staging and link-plan tests also check point-size declarations and header
 flags against vertex signatures, validate inline sampler declarations and
 confirm that texture-bound sampler indices match the compiled Metal slots.
 
