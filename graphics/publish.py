@@ -36,7 +36,7 @@ def publish(build, data, *, validate=False):
     expected = {key for f in files.values() for programs in f["programs"].values() for key in programs}
     if not expected or sources.keys() != expected or checked.keys() != expected:
         raise ValueError("Metal compilation and packed shader manifests differ")
-    failures = {k: v for k, v in checked.items() if v}
+    failures = {k: v for k, v in checked.items() if v != ""}
     if failures:
         raise RuntimeError(f"{len(failures)} shaders failed Metal compilation. See validation.ndjson.")
 

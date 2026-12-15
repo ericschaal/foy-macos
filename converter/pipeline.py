@@ -44,14 +44,17 @@ def output_directory(location, game=None):
 def _links():
     """Require one successful result for every requested stage pair."""
     root = BUILD / "graphics"
-    jobs = json.loads((root / "link-requests.json").read_bytes())
+    data = (root / "link-requests.json").read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    jobs = json.loads(data)
     seen = set()
     with (root / "link-report.ndjson").open() as stream:
         for line in stream:
             row = json.loads(line)
             job = row["job"]
             if (type(job) is not int or not 0 <= job < len(jobs) or job in seen
-                    or row["name"] != jobs[job][0] or row["error"]):
+                    or row.get("requests_sha256") != digest
+                    or row["name"] != jobs[job][0] or row.get("error") != ""):
                 raise ValueError("Invalid or failed Metal pipeline result")
             seen.add(job)
     if not seen or len(seen) != len(jobs):

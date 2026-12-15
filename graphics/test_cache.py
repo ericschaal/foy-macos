@@ -140,3 +140,13 @@ class GraphicsCacheTests(unittest.TestCase):
         with patch("subprocess.run", side_effect=fail), self.assertRaises(subprocess.CalledProcessError):
             run_report(self.work / "example", self.work, report)
         self.assertEqual(report.read_bytes(), b"compiler error")
+
+    def test_only_explicit_compiler_success_can_publish(self):
+        self.fixture()
+        report = self.work / "validation.ndjson"
+        row = json.loads(report.read_bytes())
+        for error in (None, False, 0, [], "compile failed"):
+            report.write_text(json.dumps(dict(row, error=error)) + "\n")
+            with self.subTest(error=error), self.assertRaises(RuntimeError):
+                publish(self.work, self.data)
+            self.assertFalse((self.work / "coverage.json").exists())

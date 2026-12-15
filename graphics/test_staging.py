@@ -4,6 +4,10 @@ import math
 import re
 import unittest
 from collections import Counter
+from hashlib import sha256
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
 
 from translate import BUILD, DATA
 import UnityPy
@@ -25,6 +29,36 @@ def objects(root, path):
 
 def programs(tree, platform):
     return inject.read_subs(tree, tree["platforms"].index(platform), bytes(tree["compressedBlob"]))[0]
+
+
+class LinkPlanTests(unittest.TestCase):
+    def test_share_parsing_but_link_every_pair_and_recheck_the_next_batch(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "msl").mkdir()
+
+            def source(code):
+                digest = sha256(code).hexdigest()
+                (root / "msl" / (digest + ".metal")).write_bytes(code)
+                return digest
+
+            vertex = source(b"float3 pos [[ attribute(0) ]];")
+            pixel = source(b"float4 c [[ color(xlt_remap_o[0]) ]];")
+            other = source(b"float2 uv [[ color(xlt_remap_o[0]) ]];")
+            pairs = {"A": {(vertex, pixel): False, (vertex, other): False},
+                     "B": {(vertex, other): True}}
+            inventory = (pairs, {pixel: {0}})
+            with patch.object(links, "BUILD", root), patch.object(links, "inventory", return_value=inventory), \
+                    patch.object(links, "slots", wraps=links.slots) as parse:
+                jobs = list(links.requests(True))
+                self.assertEqual(parse.call_count, 3)
+                self.assertEqual([job[4][0][0] for job in jobs], [
+                    "float4", "rgb11", "rgba8", "bgra8", "float2", "float2"])
+                self.assertEqual([job[5] for job in jobs], [False] * 5 + [True])
+                self.assertTrue(all(job[3] == [["float3", 0]] for job in jobs))
+                (root / "msl" / (vertex + ".metal")).write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "Stale MSL"):
+                    list(links.requests(True))
 
 
 class StagingTest(unittest.TestCase):

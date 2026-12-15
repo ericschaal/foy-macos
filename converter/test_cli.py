@@ -313,15 +313,22 @@ class CommandTests(unittest.TestCase):
     def test_reject_empty_missing_duplicate_and_failed_pipeline_reports(self):
         path = self.root / "cache/graphics"
         path.mkdir(parents=True)
-        (path / "link-requests.json").write_text(json.dumps([["a"], ["b"]]))
-        ok = [dict(job=i, name=letter, error="") for i, letter in enumerate("ab")]
+        requests = path / "link-requests.json"
+        requests.write_text(json.dumps([["a", "shader1"], ["b", "shader2"]]))
+        digest = hashlib.sha256(requests.read_bytes()).hexdigest()
+        ok = [dict(job=i, name=letter, error="", requests_sha256=digest) for i, letter in enumerate("ab")]
         def verify(rows):
             (path / "link-report.ndjson").write_text("".join(json.dumps(r)+"\n" for r in rows))
             return pipeline._links()
         self.assertEqual(verify(ok[::-1]), 2)
-        for bad in ([], ok[:1], ok + [ok[0]], [ok[0], dict(ok[1], error="failed")], [dict(ok[1], job=0)]):
+        for bad in ([], ok[:1], ok + [ok[0]], [ok[0], dict(ok[1], error="failed")],
+                    [dict(ok[0], error=None), ok[1]], [dict(ok[1], job=0)],
+                    [dict(ok[0], requests_sha256="0"*64), ok[1]]):
             with self.assertRaises(ValueError):
                 verify(bad)
+        requests.write_text(json.dumps([["a", "shader2"], ["b", "shader1"]]))
+        with self.assertRaises(ValueError):
+            verify(ok)
 
     def test_shader_plan_must_match_declared_capability_and_receipt(self):
         resources = self.out / APP_NAME / "Contents/Resources"

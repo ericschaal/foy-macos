@@ -1,42 +1,25 @@
 // Compile each distinct packed shader on the Mac GPU. The working directory
 // contains only the MSL source files for this run and the JSON manifest.
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#import <CommonCrypto/CommonDigest.h>
-#import "../vendor/metalport/tools/metal_entry.h"
+#import "metal_source.h"
 
 static NSString *validate(id<MTLDevice> device, MTLCompileOptions *options,
                           NSString *key, NSString *stage) {
-    if (key.length != CC_SHA256_DIGEST_LENGTH * 2 ||
-        [key rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:
-            @"0123456789abcdef"].invertedSet].location != NSNotFound) return @"Invalid key";
-    NSData *data = [NSData dataWithContentsOfFile:[key stringByAppendingPathExtension:@"metal"]];
-    if (!data || !data.length) return @"Missing source";
-    unsigned char sha[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(data.bytes, (CC_LONG)data.length, sha);
-    NSMutableString *actual = [NSMutableString string];
-    for (unsigned i=0; i<CC_SHA256_DIGEST_LENGTH; ++i) [actual appendFormat:@"%02x",sha[i]];
-    if (![actual isEqualToString:key]) return @"Source digest mismatch";
-    NSError *error = nil;
-    NSString *source = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    if (!source) return @"Invalid source encoding";
-    id<MTLLibrary> library = [device newLibraryWithSource:source options:options error:&error];
-    if (!library) return error.localizedDescription ?: @"Metal compile failed";
-    BOOL compute = [stage isEqualToString:@"compute"];
-    NSString *entry = compute ? @"computeMain" : graphicsEntry(source);
-    if (!entry) return @"Malformed entry point";
-    id<MTLFunction> fn = [library newFunctionWithName:entry];
-    if (!fn) return @"Entry point missing";
-    if (compute) {
+    MTLFunctionType type;
+    if ([stage isEqual:@"vertex"]) type = MTLFunctionTypeVertex;
+    else if ([stage isEqual:@"fragment"]) type = MTLFunctionTypeFragment;
+    else if ([stage isEqual:@"compute"]) type = MTLFunctionTypeKernel;
+    else return @"Unknown shader stage";
+
+    id<MTLFunction> fn = nil;
+    NSString *issue = compileStage(device, options, @".", key, type, &fn);
+    if (issue) return issue;
+    if (type == MTLFunctionTypeKernel) {
+        NSError *error = nil;
         id<MTLComputePipelineState> pipeline = [device newComputePipelineStateWithFunction:fn
                                                                                   error:&error];
         if (!pipeline) return error.localizedDescription ?: @"Pipeline creation failed";
         if (pipeline.staticThreadgroupMemoryLength > 32 * 1024)
             return @"Exceeds Apple7 threadgroup memory";
-    } else {
-        MTLFunctionType expected = [stage isEqualToString:@"vertex"] ?
-            MTLFunctionTypeVertex : MTLFunctionTypeFragment;
-        if (fn.functionType != expected) return @"Unexpected shader stage";
     }
     return nil;
 }
@@ -45,8 +28,8 @@ int main(void) {
     @autoreleasepool {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         NSData *bytes = [NSData dataWithContentsOfFile:@"sources.json"];
-        NSDictionary *manifest = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] : nil;
-        if (!device || !manifest.count) return 2;
+        NSDictionary *manifest = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL] : nil;
+        if (!device || ![manifest isKindOfClass:NSDictionary.class] || !manifest.count) return 2;
         NSArray *keys = manifest.allKeys;
         NSUInteger workers = MIN(8, keys.count);
         __block NSUInteger completed = 0, failures = 0;
@@ -58,7 +41,7 @@ int main(void) {
                 NSString *key = keys[i];
                 NSString *error = validate(device, options, key, manifest[key]);
                 NSDictionary *row = @{@"sha256":key, @"error":error ?: @""};
-                NSData *line = [NSJSONSerialization dataWithJSONObject:row options:0 error:nil];
+                NSData *line = [NSJSONSerialization dataWithJSONObject:row options:0 error:NULL];
                 @synchronized (keys) {
                     fwrite(line.bytes,1,line.length,stdout);
                     putchar('\n');

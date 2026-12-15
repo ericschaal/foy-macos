@@ -2,6 +2,7 @@
 """Pair packaged stages for an optional Metal render-pipeline link test."""
 import argparse
 from collections import defaultdict
+from functools import lru_cache
 import hashlib
 import json
 import re
@@ -99,14 +100,17 @@ def slots(digest, pattern, marker):
 
 def requests(all_pairs):
     pairs, widened = inventory()
+    # Neighboring variants often share one stage. Discard its parsed interface
+    # after this run so a subsequent conversion still verifies the MSL on disk.
+    interface = lru_cache(maxsize=256)(slots)
     for name, candidates in pairs.items():
         # Sample across each shader's variant set. Always test widened outputs.
         stride = 1 if all_pairs else (len(candidates) + 31) // 32
         for i, ((vertex, fragment), point) in enumerate(candidates.items()):
             if i % stride and fragment not in widened:
                 continue
-            attributes = slots(vertex, ATTRIBUTE, b"[[ attribute(")
-            colors = slots(fragment, COLOR, b"[[ color(")
+            attributes = interface(vertex, ATTRIBUTE, b"[[ attribute(")
+            colors = interface(fragment, COLOR, b"[[ color(")
             yield [name, vertex, fragment, attributes, colors, point]
             if fragment in widened:
                 for fmt in ("rgb11", "rgba8", "bgra8"):
@@ -126,7 +130,8 @@ def main():
     print(f"Prepared {len(jobs)} render pipeline requests", flush=True)
     atomic_write(BUILD / "link-requests.json", json.dumps(jobs).encode())
     with temporary_output(BUILD / "check-links") as binary:
-        subprocess.run(["clang", "-fobjc-arc", "-framework", "Foundation", "-framework", "Metal",
+        subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-target", "arm64-apple-macos11.0",
+                        "-fobjc-arc", "-framework", "Foundation", "-framework", "Metal",
                         str(ROOT / "graphics/links.m"), "-o", str(binary)], check=True)
     if not args.prepare_only:
         run_report(BUILD / "check-links", BUILD, BUILD / "link-report.ndjson")

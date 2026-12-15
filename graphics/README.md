@@ -288,6 +288,17 @@ and `.build/graphics/link-report.ndjson`. To separate preparation from GPU
 access, pass `--prepare-only` and run `./check-links > link-report.ndjson`
 from `.build/graphics`.
 
+The checker and linker [verify source bytes](metal_source.h) against the
+requested SHA-256 before compilation. The linker reuses recently compiled
+functions on the same device within one invocation. It still creates every
+requested pipeline, including distinct color formats. The converter requires
+one success per job and checks each result against the SHA-256 of the entire
+request file. Regenerate both files together after changing the overlay.
+
+Run `python -B -m unittest graphics.test_metal_tools` on a Mac with Metal
+to check stage reuse, source changes and malformed descriptors with small
+synthetic shaders. This needs neither the game nor Steam.
+
 The test pairs stages within each pass by hardware tier and shared keywords,
 selecting one vertex program per matching output interface. It reads the packed
 vertex header to select a point pipeline for point-size outputs and a triangle

@@ -1,25 +1,55 @@
 // Link synthetic point and triangle pipelines with real packaged MSL. No draw commands.
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#import "../vendor/metalport/tools/metal_entry.h"
+#import "metal_source.h"
 
-static id<MTLFunction> function(id<MTLDevice> device, MTLCompileOptions *options,
-                                NSString *sha, NSError **error) {
-    NSString *path = [NSString stringWithFormat:@"msl/%@.metal", sha];
-    NSString *source = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:error];
-    if (!source) return nil;
-    id<MTLLibrary> lib = [device newLibraryWithSource:source options:options error:error];
-    NSString *entry = graphicsEntry(source);
-    return entry ? [lib newFunctionWithName:entry] : nil;
+typedef NSCache<NSString *, id<MTLFunction>> FunctionCache;
+
+// Reject malformed or repeated indices before subscripting Metal descriptors.
+static BOOL validSlots(NSArray *slots, NSUInteger limit) {
+    if (![slots isKindOfClass:NSArray.class] || slots.count > limit) return NO;
+    NSUInteger used = 0;
+    for (NSArray *entry in slots) {
+        if (![entry isKindOfClass:NSArray.class] || entry.count != 2 ||
+            ![entry[0] isKindOfClass:NSString.class] || ![entry[1] isKindOfClass:NSNumber.class]) return NO;
+        if (CFGetTypeID((__bridge CFTypeRef)entry[1]) == CFBooleanGetTypeID()) return NO;
+        NSUInteger i = [entry[1] unsignedIntegerValue];
+        if (i >= limit || ![entry[1] isEqual:@(i)] || (used & (1UL << i))) return NO;
+        used |= 1UL << i;
+    }
+    return YES;
 }
 
-static NSString *linkPair(id<MTLDevice> device, MTLCompileOptions *options, NSArray *request) {
+static BOOL validJob(NSArray *job) {
+    return [job isKindOfClass:NSArray.class] && job.count == 6 &&
+        [job[0] isKindOfClass:NSString.class] && [job[1] isKindOfClass:NSString.class] &&
+        [job[2] isKindOfClass:NSString.class] && validSlots(job[3], 31) && validSlots(job[4], 8) &&
+        (job[5] == (__bridge id)kCFBooleanTrue || job[5] == (__bridge id)kCFBooleanFalse);
+}
+
+static NSString *stage(id<MTLDevice> device, MTLCompileOptions *options,
+                       FunctionCache *cache, NSString *sha, MTLFunctionType type,
+                       id<MTLFunction> *result) {
+    id<MTLFunction> function = [cache objectForKey:sha];
+    if (!function) {
+        NSString *issue = compileStage(device, options, @"msl", sha, type, &function);
+        if (issue) return issue;
+        [cache setObject:function forKey:sha];
+    }
+    if (function.functionType != type) return @"Unexpected cached shader stage";
+    *result = function;
+    return nil;
+}
+
+static NSString *linkPair(id<MTLDevice> device, MTLCompileOptions *options,
+                          FunctionCache *cache, NSArray *request) {
+    id<MTLFunction> vs = nil, fs = nil;
+    NSString *issue = stage(device, options, cache, request[1], MTLFunctionTypeVertex, &vs);
+    if (issue) return issue;
+    issue = stage(device, options, cache, request[2], MTLFunctionTypeFragment, &fs);
+    if (issue) return issue;
     NSError *error = nil;
     MTLRenderPipelineDescriptor *pipeline = [MTLRenderPipelineDescriptor new];
-    pipeline.vertexFunction = function(device, options, request[1], &error);
-    if (!pipeline.vertexFunction) return error.localizedDescription ?: @"Missing vertex function";
-    pipeline.fragmentFunction = function(device, options, request[2], &error);
-    if (!pipeline.fragmentFunction) return error.localizedDescription ?: @"Missing fragment function";
+    pipeline.vertexFunction = vs;
+    pipeline.fragmentFunction = fs;
 
     MTLVertexDescriptor *vertex = [MTLVertexDescriptor vertexDescriptor];
     NSUInteger stride = 0;
@@ -65,7 +95,19 @@ int main(void) {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
         NSData *bytes = [NSData dataWithContentsOfFile:@"link-requests.json"];
         NSArray *jobs = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL] : nil;
-        if (!device || !jobs.count) return 2;
+        NSString *digest = sourceDigest(bytes);
+        if (!device || !digest || ![jobs isKindOfClass:NSArray.class] || !jobs.count) return 2;
+        for (NSArray *job in jobs) {
+            if (!validJob(job)) {
+                fprintf(stderr, "Invalid Metal link request\n");
+                return 2;
+            }
+        }
+        // All workers use the same device and language version for this batch.
+        // NSCache allows concurrent lookups. Racing misses only recompile a stage.
+        // Always link each descriptor, including all target-format variants.
+        FunctionCache *cache = [NSCache new];
+        cache.countLimit = 128;
         __block NSUInteger done = 0, failed = 0;
         NSUInteger workers = 4;
         dispatch_apply(workers, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(size_t worker) {
@@ -73,8 +115,9 @@ int main(void) {
             options.languageVersion = MTLLanguageVersion2_3;
             for (NSUInteger i = worker; i < jobs.count; i += workers) @autoreleasepool {
                 NSArray *job = jobs[i];
-                NSString *error = linkPair(device, options, job);
-                NSDictionary *row = @{@"job":@(i), @"name":job[0], @"error":error ?: @""};
+                NSString *error = linkPair(device, options, cache, job);
+                NSDictionary *row = @{@"job":@(i), @"name":job[0], @"error":error ?: @"",
+                                      @"requests_sha256":digest};
                 NSData *line = [NSJSONSerialization dataWithJSONObject:row options:0 error:NULL];
                 @synchronized (jobs) {
                     fwrite(line.bytes, 1, line.length, stdout);
