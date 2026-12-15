@@ -15,9 +15,12 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if not __package__:  # Also support python diagnostics/hangs.py from another working directory.
+    sys.path.insert(0, str(ROOT))
 DWARF = (ROOT / ".build/runtime/module/TargetSupport.pkg.tmp/Payload/Variations"
          / "macos_arm64_player_nondevelopment_mono/UnityPlayer.dSYM/Contents/Resources/DWARF")
 IMAGES = {"unity": "UnityPlayer.dylib", "mono": "libmonobdwgc-2.0.dylib"}
@@ -167,7 +170,7 @@ def _managed(intro, pcs):
     requested = set(candidates.values()) - {None}
     labels = {}
     if requested:
-        from .managed_symbols import resolve
+        from diagnostics.managed_symbols import resolve
         names = resolve(requested)
         labels = {pc: names[key] for pc, key in candidates.items() if key in names}
     return dict(status="captured" if count == expected else "partial", ranges=count,

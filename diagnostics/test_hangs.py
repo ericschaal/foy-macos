@@ -3,6 +3,8 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -230,6 +232,13 @@ class HangReportTests(unittest.TestCase):
             self.assertEqual(sample["managed"]["status"], "partial")
             self.assertEqual(sample["representative_main_stacks"][-1]["frames"][-2:],
                              ["Game!Example.Update", "other"])
+
+    def test_direct_script_from_another_directory_handles_managed_reports(self):
+        self.path.write_text(HEADER + ROWS + INDEX + STACK + END)
+        run = subprocess.run([sys.executable, "-B", hangs.__file__, self.path.name],
+                             cwd=self.root, capture_output=True, check=True, timeout=30)
+        self.assertNotIn(b"PrivateLabel", run.stdout)
+        self.assertEqual(json.loads(run.stdout)["sample"]["managed"]["matched"], 1)
 
     def test_invalid_input_and_absent_tools_never_emit_private_fields(self):
         for text in [STACK, REPORT.replace("v1", "v2"), REPORT.replace("game PID", "PID"),
