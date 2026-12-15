@@ -344,6 +344,51 @@ On Metal, the CPU and GPU can be busy on different frames at the same time.
 Do not add their durations. Check focus, sync interval, the number of GPU
 samples and the 95th and 99th percentiles alongside the average frame rate.
 
+### Resolution scaling on Ultra
+
+On 15 December 2026 the 48 GB M5 Pro ran two paired comparisons in the
+same private world. Each pair used the Ultra preset, the game's memory
+budgets and TAA. The camera stayed still after a movement check. Each
+measurement covered 30 seconds in focus after five seconds of warmup.
+The host had no guest. Metal validation, captures, shader warmup and
+hang reporting were off.
+
+| Window in pixels | Frames | Mean FPS | 99th percentile frame |
+| --- | ---: | ---: | ---: |
+| 3456 × 1928 | 1,700 | 56.63 | 20.68 ms |
+| 2592 × 1446 | 2,477 | 82.57 | 15.84 ms |
+| 1920 × 1080 | 2,950 | 98.31 | 11.96 ms |
+| 1440 × 810 | 3,023 | 100.75 | 11.63 ms |
+
+In each pair the smaller window rendered 43.75% fewer pixels. Throughput
+increased by 45.8% in the larger pair and 2.5% in the smaller one. On this
+Mac the cost of rendering more pixels was significant near display
+resolution. Below 1080p other work limited the benefit. The results
+measure Unity update intervals. The game cap and VSync were disabled, but
+Unity reported a sync interval on every measured frame. Displayed frame
+rates, other islands, a connected guest and M1 performance can differ.
+
+The larger run passed `-screen-width 3456 -screen-height 1928` to the
+windowed diagnostic player with the same observer and analyzer as
+`--performance compare`. Use the sizes Unity actually reports. One
+earlier Retina resize rounded an odd height up by one pixel. The observer
+rejected that comparison.
+
+A separate 3456 × 1928 comparison averaged 57.91 FPS over 1,738 FXAA
+frames and 56.83 FPS over 1,705 TAA frames. Every TAA frame advanced
+the jitter sequence. The mean interval differed by 0.33 ms. The two
+resolution pairs and the AA comparison all exited normally. Each
+strict host check still failed with ten known loading errors and nine
+at exit. None appeared during control.
+
+An earlier observer searched the entire scene for a cutscene every
+half second. At 1080p this coincided with 60 frame intervals above
+25 ms in a 30-second test. The observer now skips that search while
+the HUD owns input and the character has control. The repeat had
+zero intervals above 25 ms. The playable app never included the observer.
+Treat older high percentiles as potentially affected by this measurement
+cost. Comparisons now reject loss of focus and retain each window's data.
+
 ### Testing controller input
 
 Start with a signed, isolated test player and its private save.
