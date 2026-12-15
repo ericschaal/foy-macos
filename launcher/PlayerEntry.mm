@@ -2,16 +2,47 @@
 #import "ReadSettings.h"
 #import "HangReports.h"
 #import "ManagedFrames.h"
+#import "SteamStartup.h"
+#include <atomic>
 #include <climits>
 #include <fcntl.h>
 #include <memory>
 #include <new>
 #include <strings.h>
+#include <sysexits.h>
 #include <unistd.h>
 
 int PlayerMain(int argc, const char *argv[]);
 
 static const char option[] = "-max-async-pso-job-count";
+
+static bool ProductionPlayer() {
+    return [NSBundle.mainBundle.bundleIdentifier isEqualToString:FOY_PLAYER_ID];
+}
+
+static void ReportSteamProblem(FOYSteamProblem problem) {
+    fprintf(stderr, "FOY: %s Sign in to Steam for Mac and reopen the game.\n",
+            problem == FOYSteamInitFailed ? "Steam initialization failed." : "Steam is not running.");
+    if (![NSThread isMainThread]) return;
+    for (NSString *arg in NSProcessInfo.processInfo.arguments) {
+        NSString *flag = arg.lowercaseString;
+        if ([flag hasPrefix:@"--"]) flag = [flag substringFromIndex:1];
+        if ([flag isEqual:@"-batchmode"] || [flag isEqual:@"-nographics"] ||
+            [flag isEqual:@"-silent-crashes"]) return;
+    }
+    FOYShowSteamProblem(problem);
+}
+
+// Steamworks.NET calls this on the failure path only. The game owns shutdown.
+extern "C" __attribute__((visibility("default")))
+void FOYSteamInitializationFailed(void) {
+    static std::atomic_flag shown = ATOMIC_FLAG_INIT;
+    @autoreleasepool {
+        if (!ProductionPlayer() || shown.test_and_set()) return;
+        FOYStopHangReports();
+        ReportSteamProblem(FOYSteamInitFailed);
+    }
+}
 
 static bool HasJobLimit(int argc, const char *argv[]) {
     const size_t length = sizeof(option) - 1;
@@ -45,6 +76,12 @@ static bool LoadOptions() {
 }
 
 int main(int argc, const char *argv[]) {
+    @autoreleasepool {
+        if (ProductionPlayer() && !FOYSteamRunning()) {
+            ReportSteamProblem(FOYSteamNeededByPlayer);
+            return EX_UNAVAILABLE;
+        }
+    }
     bool prewarm = LoadOptions();
     struct StopMonitor { ~StopMonitor() { FOYStopHangReports(); } } stop;
     if (!prewarm || argc < 1 || argc > INT_MAX - 2 || HasJobLimit(argc, argv))

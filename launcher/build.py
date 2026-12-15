@@ -78,9 +78,9 @@ def build(output):
         contents = app / "Contents"
         binary = contents / "MacOS" / EXE
         binary.parent.mkdir(parents=True)
-        compile_program(binary, "Launcher.m", ["AppKit"])
+        compile_program(binary, "Launcher.m", ["AppKit"], extra=[HERE / "SteamStartup.m"])
         info = dict(CFBundleExecutable=EXE, CFBundleIdentifier=IDENTIFIER, CFBundleName="FOY Launcher",
-                    CFBundlePackageType="APPL", CFBundleVersion="1", CFBundleShortVersionString="1.0",
+                    CFBundlePackageType="APPL", CFBundleVersion="2", CFBundleShortVersionString="1.1",
                     NSPrincipalClass="NSApplication", NSHighResolutionCapable=True, LSMinimumSystemVersion="11.0")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         subprocess.run(["codesign", "--force", "--timestamp=none", "-s", "-", app], check=True)

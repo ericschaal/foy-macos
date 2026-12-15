@@ -21,8 +21,20 @@ int main(void) {
 }
 #else
 #import <AppKit/AppKit.h>
+#import "SteamStartup.h"
 #define CHECK(...) do { if (!(__VA_ARGS__)) { fprintf(stderr, "Launcher UI check failed at %d\n", __LINE__); \
     exit(1); } } while (0)
+
+// Keep launcher tests independent of the real Steam client and account.
+static BOOL clientRunning;
+static int prompts;
+
+BOOL FOYSteamRunning(void) { return clientRunning; }
+
+void FOYShowSteamProblem(FOYSteamProblem problem) {
+    CHECK(problem == FOYSteamNeededByLauncher);
+    ++prompts;
+}
 
 static void Choose(NSPopUpButton *menu, NSString *value) {
     NSInteger index = [menu indexOfItemWithRepresentedObject:value];
@@ -104,8 +116,43 @@ static void Exercise(void) {
     [prewarm performClick:nil];
     [reports performClick:nil];
     [buttons[@"Play"] performClick:nil];
+    CHECK(prompts == 1 && buttons[@"Play"].enabled && buttons[@"Save"].enabled);
+    CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
+    CHECK([aa.selectedItem.representedObject isEqual:@"taa"] &&
+          prewarm.state == NSControlStateValueOn && reports.state == NSControlStateValueOn);
+    CHECK(![NSFileManager.defaultManager fileExistsAtPath:
+             [Fixture() URLByAppendingPathComponent:@"arguments.json"].path]);
+    clientRunning = YES;
+    [buttons[@"Play"] performClick:nil];
 }
 
+#ifdef FOY_OFFSCREEN
+#define main LauncherMain
+#import "Launcher.m"
+#undef main
+
+@interface TestLauncher : Launcher
+@property int launches;
+@end
+@implementation TestLauncher
+- (void)openPlayer:(NSURL *)player {
+    CHECK([player.lastPathComponent isEqual:FOY_NAME @".app"]);
+    _launches++;
+}
+@end
+
+int main(void) {
+    @autoreleasepool {
+        [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        TestLauncher *test = [TestLauncher new];
+        NSWindow *window = [test buildWindow];
+        CHECK(!window.visible);
+        Exercise();
+        CHECK(!window.visible && prompts == 1 && test.launches == 1);
+    }
+    return 0;
+}
+#else
 __attribute__((constructor)) static void OnLaunch(void) {
     @autoreleasepool {
         [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification
@@ -116,4 +163,5 @@ __attribute__((constructor)) static void OnLaunch(void) {
             }];
     }
 }
+#endif
 #endif

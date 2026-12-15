@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "Settings.h"
+#import "SteamStartup.h"
 
 static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     [menu addItemWithTitle:label];
@@ -8,6 +9,8 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
 
 @interface Launcher : NSObject <NSApplicationDelegate>
 @property BOOL preview;
+- (NSWindow *)buildWindow;
+- (void)openPlayer:(NSURL *)player;
 @end
 
 @implementation Launcher {
@@ -77,13 +80,22 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
         [self status:@"Quit the running game before starting a new session." error:YES];
         return;
     }
+    if (!FOYSteamRunning()) {
+        [self status:@"Sign in to Steam, then return here and click Play." error:YES];
+        FOYShowSteamProblem(FOYSteamNeededByLauncher);
+        return;
+    }
     NSString *error = [_store save:self.selected];
     if (error) { [self status:error error:YES]; return; }
     [self status:@"Opening the game…" error:NO];
     _aa.enabled = _prewarm.enabled = _reports.enabled = _save.enabled = _reset.enabled = _play.enabled = NO;
+    [self openPlayer:_store.player];
+}
+
+- (void)openPlayer:(NSURL *)player {
     NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
     config.allowsRunningApplicationSubstitution = NO;
-    [NSWorkspace.sharedWorkspace openApplicationAtURL:_store.player configuration:config
+    [NSWorkspace.sharedWorkspace openApplicationAtURL:player configuration:config
         completionHandler:^(NSRunningApplication *app, NSError *failure) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (app && !failure) [NSApp terminate:nil];
@@ -102,6 +114,13 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     [appMenu addItemWithTitle:@"Quit FOY Launcher" action:@selector(terminate:) keyEquivalent:@"q"];
     NSApp.mainMenu = bar;
 
+    NSWindow *window = [self buildWindow];
+    [window center];
+    [window makeKeyAndOrderFront:nil];
+    if (_preview) [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:4];
+}
+
+- (NSWindow *)buildWindow {
     NSString *error = nil;
     if (!_preview) {
         NSURL *directory = NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent;
@@ -169,9 +188,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     _play.keyEquivalent = @"\r";
     [self add:_play frame:NSMakeRect(318, 14, 104, 32)];
     [self status:error ?: (_preview ? @"Preview only" : @"Sign in to Steam before playing.") error:error != nil];
-    [_window center];
-    [_window makeKeyAndOrderFront:nil];
-    if (_preview) [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:4];
+    return _window;
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return YES; }

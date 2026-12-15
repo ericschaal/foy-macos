@@ -1,5 +1,6 @@
 """Build the ARM64 Unity entry point. The enclosing app is signed by assemble.py."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -8,26 +9,29 @@ import subprocess
 import tempfile
 
 from converter.files import move_exclusive
+from converter.publish import IDENTIFIER as PLAYER_ID
 from .build import HERE, ROOT, TARGET, compiler
 
 
 UNITY = "@executable_path/../Frameworks/UnityPlayer.dylib"
 OPTION = "-max-async-pso-job-count"
-SOURCES = ("ReadSettings.h", "ReadSettings.m", "PlayerEntry.mm", "Preparation.m",
+SOURCES = ("ReadSettings.h", "ReadSettings.m", "PlayerEntry.mm", "SteamStartup.h", "SteamStartup.m", "Preparation.m",
            "PreparationStore.h", "PreparationStore.m", "ShaderProgress.m", "HangReports.h", "HangReports.m",
            "ManagedFrames.h", "ManagedFrames.m")
-BRIDGE = {"_FOYBeginShaderPreparation", "_FOYShaderPreparationProgress", "_FOYEndShaderPreparation"}
+BRIDGE = {"_FOYBeginShaderPreparation", "_FOYShaderPreparationProgress", "_FOYEndShaderPreparation",
+          "_FOYSteamInitializationFailed"}
 
 
-def _compile(output, player):
-    subprocess.run([*compiler(), HERE / "ReadSettings.m", HERE / "PlayerEntry.mm",
+def _compile(output, player, *, steam="SteamStartup.m"):
+    subprocess.run([*compiler(), "-DFOY_PLAYER_ID=@" + json.dumps(PLAYER_ID),
+                    HERE / "ReadSettings.m", HERE / "PlayerEntry.mm", HERE / steam,
                     HERE / "Preparation.m", HERE / "PreparationStore.m", HERE / "HangReports.m",
                     HERE / "ManagedFrames.m", player, "-lc++",
-                    "-Wl,-export_dynamic", "-framework", "Foundation", "-framework", "Metal",
+                    "-Wl,-export_dynamic", "-framework", "Foundation", "-framework", "Metal", "-framework", "AppKit",
                     "-o", output], check=True)
     symbols = subprocess.check_output(["xcrun", "nm", "-gU", output], text=True)
     if not BRIDGE <= {line.split()[-1] for line in symbols.splitlines() if line.strip()}:
-        raise ValueError("Missing Unity startup preparation exports")
+        raise ValueError("Missing native player startup exports")
 
 
 def _helper(contents, work):
@@ -71,7 +75,7 @@ def _fixture(work):
     binary.parent.mkdir(parents=True)
     (app / "Info.plist").write_bytes(plistlib.dumps(dict(
         CFBundleExecutable=binary.name, CFBundlePackageType="APPL", CFBundleIdentifier="local.foy.entry-test")))
-    _compile(binary, HERE / "EntryFixture.cpp")
+    _compile(binary, HERE / "EntryFixture.cpp", steam="SteamFixture.m")
     cwd = work / "unrelated"
     cwd.mkdir()
     sidecar = work / "foy-fixes.json"
@@ -115,6 +119,23 @@ def _fixture(work):
     check(False)
     sidecar.write_bytes(b'{"prewarm":true,"aa":"taa","version":1}'.ljust(4096))
     check(True, "-screen-width", "1280")
+    # The same executable now identifies as the production player. Both
+    # Steam discovery and the modal UI are stand-ins linked only by this test.
+    (app / "Info.plist").write_bytes(plistlib.dumps(dict(
+        CFBundleExecutable=binary.name, CFBundlePackageType="APPL", CFBundleIdentifier=PLAYER_ID)))
+    for args, code, message, prompts in (
+        ([], os.EX_UNAVAILABLE, "Steam is not running", ["player"]),
+        (["-batchmode"], os.EX_UNAVAILABLE, "Steam is not running", []),
+        (["--silent-crashes"], os.EX_UNAVAILABLE, "Steam is not running", []),
+        (["--fixture-client"], 42, "", []),
+        (["--fixture-client", "--fixture-failure"], 42, "Steam initialization failed", ["init"]),
+        (["--fixture-client", "--fixture-failure", "-NOgraphics"], 42, "Steam initialization failed", []),
+    ):
+        run = subprocess.run([binary, *args], cwd=cwd, capture_output=True, text=True, timeout=10)
+        if (run.returncode != code or message not in run.stderr or run.stdout.splitlines() != prompts
+                or (not message and "FOY:" in run.stderr)):
+            raise RuntimeError(f"Unexpected Steam startup result for fixture {args}: {run.returncode}")
+        checks += 1
     return checks
 
 

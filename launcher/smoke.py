@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Exercise the launcher panel and open a disposable argument recorder on macOS."""
+"""Exercise the launcher panel with a disposable argument recorder or entirely off screen."""
+import argparse
 import json
 from pathlib import Path
 import plistlib
@@ -13,6 +14,9 @@ from build import APP, APP_NAME, EXE, HERE, NAME, ROOT, STEAM_ID, compile_progra
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--offscreen", action="store_true", help="Keep the panel hidden and skip Launch Services")
+    args = parser.parse_args()
     identifier = "local.foy.smoke." + uuid.uuid4().hex
     scratch = ROOT / ".build/launcher"
     scratch.mkdir(parents=True, exist_ok=True)
@@ -25,9 +29,10 @@ def main():
         (folder / "steam_appid.txt").write_text(STEAM_ID + "\n")
         enabled = dict(settings.DEFAULTS, aa="taa", prewarm=True, hang_reports=True)
         settings.write(folder, enabled)
+        panel = ("Smoke.m", ["-DFOY_OFFSCREEN"]) if args.offscreen else ("Launcher.m", [HERE / "Smoke.m"])
         for app, exe, bundle_id, source, extra in (
             (APP_NAME, "FountainOfYouth", identifier, "Smoke.m", ["-DFOY_STUB"]),
-            (APP, EXE, identifier + ".launcher", "Launcher.m", [HERE / "Smoke.m"]),
+            (APP, EXE, identifier + ".launcher", *panel),
         ):
             contents = folder / app / "Contents"
             binary = contents / "MacOS" / exe
@@ -39,12 +44,17 @@ def main():
             subprocess.run(["codesign", "--force", "--timestamp=none", "-s", "-", folder / app], check=True)
         subprocess.run([folder / APP / "Contents/MacOS" / EXE], check=True, timeout=15)
         receipt = folder / "arguments.json"
+        if settings.read(folder) != enabled:
+            raise RuntimeError("Play did not save the selected launcher settings")
+        print("Missing Steam kept the panel open and preserved unsaved settings. Retry passed.")
+        if args.offscreen:
+            if receipt.exists():
+                raise RuntimeError("Offscreen check launched an external player")
+            return
         for _ in range(100):
             if receipt.exists():
                 break
             time.sleep(0.05)
-        if settings.read(folder) != enabled:
-            raise RuntimeError("Play did not save the selected launcher settings")
         if not receipt.is_file() or json.loads(receipt.read_text()) != []:
             raise RuntimeError("Expected the disposable player to start with zero launch arguments")
         previews = Path(tempfile.mkdtemp(prefix="panels-", dir=scratch))
