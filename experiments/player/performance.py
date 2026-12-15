@@ -39,6 +39,11 @@ def _camera(row):
     return result
 
 
+def _scaled(width, height, divisor):
+    """Match the diagnostic player's nearest even Retina window size."""
+    return tuple(max(2, 2 * ((v * 3 + divisor) // (divisor * 2))) for v in (width, height))
+
+
 def _window(row, index, original, previous, matrix, temporal):
     display = _display(row)
     if (type(row["index"]) is not int or row["index"] != index
@@ -48,9 +53,9 @@ def _window(row, index, original, previous, matrix, temporal):
     width, height = original["width"], original["height"]
     allowed = {(width, height)}
     if not temporal and index >= (2 if matrix else 1):
-        allowed = {(width * 3 // 4, height * 3 // 4)}
+        allowed = {_scaled(width, height, 4)}
         if width <= 1280 and height <= 720:
-            allowed.add((width * 3 // 2, height * 3 // 2))
+            allowed.add(_scaled(width, height, 2))
     if (display["width"], display["height"]) not in allowed:
         raise ValueError("resolution")
     camera = {key: row.get(key) for key in ("travel", "turn", "fov_delta")}

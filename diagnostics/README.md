@@ -324,7 +324,10 @@ The test temporarily removes the frame cap and disables VSync. It records
 30 seconds after five seconds of warmup for each combination of two
 resolutions and anti-aliasing off or FXAA. The first pair uses the original
 window. The second pair requests 1080p from 720p, with a fallback to 540p
-if the display cannot accommodate it. Camera movement or a loss of focus
+if the display cannot accommodate it. Scaled dimensions are rounded to the
+nearest even pixel count before requesting a window, so they also fit
+whole points on a 2× Retina display. Any other size invalidates the run.
+Camera movement or a loss of focus
 invalidates the run, including a single timing window. The report retains
 the measurements for diagnosis and checks that settings were restored.
 Use `--performance single` to retain one resolution and AA setting or
@@ -377,7 +380,8 @@ The larger run passed `-screen-width 3456 -screen-height 1928` to the
 windowed diagnostic player with the same observer and analyzer as
 `--performance compare`. Use the sizes Unity actually reports. One
 earlier Retina resize rounded an odd height up by one pixel. The observer
-rejected that comparison.
+rejected that comparison. A repeat at 3456 × 1924 reproduced the change
+from 1443 to 1444. The new observer requests 1444 directly.
 
 A separate 3456 × 1928 comparison averaged 57.91 FPS over 1,738 FXAA
 frames and 56.83 FPS over 1,705 TAA frames. Every TAA frame advanced

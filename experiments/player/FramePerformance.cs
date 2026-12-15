@@ -142,6 +142,14 @@ namespace FoyDiagnostics
             return false;
         }
 
+        // A Retina window can round an odd pixel dimension to a whole point.
+        // Request the nearest even size up front. Still reject other resizes.
+        static int ScaledDimension(int value, int divisor) =>
+            Math.Max(2, 2 * ((value * 3 + divisor) / (divisor * 2)));
+
+        void WarmScaled(int divisor) =>
+            WarmPerformance(ScaledDimension(originalWidth, divisor), ScaledDimension(originalHeight, divisor));
+
         void WarmPerformance(int width, int height)
         {
             perf = PerfPhase.Warming;
@@ -266,7 +274,7 @@ namespace FoyDiagnostics
                 if (now - requestedAt > 3)
                 {
                     if (sampleIndex > 0 && wantedWidth > originalWidth)
-                        WarmPerformance(originalWidth * 3 / 4, originalHeight * 3 / 4);
+                        WarmScaled(4);
                     else StopHost("performance_display");
                 }
                 return;
@@ -341,8 +349,7 @@ namespace FoyDiagnostics
             {
                 ++sampleIndex;
                 bool larger = originalWidth <= 1280 && originalHeight <= 720;
-                int divisor = larger ? 2 : 4;
-                WarmPerformance(originalWidth * 3 / divisor, originalHeight * 3 / divisor);
+                WarmScaled(larger ? 2 : 4);
                 return;
             }
             perf = PerfPhase.Restoring;

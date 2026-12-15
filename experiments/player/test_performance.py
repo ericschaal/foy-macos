@@ -59,6 +59,20 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(result["comparison"]["lower"], [960, 540])
         self.assertEqual(result["comparison"]["higher"], [1280, 720])
 
+    def test_retina_probe_requests_even_sizes_and_rejects_near_misses(self):
+        for original, scaled in [((3456, 1924), (2592, 1444)), ((1278, 718), (1918, 1078)),
+                                 ((1278, 718), (958, 538))]:
+            with self.subTest(original=original, scaled=scaled):
+                rows = trace(True)
+                for i in (0, 1, 3):
+                    rows[i].update(width=original[0], height=original[1])
+                rows[2].update(width=scaled[0], height=scaled[1])
+                result = performance_report(rows, compare=True)
+                self.assertTrue(result["ok"], result.get("reason"))
+                for offset in (-2, -1, 1, 2):
+                    rows[2]["height"] = scaled[1] + offset
+                    self.assertFalse(performance_report(rows, compare=True)["ok"])
+
     def test_comparison_rejects_camera_movement_even_when_fps_is_available(self):
         for key in ("travel", "turn", "fov_delta"):
             rows = trace(True)
