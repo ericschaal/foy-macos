@@ -1,6 +1,7 @@
 // Opt-in timing of an already playable, isolated diagnostic world.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using UnityEngine;
 using UnityEngine.Rendering.PostProcessing;
@@ -34,6 +35,60 @@ namespace FoyDiagnostics
         Quaternion referenceRotation;
         float referenceFov, maxTravel, maxAngle, maxFov;
         bool referenceReady;
+        readonly bool captureMetal = Environment.GetEnvironmentVariable("FOY_PROBE_METAL_FRAME") == "1";
+        int captureFrame = -1;
+        string captureDisplay;
+        bool capturingMetal, metalCancelled;
+
+        void EndMetalFrame()
+        {
+            if (!capturingMetal) return;
+            capturingMetal = false;
+            UnityEngine.Apple.FrameCapture.EndCapture();
+        }
+
+        // Called only after ReadyForPlay verifies a private, single-player host.
+        // The built-in renderer submits multiple buffers per displayed frame.
+        // Bracket two Updates so the trace includes a complete post stack.
+        bool CheckMetalFrame()
+        {
+            string path = Path.Combine(directory, "frame.gputrace");
+            if (metalCancelled) { StopHost("metal_capture_interrupted"); return false; }
+            if (captureFrame >= 0)
+            {
+                if (capturingMetal || Time.frameCount - captureFrame < 4) return false;
+                if (!Directory.Exists(path))
+                {
+                    if (Now - requestedAt > 20) StopHost("metal_capture_missing");
+                    return false;
+                }
+                Emit("metal_frame", captureDisplay);
+                return true;
+            }
+            if (!reload || !Application.isFocused || screenshots ||
+                SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Metal ||
+                File.Exists(path) || Directory.Exists(path))
+            {
+                StopHost("metal_capture_context");
+                return false;
+            }
+            try
+            {
+                if (!UnityEngine.Apple.FrameCapture.IsDestinationSupported(
+                    UnityEngine.Apple.FrameCaptureDestination.GPUTraceDocument))
+                {
+                    StopHost("metal_capture_unsupported");
+                    return false;
+                }
+                requestedAt = Now;
+                captureFrame = Time.frameCount;
+                captureDisplay = PerformanceDisplay();
+                UnityEngine.Apple.FrameCapture.BeginCaptureToFile(path);
+                capturingMetal = true;
+            }
+            catch (Exception) { StopHost("metal_capture_failed"); }
+            return false;
+        }
 
         static string PerformanceDisplay() =>
             $"\"width\":{Screen.width},\"height\":{Screen.height},\"mode\":{(int)Screen.fullScreenMode}," +
@@ -46,6 +101,7 @@ namespace FoyDiagnostics
 
         bool CheckPerformance()
         {
+            if (captureMetal) return CheckMetalFrame();
             if (performanceMode != "1" && performanceMode != "compare" &&
                 performanceMode != "matrix" && !TemporalPerformance) return true;
             if (perf != PerfPhase.Idle) return perf == PerfPhase.Complete;
@@ -132,6 +188,12 @@ namespace FoyDiagnostics
 
         void CancelPerformance()
         {
+            if (capturingMetal)
+            {
+                metalCancelled = true;
+                try { EndMetalFrame(); }
+                catch (Exception) { }
+            }
             if (perf == PerfPhase.Idle || perf == PerfPhase.Complete || perf == PerfPhase.Cancelled) return;
             perf = PerfPhase.Cancelled;
             RestorePerformance();
@@ -140,6 +202,16 @@ namespace FoyDiagnostics
 
         void TickPerformance()
         {
+            if (capturingMetal)
+            {
+                if (!Application.isFocused || PerformanceDisplay() != captureDisplay)
+                {
+                    CancelPerformance();
+                    StopHost("metal_capture_interrupted");
+                    return;
+                }
+                if (Time.frameCount - captureFrame >= 2) EndMetalFrame();
+            }
             if (perf == PerfPhase.Idle || perf == PerfPhase.Complete) return;
             if (perf == PerfPhase.Cancelled)
             {

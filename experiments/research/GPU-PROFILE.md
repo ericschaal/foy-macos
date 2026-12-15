@@ -1,0 +1,67 @@
+# Profiling the Mac player with Metal
+
+Use the full checkout, a signed diagnostic player and a quicksave in its
+disposable profile. Follow the [private host setup](../../diagnostics/README.md)
+first. Quit the playable app. The diagnostic host uses Steam and a real private
+room. Never share raw traces, shader sources, screenshots or logs.
+
+## Capture and replay
+
+1. Run `python experiments/player/host.py --reload --metal-frame`. Keep the
+   window focused at a fixed size. This mode runs alone. It requires 10 GiB
+   free for a local trace and working space. The observer brackets two
+   Unity updates because the built-in renderer submits multiple command
+   buffers per update. It cancels if focus or display settings change.
+2. Check the host status, the `metal_frame` result and error counts by phase.
+   The [known loading and shutdown errors](../../diagnostics/ERRORS.md) still
+   fail the strict host check. Look in the private run directory for
+   `frame.gputrace`. Verify the draw sequence, camera and complete final
+   pass in Xcode. A partial frame can omit the post-processing stack.
+3. With Xcode's GPU debugger selected, read an existing embedded profile.
+   Set `TRACE` to the local package. Use the symbol file from the same
+   conversion, or omit `--symbols` to keep anonymous pipeline labels.
+
+```sh
+python experiments/player/metal_profile.py "$TRACE" --embedded 0 \
+    --symbols .build/graphics/symbols.json --shader-stats
+```
+
+Omit `--embedded 0` for a new overlapping replay on a temporary APFS clone.
+The helper terminates only the session it creates. If a replay fails or
+returns a zero-duration timeline, inspect the capture in Xcode. Some
+multi-frame captures caused replay-service crashes in testing. A successful
+load alone is insufficient to report shader costs.
+
+The report ranks pipelines by attributed cost. `uses` counts the debugger's
+invocations, not pixels. `--shader-stats` requests each stage's instruction,
+texture and register counts, including spills outside the top 15 rows.
+The reader checks the stage, use count and rounded cost against the original
+table. Per-shader percentages are not additive durations. Never compare two
+whole-replay timings without checking the workload.
+
+## M5 Pro, 15 December 2026
+
+One 3456 × 1928 Ultra replay took 15.7967 ms with 3 of 20 cores sampled.
+It covered 333 encoders, 1,866 commands and 228 shader entries. Xcode
+reported 62.53 GiB/s read and 44.15 GiB/s write bandwidth.
+
+| Pipeline group | Sampled cost | Busiest program |
+| --- | ---: | --- |
+| Ambient occlusion | 35.76% | 23.77% across 16 draws, 51 texture reads, 98 temporary registers |
+| Selection distance | 8.28% | 3 compute dispatches, 9 reads and one write |
+| Temporal AA | 4.90% | 10 reads and 27 temporary registers |
+| Combined post effects | 3.64% | 9 reads and 29 temporary registers |
+
+Only one shader reported spills in this frame, an exposure kernel with
+320 spilled bytes and 0.09% attributed cost. A different scene had a
+terrain fragment with 64 spilled bytes. Profile the scene of interest.
+
+An experiment returned early when a whole SIMD group would be discarded.
+It preserved the tested pixels but ran 0.5–3.3% slower across six coverage
+patterns with 40 interleaved pairs each. The converter keeps the original
+discard semantics. No precision, sampling rate or quality setting changed.
+
+For throughput, run the [separate frame timing probes](../../diagnostics/README.md#resolution-scaling-on-ultra)
+without Metal capture or validation. Check the dimensions Unity reports,
+active AA, focus, camera stability, timing coverage and restoration. Record
+host and guest counts, preset and memory policy. Keep M1 measurements separate.

@@ -7,7 +7,7 @@ import unittest
 
 from .host import (LOW_SETTINGS, check_flicker, check_lighting, check_shadow_study, check_temporal,
                    controller_report, evaluate, gameplay_metrics, memory_report, pad_report, phase_counts,
-                   parse_args, prepare_low_memory, verify_profile, walk_report)
+                   has_metal_frame, parse_args, prepare_low_memory, verify_profile, walk_report)
 from compatibility.metal_log import Validation
 
 
@@ -18,6 +18,32 @@ class PrivateProfileTests(unittest.TestCase):
         self.base = Path(temp.name).resolve()
         self.root = self.base / "profile"
         self.slot = self.root / "saves_coop" / "Slot1" / "quick"
+
+    def test_metal_frame_is_separate_from_timing_and_other_interventions(self):
+        import contextlib
+        from io import StringIO
+        flags = ["--reload", "--metal-frame"]
+        self.assertTrue(parse_args(flags).metal_frame)
+        self.assertTrue(parse_args(flags + ["--low-memory"]).metal_frame)
+        for args in (["--metal-frame"], flags + ["--validate"], flags + ["--performance", "single"],
+                     flags + ["--walk"], flags + ["--capture"], flags + ["--check-taa", "apply"]):
+            with self.subTest(args=args), contextlib.redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                parse_args(args)
+
+    def test_metal_frame_requires_one_event_and_a_nonempty_local_capture(self):
+        data = [dict(event="metal_frame", width=1920, height=1080)]
+        path = self.base / "frame.gputrace" / "capture"
+        path.parent.mkdir()
+        self.assertFalse(has_metal_frame(self.base, data))
+        path.touch()
+        self.assertFalse(has_metal_frame(self.base, data))
+        path.write_bytes(b"fixture")
+        self.assertTrue(has_metal_frame(self.base, data))
+        for bad in ([], data * 2, [dict(data[0], height=0)]):
+            self.assertFalse(has_metal_frame(self.base, bad))
+        path.rename(self.base / "elsewhere")
+        path.symlink_to(self.base / "elsewhere")
+        self.assertFalse(has_metal_frame(self.base, data))
 
     def test_dive_can_validate_but_needs_an_isolated_reload(self):
         import contextlib

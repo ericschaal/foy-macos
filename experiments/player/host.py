@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -466,10 +467,25 @@ def pad_report(events):
     return dict(ok=passed, late_sampled=late is not None, **response)
 
 
+def valid_metal_frame(metal_frame, reload, **options):
+    allowed = {"seconds", "play_seconds", "low_memory"}
+    return not metal_frame or reload and not any(v for k, v in options.items() if k not in allowed)
+
+
+def has_metal_frame(directory, events):
+    frames = [e for e in events if e["event"] == "metal_frame"]
+    path = directory / "frame.gputrace" / "capture"
+    return (len(frames) == 1 and all(type(frames[0].get(k)) is int and frames[0][k] > 0
+                                     for k in ("width", "height"))
+            and path.resolve() == path.absolute() and path.is_file() and path.stat().st_size > 0)
+
+
 def run(seconds, reload, capture, validate=False, look=False, low_memory=False, play_seconds=12, flicker=False,
         performance=None, temporal=False, lighting=False, shadow_study=False, controllers=False, pad_test=False,
         shadow_trace=False, check_taa=None, trace_errors=False, warm_timing=False, prepare_shaders=False,
-        underwater=False, walk=False):
+        underwater=False, walk=False, metal_frame=False):
+    if not valid_metal_frame(**locals()):
+        raise ValueError("--metal-frame requires an isolated reload without other tests")
     if not valid_route(**locals()):
         raise ValueError("Use --underwater or --walk with --reload alone. Walking requires at least 45 seconds of play.")
     if not valid_override_mode(**locals()):
@@ -479,6 +495,8 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
         raise RuntimeError("Cannot confirm that the game is closed. Skipping the private host test.")
     root = Path.home() / "Library/Application Support" / identifier
     verify_profile(root, reload)
+    if metal_frame and shutil.disk_usage(BUILD).free < 10 * 1024**3:
+        raise RuntimeError("Allow 10 GiB of free space for the Metal trace and its working files")
     if low_memory:
         prepare_low_memory(root, reload)
     if check_taa:
@@ -494,6 +512,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                FOY_PROBE_WALK="1" if walk else "0",
                FOY_PROBE_CHECK_TAA=check_taa or "",
                FOY_PROBE_TRACE_ERRORS="1" if trace_errors else "0",
+               FOY_PROBE_METAL_FRAME="1" if metal_frame else "0",
                FOY_PROBE_WARM_TIMING="1" if warm_timing else "0",
                FOY_PROBE_FLICKER="1" if flicker else "0",
                FOY_PROBE_TEMPORAL="1" if temporal else "0",
@@ -503,6 +522,8 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                FOY_PROBE_PERFORMANCE=("1" if performance == "single" else performance or ""),
                FOY_PROBE_PLAY_SECONDS=str(play_seconds),
                FOY_PROBE_SCREENSHOTS="1" if capture else "0")
+    if metal_frame:
+        env["MTL_CAPTURE_ENABLED"] = "1"
     if validate:
         env.update(ENVIRONMENT)
         env["FOY_PROBE_SHADOWS"] = "1"
@@ -520,6 +541,8 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
     path = directory / "events.jsonl"
     events = [json.loads(row) for row in path.read_text().splitlines()] if path.is_file() else []
     tests = evaluate(events, version, reload, validate=validate, look=look)
+    if metal_frame:
+        tests["metal_frame"] = has_metal_frame(directory, events)
     metrics = gameplay_metrics(events)
     keys = ("width", "height", "preset", "mip_limit", "vsync", "target_fps", "shadows_m", "textures")
     display = [{key: e[key] for key in keys if key in e} for e in events if e["event"] == "display"]
@@ -614,6 +637,8 @@ def parse_args(argv=None):
     parser.add_argument("--reload", action="store_true", help="Reload this test profile's quicksave")
     parser.add_argument("--seconds", type=int, default=190, help="In-game timeout in seconds")
     parser.add_argument("--capture", action="store_true", help="Keep local game frames in the private logs directory")
+    parser.add_argument("--metal-frame", action="store_true",
+                        help="Save a private Xcode GPU trace of one gameplay frame during --reload")
     parser.add_argument("--trace-errors", action="store_true",
                         help="Observe managed error callers, ocean readiness and controller lifetime")
     parser.add_argument("--walk", action="store_true",
@@ -639,6 +664,8 @@ def parse_args(argv=None):
     parser.add_argument("--performance", choices=("single", "compare", "matrix", "temporal"),
                         help="Time uncapped private gameplay")
     args = parser.parse_args(argv)
+    if not valid_metal_frame(**vars(args)):
+        parser.error("--metal-frame requires --reload without other tests or captures")
     if not valid_route(**vars(args)):
         parser.error("Use --underwater or --walk with --reload alone. Walking requires at least 45 seconds of play.")
     if args.prepare_shaders and not args.warm_timing:

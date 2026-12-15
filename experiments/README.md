@@ -7,6 +7,7 @@ as your working directory.
 | Area | Purpose | Where to start |
 | --- | --- | --- |
 | `player/` | Instrument a separate app under `.build/test` with a dedicated save root | [Private player and co-op tests](../diagnostics/README.md) |
+| `player/metal_profile.py` | Read a local Xcode trace, rank pipelines and inspect shader counters | [GPU profiling](research/GPU-PROFILE.md) |
 | `renderer/` | Exercise isolated scenes, water and warmup in `.build/renderlab` | [Island viewer](../diagnostics/VIEWER.md) |
 | `research/` | Inspect historical approaches and reproduce early probes | [Porting notes](research/PORTING.md), [framework survey](research/FRAMEWORKS.md), [shader experiments](research/SHADERS.md) |
 
