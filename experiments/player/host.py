@@ -14,7 +14,7 @@ import tempfile
 if __package__:
     from .lobby import BUILD, TEST, check_bundle
 else:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from lobby import BUILD, TEST, check_bundle
 from compatibility.metal_log import ENVIRONMENT, Validation
 
@@ -390,7 +390,7 @@ def check_shadow_trace(events, directory, temporal=False):
         if [e["i"] for e in group] != list(range(4)) or any(min(e["atlas"], e["height"]) <= 0 for e in group):
             return False
         try:
-            from diagnostics.shadow_trace import verify_trace
+            from experiments.player.shadow_trace import verify_trace
             verify_trace(directory / name, row["width"], row["height"], row["count"])
         except (OSError, ValueError, TypeError, KeyError):
             return False
@@ -578,13 +578,13 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
         tests["walk"] = report["walk"]["ok"]
         report["ok"] &= tests["walk"]
     if underwater:
-        from diagnostics.underwater import underwater_report
+        from experiments.player.underwater import underwater_report
         report["underwater"] = underwater_report(events, directory)
         tests["underwater"] = report["underwater"]["ok"]
         report["ok"] &= tests["underwater"]
     if warm_timing:
         from converter import settings
-        from diagnostics.warm_timing import warm_timing_report, warmup_report
+        from experiments.player.warm_timing import warm_timing_report, warmup_report
         timing = warm_timing_report(events, reload=reload)
         warm = warmup_report(events, enabled=prepare_shaders or settings.read(TEST).get("prewarm", False),
                             prepare=prepare_shaders)
@@ -594,7 +594,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
         tests["warm_timing"] = timing["ok"]
         report["ok"] &= timing["ok"] and warm["ok"]
     if performance:
-        from diagnostics.performance import performance_report
+        from experiments.player.performance import performance_report
         comparison = performance_report(events, compare=performance == "compare", matrix=performance == "matrix",
                                         temporal=performance == "temporal")
         report["performance"] = comparison

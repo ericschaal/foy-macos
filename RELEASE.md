@@ -16,9 +16,9 @@ same source. The launcher and game checks are independent.
 | Conversion | Build 26728037 passed the 228-file inventory. The signed player contains seven native binaries with ARM64 support and macOS deployment targets at or below 11. | Repeat on an 8 GB M1. |
 | Compact memory | Two [720p Low host runs](diagnostics/README.md#compact-memory-measurements) with TAA and hang reports peaked at 6.85–6.86 GiB on the M5 Pro. | Measure pressure and swap during longer travel with a guest on an 8 GB M1. |
 | Metal | 25,522 distinct packed programs compiled. All 27,033 requested stage pairs linked. 126 game and 36 Unity compute records compiled. Dispatch, Crest and FFT checks passed. | Three particle fragments have no exact vertex match. Exercise mesh instancing in live scenes. [Details](graphics/README.md#pipeline-linking) |
-| Shader warmup | The [first enabled host run](diagnostics/README.md#measuring-shader-warmup) submitted all 1,702 entries before multiplayer in 42.418 s. The repeat used 0.347 s. The progress helper was visible above the Unity player. The [five-launch sequence](renderer/README.md#measurements-with-the-complete-list) confirmed coverage across all islands. | Measure first-use frames on a new installation and a physical M1. Cache retention depends on the device. |
+| Shader warmup | The [first enabled host run](diagnostics/README.md#measuring-shader-warmup) submitted all 1,702 entries before multiplayer in 42.418 s. The repeat used 0.347 s. The progress helper was visible above the Unity player. The [five-launch sequence](diagnostics/VIEWER.md#measurements-with-the-complete-list) confirmed coverage across all islands. | Measure first-use frames on a new installation and a physical M1. Cache retention depends on the device. |
 | Underwater | All eight [camera views](diagnostics/README.md#underwater-camera) passed at Low 720p and Ultra 1080p with Metal validation. The seabed retained scene detail before fog. | Check swimming, waterline crossings, day and night on an M1 and compare with Windows. |
-| Visual checks | Both normal and low-memory viewer tours passed all 14 views. The clear-water controls passed. | The strict ocean test failed with one exposed pixel in 108 live frames and ten in 16 extreme displacement frames. No aligned line was measured. Keep the zero-gap test. [Method](renderer/README.md#ocean-coverage) |
+| Visual checks | Both normal and low-memory viewer tours passed all 14 views. The clear-water controls passed. | The strict ocean test failed with one exposed pixel in 108 live frames and ten in 16 extreme displacement frames. No aligned line was measured. Keep the zero-gap test. [Method](diagnostics/VIEWER.md#ocean-coverage) |
 | TAA | A private Mac host retained active temporal jitter, motion vectors and depth after applying Off, resizing from 1280 × 720 to 1600 × 900 and back, and restarting. The underlying AA field stayed Off. | Check more camera transitions, resolutions and fast pans on M1. [Procedure](diagnostics/README.md#verifying-the-persistent-taa-override) |
 | Presets | [Paired private host runs](diagnostics/README.md#changing-presets-with-and-without-taa) matched the game’s saved choices and live graphics values across Low, High, Ultra, manual FXAA and Low again. Only the effective AA changed. | These runs used the game's settings API. Check the actual menu with mouse and controller. |
 | Launcher | Synthetic settings tests cover AA, shader warmup, hang reports, conflicting edits and upgrade from earlier display preferences. The [AppKit smoke test](launcher/README.md#developer-checks) exercises Restore Defaults, Save and Play. A separate native fixture checks Unity argument forwarding. | Compare saved graphics settings after reopening from both Finder and the launcher. |
@@ -55,7 +55,7 @@ export FOY_GAME_DIR="/path/to/Windows install"
    launcher remain. Use `--reset --memory game --no-launcher` on another
    conversion to exercise the defaults. Run `rollback` with the same `-o`
    and check that the previous choices return.
-3. In an isolated test profile, run the [viewer](renderer/README.md), the
+3. In an isolated test profile, run the [viewer](diagnostics/VIEWER.md), the
    [private host checks](diagnostics/README.md) and the [Windows join
    matrix](diagnostics/CROSSPLAY.md). Preserve only sanitized outcomes
    outside the development machine. Room codes, account identifiers, save
@@ -70,6 +70,28 @@ export FOY_GAME_DIR="/path/to/Windows install"
    fetch pinned dependencies. For an offline rebuild, preserve the local
    dependency cache. Preserve the previous working app until the new one
    passes manual checks.
+
+## Developer checks
+
+The normal conversion validates the source installation, native components, managed
+packages and co-op data. The optional suites also exercise the private
+observer and the graphics-only viewer. Run them in a full checkout.
+
+```sh
+.build/venv/bin/python -B tools/test_source.py --experiments
+.build/venv/bin/python -B -m experiments.check
+```
+
+The first command needs only the Python environment. The second requires
+the Windows input and a matching conversion. Set `FOY_CANDIDATE_DIR` to
+the output directory if it differs from `out/`. Neither command starts
+Unity or connects to a lobby.
+
+Use `git archive` for the production source package. Git excludes the
+experimental tree. Test the unpacked package with `./foy test --offline`
+when the dependency cache is present, or use `tools/test_source.py` with
+an existing Python environment. Keep the game and build cache outside
+the archive.
 
 ## Supporting another build
 

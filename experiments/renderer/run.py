@@ -16,9 +16,9 @@ else:
     import check_water
 from compatibility.metal_log import ENVIRONMENT
 
-BUILD = Path(__file__).resolve().parents[1] / ".build"
+BUILD = Path(__file__).resolve().parents[2] / ".build"
 LAB = BUILD / "renderlab/FOY Render Test.app"
-VIEWER = BUILD.parent / "out/FOY Island Viewer.app"
+VIEWER = BUILD / "renderlab/FOY Island Viewer.app"
 
 
 def executable(bundle):
@@ -68,9 +68,9 @@ def main():
     launch_options = ()
     if args.warmup_tour:
         from converter.settings import PREPARE_ARGS
-        from renderer.warmup_plan import trial_settings
+        from experiments.renderer.warmup_plan import trial_settings
         if not (LAB / "Contents/Resources/FOYWarmup.tsv").is_file():
-            parser.error("Build with renderer/build.py --warmup-lab first")
+            parser.error("Build with experiments/renderer/build.py --warmup-lab first")
         if args.warmup_tour == "prepare":
             launch_options = PREPARE_ARGS
         policy = trial_settings(LAB.parent, args.warmup_tour in ("on", "sweep"))
@@ -99,8 +99,8 @@ def main():
                                 stdout=console, stderr=subprocess.STDOUT, env=env)
         elapsed = time.monotonic() - start
     if args.warmup_tour:
-        from diagnostics.host import memory_report
-        from renderer.warmup_plan import first_frames, sweep_report
+        from experiments.player.host import memory_report
+        from experiments.renderer.warmup_plan import first_frames, sweep_report
         problems = []
         report = dict(problems=problems, diagnostics=check.logs(directory, problems, require_validation=args.validate))
         report.update(memory_report((directory / "usage.txt").read_text()), wall_seconds=round(elapsed, 3))

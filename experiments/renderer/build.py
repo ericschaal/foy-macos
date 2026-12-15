@@ -8,21 +8,21 @@ import shutil
 import sys
 import tempfile
 
-from mesh_fixture import register_mesh_checks
-from scene import DATA, EFFECTS, ISLANDS, LAB, ROOT, extract
-
-sys.path.insert(0, str(ROOT))
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from experiments.renderer.mesh_fixture import register_mesh_checks
+from experiments.renderer.scene import DATA, EFFECTS, ISLANDS, LAB, ROOT, extract
 from assemble import APP, EXE, clone, run, require
-from diagnostics.install import compile_library
-from renderer.camera_fixture import register_camera, register_resource
-from renderer.companions import Companions
-from renderer.warmup_plan import for_islands
+from tools.compile_fixture import compile_library
+from experiments.renderer.camera_fixture import register_camera, register_resource
+from experiments.renderer.companions import Companions
+from experiments.renderer.warmup_plan import for_islands
 import UnityPy
 
-HERE = ROOT / "renderer"
+HERE = Path(__file__).resolve().parent
 TITLE = "FOY Island Viewer"
 BUNDLE = LAB / "FOY Render Test.app"
-VIEWER = APP.parent / (TITLE + ".app")
+VIEWER = LAB / (TITLE + ".app")
 IDENTIFIER = "local.foy.render-test"
 LIBS = EFFECTS | {"Global", "Boxophobic.Utils.Scripts", "Unity.Jobs", "Unity.Burst", "SCPostEffectsAssembly",
                   "Unity.Burst.Unsafe", "Unity.InputSystem", "Unity.Mathematics",
@@ -178,7 +178,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--island", nargs="+", type=int, choices=ISLANDS, help="Build the selected islands in order")
-    mode.add_argument("--viewer", action="store_true", help="Install all five islands beside the game in out")
+    mode.add_argument("--viewer", action="store_true", help="Build the separate island viewer in .build/renderlab")
     parser.add_argument("--linked-test", action="store_true", help="Link read-only data into the temporary lab")
     parser.add_argument("--warmup-lab", action="store_true", help="Remap the local shader plan into the isolated lab")
     parser.add_argument("--refresh", action="store_true", help="Regenerate the island fixture")

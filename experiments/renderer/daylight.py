@@ -6,8 +6,8 @@ import UnityPy
 from UnityPy.classes import PPtr
 
 from compatibility.managed import generator_for
-from renderer.camera_fixture import _read_script, script_type
-from renderer.scene import ISLANDS
+from experiments.renderer.camera_fixture import _read_script, script_type
+from experiments.renderer.scene import ISLANDS
 
 
 def _curve(curve, hour):

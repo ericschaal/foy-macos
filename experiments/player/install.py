@@ -3,15 +3,18 @@ import argparse
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 
 
-ROOT = Path(__file__).resolve().parents[1]
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+from diagnostics.artifacts import ASSEMBLY, DLL
+from tools.compile_fixture import compile_library
+
 BUILD = ROOT / ".build/diagnostics"
-ASSEMBLY = "FoyDiagnostics"
-DLL = ASSEMBLY + ".dll"
 ENTRY = dict(assemblyName=ASSEMBLY, nameSpace=ASSEMBLY, className="StartupProbe",
              methodName="Boot", loadTypes=1, isUnityClass=False)
 REFS = ("mscorlib", "System", "System.Core", "netstandard", "UnityEngine.CoreModule",
@@ -22,26 +25,15 @@ REFS = ("mscorlib", "System", "System.Core", "netstandard", "UnityEngine.CoreMod
         "com.rlabrecque.steamworks.net")
 
 
-def compile_library(managed, output, source, references, *extras):
-    sdk = subprocess.check_output(["dotnet", "--version"], text=True).strip()
-    versions = subprocess.check_output(["dotnet", "--list-sdks"], text=True)
-    home = next(row.split("[", 1)[1][:-1] for row in versions.splitlines() if row.startswith(sdk + " ["))
-    csc = Path(home) / sdk / "Roslyn/bincore/csc.dll"
-    output.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["dotnet", csc, "-nologo", "-noconfig", "-nostdlib+", "-langversion:9.0",
-                    "-target:library", "-optimize+", "-deterministic+", "-out:" + str(output),
-                    *[f"-r:{managed / (name + '.dll')}" for name in references], source, *extras], check=True)
-
-
 def build(managed):
-    compile_library(managed, BUILD / DLL, ROOT / "diagnostics/StartupProbe.cs", REFS,
-                    ROOT / "diagnostics/PrivateHost.cs", ROOT / "diagnostics/ShadowChecks.cs",
-                    ROOT / "diagnostics/ControllerChecks.cs", ROOT / "diagnostics/ShadowTrace.cs",
-                    ROOT / "diagnostics/FlickerCapture.cs", ROOT / "diagnostics/LightingCapture.cs",
-                    ROOT / "diagnostics/FramePerformance.cs", ROOT / "diagnostics/OverrideChecks.cs",
-                    ROOT / "diagnostics/ErrorTrace.cs", ROOT / "diagnostics/CrestObservation.cs",
-                    ROOT / "diagnostics/EntityChecks.cs", ROOT / "diagnostics/WarmTiming.cs",
-                    ROOT / "diagnostics/UnderwaterChecks.cs", ROOT / "diagnostics/Walking.cs")
+    compile_library(managed, BUILD / DLL, HERE / "StartupProbe.cs", REFS,
+                    HERE / "PrivateHost.cs", HERE / "ShadowChecks.cs",
+                    HERE / "ControllerChecks.cs", HERE / "ShadowTrace.cs",
+                    HERE / "FlickerCapture.cs", HERE / "LightingCapture.cs",
+                    HERE / "FramePerformance.cs", HERE / "OverrideChecks.cs",
+                    HERE / "ErrorTrace.cs", HERE / "CrestObservation.cs",
+                    HERE / "EntityChecks.cs", HERE / "WarmTiming.cs",
+                    HERE / "UnderwaterChecks.cs", HERE / "Walking.cs")
     return (BUILD / DLL).read_bytes()
 
 
@@ -86,7 +78,6 @@ def main():
     parser.add_argument("--check", action="store_true", help="Compile and test manifests without editing any app")
     args = parser.parse_args()
     if args.check and not args.app:
-        sys.path.insert(0, str(ROOT))
         from paths import DATA_NAME, get_game
         source = get_game() / DATA_NAME
         build(source / "Managed")

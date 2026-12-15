@@ -1,8 +1,8 @@
 # Survival: Fountain of Youth on Apple silicon
 
 > **Historical feasibility study.** The native prototype has since reached
-> a private online world. See [the current build and limitations](../README.md)
-> and [the co-op tests](../diagnostics/README.md) for updated results.
+> a private online world. See [the current build and limitations](../../README.md)
+> and [the co-op tests](../../diagnostics/README.md) for updated results.
 
 ## Recommendation
 
@@ -26,7 +26,7 @@ Only standalone shader tests ran. No game process was launched, account accessed
 | All 51 game ComputeShader assets target D3D11 only. Their 125 kernel records contain 126 DXBC program records. None carries an RDEF reflection chunk. | Rebuild bindings from Unity's serialized metadata or compile matching shader source. A vertex/fragment converter alone cannot deliver gameplay. |
 | The separate Resources directory has 51 Shader and 6 ComputeShader assets. Six shaders in unity default resources include Metal. All 45 in unity_builtin_extra are D3D11-only. | Obtain matching Mac engine resources. Check object IDs and references before replacing either file. The default resources file itself reports 2022.3.6f1, while the game files report 2022.3.7f1. |
 
-[Build inventory](../build-inventory.json) contains the hashes, scene list, native imports, asset names, object IDs, thread groups and counts. Its “game” category means outside the engine Resources directory, including bundled third-party and stock effects. Counts show what shipped, not how many variants run during play.
+[Build inventory](../../build-inventory.json) contains the hashes, scene list, native imports, asset names, object IDs, thread groups and counts. Its “game” category means outside the engine Resources directory, including bundled third-party and stock effects. Counts show what shipped, not how many variants run during play.
 
 ## Why Steam and Photon need separate tests
 
@@ -79,9 +79,9 @@ Run from the workspace with Python 3.13. The script reads metadata only and prin
 ```sh
 python3.13 -m venv .venv
 .venv/bin/python -m pip install UnityPy==1.25.4 dnfile==0.18.0 pefile==2024.8.26
-.venv/bin/python research/inspect_build.py game > .build/new-inventory.json
+.venv/bin/python experiments/research/inspect_build.py game > .build/new-inventory.json
 # Optional, with the local path to the matching library
-.venv/bin/python research/inspect_build.py game --steam-library /path/to/libsteam_api.dylib > .build/inventory-with-steam.json
+.venv/bin/python experiments/research/inspect_build.py game --steam-library /path/to/libsteam_api.dylib > .build/inventory-with-steam.json
 ```
 
 The inspector targets this Unity 2022 Windows layout. It counts serialized references, including inactive objects and prefabs. It does not infer reachability, inspect every media stream or replay the manual IL analysis. For a new game update compare the version, hashes, graphics settings, plug-ins and shader inventory, then repeat the Steam and cross-play tests.

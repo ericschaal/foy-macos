@@ -8,18 +8,18 @@ and shadows come from the supplied data. The viewer samples clear daylight
 at a fixed time with a static sky. It omits dynamic weather and some effects
 that require gameplay systems. See [the controls](../README.md#explore-without-steam).
 
-Run these commands from the repository root with the build environment
-active, after assembling the game.
+The viewer requires the full developer checkout. After conversion, run
+these commands from the repository root with the build environment active.
 
 ```sh
-python renderer/build.py --viewer
-python renderer/run.py --viewer
-python renderer/run.py --viewer --low-memory
-python renderer/run.py --viewer --temporal --validate
-python renderer/run.py --viewer --water --validate
+python experiments/renderer/build.py --viewer
+python experiments/renderer/run.py --viewer
+python experiments/renderer/run.py --viewer --low-memory
+python experiments/renderer/run.py --viewer --temporal --validate
+python experiments/renderer/run.py --viewer --water --validate
 ```
 
-The first command signs and verifies a self-contained app under `out/`.
+The first command signs and verifies a self-contained app under `.build/renderlab/`.
 The other commands run actual graphics windows and write new private
 directories under `.build/logs/`. Each run writes a summary, measurements,
 screenshots and Unity logs. Keep the tour window at the requested size.
@@ -32,9 +32,9 @@ shares read-only inputs with the assembled app. Rebuild the lab after any
 change to the source assets and keep them stable while the lab is running.
 
 ```sh
-python renderer/build.py --linked-test --island 6
-python renderer/run.py --island 6 --validate
-python renderer/run.py --water --validate
+python experiments/renderer/build.py --linked-test --island 6
+python experiments/renderer/run.py --island 6 --validate
+python experiments/renderer/run.py --water --validate
 ```
 
 To reproduce a problem between scenes, build just the affected islands
@@ -47,7 +47,7 @@ index and fresh capture.
 ### Shader warmup tour
 
 Build the temporary lab from a conversion with shader warmup support.
-The [remapper](warmup_plan.py) checks the source plan and maps the original
+The remapper in `experiments/renderer/warmup_plan.py` checks the source plan and maps the original
 game scene indices to the chosen lab order. It retains all 1,702 startup
 entries and their exact shader references, including 173 entries with
 no island trigger. The five islands reference 1,529 distinct entries.
@@ -55,10 +55,10 @@ Trigger counts are 699, 790, 757, 777 and 684 in the default order.
 Some combinations occur on multiple islands.
 
 ```sh
-python renderer/build.py --warmup-lab --linked-test
-python -m renderer.run --warmup-tour off --low-memory
-python -m renderer.run --warmup-tour on --low-memory
-python -m renderer.run --warmup-tour prepare --offscreen --low-memory
+python experiments/renderer/build.py --warmup-lab --linked-test
+python -m experiments.renderer.run --warmup-tour off --low-memory
+python -m experiments.renderer.run --warmup-tour on --low-memory
+python -m experiments.renderer.run --warmup-tour prepare --offscreen --low-memory
 ```
 
 These runs use only the lab's own settings file and restore the previous
@@ -82,7 +82,7 @@ budget can expire during catalog loading. The report flags that condition
 and requires a real submission later in the tour.
 
 ```sh
-python -m renderer.run --warmup-tour sweep --low-memory --validate
+python -m experiments.renderer.run --warmup-tour sweep --low-memory --validate
 ```
 
 The **sweep** always runs offscreen. The lab repeats the renderer's
@@ -144,8 +144,8 @@ the low-memory preset and 10.36 GiB on the highest preset. These values
 include the cost of the validation layers.
 
 ```sh
-python renderer/build.py --linked-test --island 8 10
-python renderer/run.py --island 8 10 --cycles 3 --validate
+python experiments/renderer/build.py --linked-test --island 8 10
+python experiments/renderer/run.py --island 8 10 --cycles 3 --validate
 ```
 
 Unity preloads `sharedassetsN.assets` by the scene's build index. When an
@@ -221,4 +221,4 @@ PNGs can supply shapes. `unknown_frames` counts affected frames without
 verified shapes. Their gaps still contribute to the totals.
 
 For an offline reread, pass a completed run directory to
-`python renderer/check_water.py` or `python renderer/check.py --require-meshes`.
+`python experiments/renderer/check_water.py` or `python experiments/renderer/check.py --require-meshes`.

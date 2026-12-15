@@ -253,15 +253,26 @@ uses no Windows player, Wine or Rosetta.
 | CLI and installation | [Commands](converter/cli.py), [pipeline](converter/pipeline.py), [publication](converter/publish.py), [release checks](RELEASE.md) |
 | Platform support | [Unity inputs](runtime.py), [CPU mesh access and M1 checks](compatibility/README.md), [Steamworks.NET](steam/README.md) |
 | Rendering | [MetalPort and HLSLcc forks](graphics/README.md), [TextMesh Pro](text/README.md), [post-processing](postprocessing/README.md) |
-| Input and diagnostics | [Input System](input/README.md), [isolated player](diagnostics/README.md), [renderer lab](renderer/README.md) |
-| Earlier research | [Feasibility](research/PORTING.md), [framework survey](research/FRAMEWORKS.md), [shader experiments](research/SHADERS.md) |
+| Input and diagnostics | [Input System](input/README.md), [co-op audit](diagnostics/CROSSPLAY.md), [hang reports](diagnostics/ERRORS.md#host-freezes) |
+| Developer tools | [Developer checks](RELEASE.md#developer-checks), [viewer](diagnostics/VIEWER.md), [private host](diagnostics/README.md) |
+
+## Production and experiments
+
+The converter, launcher and release checks work without `experiments/`.
+`./foy test --offline` exercises the release sources. Conversion also runs
+the integration checks against the signed candidate, including the offline
+co-op audit and checks for unwanted test code.
+
+A full Git checkout adds the private test player, island viewer and earlier
+research under `experiments/`. Their build products go under `.build/`.
+See [developer checks](RELEASE.md#developer-checks) for the separate suites.
 
 ## Explore without Steam
 
-The optional island viewer is a separate graphics fixture. Build it after
-a default-output conversion using `.build/venv/bin/python renderer/build.py --viewer`.
+In a full checkout, build the optional island viewer after
+a default-output conversion using `.build/venv/bin/python experiments/renderer/build.py --viewer`.
 Set `FOY_GAME_DIR` first for an external Windows input. Open
-`out/FOY Island Viewer.app`. Weather and some gameplay-driven effects are absent.
+`.build/renderlab/FOY Island Viewer.app`. Weather and some gameplay-driven effects are absent.
 
 | Key | Action |
 | --- | --- |

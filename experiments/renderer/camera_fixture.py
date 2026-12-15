@@ -183,7 +183,7 @@ def register_resource(file, key, ptr):
 
 def register_camera(file, source: Path, data: Path):
     """Write viewer metadata and return the PPtr for PlayerSettings.preloadedAssets."""
-    from renderer.daylight import daylight_profile
+    from experiments.renderer.daylight import daylight_profile
 
     generator = generator_for(source, file.unity_version)
     profile, ptr = discover_camera(file, source, generator)

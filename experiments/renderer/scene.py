@@ -7,11 +7,11 @@ import sys
 
 import UnityPy
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 if not __package__:
     sys.path.insert(0, str(ROOT))
 from compatibility.managed import generator_for, managed_node
-from renderer.camera_fixture import POST, script_type
+from experiments.renderer.camera_fixture import POST, script_type
 from paths import DATA_NAME, NAME, get_game
 
 DATA = get_game() / DATA_NAME

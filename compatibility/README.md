@@ -101,7 +101,7 @@ further changes on a second pass. Forty-nine meshes had no identified
 consumer. Code that constructs, replaces or reads meshes dynamically can
 fall outside static analysis.
 
-Run both audits with the build interpreter. The [viewer tour](../renderer/README.md)
+Run both audits with the build interpreter. The [viewer tour](../diagnostics/VIEWER.md)
 also exercises 85 distinct CPU consumers in Unity, including 53 collider
 raycasts, 27 cloth cases, four script reads and one particle simulation.
 

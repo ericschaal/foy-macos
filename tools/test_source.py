@@ -26,8 +26,6 @@ SUBSETS = {
     "compatibility.test_gpui": ("DispatchPlanning",),
     "compatibility.test_managed_mesh": ("StartupCalls", "References"),
     "compatibility.test_mesh_access": ("ConsumerTests",),
-    "renderer.test_camera_fixture": ("ProfileTests",),
-    "renderer.test_companions": ("PermutationTests",),
 }
 
 # Keep the compiler-free shader checks independent of native tool discovery.
@@ -59,24 +57,34 @@ def load_tests(loader, tests, pattern):
         else:
             names.append(module)
     names.extend("vendor.metalport.tests." + case for case in METALPORT)
+    if (ROOT / "experiments/check.py").is_file():
+        from experiments.check import cases
+        names.extend(cases(source_only=True))
     return loader.loadTestsFromNames(names)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("--experiments", action="store_true", help="Also test the optional player and viewer")
     args = parser.parse_args(argv)
+    if args.experiments and not (ROOT / "experiments/check.py").is_file():
+        parser.error("--experiments needs the full developer checkout")
 
     # Some fixtures write scratch relative to __file__. Isolate both those
     # writes and automatic discovery of private inputs, even in a built tree.
     with tempfile.TemporaryDirectory(prefix="foy-source-") as work:
         root = Path(work) / "sources"
-        for pattern in (
+        patterns = (
             "*.py", "compatibility/*.py", "converter/*.py", "diagnostics/*.py",
-            "graphics/*.py", "input/*.py", "postprocessing/*.py", "renderer/*.py", "steam/*.py",
+            "graphics/*.py", "input/*.py", "postprocessing/*.py", "steam/*.py",
             "text/*.py", "tools/test_source.py", "vendor/metalport/**/*.py", "compatibility/check.sh",
-            "checksums/*.json", "checksums/*.txt", "requirements.txt", "renderer/Navigation.cs",
-        ):
+            "checksums/*.json", "checksums/*.txt", "requirements.txt",
+        )
+        if args.experiments:
+            patterns += ("experiments/check.py", "experiments/player/*.py", "experiments/renderer/*.py",
+                         "experiments/renderer/Navigation.cs", "tools/compile_fixture.py")
+        for pattern in patterns:
             for path in ROOT.glob(pattern):
                 if path.resolve() != path or not path.is_file():
                     continue

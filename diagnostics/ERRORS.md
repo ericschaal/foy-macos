@@ -173,11 +173,11 @@ directory. Resolve traces while the corresponding test app is still present.
 
 ```sh
 python assemble.py --diagnostic --fresh-profile --memory game
-python -m diagnostics.host --low-memory --trace-errors --seconds 360
+python -m experiments.player.host --low-memory --trace-errors --seconds 360
 # Check the private host, save, completion and game return code in summary.json.
-python -m diagnostics.error_trace .build/logs/host-EXAMPLE --playable "out/Survival Fountain of Youth.app"
-python -m diagnostics.host --low-memory --trace-errors --reload --seconds 270
-python -m diagnostics.error_trace .build/logs/reload-EXAMPLE --playable "out/Survival Fountain of Youth.app"
+python -m experiments.player.error_trace .build/logs/host-EXAMPLE --playable "out/Survival Fountain of Youth.app"
+python -m experiments.player.host --low-memory --trace-errors --reload --seconds 270
+python -m experiments.player.error_trace .build/logs/reload-EXAMPLE --playable "out/Survival Fountain of Youth.app"
 ```
 
 The optional observer records the first 64 error call chains as allowlisted
@@ -194,7 +194,7 @@ script locally on the [Unity player log](https://docs.unity3d.com/2022.3/Documen
 before relaunching the game.
 
 ```powershell
-py -3 diagnostics/errors.py "$env:USERPROFILE\AppData\LocalLow\Odinsoft\Survival Fountain of Youth\Player.log"
+py -3 experiments/player/errors.py "$env:USERPROFILE\AppData\LocalLow\Odinsoft\Survival Fountain of Youth\Player.log"
 ```
 
 It prints fixed category counts and version hints. A text match alone

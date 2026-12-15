@@ -7,8 +7,8 @@ import unittest
 import UnityPy
 
 from compatibility.managed import generator_for, managed_node
-from renderer import camera_fixture as fixture
-from renderer.scene import DATA, EFFECTS, ISLANDS, LAB, neutralize_controlled_volumes
+from experiments.renderer import camera_fixture as fixture
+from experiments.renderer.scene import DATA, EFFECTS, ISLANDS, LAB, neutralize_controlled_volumes
 
 
 def object_of_type(file, kind):

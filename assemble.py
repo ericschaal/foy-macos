@@ -327,7 +327,7 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
     if reuse_profile:
         # A rebuild for a reload test can only inherit a verified, previously
         # generated diagnostic identity. Never accept a path or a caller's ID.
-        from diagnostics.lobby import check_bundle
+        from experiments.player.lobby import check_bundle
         require(diagnostic and not fresh_profile, "Expected an existing test profile")
         _, version_tag, identifier = check_bundle(host=True)
         require(version_tag == report["photon_version"], "Incompatible diagnostic world version")
@@ -351,7 +351,7 @@ def build(app, work, diagnostic, fresh_profile=False, reuse_profile=False, *, sh
         clone(PLAYER / "MacOS/UnityPlayer", contents / "MacOS" / EXE)
     (contents / "MacOS" / EXE).chmod(0o755)
     if diagnostic:
-        run(sys.executable, ROOT / "diagnostics/install.py", app)
+        run(sys.executable, ROOT / "experiments/player/install.py", app)
     print("Signing local app and checking resource seals", flush=True)
     run("codesign", "--force", "--timestamp=none", "-s", "-", app)
     run("codesign", "--verify", "--strict", "--deep", app)
@@ -371,6 +371,8 @@ def main():
     profile.add_argument("--fresh-profile", action="store_true", help="Use a new private host test save root")
     profile.add_argument("--reuse-profile", action="store_true", help="Keep the last signed private test profile")
     args = parser.parse_args()
+    if args.diagnostic and not (ROOT / "experiments/player/install.py").is_file():
+        parser.error("The optional test player requires a full checkout with experiments/player")
     if (args.fresh_profile or args.reuse_profile or args.shadow32) and not args.diagnostic:
         parser.error("Test profile options require --diagnostic")
     if not args.diagnostic and args.stage is None:

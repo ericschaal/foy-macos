@@ -81,7 +81,7 @@ initially disabled renderers and appear at the end of the list.
 
 Inspect `warmup` in the output manifest for the plan digest, per-scene
 counts, exclusions and pass breakdown. Run the
-[isolated renderer tour](../renderer/README.md#shader-warmup-tour) for the
+[isolated renderer tour](../diagnostics/VIEWER.md#shader-warmup-tour) for the
 five islands or the [private host comparison](../diagnostics/README.md#measuring-shader-warmup)
 for actual menu and gameplay measurements.
 
@@ -445,5 +445,4 @@ The revisions above identify upstream sources. Local changes are tracked under
 `vendor/` from the import in `2912079`. See the [HLSLcc license](../vendor/hlslcc/license.txt),
 [MetalPort license](../vendor/metalport/LICENSE), [upstream notices](../vendor/metalport/THIRD-PARTY-NOTICES.md)
 and [compute helper license](../vendor/metalport/tools/shaderconv-LICENSE.txt).
-The earlier experiments in [PORTING.md](../research/PORTING.md) and [SHADERS.md](../research/SHADERS.md)
-document the comparison that preceded these local forks.
+The full checkout includes the original comparisons under `experiments/research/`.

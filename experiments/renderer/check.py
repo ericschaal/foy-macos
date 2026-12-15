@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 if not __package__:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from compatibility.metal_log import Validation
 
 try:
@@ -17,7 +17,7 @@ try:
 except ModuleNotFoundError:
     raise SystemExit("Pillow is required. Run this with the UnityPy environment.") from None
 
-BUILD = Path(__file__).resolve().parents[1] / ".build"
+BUILD = Path(__file__).resolve().parents[2] / ".build"
 # Keep expected coverage independent of the run being tested.
 ISLANDS = {
     6: ("Island_Of_Hope", 44, ("beach", "shore", "water", "sea", "palms", "forest")),

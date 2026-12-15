@@ -66,7 +66,7 @@ def check_managed(path):
     """Use only the cached signed-release inputs and a locally compiled sample."""
     import runtime
     from diagnostics import hangs, managed_symbols
-    from diagnostics.install import compile_library
+    from tools.compile_fixture import compile_library
 
     mono = runtime.PLAYER / "Frameworks/libmonobdwgc-2.0.dylib"
     classes = runtime.LIBS / "unityjit-macos"

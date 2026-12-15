@@ -77,8 +77,8 @@ __pycache__/
 *.spin
 /check_metal
 /check_visibility
-/research/check_metal
-/research/check_visibility
+/experiments/research/check_metal
+/experiments/research/check_visibility
 /new-inventory.json
 /inventory-with-steam.json
 .ruff_cache/

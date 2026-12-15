@@ -120,7 +120,7 @@ def _obsolete(path, diagnostic):
 
 def _underwater(run, report):
     """Only a complete set from the isolated camera probe. Screenshot files stay in place."""
-    from diagnostics.underwater import PHASES, PLANES, PIXEL
+    from diagnostics.artifacts import PHASES, PLANES, PIXEL
 
     study = report["underwater"]
     views = study["views"]

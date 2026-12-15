@@ -70,7 +70,7 @@ class TraceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Truncated"):
                 verify_trace(root, 16, 9, 5)
 
-    @patch("diagnostics.shadow_trace.verify_trace")
+    @patch("experiments.player.shadow_trace.verify_trace")
     def test_trace_requires_five_matching_passes_with_correct_splits_and_aa(self, verify):
         base = dict(event="shadow_trace", count=90, travel=0, turn=0, width=1280, height=720,
                     mip_limit=2, fog_active=True, volume=2, blur_scattering=True, blur_light=False,

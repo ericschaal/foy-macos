@@ -5,10 +5,7 @@ import stat
 import struct
 
 
-# The initial untouched view is a screenshot only, before observers are attached.
-PHASES = ("air", "shallow", "deep", "seabed", "volume-off", "repeat", "up", "return")
-PLANES = ("opaque", "filtered", "before", "after")
-PIXEL = struct.Struct("<eeee")
+from diagnostics.artifacts import PHASES, PLANES, PIXEL
 
 
 def _number(value):

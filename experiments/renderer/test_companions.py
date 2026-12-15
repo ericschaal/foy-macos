@@ -10,8 +10,8 @@ import unittest
 
 import UnityPy
 
-from renderer.companions import Companions
-from renderer.scene import NAME, ROOT
+from experiments.renderer.companions import Companions
+from experiments.renderer.scene import NAME, ROOT
 
 
 SCRATCH = ROOT / ".build/camera-review"

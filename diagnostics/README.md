@@ -1,5 +1,9 @@
 # Optional Unity startup and co-op smoke tests
 
+The following procedures use `experiments/player/` in a full developer
+checkout. The [offline co-op audit](CROSSPLAY.md) and the [hang report
+reader](ERRORS.md#host-freezes) remain available in the release archive.
+
 Run `python assemble.py --diagnostic` to build a separate signed test player under
 `.build/test`. The unique bundle identifier selects a dedicated Mac save root
 under `~/Library/Application Support`. The Unity company and product also differ.
@@ -11,7 +15,7 @@ Run the lobby check with a signed-in licensed Mac Steam client.
 
 ```sh
 python assemble.py --diagnostic
-python diagnostics/lobby.py
+python experiments/player/lobby.py
 ```
 
 The second command verifies the signed bundle, runs the test in a 1280 × 720
@@ -35,14 +39,14 @@ other instance of the game running.
 
 ```sh
 python assemble.py --diagnostic --fresh-profile
-python diagnostics/host.py
-python diagnostics/host.py --reload
+python experiments/player/host.py
+python experiments/player/host.py --reload
 ```
 
 For a graphics comparison on the same saved world, rebuild the diagnostic
 app with `python assemble.py --diagnostic --reuse-profile`. This requires
 the previous, signed diagnostic bundle. Then run
-`python diagnostics/host.py --reload --validate --seconds 360` to collect
+`python experiments/player/host.py --reload --validate --seconds 360` to collect
 Metal API and GPU diagnostics inside the live game. This requires the
 signed-in client again. Validation slows down rendering and compilation.
 Keep those measurements separate from normal gameplay timing.
@@ -93,8 +97,8 @@ app and its preferences stay separate.
 
 ```sh
 python assemble.py --diagnostic --fresh-profile
-python diagnostics/host.py --low-memory --seconds 360
-python diagnostics/host.py --reload --low-memory --play-seconds 45 --seconds 270
+python experiments/player/host.py --low-memory --seconds 360
+python experiments/player/host.py --reload --low-memory --play-seconds 45 --seconds 270
 ```
 
 For comparison, repeat with another fresh profile without `--low-memory`.
@@ -114,10 +118,10 @@ walk a dry stretch of ground in both directions. It measures actual player
 travel and never assigns a player transform.
 
 ```sh
-python -m diagnostics.host --reload --walk --play-seconds 180 --seconds 420
+python -m experiments.player.host --reload --walk --play-seconds 180 --seconds 420
 ```
 
-The [walker](Walking.cs) chooses a direction from the starting camera and
+The walker chooses a direction from the starting camera and
 a ground survey. It releases the previous input before changing direction.
 Blocked paths, leaving the expected lane, loss of player control or a guest
 joining end the test. Choose an open location. This is a private reload,
@@ -159,12 +163,12 @@ profile, run the following from the converter root.
 
 ```sh
 python assemble.py --diagnostic --reuse-profile --fixes --memory game
-python -m diagnostics.host --reload --low-memory --underwater --seconds 360
-python -m diagnostics.host --reload --low-memory --underwater --validate --seconds 360
+python -m experiments.player.host --reload --low-memory --underwater --seconds 360
+python -m experiments.player.host --reload --low-memory --underwater --validate --seconds 360
 ```
 
 Omit `--low-memory` for a 1080p run with the test profile's saved graphics
-settings. The [observer](UnderwaterChecks.cs) leaves the character on shore
+settings. The observer leaves the character on shore
 and moves only the diagnostic camera to a raycast-selected site. It captures
 a first view before attaching readbacks, air, just under the surface, a deeper
 view, the seabed, a temporary volume-off control, the same view with lighting
@@ -172,7 +176,7 @@ restored, a view looking up and the return to air. The lighting control exists
 only in this disposable observer. The playable app keeps both lighting and
 water fog enabled.
 
-[The analyzer](underwater.py) checks mask and depth coverage, pass order,
+The analyzer checks mask and depth coverage, pass order,
 fog parameters, four linear half-float RGBA images per measured view, and
 the difference across the underwater pass. The four images bracket the
 opaque image effects and the later water pass. An image can have strong
@@ -223,7 +227,7 @@ Run the same reload with warmup disabled, enabled, enabled, then disabled.
 Keep the camera still and the same window focused in each run.
 
 ```sh
-python -m diagnostics.host --reload --low-memory --warm-timing --seconds 360 --play-seconds 30
+python -m experiments.player.host --reload --low-memory --warm-timing --seconds 360 --play-seconds 30
 ```
 
 For the off runs use `{"version":1,"aa":"game"}`. Add `"prewarm":true`
@@ -248,7 +252,7 @@ and process peak footprint. A missing or zero Unity profiler marker in
 the release player cannot rule out shader compilation. Apple caches can
 already be populated, and network waits vary. Avoid captures, validation
 and other GPU work during measurement. Run a separate validation pass
-and compare the [five-island lab](../renderer/README.md#shader-warmup-tour)
+and compare the [five-island lab](VIEWER.md#shader-warmup-tour)
 for a route with no network or save operations.
 
 Two private Low 720p host reloads on the M5 Pro used the same saved profile
@@ -314,7 +318,7 @@ may differ. Separately, an uninstrumented `--look` attempt failed on its
 third turn. The observer now records each turn's measured angle, focus
 state and deviation to help distinguish unexpected camera input.
 
-For uncapped frame timing, run `python diagnostics/host.py --reload
+For uncapped frame timing, run `python experiments/player/host.py --reload
 --low-memory --performance matrix --seconds 360` on the saved Low profile.
 The test temporarily removes the frame cap and disables VSync. It records
 30 seconds after five seconds of warmup for each combination of two
@@ -338,7 +342,7 @@ Unity reported a sync interval on every frame despite the cap and VSync
 being disabled. These runs show similar throughput under those conditions.
 They do not measure unrestricted GPU throughput or first-generation M1 speed.
 
-The [timing report](performance.py) separates observed frame intervals
+The timing report separates observed frame intervals
 from the [Unity frame timing counters](https://docs.unity3d.com/2022.3/Documentation/Manual/frame-timing-manager.html).
 On Metal, the CPU and GPU can be busy on different frames at the same time.
 Do not add their durations. Check focus, sync interval, the number of GPU
@@ -394,8 +398,8 @@ cost. Comparisons now reject loss of focus and retain each window's data.
 Start with a signed, isolated test player and its private save.
 
 ```sh
-python diagnostics/host.py --reload --low-memory --controllers --seconds 360
-python diagnostics/host.py --reload --low-memory --pad-test --seconds 360
+python experiments/player/host.py --reload --low-memory --controllers --seconds 360
+python experiments/player/host.py --reload --low-memory --pad-test --seconds 360
 ```
 
 The first command waits for the game's own Steam login, then compares
@@ -432,8 +436,8 @@ beside the diagnostic player for both runs.
 ```
 
 ```sh
-python -m diagnostics.host --reload --low-memory --check-taa apply --seconds 270
-python -m diagnostics.host --reload --low-memory --check-taa restart --seconds 270
+python -m experiments.player.host --reload --low-memory --check-taa apply --seconds 270
+python -m experiments.player.host --reload --low-memory --check-taa restart --seconds 270
 ```
 
 The apply run observes the original 1280 × 720 view, switches to 1600 × 900
@@ -467,13 +471,13 @@ after a failed or interrupted run.
 With `{"version":1,"aa":"taa"}` in `.build/test/foy-fixes.json`, run
 
 ```sh
-python -m diagnostics.host --reload --low-memory --check-taa presets --seconds 270
+python -m experiments.player.host --reload --low-memory --check-taa presets --seconds 270
 ```
 
 For the control, use `{"version":1,"aa":"game"}` and run
 
 ```sh
-python -m diagnostics.host --reload --low-memory --check-taa menu --seconds 270
+python -m experiments.player.host --reload --low-memory --check-taa menu --seconds 270
 ```
 
 Both runs use `GetPresetByIndex`, the eight public graphics settings from
@@ -513,7 +517,7 @@ gameplay.
 
 ### Measuring foliage shimmer
 
-Use `python diagnostics/host.py --reload --low-memory --flicker --seconds 360`
+Use `python experiments/player/host.py --reload --low-memory --flicker --seconds 360`
 on the saved Low profile. This records 90 consecutive gameplay frames for
 each anti-aliasing choice exposed by the original graphics menu. The
 observer uses the game's own graphics setting and checks the active camera
@@ -521,7 +525,7 @@ layer at capture time. It restores the setting in memory without saving
 preferences. Metal readback writes uncompressed RGBA frames under the
 private run directory. Keep them local. A run needs about 950 MiB.
 
-Run `python diagnostics/flicker.py DIR/aa-0 --region X Y W H` with integer
+Run `python experiments/player/flicker.py DIR/aa-0 --region X Y W H` with integer
 pixel coordinates measured from the top left. Repeat with `aa-1` for FXAA
 and `aa-2` for SMAA. The checker uses real timestamps and detects a missing
 or duplicated frame. It distinguishes large flashes from smaller changes
@@ -531,9 +535,9 @@ stability at lower contrast.
 For the temporal comparison, keep the same private save and run
 
 ```sh
-python diagnostics/host.py --reload --low-memory --temporal --seconds 360
-python diagnostics/flicker.py DIR/aa-1 --expected 120 --region 114 57 148 106
-python diagnostics/flicker.py DIR/aa-3 --expected 120 --region 114 57 148 106
+python experiments/player/host.py --reload --low-memory --temporal --seconds 360
+python experiments/player/flicker.py DIR/aa-1 --expected 120 --region 114 57 148 106
+python experiments/player/flicker.py DIR/aa-3 --expected 120 --region 114 57 148 106
 ```
 
 The last two commands measure a 148 × 106 foliage crop in the original
@@ -549,7 +553,7 @@ The stationary and pan files are separate. Allow about 1.5 GiB at 720p
 or 3.3 GiB at 1080p. Keep the game window unchanged and avoid input until
 the diagnostic exits. The normal player contains no capture code.
 
-Run `python diagnostics/pan.py DIR` to compare the two recorded pans.
+Run `python experiments/player/pan.py DIR` to compare the two recorded pans.
 It uses the intersection of steady, high-contrast points in both modes.
 The first returned frame is the first settled zero-yaw frame after the turn.
 The signed retention estimate describes residual contrast from the previous
@@ -590,7 +594,7 @@ Use `--shadow-trace` in place of `--shadow-study` for a matched camera
 depth sample, a screen-space shadow mask per frame and camera-relative
 projection matrices. The trace uses Unity command buffers and asynchronous
 readback. Each test folder contains the local captures. Run
-`python diagnostics/shadow_trace.py DIR/reference --region X Y W H` to
+`python experiments/player/shadow_trace.py DIR/reference --region X Y W H` to
 measure eye-space depths, cascade membership and mask/luma correlation.
 Add `--temporal` to run the same five views using TAA. This requests
 90 stationary frames with verified temporal jitter for every variant.
@@ -612,7 +616,7 @@ distance also varies across the screen because Stable Fit uses spheres.
 On the 720p Low capture, the first two cascades covered 5.79 and 22.52 mm
 per shadow texel at a 500 m range. We tested the first boundary on a
 smooth slope below a tree, across 350 columns and 90 frames. Use
-`python -m diagnostics.cascade_edge DIR --region 850 430 350 271` for that
+`python -m experiments.player.cascade_edge DIR --region 850 430 350 271` for that
 view, or select a sloping surface in the current recording. The checker
 predicts two possible boundaries from camera depth before measuring shadows.
 
@@ -666,9 +670,9 @@ Windows run. We still need that run to establish platform timing.
 
 ## Observer
 
-This observer is for **disposable test copies**. Leave it out of the playable build. Run `python3 diagnostics/install.py --check` from the workspace for a compile and manifest check using the supplied game assemblies, without modifying an app. Installing a probe requires a Mac player whose data and managed directories are real directories in the copy.
+This observer is for **disposable test copies**. Leave it out of the playable build. Run `python3 experiments/player/install.py --check` from the workspace for a compile and manifest check using the supplied game assemblies, without modifying an app. Installing a probe requires a Mac player whose data and managed directories are real directories in the copy.
 
-1. After copying the Mac assemblies, run `python3 diagnostics/install.py "/absolute/path/Disposable.app"`. The helper compiles against the app's managed references and atomically replaces each of two registration manifests and the observer DLL. Sign the app after this step.
+1. After copying the Mac assemblies, run `python3 experiments/player/install.py "/absolute/path/Disposable.app"`. The helper compiles against the app's managed references and atomically replaces each of two registration manifests and the observer DLL. Sign the app after this step.
 2. Set `FOY_PROBE_DIR` to an absolute, private, writable directory for each run. Without this variable the observer stays dormant. Use a fresh folder because `events.jsonl` is appended and PNG names restart at 01.
 3. Optionally set `FOY_PROBE_SECONDS=65` to request Unity's normal quit after 65 seconds of player time. Without a timeout the game continues running. A startup hang that prevents frame updates also prevents this timeout.
 4. Set `FOY_PROBE_SCREENSHOTS=0` for telemetry alone. Otherwise, when Unity is rendering interactively, it takes game-frame PNGs at roughly 5, 15, 30 and 60 seconds and three seconds after a scene change. It coalesces rapid changes and caps output at 12 images, or 16 with `--look`, at the actual render resolution. Images can include any visible game UI, such as a username or invite code. Keep them private.

@@ -1,7 +1,7 @@
 """Numerical checks for the fixed-time viewer lighting sampler."""
 import unittest
 
-from renderer.daylight import _curve, _gradient, _sample
+from experiments.renderer.daylight import _curve, _gradient, _sample
 
 
 def key(time, value, slope=0):

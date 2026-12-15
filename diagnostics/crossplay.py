@@ -15,7 +15,7 @@ import dnfile
 import UnityPy
 
 from assemble import APP, EXE
-from diagnostics.install import ASSEMBLY, DLL
+from diagnostics.artifacts import ASSEMBLY, DLL
 from paths import DATA_NAME, NAME, ROOT, get_game
 from runtime import digest
 from steam.build import MANAGED_SHA, NATIVE_SHA, REV

@@ -18,15 +18,9 @@ TESTS = (
     "test_runtime", "test_source_check", "test_mac_settings", "test_maintenance", "test_assembly",
     "converter.test_settings", "converter.test_publish", "converter.test_cli", "converter.test_preparation",
     "compatibility.test_audit", "compatibility.test_mesh_access", "compatibility.test_managed_mesh",
-    "compatibility.test_gpui", "diagnostics.test_lobby", "diagnostics.test_host",
-    "diagnostics.test_crossplay", "diagnostics.test_errors", "diagnostics.test_flicker", "diagnostics.test_pan",
-    "diagnostics.test_underwater", "diagnostics.test_hangs", "diagnostics.test_managed_symbols",
-    "diagnostics.test_performance", "diagnostics.test_warm_timing", "diagnostics.test_shimmer",
-    "diagnostics.test_shadow_trace", "graphics.test_warmup",
-    "diagnostics.test_cascade_edge", "diagnostics.test_overrides", "input.test_build",
-    "text.test_build", "postprocessing.test_build", "renderer.test_camera_fixture",
-    "renderer.test_check", "renderer.test_companions", "renderer.test_daylight", "renderer.test_water",
-    "renderer.test_warmup_plan",
+    "compatibility.test_gpui", "diagnostics.test_crossplay", "diagnostics.test_hangs",
+    "diagnostics.test_managed_symbols", "graphics.test_warmup", "input.test_build",
+    "text.test_build", "postprocessing.test_build",
 )
 
 
@@ -188,7 +182,6 @@ class Pipeline:
         progress("Linking Metal stage pairs")
         self.run(self.python, "graphics/links.py", "--all")
         count = _links()
-        self.run(self.python, "diagnostics/install.py", "--check")
         progress("Assembling and signing a private candidate")
         self.run(self.python, "assemble.py", "--stage", stage, "--memory", memory, "--fixes")
         if launcher:
