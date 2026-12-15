@@ -41,7 +41,8 @@ def _camera(row):
 
 def _window(row, index, original, previous, matrix, temporal):
     display = _display(row)
-    if (row["index"] != index or display["vsync"] != 0 or display["target_fps"] != -1
+    if (type(row["index"]) is not int or row["index"] != index
+            or display["vsync"] != 0 or display["target_fps"] != -1
             or any(display[k] != original[k] for k in ("quality", "mode", "mip_limit"))):
         raise ValueError("settings")
     width, height = original["width"], original["height"]
@@ -81,6 +82,7 @@ def _window(row, index, original, previous, matrix, temporal):
         raise ValueError("elapsed time")
     timings = row["timings_ms"]
     if (type(row["timing_enabled"]) is not bool or not row["timing_enabled"] and timings
+            or type(row["sync_frames"]) is not int or type(row["focused_frames"]) is not int
             or len(timings) > frames or not 0 <= row["sync_frames"] <= len(timings)
             or not 0 <= row["focused_frames"] <= frames
             or any(not isinstance(t, list) or len(t) != len(TIMINGS) for t in timings)):
@@ -150,7 +152,7 @@ def performance_report(events, *, compare=False, matrix=False, temporal=False):
                                     for w in result["windows"])
         if not result["static_view"]:
             return dict(result, reason="camera moved")
-        if count > 1 and any(w["focused_frames"] != w["frames"] for w in result["windows"]):
+        if any(w["focused_frames"] != w["frames"] for w in result["windows"]):
             return dict(result, reason="window lost focus")
         if temporal:
             fxaa, taa = result["windows"]

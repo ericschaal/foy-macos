@@ -1,7 +1,13 @@
 """Synthetic telemetry tests. No Steam client or network access."""
 import copy
+import json
+from pathlib import Path
+import plistlib
+import tempfile
 import unittest
+from unittest.mock import patch
 
+from . import lobby
 from .lobby import summary
 
 
@@ -41,6 +47,59 @@ class LobbyTest(unittest.TestCase):
             self.assertFalse(summary(self.events + [late], self.version)["ok"])
         self.events[0]["isolated"] = False
         self.assertFalse(summary(self.events, self.version)["ok"])
+
+
+class DiagnosticBundleTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        self.test = self.root / ".build/trial/test"
+        self.bundle = self.test / "Local.app"
+        contents = self.bundle / "Contents"
+        self.exe = contents / "MacOS/FountainOfYouth"
+        self.probe = contents / "Resources/Data/Managed/FoyDiagnostics.dll"
+        for file in (self.exe, self.probe):
+            file.parent.mkdir(parents=True)
+            file.touch()
+        self.uid = "local.foy.prototype.test.012345abcdef"
+        self.manifest = self.test / "manifest.json"
+        self.manifest.write_text(json.dumps(dict(game="Local", diagnostic=True, photon_version="Coop_42",
+                                                bundle_identifier=self.uid)))
+        (contents / "Info.plist").write_bytes(plistlib.dumps(
+            dict(CFBundleIdentifier=self.uid, CFBundleExecutable=self.exe.name)))
+        (contents / "Resources/Data/app.info").write_text("FOY Diagnostics\nFOY Network Test\n")
+        (self.test / "steam_appid.txt").write_text("1967630\n")
+        self.enterContext(patch.object(lobby, "BUILD", self.root / ".build"))
+        self.run_tool = self.enterContext(patch.object(lobby.subprocess, "run"))
+
+    def test_require_the_selected_bundle_and_verify_its_signature(self):
+        self.assertEqual(lobby.check_bundle(host=True, directory=self.test), (self.exe, "Coop_42", self.uid))
+        self.run_tool.assert_called_once_with(["codesign", "--verify", "--strict", "--deep", self.bundle],
+                                              check=True)
+
+    def test_reject_playable_mismatched_and_escaping_bundles(self):
+        original = json.loads(self.manifest.read_bytes())
+        for changes in (dict(diagnostic=False), dict(diagnostic=1), dict(bundle_identifier="other"),
+                        dict(game="../Local"), dict(game=str(self.root / "Local"))):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.manifest.write_text(json.dumps(original | changes))
+                lobby.check_bundle(host=True, directory=self.test)
+        self.run_tool.assert_not_called()
+
+    def test_reject_linked_external_or_incomplete_test_player(self):
+        alias = self.test.parent / "alias"
+        alias.symlink_to(self.test, target_is_directory=True)
+        for directory in (alias, self.root, self.root / ".build"):
+            with self.subTest(directory=directory), self.assertRaises(ValueError):
+                lobby.check_bundle(host=True, directory=directory)
+        self.probe.rename(self.root / "external")
+        with self.assertRaises(ValueError):
+            lobby.check_bundle(host=True, directory=self.test)
+        self.probe.symlink_to(self.root / "external")
+        with self.assertRaises(ValueError):
+            lobby.check_bundle(host=True, directory=self.test)
+        self.run_tool.assert_not_called()
 
 
 if __name__ == "__main__":

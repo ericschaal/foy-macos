@@ -324,8 +324,9 @@ The test temporarily removes the frame cap and disables VSync. It records
 30 seconds after five seconds of warmup for each combination of two
 resolutions and anti-aliasing off or FXAA. The first pair uses the original
 window. The second pair requests 1080p from 720p, with a fallback to 540p
-if the display cannot accommodate it. A changed camera invalidates the
-comparison. The observer checks that the original settings are restored.
+if the display cannot accommodate it. Camera movement or a loss of focus
+invalidates the run, including a single timing window. The report retains
+the measurements for diagnosis and checks that settings were restored.
 Use `--performance single` to retain one resolution and AA setting or
 `--performance compare` to vary only resolution.
 

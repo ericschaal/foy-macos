@@ -39,25 +39,36 @@ def summary(events, expected_version):
                 expected_version=expected_version, states=states, closed=closed, errors=errors)
 
 
-def check_bundle(host=False):
-    manifest = json.loads((TEST / "manifest.json").read_bytes())
-    bundle = TEST / (manifest["game"] + ".app")
-    if not manifest["diagnostic"] or bundle.resolve().parent != TEST.resolve():
+def check_bundle(host=False, *, directory=TEST):
+    """Validate a signed, isolated player before any launch or profile access."""
+    directory = Path(directory).absolute()
+    if directory.resolve() != directory or BUILD not in directory.parents:
+        raise ValueError("Keep the isolated player under the local build directory")
+
+    def local(path):
+        if path.resolve() != path or not path.is_file():
+            raise ValueError("Missing or linked diagnostic player file")
+        return path
+
+    manifest = json.loads(local(directory / "manifest.json").read_bytes())
+    bundle = directory / (manifest["game"] + ".app")
+    if manifest["diagnostic"] is not True or bundle.resolve() != bundle or bundle.parent != directory:
         raise ValueError("Build a separate diagnostic application with assemble.py --diagnostic")
     contents = bundle / "Contents"
-    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    info = plistlib.loads(local(contents / "Info.plist").read_bytes())
     data = contents / "Resources/Data"
     identifier = info["CFBundleIdentifier"]
     unique = re.fullmatch(r"local\.foy\.prototype\.test\.[a-f0-9]{12}", identifier)
     if ((not unique and (host or identifier != "local.foy.prototype.test")) or
             identifier != manifest.get("bundle_identifier", "local.foy.prototype.test") or
             info["CFBundleExecutable"] != "FountainOfYouth" or
-            (data / "app.info").read_text().splitlines() != ["FOY Diagnostics", "FOY Network Test"] or
-            not (data / "Managed/FoyDiagnostics.dll").is_file() or
-            (TEST / "steam_appid.txt").read_text().strip() != "1967630"):
+            local(data / "app.info").read_text().splitlines() != ["FOY Diagnostics", "FOY Network Test"] or
+            local(directory / "steam_appid.txt").read_text().strip() != "1967630"):
         raise ValueError("Use the isolated diagnostic build and the matching local Steam app ID")
+    local(data / "Managed/FoyDiagnostics.dll")
+    executable = local(contents / "MacOS" / info["CFBundleExecutable"])
     subprocess.run(["codesign", "--verify", "--strict", "--deep", bundle], check=True)
-    return contents / "MacOS" / info["CFBundleExecutable"], manifest["photon_version"], identifier
+    return executable, manifest["photon_version"], identifier
 
 
 def run(seconds, capture):
