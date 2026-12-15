@@ -132,8 +132,8 @@ before launching. If the main queue stops responding, the player starts
 a local sample after about eight seconds. If practical, give it another
 few seconds before force-quitting. Use Finder's **Go to Folder** to open
 `~/Library/Logs/FOY`. The [recorder](launcher/README.md#local-hang-reports)
-keeps up to six private reports containing game thread stacks, library paths
-and recent CPU and memory measurements. It sends nothing. Check reports
+keeps up to six private reports containing game thread stacks, library paths,
+compiled method locations and recent CPU and memory measurements. It sends nothing. Check reports
 before sharing them. Turn it off with `./foy fixes --no-hang-reports`.
 
 ```sh
@@ -141,12 +141,13 @@ before sharing them. Turn it off with `./foy fixes --no-hang-reports`.
 ./foy hangs "/path/to/Hang-example.sample.txt" --json
 ```
 
-`hangs` reads the most recent report or one you select. The summary
-includes timing, CPU use, footprint and representative main-thread stacks.
-When matching symbols are available locally it resolves native Unity and
-Mono frames. It leaves unidentified managed code anonymous. Check
-`sample.complete` as well as the command exit code. A partial report can
-still carry useful measurements.
+`hangs` reads the most recent report or one you select. It shows main-thread
+and worker activity, CPU use before and during the pause and recent memory
+use. With matching local files it can identify Unity, Mono, gameplay and
+networking calls. Use `--json` for the longer call paths and lookup counts.
+Check `sample.complete` as well as the command exit code. A force-quit
+can leave a partial report with useful stacks. Both output modes omit
+raw addresses, thread labels and local paths.
 
 A report can capture a slow load. It can miss a frozen simulation while
 the main queue continues responding. It skips full shader preparation.

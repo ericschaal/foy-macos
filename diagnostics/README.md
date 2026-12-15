@@ -138,6 +138,20 @@ The game closed normally with no errors during control. The ten startup
 and nine shutdown errors still failed the strict run. One host on its
 own cannot reproduce the network load of the reported two-player freezes.
 
+On 15 December two further private reloads used the managed method
+recorder, TAA, 1920 × 1080 and a 30 FPS limit. Both used the same saved
+test world and restored their own settings afterward.
+
+| Preset | Time in control | Distance | Longest observation gap | Median FPS | Peak process footprint |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Low | 180.1 s | 856.1 m | 0.517 s | 29.22 | 7.59 GiB |
+| Ultra | 180.4 s | 856.3 m | 0.519 s | 29.18 | 8.64 GiB |
+
+Both completed 20 reversals, advanced Photon send and dispatch counters
+and closed normally. Neither produced a hang report. The same ten loading
+and nine exit errors persisted. The peak covers the whole process lifetime.
+These M5 measurements do not measure available memory on an 8 GB M1.
+
 ### Underwater camera
 
 Use the signed diagnostic player with its own quicksave. On a saved Low

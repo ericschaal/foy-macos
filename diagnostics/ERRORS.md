@@ -33,8 +33,9 @@ Before another launch, preserve the current Unity log locally if needed.
 Unity rotates that log and it can contain player identifiers and room data.
 Do not post it unredacted. Compare the main thread, graphics worker and job
 queues. Check for sustained CPU use versus waiting, and inspect recent
-memory changes. Anonymous Mono JIT addresses are specific to that launch.
-Matching Unity and native Mono symbols can help with their native frames.
+memory changes. Mono JIT addresses are specific to that launch. The
+[managed index](../launcher/README.md#local-hang-reports) travels with the
+sample. The CLI uses independently verified local libraries for method names.
 
 Use a separate private world for reproduction with an authenticated peer.
 Compare a stationary guest, a guest walking while the initial scene
@@ -64,6 +65,24 @@ would be insufficient evidence of a graphics fault.
 A separate synthetic process confirmed that the blocked function remained
 in the call graph after a forced exit. Full shader preparation did not
 produce a report.
+
+On 15 December another two isolated Unity launches tested the C# lookup.
+At the sign-in screen the normal exit retained 148 main-thread samples.
+A forced exit about one second into sampling retained 74. All samples
+in both reports showed the intentional sleep. The normal CLI resolved
+`mscorlib!Thread.Sleep` from the Mac runtime. A test supplying the exact
+private diagnostic assembly also identified `StartupProbe.Update`.
+The forced exit left the report without its footer. Neither launch joined
+a room. These deliberate pauses validate the recorder and leave the two
+actual incidents unexplained.
+
+The [standalone C# check](../launcher/README.md#developer-checks)
+exercised the other case, a main thread busy in a loop. The most
+frequently sampled branch contained the planned `BusyLoop` method in
+180 of 182 observations. Process CPU use averaged 99.5% of one core
+during that stall, compared with 3.04% during the forced-exit sleep.
+The CPU measurement covers all process threads. Even a high reading
+can include work unrelated to the stalled main thread.
 
 Run `./foy hangs` to [summarize the newest local sample](hangs.py).
 The command checks each native image's ARM64 identifier against the local

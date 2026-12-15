@@ -81,11 +81,22 @@ The [recorder](HangReports.m) is active only with **Save local hang reports**.
 The native game entry starts two timers. One records that the main queue
 ran. A second checks the delay once per second and retains the most recent
 30 measurements of process CPU time and physical memory use in memory.
-No file is written during normal operation.
+The recorder writes no files during normal operation.
+
+On opt-in startup the entry registers a listener for [Mono compilation
+events](https://github.com/Unity-Technologies/mono/blob/unity-2022.3-mbe/mono/metadata/profiler-events.h)
+before starting Unity. The [in-memory index](ManagedFrames.m) holds up to
+65,536 code ranges in 2 MiB. Each record links an address range to a module ID
+and a method row. The listener observes compilation only. It never rewrites
+game code or records method arguments, return values or network messages.
+The watchdog can snapshot published rows without asking a stalled runtime
+for information. A domain unload or released code buffer invalidates the
+index. Native sampling still works if managed tracking is unavailable.
 
 After about eight seconds without a response, the game invokes
 `/usr/bin/sample` on **its own PID** for two seconds at 10 ms intervals.
-The file starts with the measurements, followed by the macOS thread sample.
+The file starts with the measurements and any available compiled method
+index, followed by the macOS thread sample.
 If practical, wait a few additional seconds before force-quitting. The report
 can still finish after a force-quit. A very early exit can leave a partial
 file. This observes the main queue, so long synchronous loads can qualify
@@ -99,10 +110,21 @@ UTC. Reports can include file paths, thread names and loaded library details.
 They stay local. Review them before sharing. Disabling the checkbox leaves
 existing files intact. Delete unneeded reports in Finder.
 
-For a local summary run `./foy hangs`. The [analyzer](../diagnostics/hangs.py)
-uses only the specified sample or the most recently modified report.
-It checks image identifiers before resolving native names with the Mac
-toolchain. The output excludes raw addresses, paths and thread labels.
+For a local summary run `./foy hangs`. Add `--json` to see longer call paths.
+The [analyzer](../diagnostics/hangs.py) reads the specified sample or the most
+recently modified report. It checks image identifiers before resolving native
+names with the Mac toolchain. The [C# resolver](../diagnostics/managed_symbols.py)
+uses method rows from the same process, then checks local assemblies against
+the release checksums and embedded module IDs. It searches the Windows
+input, cached Mono and Unity files, and the default installed app. Set
+`FOY_GAME_DIR` if you keep the original files elsewhere. The command can
+read the converter's existing Python packages and works without internet.
+Unavailable or ambiguous frames stay anonymous. Both output modes exclude
+raw addresses, paths and thread labels.
+
+In the JSON view, `sample.managed.matched` counts distinct locations in the
+selected stacks that matched one method identity. `resolved` counts those
+with locally verified method names. Earlier captures lack this index.
 Under `sample.workers`, the graphics, Metal submission, foreground job,
 background job and finalizer groups appear when recognized. Each thread
 contributes its most sampled branch. The summary combines matching paths
@@ -160,6 +182,7 @@ python3.13 -B launcher/progress_smoke.py
 python3.13 -B launcher/progress_smoke.py --parent-exit
 python3.13 -B launcher/progress_smoke.py --fullscreen
 python3.13 -B launcher/hang_smoke.py
+.build/venv/bin/python -B launcher/hang_smoke.py --managed
 ```
 
 The progress test opens a disposable AppKit host. It checks the real
@@ -167,6 +190,11 @@ pipe writer, progress window and focus during a busy main thread.
 The hang test pauses a synthetic process twice, once until recovery
 and once through a forced exit. It writes temporary reports beside
 the fixture only. Neither test runs the game.
+
+After conversion, `--managed` tests the real recorder and resolver with
+the cached Mono runtime. It compiles a standalone C# loop, keeps the
+main thread busy for 13 seconds, and checks for the exact method in
+the sampled call paths. This test needs neither Steam nor a game profile.
 
 To exercise detection in Unity, use the [isolated diagnostic build](../diagnostics/README.md)
 with `--fixes` and `"hang_reports":true` in the test player's settings.

@@ -23,7 +23,7 @@ same source. The launcher and game checks are independent.
 | Launcher | Synthetic settings tests cover AA, shader warmup, hang reports, conflicting edits and upgrade from earlier display preferences. The [AppKit smoke test](launcher/README.md#developer-checks) exercises Restore Defaults, Save and Play. A separate native fixture checks Unity argument forwarding. | Compare saved graphics settings after reopening from both Finder and the launcher. |
 | Multiplayer | The offline comparison checked 148 managed assemblies, six byte-identical gameplay and networking assemblies, 17 scenes and five scene streams. One private Mac host connected, saved and reloaded. | Two licensed players must join one another in both directions. No Windows peer was available. [Test matrix](diagnostics/CROSSPLAY.md) |
 | Stability | [Four traced hosts](diagnostics/ERRORS.md) exited normally with zero errors during control. The original game and Photon emitted the loading, saving and exit errors. | Strict diagnostics still fail. Compare frequency and timing on Windows. Investigate any recurrence during control. |
-| Host freezes | macOS confirmed two force-quits. The [opt-in recorder](launcher/README.md#local-hang-reports) identified the intentional Unity stall in all 150 main-thread samples. The native fixture retained the deliberately blocked function through a force-quit. The offline `foy hangs` command checks local native symbols. | Determine the cause on a live co-op host with another player. Existing logs lack samples of the actual hangs. Check the [reproduction plan](diagnostics/ERRORS.md#host-freezes). |
+| Host freezes | macOS confirmed two force-quits. The [opt-in recorder](launcher/README.md#local-hang-reports) identified a deliberate sleep in all 148 main-thread samples on recovery and all 74 after a forced exit. The offline `foy hangs` command checks local native and C# symbols. Two further [private walks](diagnostics/README.md#walking-a-private-host) completed on Low and Ultra. | Determine the cause on a live co-op host with another player. Existing logs lack samples of the actual hangs. Check the [reproduction plan](diagnostics/ERRORS.md#host-freezes). |
 | Controller | A Bluetooth DualSense operated both sticks in the private world using the game's PlayStation path. | Verify remapping through Steam Input and test a physical Xbox controller. |
 
 ## Repeatable checks
@@ -42,6 +42,7 @@ export FOY_GAME_DIR="/path/to/Windows install"
 .build/venv/bin/python -B launcher/smoke.py
 .build/venv/bin/python -B launcher/progress_smoke.py
 .build/venv/bin/python -B launcher/hang_smoke.py
+.build/venv/bin/python -B launcher/hang_smoke.py --managed
 ```
 
 1. Inspect `foy-checks.json` in the output directory. Confirm the expected
