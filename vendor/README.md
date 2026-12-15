@@ -9,6 +9,10 @@ for the translation rules and tests.
 | --- | --- | --- |
 | [MetalPort](https://github.com/zeriaxdev/metalport) shader tools and tests | `b1c006bd5b59985a47bb9a93dc695355236e9b2b` | [License](metalport/LICENSE), [notices](metalport/THIRD-PARTY-NOTICES.md), [compute helpers](metalport/tools/shaderconv-LICENSE.txt) |
 | [Unity HLSLcc](https://github.com/Unity-Technologies/HLSLcc) | `3ea1fcd6bd0ac445bc078de0bf32f0950188577b` | [HLSLcc and bstring](hlslcc/license.txt) |
+| [Steamworks.NET](https://github.com/rlabrecque/Steamworks.NET) [startup source](steamworks.net/Steam.cs) | `53d17180582752d7d8c9a757742da3a52dfc33d4` | [MIT](steamworks.net/LICENSE.md) |
+
+Review the Mac startup change against the imported source with
+`git diff e6a9a5d -- vendor/steamworks.net`.
 
 ## Inputs obtained during conversion
 
@@ -18,7 +22,7 @@ The converter verifies the input versions before using them.
 * [Unity runtime](../runtime.py) selects the Apple silicon player from
   2022.3.7f1, the corresponding player update, Mono libraries and Roslyn.
   Extracted components are checked against the [runtime inventory](../checksums/unity-runtime.json).
-* [Steamworks.NET](../steam/README.md) uses upstream 20.1.0 at
+* The remaining [Steamworks.NET](../steam/README.md) sources use upstream 20.1.0 at
   `53d17180582752d7d8c9a757742da3a52dfc33d4` and the matching ARM64 Steam
   library slice.
 * [TextMesh Pro 3.0.6](../text/README.md), [Input System 1.6.3](../input/README.md)

@@ -18,7 +18,7 @@ from assemble import APP, EXE
 from diagnostics.artifacts import ASSEMBLY, DLL
 from paths import DATA_NAME, NAME, ROOT, get_game
 from runtime import digest
-from steam.build import MANAGED_SHA, NATIVE_SHA, REV
+from steam.build import LEGACY_MANAGED_SHA, MANAGED_SHA, NATIVE_SHA, REV
 from text.verify import assembly
 
 
@@ -92,6 +92,8 @@ def _wrapper_matches(windows, mac):
     rebuilt, native, packing = metadata(mac)
     callbacks = ("CallbackMsg_t", "UserStatsReceived_t", "UserStatsStored_t", "UserAchievementStored_t")
     expected = {(lib.removesuffix("64"), name): n for (lib, name), n in win.items()}
+    if digest(mac) == MANAGED_SHA:
+        expected["__Internal", "FOYSteamInitializationFailed"] = 1
     return (original == rebuilt and expected == native
             and all(packing.get(name) == 4 for name in callbacks))
 
@@ -238,7 +240,8 @@ def check(root=ROOT, *, candidate=None, game=None):
         mac_wrapper = data / "Managed" / stage
         require(_regular(win_wrapper) and _regular(mac_wrapper)
                 and digest(win_wrapper) == inventory["managed"][stage]["sha256"]
-                and digest(mac_wrapper) == steam["managed_sha256"] == managed[stage]["sha256"] == MANAGED_SHA
+                and digest(mac_wrapper) == steam["managed_sha256"] == managed[stage]["sha256"]
+                and steam["managed_sha256"] in (MANAGED_SHA, LEGACY_MANAGED_SHA)
                 and _wrapper_matches(win_wrapper, mac_wrapper), stage)
         stage = "libsteam_api.dylib"
         library = contents / STEAM_LIBRARY

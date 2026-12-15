@@ -160,6 +160,16 @@ class CrossplayTests(unittest.TestCase):
             library.write_bytes(data)
             self.reject("libsteam_api.dylib")
 
+    def test_pre_alert_steam_build_requires_the_exact_legacy_digest(self):
+        previous = self.manifest["steam"]["managed_sha256"]
+        with patch.object(audit, "MANAGED_SHA", "new"), patch.object(audit, "LEGACY_MANAGED_SHA", previous):
+            self.assertTrue(audit.check(self.root)["ok"])
+            audit._wrapper_matches.return_value = False
+            self.reject(audit.STEAM_WRAPPER)
+        audit._wrapper_matches.return_value = True
+        with patch.object(audit, "MANAGED_SHA", "new"):
+            self.reject(audit.STEAM_WRAPPER)
+
     def test_steam_evidence_and_wrapper_are_checked_independently(self):
         audit._wrapper_matches.return_value = False
         self.reject(audit.STEAM_WRAPPER)

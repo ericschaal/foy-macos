@@ -21,7 +21,9 @@ SOURCE = BUILD / "source"
 ASM = "com.rlabrecque.steamworks.net"
 REV = "53d17180582752d7d8c9a757742da3a52dfc33d4"
 NATIVE_SHA = "162b0c71e1e724582a884c95f2748cb20944a003e858c017dc6bdd10c18e1536"
-MANAGED_SHA = "134a6d2e1005e36922866029d96dfae32077827d37f3a5195acf9a834cd1a7a4"
+LEGACY_MANAGED_SHA = "134a6d2e1005e36922866029d96dfae32077827d37f3a5195acf9a834cd1a7a4"
+MANAGED_SHA = "02897a59e7f29aa54389277550f689576fd2c6c1394e8881667277b1b2255d3e"
+STARTUP_SOURCE = ROOT / "vendor/steamworks.net/Steam.cs"
 MACROS = "UNITY_STANDALONE_OSX,UNITY_STANDALONE,UNITY_64,UNITY_2017_1_OR_NEWER,UNITY_2022_3_OR_NEWER"
 
 
@@ -106,8 +108,11 @@ def main():
     check_compiler()
     refs = [windows / "mscorlib.dll", windows / "System.dll", windows / "netstandard.dll",
             mac_refs / "UnityEngine.CoreModule.dll"]
-    sources = output("git", "-C", SOURCE, "ls-files", "--", f"{ASM}/Runtime/*.cs").splitlines()
-    compile_dll(wrapper, refs, [SOURCE / path for path in sources])
+    sources = [SOURCE / name for name in output(
+        "git", "-C", SOURCE, "ls-files", "--", f"{ASM}/Runtime/*.cs").splitlines()]
+    # Keep upstream order and leave the pinned checkout untouched.
+    sources[sources.index(package / "Runtime/Steam.cs")] = STARTUP_SOURCE
+    compile_dll(wrapper, refs, sources)
     require(digest(wrapper) == MANAGED_SHA, "Unexpected Steamworks.NET source build")
     compile_dll(BUILD / "CheckLayout.dll", refs + [wrapper], [ROOT / "steam/CheckLayout.cs"])
     api, imports = validate_api(payload, windows, managed, mac_refs)
