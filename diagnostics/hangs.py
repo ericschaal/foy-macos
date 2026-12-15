@@ -326,6 +326,56 @@ def summarize(path=None):
                 sample=dict(complete=reason == "complete", status=reason, exit_status=status, **data))
 
 
+def describe(report):
+    """Concise terminal view. The JSON form retains full call paths and counts."""
+    sample = report["sample"]
+    lines = []
+
+    def show(label, text):
+        lines.append(f"{label:<19}{text}")
+
+    def cpu(window):
+        return "unavailable" if not window else f"{window['cpu_percent']:.2f}%"
+
+    def memory(value):
+        return "unavailable" if value is None else f"{value:,} MiB"
+
+    def path(branch):
+        # A caller gives context when the leaf is just a system wait.
+        # The JSON form preserves intermediate and unidentified frames.
+        frames = branch["frames"]
+        leaf = frames[-1]
+        native = [f for f in frames if "!" in f and not f.startswith("system!")]
+        managed = [f for f in native if not f.startswith(("unity!", "mono!"))]
+        caller = (managed or native or [leaf])[-1]
+        if "!" not in leaf:
+            return f"{caller} … unknown" if caller != leaf else "symbols unavailable"
+        return leaf if caller == leaf else f"{caller} … {leaf}"
+
+    delay = report["main_delay_ms"]
+    show("Main queue delay", "unavailable" if delay is None else f"{delay / 1000:.3f} s at capture")
+    show("Process CPU", f"{cpu(report['stall'])} during stall, {cpu(report['preceding'])} before (100% = one core)")
+    show("Memory", f"{memory(report['physical_footprint_mib'])}, recent peak {memory(report['recent_peak_mib'])}")
+    status = "Complete" if sample["complete"] else "Partial, " + sample["status"].replace("_", " ")
+    show("Thread sample", f"{status}. {sample['threads']} threads")
+    managed = sample["managed"]
+    if managed["matched"]:
+        show("C# lookup", f"{managed['resolved']} of {managed['matched']} matched locations resolved")
+    elif managed["status"] in ("malformed", "invalidated"):
+        show("C# lookup", "unavailable, " + managed["status"] + " index")
+    for branch in sample["representative_main_stacks"]:
+        show("Main thread", f"{branch['samples']}/{sample['main_samples']} samples  {path(branch)}")
+    roles = {"graphics": "Graphics", "metal_submission": "Metal submission", "job": "Job workers",
+             "background_job": "Background jobs", "finalizer": "Finalizer"}
+    for role, name in roles.items():
+        group = sample["workers"].get(role)
+        if group and group["dominant_stacks"]:
+            top = group["dominant_stacks"][0]
+            count = "1 thread" if group["threads"] == 1 else f"{top['threads']}/{group['threads']} threads"
+            show(name, f"{count}  {path(top)}")
+    return "\n".join(lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path, nargs="?")

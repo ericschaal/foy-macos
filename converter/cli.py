@@ -203,8 +203,8 @@ def main(argv=None):
     elif "error" in result:
         print(f"foy: {result['error']}", file=sys.stderr)
     elif args.command == "hangs":
-        # Nested call paths need to remain legible on a terminal.
-        print(json.dumps(result, indent=2))
+        from diagnostics.hangs import describe
+        print(describe(result))
     else:
         for key, value in result.items():
             if isinstance(value, dict):

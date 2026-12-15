@@ -47,6 +47,29 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn(str(sample), self.invoke("hangs", str(sample), success=False)["error"])
         self.assertFalse(self.out.exists())
 
+    def test_terminal_hang_summary_explains_partial_samples_and_keeps_paths_private(self):
+        from diagnostics.test_hangs import HEADER, ROWS, STACK
+        path = self.root / "private sample.txt"
+        path.write_text(HEADER + ROWS + STACK.replace("Thread_4322   PrivateLabel", "Thread_4322: Job.worker 4"))
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(cli.main(["hangs", str(path)]), 0)
+        text = stdout.getvalue()
+        self.assertIn("8.995 s", text)
+        self.assertIn("5.00%", text)
+        self.assertIn("125.00%", text)
+        self.assertIn("1,050 MiB", text)
+        self.assertIn("9/12", text)
+        self.assertIn("nanosleep", text)
+        self.assertIn("Job workers", text)
+        self.assertIn("Partial", text)
+        self.assertIn("footer", text)
+        self.assertNotRegex(text, r"PrivateLabel|private sample|54321|20260512|Thread_|/Users|0x[0-9a-f]")
+        self.assertFalse(self.invoke("hangs", str(path))["sample"]["complete"])
+        path.write_text(HEADER)
+        with redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(cli.main(["hangs", str(path)]), 0)
+        self.assertIn("unavailable", stdout.getvalue())
+
     def test_outside_install_and_custom_output_are_independent(self):
         with patch.object(pipeline.source_check, "verify", return_value={"files": 228}), \
                 patch.object(pipeline, "Pipeline") as job:
