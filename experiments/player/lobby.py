@@ -14,16 +14,33 @@ BUILD = ROOT / ".build"
 TEST = BUILD / "test"
 
 
+def read_events(path):
+    """Keep the complete prefix after a force quit. Never skip a gap to claim success."""
+    events = []
+    if not path.is_file():
+        return events, False
+    with path.open("rb") as stream:
+        for line in stream:
+            try:
+                row = json.loads(line.decode("utf-8"))
+            except ValueError:
+                return events, False
+            if not isinstance(row, dict) or not isinstance(row.get("event"), str):
+                return events, False
+            events.append(row)
+    return events, bool(events)
+
+
 def summary(events, expected_version):
     """Keep local evidence free of player names, account IDs, tickets, and room codes."""
     telemetry = [r for r in events if r["event"] == "status"]
     versions = sorted({r["photon_version"] for r in telemetry if r["photon_version"]})
     states = [r["photon_state"] for r in telemetry]
-    verified = any(r.get("steam_identity_verified") and r["steam_initialized"]
-                   and r["steam_app_matches"] and r["steam_logged_on"]
-                   and r["platform_joined"] for r in telemetry)
+    authenticated = [r for r in telemetry if r.get("steam_identity_verified") and r["steam_initialized"]
+                     and r["steam_app_matches"] and r["steam_logged_on"] and r["platform_joined"]]
+    verified = bool(authenticated)
     connected = any(r["photon_state"] == "JoinedLobby" and r["photon_version"] == expected_version
-                    and r.get("steam_identity_verified") for r in telemetry)
+                    for r in authenticated)
     profile = [r for r in events if r["event"] == "profile"]
     isolated = len(profile) == 1 and profile[0]["isolated"] and profile[0]["lobby_test"]
     bad = [r for r in events if r["event"] == "probe_error" or
@@ -83,11 +100,11 @@ def run(seconds, capture):
         result = subprocess.run([exe, "-screen-fullscreen", "0", "-screen-width", "1280",
                                  "-screen-height", "720", "-logFile", directory / "Player.log"],
                                 cwd=TEST, stdout=f, stderr=subprocess.STDOUT, env=env)
-    path = directory / "events.jsonl"
-    events = [json.loads(row) for row in path.read_text().splitlines()] if path.is_file() else []
+    events, complete = read_events(directory / "events.jsonl")
     report = summary(events, version)
+    report["telemetry_intact"] = complete
     report["return_code"] = result.returncode
-    report["ok"] &= result.returncode == 0
+    report["ok"] &= complete and result.returncode == 0
     text = json.dumps(report, indent=2)
     (directory / "summary.json").write_text(text + "\n")
     print(text)

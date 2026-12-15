@@ -65,3 +65,31 @@ For throughput, run the [separate frame timing probes](../../diagnostics/README.
 without Metal capture or validation. Check the dimensions Unity reports,
 active AA, focus, camera stability, timing coverage and restoration. Record
 host and guest counts, preset and memory policy. Keep M1 measurements separate.
+
+## Shared temporal color
+
+The [optional preview](../../postprocessing/README.md#shared-temporal-color)
+uses the game shader with a single HDR output after proving both writes
+identical. Use `python experiments/renderer/temporal_readback.py` after
+the full link check for a byte comparison. Add `--benchmark` for paired
+timings with validation off. A 3456 × 1928 RGBA16Float target contains
+50.84 MiB of logical pixels. This is not a measurement of memory traffic
+or peak process memory.
+
+The signed preview host reloaded a private save on Ultra. After the
+initial movement check, the camera stayed still. The 3456 × 1924 sample
+covered 1,431 focused frames, then 2592 × 1444 covered another 2,106.
+Both lasted 30 seconds. The observer restored the original window and
+frame pacing. No gameplay errors appeared. The existing ten loading
+and nine exit errors still failed the strict error check.
+
+An independent 1280 × 720 capture contained two consecutive temporal
+draws. Each bound only `color0` as RGBA16Float. The allocation IDs
+for previous and next history differed and swapped on the next frame.
+Bloom and the combined post-processing pass both sampled the allocation
+just written. Check these bindings before attributing a result to sharing.
+
+Focused control runs at 3456 × 1924 varied from 47.52 to 55.79 FPS.
+Discard any comparison window that loses focus. The isolated perspective
+draw saved about 0.14 ms, but these runs cannot establish a repeatable
+change to whole-game FPS.

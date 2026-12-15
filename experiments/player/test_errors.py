@@ -6,6 +6,19 @@ from . import error_trace, errors
 
 
 class LogChecks(unittest.TestCase):
+    def test_job_warnings_do_not_count_as_leaks_or_deletions(self):
+        warning = ("Internal: JobTempAlloc has allocations that are more than the maximum "
+                   "lifespan of 4 frames old - this is not allowed and likely a leak")
+        deletion = ("Internal: deleting an allocation that is older than its permitted "
+                    "lifetime of 4 frames (age = {})")
+        report = errors.log_counts([warning, warning, warning, warning, deletion.format(11),
+                                    deletion.format(5), deletion.format(7), deletion.format(4),
+                                    "private " + warning, deletion.format("private"), deletion.format(7) + " room"])
+        self.assertEqual(report["job_temp"], dict(warning_lines=4, late_frees=3, min_age_frames=5, max_age_frames=11))
+        self.assertNotIn("private", json.dumps(report))
+        self.assertEqual(errors.log_counts([warning])["job_temp"],
+                         dict(warning_lines=1, late_frees=0, min_age_frames=None, max_age_frames=None))
+
     def test_only_known_fingerprints_and_flags_can_escape(self):
         private = "PRIVATE-NAME-AND-ROOM-NEVER-PRINT"
         report = errors.log_counts([

@@ -20,6 +20,13 @@ MESSAGES = {
     "empty_entity": "Empty EntityName",
 }
 
+# Unity can issue the same warning on several frames for one allocation.
+# Only a separate deletion message contains the measured age of a late free.
+JOB_WARNING = re.compile(r"internal: jobtempalloc has allocations that are more than the maximum "
+                         r"lifespan of [1-9][0-9]{0,5} frames old\b")
+JOB_FREE = re.compile(r"internal: deleting an allocation that is older than its permitted lifetime "
+                      r"of ([1-9][0-9]{0,5}) frames \(age = ([1-9][0-9]{0,5})\)")
+
 
 def log_counts(lines):
     """Return only fixed labels, counts and version hints, never arbitrary strings."""
@@ -28,8 +35,18 @@ def log_counts(lines):
     counts = Counter()
     flags = {k: False for k in ("unity_2022_3_7f1", "coop_1842", "direct3d", "metal")}
     missing = []
+    warnings = frees = 0
+    youngest = oldest = None
     for line in lines:
-        line = line.lower()
+        line = line.strip().lower()
+        if JOB_WARNING.match(line):
+            warnings += 1
+        elif late := JOB_FREE.fullmatch(line):
+            limit, age = int(late[1]), int(late[2])
+            if age > limit:
+                frees += 1
+                youngest = age if youngest is None else min(youngest, age)
+                oldest = age if oldest is None else max(oldest, age)
         flags["unity_2022_3_7f1"] |= "initialize engine version: 2022.3.7f1" in line
         flags["coop_1842"] |= bool(re.search(r"\bcoop_1842\b", line))
         flags["direct3d"] |= bool(re.search(r"^\s*(?:version:\s*)?direct3d\b", line))
@@ -44,7 +61,14 @@ def log_counts(lines):
                 if key not in missing:
                     missing.append(key)
             break
-    return dict(**flags, matches=dict(counts), room_missing=missing)
+    return dict(**flags, matches=dict(counts), room_missing=missing,
+                job_temp=dict(warning_lines=warnings, late_frees=frees,
+                              min_age_frames=youngest, max_age_frames=oldest))
+
+
+def read_log(path):
+    with path.open(encoding="utf-8-sig", errors="replace") as stream:
+        return log_counts(stream)
 
 
 def main(argv=None):
@@ -53,9 +77,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not args.log.is_file():
         parser.error("Choose an existing player log")
-    with args.log.open(encoding="utf-8-sig", errors="replace") as stream:
-        result = log_counts(stream)
-    print(json.dumps(result, indent=2, sort_keys=True))
+    print(json.dumps(read_log(args.log), indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":

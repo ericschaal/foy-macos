@@ -25,6 +25,29 @@ messages are written after attempts to queue a peer update. None of those
 messages establishes that the host blocked there. The application in use
 at the time predated the shader warmup feature.
 
+### Temporary job allocations
+
+The 15 December M5 log contained 136 Unity `JobTempAlloc` warnings and
+115 late frees. The freed allocations were 5–15 frames old against a
+four-frame limit. The earlier log contained one late free. A private
+85-second walking test with `-diag-job-temp-memory-leak-validation`
+reported one late free at age six, without a usable allocation stack.
+The host covered 401 metres, then exited normally. There was no guest.
+
+One allocation can stay overdue across several frames. Subtracting these
+counts cannot identify outstanding allocations. Neither a leak nor a link
+to the host freezes has been established. In a developer checkout, run
+
+```sh
+python experiments/player/errors.py "$HOME/Library/Logs/Odinsoft/Survival Fountain of Youth/Player.log"
+```
+
+The `job_temp` section separates warning lines from explicit late frees
+and their age range. The private host summary also records it after exit.
+An interrupted diagnostic event file retains its valid prefix in the
+analysis. A malformed record fails `telemetry_intact` even if a later
+record says the game quit cleanly.
+
 ### Next incident
 
 Enable [local hang reports](../launcher/README.md#local-hang-reports) on the

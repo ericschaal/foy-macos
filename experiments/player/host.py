@@ -13,10 +13,10 @@ import sys
 import tempfile
 
 if __package__:
-    from .lobby import BUILD, TEST, check_bundle
+    from .lobby import BUILD, TEST, check_bundle, read_events
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    from lobby import BUILD, TEST, check_bundle
+    from lobby import BUILD, TEST, check_bundle, read_events
 from compatibility.metal_log import ENVIRONMENT, Validation
 
 
@@ -538,9 +538,9 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                                  "-screen-width", str(width), "-screen-height", str(height),
                                  "-logFile", directory / "Player.log"],
                                 cwd=TEST, stdout=f, stderr=subprocess.STDOUT, env=env)
-    path = directory / "events.jsonl"
-    events = [json.loads(row) for row in path.read_text().splitlines()] if path.is_file() else []
+    events, complete = read_events(directory / "events.jsonl")
     tests = evaluate(events, version, reload, validate=validate, look=look)
+    tests["telemetry_intact"] = complete
     if metal_frame:
         tests["metal_frame"] = has_metal_frame(directory, events)
     metrics = gameplay_metrics(events)
@@ -584,6 +584,10 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                   ok=all(tests.values()) and result.returncode == 0 and not errors)
     if stats.is_file():
         report.update(memory_report(stats.read_text()))
+    player_log = directory / "Player.log"
+    if player_log.is_file():
+        from experiments.player.errors import read_log
+        report["job_temp"] = read_log(player_log)["job_temp"]
     if check_taa:
         report["taa_override"] = dict(mode=check_taa, saved_off_before=initial_aa == 0, saved_off_after=saved_off,
                                       verified_windows=observed, ok=tests["taa_override"])

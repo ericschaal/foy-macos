@@ -40,6 +40,30 @@ class LobbyTest(unittest.TestCase):
         self.assertFalse(report["ok"])
         self.assertNotIn("private", str(report))
 
+    def test_steam_must_still_be_valid_when_entering_the_lobby(self):
+        self.events.insert(2, dict(self.events[2], photon_state="Connecting"))
+        self.events[3]["steam_logged_on"] = False
+        report = summary(self.events, self.version)
+        self.assertTrue(report["verified_steam"])
+        self.assertFalse(report["joined_lobby"])
+        self.assertFalse(report["ok"])
+
+    def test_preserve_complete_events_before_a_partial_write_without_accepting_gaps(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "events.jsonl"
+            self.assertEqual(lobby.read_events(path), ([], False))
+            path.touch()
+            self.assertEqual(lobby.read_events(path), ([], False))
+            rows = [(json.dumps(e) + "\n").encode() for e in self.events]
+            path.write_bytes(b"".join(rows))
+            self.assertEqual(lobby.read_events(path), (self.events, True))
+            for gap in (b'{"event":"m', b'{"event":"\xe2\x82', b"[]", b"{}", b'{"event":0}'):
+                with self.subTest(gap=gap):
+                    path.write_bytes(rows[0] + gap + b"\n" + b"".join(rows[1:]))
+                    self.assertEqual(lobby.read_events(path), (self.events[:1], False))
+            path.write_bytes(b"".join(rows) + b'{"event":')
+            self.assertEqual(lobby.read_events(path), (self.events, False))
+
     def test_rejects_unisolated_or_truncated_run_and_late_errors(self):
         self.assertFalse(summary([], self.version)["ok"])
         self.assertFalse(summary(self.events[:-1], self.version)["ok"])
