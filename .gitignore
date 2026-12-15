@@ -2,6 +2,7 @@
 /game/
 /.build/
 /out/
+/out-preview/
 /dist/
 /ports/
 *.app/

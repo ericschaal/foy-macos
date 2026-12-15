@@ -13,7 +13,7 @@ class OverrideTests(unittest.TestCase):
     def test_isolated_mode_only(self):
         flags = ["--reload", "--low-memory", "--check-taa", "apply"]
         self.assertEqual(parse_args(flags).check_taa, "apply")
-        for mode in ("restart", "presets", "menu"):
+        for mode in ("restart", "presets", "shared", "menu"):
             self.assertEqual(parse_args([*flags[:-1], mode]).check_taa, mode)
         self.assertIsNone(parse_args([]).check_taa)
         self.assertTrue(parse_args(["--reload", "--low-memory", "--temporal", "--shadow-trace"]).temporal)
@@ -58,7 +58,7 @@ class OverrideTests(unittest.TestCase):
             low = dict(CurrentPresetIndex=1, Antialiasing=0, TextureQuality=2, ShadowDistance=500.0,
                        ShadowResolution=2, AnisotropicFiltering=0, VolumetricLighting=2, FoliageQuality=0,
                        HBAO=2, VSyncCount=0, FPSLimit=30)
-            for mode, aa in (("menu", "game"), ("presets", "taa")):
+            for mode, aa in (("menu", "game"), ("presets", "taa"), ("shared", "taa-shared")):
                 choices.write_text(json.dumps(low))
                 for bad in (f'{{"version":1,"aa":"{aa}","aa":"{aa}"}}', "null", "[]",
                             json.dumps(dict(version=1, aa="taa" if aa == "game" else "game"))):
@@ -109,8 +109,8 @@ class OverrideTests(unittest.TestCase):
         self.assertFalse(check_taa_override(rows, "restart", 0))
 
     def test_paired_presets_require_applied_render_quality_and_saved_choices(self):
-        for mode in ("presets", "menu"):
-            temporal = mode == "presets"
+        for mode in ("presets", "shared", "menu"):
+            temporal = mode != "menu"
             ready, sample, end = self.sequence(restart=True)
             low = dict(sample, phase="low", preset=1, mip_limit=2, shadows_m=500.0, anisotropy=0, occlusion=2,
                        unity_level=0, saved=True, intervals=16, effective_aa=3 if temporal else 0,

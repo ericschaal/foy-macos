@@ -429,11 +429,11 @@ three stripped shader tables and 51 compute shaders. The build produced
 
 On the same Mac, all 27,035 synthetic render pipelines linked successfully
 across 328 shader names, including one point pipeline and 27,034 triangle
-pipelines. All 70 MetalPort tests passed with
+pipelines. All 76 MetalPort tests passed with
 `RUN_METAL_TESTS=1`, including a synthetic pixel shader that reads one moved
 scalar twice through a mixed swizzle. The test verifies both neighboring
 registers and a separate buffer at the same offset retain their original reads.
-The eight staged-asset tests also check point-size declarations and header
+The 11 staging and link-plan tests also check point-size declarations and header
 flags against vertex signatures, validate inline sampler declarations and
 confirm that texture-bound sampler indices match the compiled Metal slots.
 

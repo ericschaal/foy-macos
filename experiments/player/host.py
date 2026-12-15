@@ -22,7 +22,8 @@ from compatibility.metal_log import ENVIRONMENT, Validation
 
 # Let the game resolve its own Low defaults. Override only its frame pacing.
 LOW_SETTINGS = dict(CurrentPresetIndex=1, VSyncCount=0, FPSLimit=30)
-AA_POLICIES = {"apply": "taa", "restart": "taa", "presets": "taa", "menu": "game"}
+PRESET_POLICIES = {"presets": "taa", "shared": "taa-shared", "menu": "game"}
+AA_POLICIES = {"apply": "taa", "restart": "taa", **PRESET_POLICIES}
 # Independent expectations from the supported build's serialized graphics presets.
 # Each tuple is (menu index, game AA, mip limit, shadow metres, anisotropy, HBAO).
 PRESET_WINDOWS = {
@@ -236,7 +237,7 @@ def override_settings(test, profile, require_off, *, mode="apply"):
     saved = prefs.get("Antialiasing")
     if type(saved) is not int or saved not in range(4) or require_off and saved != 0:
         raise ValueError("Expected a saved game AA choice, Off for the restart test")
-    if require_off and mode in ("presets", "menu"):
+    if require_off and mode in PRESET_POLICIES:
         low = dict(LOW_SETTINGS, TextureQuality=2, ShadowDistance=500, ShadowResolution=2,
                    AnisotropicFiltering=0, VolumetricLighting=2, FoliageQuality=0, HBAO=2)
         if any(type(prefs.get(k)) not in (int, float) or prefs[k] != v for k, v in low.items()):
@@ -258,7 +259,7 @@ def check_taa_override(events, mode, initial):
     """Require the public AA field, expected camera sampling and uninterrupted private play."""
     if type(initial) is not int or initial not in range(4):
         return False
-    presets = mode in ("presets", "menu")
+    presets = mode in PRESET_POLICIES
     temporal = mode != "menu"
     if mode == "apply":
         expected = [("initial", 1280, 720, initial), ("resized", 1600, 900, 0), ("restored", 1280, 720, 0)]
@@ -510,7 +511,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
                FOY_PROBE_LOOK="1" if look else "0",
                FOY_PROBE_UNDERWATER="1" if underwater else "0",
                FOY_PROBE_WALK="1" if walk else "0",
-               FOY_PROBE_CHECK_TAA=check_taa or "",
+               FOY_PROBE_CHECK_TAA="presets" if check_taa == "shared" else check_taa or "",
                FOY_PROBE_TRACE_ERRORS="1" if trace_errors else "0",
                FOY_PROBE_METAL_FRAME="1" if metal_frame else "0",
                FOY_PROBE_WARM_TIMING="1" if warm_timing else "0",
@@ -591,7 +592,7 @@ def run(seconds, reload, capture, validate=False, look=False, low_memory=False, 
     if check_taa:
         report["taa_override"] = dict(mode=check_taa, saved_off_before=initial_aa == 0, saved_off_after=saved_off,
                                       verified_windows=observed, ok=tests["taa_override"])
-        if check_taa in ("presets", "menu"):
+        if check_taa in PRESET_POLICIES:
             fields = ("phase", "preset", "unity_level", "mip_limit", "shadows_m", "anisotropy", "occlusion",
                       "game_aa", "effective_aa", "active", "advances", "intervals", "motion_depth", "saved")
             report["taa_override"]["windows"] = [
@@ -659,7 +660,7 @@ def parse_args(argv=None):
     parser.add_argument("--flicker", action="store_true", help="Record 90 private game frames at each AA mode")
     parser.add_argument("--temporal", action="store_true", help="Compare FXAA and TAA, or use TAA in --shadow-trace")
     parser.add_argument("--check-taa", choices=tuple(AA_POLICIES),
-                        help="Check TAA resize/restart or compare presets with TAA (presets) or game AA (menu)")
+                        help="Check resize/restart or switch presets with TAA (presets), shared TAA (shared) or game AA (menu)")
     parser.add_argument("--lighting", action="store_true", help="Compare lighting, shadows and filtering at fixed FXAA")
     parser.add_argument("--shadow-study", action="store_true", help="Compare shadow settings at fixed FXAA")
     parser.add_argument("--shadow-trace", action="store_true", help="Read back camera depth, masks and cascade transforms")

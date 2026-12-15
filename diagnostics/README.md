@@ -479,6 +479,16 @@ With `{"version":1,"aa":"taa"}` in `.build/test/foy-fixes.json`, run
 python -m experiments.player.host --reload --low-memory --check-taa presets --seconds 270
 ```
 
+For the [shared TAA preview](../postprocessing/README.md#shared-temporal-color),
+use `{"version":1,"aa":"taa-shared"}` in the same disposable build and run
+
+```sh
+python -m experiments.player.host --reload --low-memory --check-taa shared --seconds 270
+```
+
+This checks effective TAA and preset changes. Confirm the attachment count
+separately with a Metal capture. A compatible fallback also produces TAA.
+
 For the control, use `{"version":1,"aa":"game"}` and run
 
 ```sh
@@ -519,6 +529,13 @@ override it used TAA for all five steps, with 16 sampling advances per step.
 Both players exited normally. Each strict run failed with ten Unity errors
 while loading and nine during shutdown. Neither run logged an error during
 gameplay.
+
+On 15 December 2026 the shared-color preview also passed the five preset
+windows in a signed diagnostic player. The game saved Off, SMAA, SMAA,
+FXAA and Off in sequence. The camera used TAA and advanced its jitter
+on all 16 intervals in every window. The other quality fields matched
+the table. The private host recorded ten errors on load, none in control
+and nine at shutdown.
 
 ### Measuring foliage shimmer
 
