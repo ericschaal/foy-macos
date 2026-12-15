@@ -69,6 +69,17 @@ class PerformanceTests(unittest.TestCase):
             self.assertNotIn("comparison", result)
             self.assertEqual(len(result["windows"]), 2)
 
+    def test_comparison_rejects_focus_loss_but_keeps_the_measurements(self):
+        for rows, mode in ((trace(True), "compare"), (temporal_trace(), "temporal")):
+            with self.subTest(mode=mode):
+                rows[2]["focused_frames"] -= 1
+                result = performance_report(rows, **{mode: True})
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["reason"], "window lost focus")
+                self.assertNotIn("comparison", result)
+                self.assertEqual(len(result["windows"]), 2)
+                self.assertEqual(result["windows"][1]["focused_frames"], rows[2]["focused_frames"])
+
     def test_matrix_checks_mode_resolution_order_and_restoration(self):
         first, low, high, last = trace(True)
         rows = [first, low]

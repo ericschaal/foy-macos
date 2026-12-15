@@ -225,13 +225,16 @@ namespace FoyDiagnostics
             bool spawned = SpawnedPlayersRegistry.IsSpawned(PhotonNetworkHelper.LocalPlayerId);
             bool ready = RoomPropertyManager.GetHostIsReady();
             bool loaded = Model.GameSceneManager.GameWasLoaded && !LoadManager.Instance.IsTransitionInProgress;
-            bool video = Video();
             var player = Game.PlayerController.Instance;
             bool control = player && player.CanMove && player.CanLook && !player.IsFollowing;
             var hud = loaded && UI.UIRoot.Instance ? UI.UIRoot.Instance.Hud : null;
             bool clear = Menu.Instance && !Menu.Instance.SomeWindowIsShown
                       && hud && hud.isActiveAndEnabled && InputManager.IsMidLevelHandler(hud)
                       && UI.Journal.HotKeysDemon.AllowOpeningWindows;
+            // A cutscene and the HUD cannot both own the mid-level input slot.
+            // Avoid a scene-wide object search every half second during control.
+            // Keep checking on entry, on loss of control and until Skip is released.
+            bool video = (readySince == 0 || !control || !clear || held) && Video();
             bool save = !Saves.DisableSaving && !Saves.LastCoopLoadBlocked && !Saves.IsSaving;
             if (reload && Saves.LastCoopHostPlayerDataLoaded && !Saves.LastCoopLoadBlocked &&
                 !string.IsNullOrEmpty(sceneName) && Saves.LastScene == sceneName)

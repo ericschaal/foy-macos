@@ -150,6 +150,8 @@ def performance_report(events, *, compare=False, matrix=False, temporal=False):
                                     for w in result["windows"])
         if not result["static_view"]:
             return dict(result, reason="camera moved")
+        if count > 1 and any(w["focused_frames"] != w["frames"] for w in result["windows"]):
+            return dict(result, reason="window lost focus")
         if temporal:
             fxaa, taa = result["windows"]
             # DepthTextureMode.Depth (1) and MotionVectors (4) are both required.
