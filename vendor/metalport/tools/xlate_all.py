@@ -8,7 +8,8 @@ import struct
 import subprocess
 
 from dxbc_rdef import add_rdef
-from metal_check import BUILD, atomic_write
+from metal_check import BUILD
+import translation_cache
 
 FLAGS = '0x1020081'
 H2M = BUILD / 'bin/h2m'
@@ -67,10 +68,9 @@ def compile_program(sub, relocations=(), inline_samplers=()):
     options = json.dumps([moves, samplers], separators=(',', ':')).encode()
     key = hashlib.sha256(converter_identity() + options + b'\0' + dx).hexdigest()
     path = CACHE / key[:2] / key
-    if path.is_file():
-        record = path.read_bytes()
-        if hashlib.sha256(record[32:]).digest() == record[:32]:
-            return unpack(record[32:])
+    record = translation_cache.read(path)
+    if record is not None:
+        return unpack(record)
     minimum = {}
     for slot, old_reg, lane, new_reg in moves:
         minimum[slot] = max(minimum.get(slot, 0), new_reg + 1)
@@ -83,5 +83,5 @@ def compile_program(sub, relocations=(), inline_samplers=()):
     program = unpack(result.stdout)
     if any((4, slot) in program.bindings for slot, _ in samplers):
         raise ValueError('HLSLcc emitted a runtime binding for an inline sampler')
-    atomic_write(path, hashlib.sha256(result.stdout).digest() + result.stdout)
+    translation_cache.write(path, result.stdout)
     return program

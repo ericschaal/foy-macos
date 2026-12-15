@@ -16,6 +16,13 @@ creates 27,035 requested graphics pipelines with synthetic descriptors.
 Those tests discard the libraries and pipeline objects after validation.
 The app does not ship a `.metallib` or a Metal binary archive.
 
+The converter also maintains a local [translation cache](../vendor/metalport/tools/translation_cache.py)
+in `.build/graphics/cache`. Each checksum covers the compiler input key
+and output together. A compute kernel and its reflected bindings share one
+atomic write. A damaged record or a record copied under the wrong key
+triggers translation again. The first conversion after this format change
+rebuilds older entries. Existing apps and their warmup records need no update.
+
 The player creates its own pipelines for actual meshes and render targets.
 [Metal's automatic shader cache](https://developer.apple.com/videos/play/wwdc2020/10615/)
 can reuse compiled functions between launches. Cache retention and hits

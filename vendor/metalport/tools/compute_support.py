@@ -9,7 +9,8 @@ import subprocess
 import tempfile
 
 from compute_shader import compute as C, metal
-from metal_check import BUILD, atomic_write, require_valid
+from metal_check import BUILD, require_valid
+import translation_cache
 
 CACHE = BUILD / 'cache/compute'
 
@@ -95,28 +96,30 @@ def backend():
 def translate(dxbc):
     binary = backend()
     key = hashlib.sha256(binary.read_bytes() + dxbc).hexdigest()
-    folder = CACHE / 'programs' / key
-    msl_path, reflection_path = folder/'source.metal', folder/'reflection.json'
-    if not (msl_path.is_file() and reflection_path.is_file()):
-        folder.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=folder) as temporary:
-            prefix = Path(temporary)
-            source, msl, reflection = prefix/'source.dxbc', prefix/'source.metal', prefix/'reflection.json'
-            source.write_bytes(dxbc)
-            try:
-                result = subprocess.run([str(binary), str(source), str(msl), str(reflection)], capture_output=True, timeout=60)
-            except OSError as error:
-                raise ComputeToolUnavailable(f'Cannot execute compute translator: {error}') from error
-            except subprocess.TimeoutExpired as error:
-                raise ValueError('Compute translator timed out') from error
-            if result.returncode or not msl.is_file() or not reflection.is_file():
-                raise ValueError(f'Compute translation failed (exit {result.returncode}): ' + result.stderr.decode(errors='replace')[-1500:])
-            parsed = json.loads(reflection.read_text())
-            if not isinstance(parsed, list):
-                raise ValueError('Invalid translator reflection')
-            atomic_write(msl_path, msl.read_bytes())
-            atomic_write(reflection_path, reflection.read_bytes())
-    return msl_path.read_text(), json.loads(reflection_path.read_text())
+    path = CACHE / key[:2] / key
+    record = translation_cache.read(path)
+    if record is not None:
+        code, metadata = json.loads(record)
+        return code, metadata
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as temporary:
+        prefix = Path(temporary)
+        source, msl, reflection = prefix/'source.dxbc', prefix/'source.metal', prefix/'reflection.json'
+        source.write_bytes(dxbc)
+        try:
+            result = subprocess.run([str(binary), str(source), str(msl), str(reflection)], capture_output=True, timeout=60)
+        except OSError as error:
+            raise ComputeToolUnavailable(f'Cannot execute compute translator: {error}') from error
+        except subprocess.TimeoutExpired as error:
+            raise ValueError('Compute translator timed out') from error
+        if result.returncode or not msl.is_file() or not reflection.is_file():
+            raise ValueError(f'Compute translation failed (exit {result.returncode}): ' + result.stderr.decode(errors='replace')[-1500:])
+        code, metadata = msl.read_text(), json.loads(reflection.read_bytes())
+        if not isinstance(metadata, list) or not code:
+            raise ValueError('Invalid compute translation')
+        # A kernel and its reflected bindings must always come from the same run.
+        translation_cache.write(path, json.dumps([code, metadata]).encode())
+        return code, metadata
 
 
 def compile_variant(variant, descriptor):

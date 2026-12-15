@@ -30,7 +30,7 @@ SUBSETS = {
 
 # Keep the compiler-free shader checks independent of native tool discovery.
 METALPORT = (
-    "test_compute", "test_counter_reflection", "test_typed_texture",
+    "test_compute", "test_counter_reflection", "test_typed_texture", "test_translation_cache.CacheRecords",
     "test_dxbc_rdef.BufferReflection", "test_dxbc_rdef.TextureReflection",
     "test_inline_samplers.SamplerReflectionTests", "test_metal_points.PointMetadataTests",
     "test_capabilities.CapabilityTests.test_equivalent_layer_route_keeps_shared_fragment",
