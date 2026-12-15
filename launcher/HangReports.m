@@ -1,6 +1,7 @@
 // An opt-in heartbeat entirely outside the Unity, Mono and Photon locks.
 // Only the game's own PID can be sampled. No crash handlers or game hooks.
 #include "HangReports.h"
+#include "ManagedFrames.h"
 #include <dirent.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
@@ -188,6 +189,7 @@ static int BeginReport(int dir, const Monitor *m, time_t date) {
         const Reading *s = &m->samples[i % History];
         dprintf(fd, "%llu, %llu, %llu, %llu\n", s->time, s->delay, s->cpu, s->footprint);
     }
+    FOYWriteManagedRanges(fd);
     fsync(fd);
     Rotate(dir, name);
     return fd;

@@ -1,6 +1,7 @@
 // The Unity player takes its startup options before managed code runs.
 #import "ReadSettings.h"
 #import "HangReports.h"
+#import "ManagedFrames.h"
 #include <climits>
 #include <fcntl.h>
 #include <memory>
@@ -34,6 +35,9 @@ static bool LoadOptions() {
         NSDictionary *options = FOYDecodeSettings(bytes);
         if (options[@"hang_reports"] == (__bridge id)kCFBooleanTrue &&
             [NSBundle.mainBundle.executableURL.lastPathComponent isEqualToString:@"FountainOfYouth"]) {
+            NSURL *runtime = [NSBundle.mainBundle.privateFrameworksURL
+                URLByAppendingPathComponent:@"libmonobdwgc-2.0.dylib"];
+            FOYObserveManagedCode(runtime.fileSystemRepresentation);
             FOYStartHangReports(NSHomeDirectory().fileSystemRepresentation);
         }
         return options[@"prewarm"] == (__bridge id)kCFBooleanTrue;

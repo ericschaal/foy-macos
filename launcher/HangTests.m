@@ -1,9 +1,55 @@
 // Tests for the actual entry implementation. No game, account or game files.
 #include "HangReports.m"
+#include "ManagedFrames.m"
 #include <assert.h>
 
 static unsigned sequence;
 unsigned FOYShaderPreparationSequence(void) { return sequence; }
+
+static void CheckManagedRanges(void) {
+    static const char id[] = "12345678-9abc-4def-8012-3456789abcde";
+    FILE *fixture = tmpfile();
+    assert(fixture);
+    int fd = fileno(fixture);
+    FOYObserveManagedCode(NULL);
+    FOYObserveManagedCode("relative");
+    FOYWriteManagedRanges(fd);
+    assert(!observing && lseek(fd, 0, SEEK_END) == 0);
+    observing = true;
+    Remember(0, 10, 0x06000001, id);
+    Remember(UINTPTR_MAX - 2, 8, 0x06000001, id);
+    Remember(0x1000, -1, 0x06000001, id);
+    Remember(0x1000, 8, 0x06000001, "bad");
+    Remember(0x1000, 8, 0x06000000, id);
+    Remember(0x1000, 8, 0x04000001, id);
+    assert(!atomic_load(&reserved));
+    Remember(0x1000, 8, 0x06000001, id);
+    ++reserved; // A compiler thread stopped before publishing a row.
+    Remember(0x2000, 12, 0x06000002, id);
+    FOYWriteManagedRanges(fd);
+    Unloading(NULL, NULL);
+    FOYWriteManagedRanges(fd);
+    char text[512] = {0};
+    assert(pread(fd, text, sizeof text - 1, 0) > 0);
+    assert(!strcmp(text, "FOY managed v1 3\n"
+                   "J 1000 8 12345678-9abc-4def-8012-3456789abcde 1\n"
+                   "J 2000 12 12345678-9abc-4def-8012-3456789abcde 2\n"
+                   "FOY managed end 2\nFOY managed invalidated\n"));
+    fclose(fixture);
+    invalidated = false;
+    reserved = 0;
+    dispatch_apply(MaxMethods + 1, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(size_t n) {
+        Remember(0x2000 + n * 16, 16, 0x06000001 + (unsigned)n, id);
+    });
+    assert(reserved == MaxMethods + 1);
+    for (size_t i = 0; i < MaxMethods; ++i) {
+        CodeRange *r = ranges + i;
+        assert(r->row && r->size == 16 && r->start == 0x2000 + (r->row - 1) * 16);
+    }
+    Released(NULL, NULL);
+    assert(invalidated);
+    observing = false;
+}
 
 static void CheckHeartbeat(void) {
     Monitor m = {0};
@@ -116,6 +162,7 @@ static __attribute__((noinline, disable_tail_calls)) void FOYIntentionalStall(vo
 
 int main(int argc, char **argv) {
     if (argc == 2) {
+        CheckManagedRanges();
         CheckHeartbeat();
         CheckDelayedWatchdog();
         CheckFolder(argv[1]);

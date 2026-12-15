@@ -14,13 +14,15 @@ from .build import HERE, ROOT, TARGET, compiler
 UNITY = "@executable_path/../Frameworks/UnityPlayer.dylib"
 OPTION = "-max-async-pso-job-count"
 SOURCES = ("ReadSettings.h", "ReadSettings.m", "PlayerEntry.mm", "Preparation.m",
-           "PreparationStore.h", "PreparationStore.m", "ShaderProgress.m", "HangReports.h", "HangReports.m")
+           "PreparationStore.h", "PreparationStore.m", "ShaderProgress.m", "HangReports.h", "HangReports.m",
+           "ManagedFrames.h", "ManagedFrames.m")
 BRIDGE = {"_FOYBeginShaderPreparation", "_FOYShaderPreparationProgress", "_FOYEndShaderPreparation"}
 
 
 def _compile(output, player):
     subprocess.run([*compiler(), HERE / "ReadSettings.m", HERE / "PlayerEntry.mm",
-                    HERE / "Preparation.m", HERE / "PreparationStore.m", HERE / "HangReports.m", player, "-lc++",
+                    HERE / "Preparation.m", HERE / "PreparationStore.m", HERE / "HangReports.m",
+                    HERE / "ManagedFrames.m", player, "-lc++",
                     "-Wl,-export_dynamic", "-framework", "Foundation", "-framework", "Metal",
                     "-o", output], check=True)
     symbols = subprocess.check_output(["xcrun", "nm", "-gU", output], text=True)
