@@ -37,6 +37,7 @@ FOYWarmup.tsv
 *.xcuserstate
 xcuserdata/
 *.gpucapture/
+*.gputrace
 *.metalar
 *.metalsym
 *.tracev3
@@ -74,7 +75,6 @@ __pycache__/
 *.ips
 *.sample.txt
 *.spin
-*.trace/
 /check_metal
 /check_visibility
 /research/check_metal
