@@ -26,7 +26,7 @@ temporary.
 
 * [Unity runtime](../../compiler/crates/packager/src/runtime.rs) selects the Apple silicon player from
   2022.3.7f1, the corresponding player update, Mono libraries and Roslyn.
-  Extracted components are checked against the [runtime inventory](checksums/unity-runtime.json).
+  Extracted components are checked against the [runtime inventory](../../compiler/runtime/2022.3.7f1-mono.json).
 * The remaining [Steamworks.NET](packages/steam/README.md) sources use upstream 20.1.0 at
   `53d17180582752d7d8c9a757742da3a52dfc33d4` and the matching ARM64 Steam
   library slice. A fresh cache checks out only the repository's top-level
@@ -36,8 +36,8 @@ temporary.
   and [Post Processing 3.0.1](packages/postprocessing/README.md) are built from
   verified package sources with reviewed source changes. The assembled app
   includes their notices and the Steamworks.NET notice in `Contents/Resources/Notices`.
-* [Cargo.lock](../../compiler/Cargo.lock) pins Rust dependencies and registry
-  checksums. The managed metadata reader `dotnetdll` 0.5.1 declares GPL-3.0+
+* The [compiler](../../compiler/Cargo.lock) and [adapter](Cargo.lock) each pin
+  Rust dependencies and registry checksums. The managed metadata reader `dotnetdll` 0.5.1 declares GPL-3.0+
   in its crate metadata. Review the dependency licenses before distribution.
 * The [Windows inventory](checksums/windows-26728037.json) records file
   names, lengths and digests. The user supplies the original installation.

@@ -2,6 +2,7 @@ use std::{fs, path::Path};
 
 use anyhow::{Result, ensure};
 use serde::Deserialize;
+pub use unity_packager::UNITY_2022_3_7F1 as RUNTIME;
 use unity_packager::{Installation, Inventory};
 
 pub const ADAPTER: &str = "titles/foy";

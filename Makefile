@@ -43,7 +43,7 @@ source:
 		compiler/graphics/translate.cpp compiler/vendor/hlslcc/license.txt \
 		compiler/notices/MetalPort-MIT.txt compiler/notices/shaderconv-LICENSE.txt \
 		$(TITLE)/Cargo.toml $(TITLE)/Cargo.lock $(TITLE)/CMakeLists.txt $(TITLE)/src/main.rs \
-		$(TITLE)/checksums/windows-26728037.json $(TITLE)/checksums/unity-runtime.json \
+		$(TITLE)/checksums/windows-26728037.json compiler/runtime/2022.3.7f1-mono.json \
 		$(TITLE)/profile.json $(TITLE)/compatibility/metal_audit.mm \
 		$(TITLE)/packages/steam/CheckLayout.cs $(TITLE)/packages/input/xbox-paths.patch \
 		$(TITLE)/packages/text/ActiveQuadIndices.cs $(TITLE)/packages/postprocessing/Warmup.cs \

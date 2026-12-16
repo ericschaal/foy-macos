@@ -39,6 +39,27 @@ struct Release {
     compiler: BTreeMap<String, String>,
 }
 
+/// A pinned Unity distribution and a selection of its Mono player files.
+/// Additional releases or class library selections can be provided by the caller.
+#[derive(Clone, Copy)]
+pub struct UnityRelease<'a> {
+    pub descriptor: &'a [u8],
+    pub inventory: &'a [u8],
+}
+
+/// Apple silicon Mono player, matching Windows and macOS class libraries,
+/// compiler files and the vendor's player update. No game files are included.
+pub const UNITY_2022_3_7F1: UnityRelease<'static> = UnityRelease {
+    descriptor: include_bytes!("../../../runtime/2022.3.7f1.json"),
+    inventory: include_bytes!("../../../runtime/2022.3.7f1-mono.json"),
+};
+
+impl UnityRelease<'_> {
+    pub fn provision(self, cache: &Path, offline: bool) -> Result<Runtime> {
+        Runtime::provision(cache, self.descriptor, self.inventory, offline)
+    }
+}
+
 /// Pre-existing archives are read-only inputs. A new download belongs to
 /// the temporary extraction directory, never to the persistent runtime.
 struct Installers<'a> {
@@ -245,6 +266,79 @@ fn check_tree(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_release_has_a_complete_player_and_paired_class_libraries() -> Result<()> {
+        let version = UNITY_2022_3_7F1;
+        let release: Release = serde_json::from_slice(version.descriptor)?;
+        let inventory: Inventory = serde_json::from_slice(version.inventory)?;
+        assert_eq!(release.version, "2022.3.7f1");
+        assert!(release.compiler.contains_key("roslyn/csc.dll"));
+        for member in [
+            "MacOS/UnityPlayer",
+            "Frameworks/UnityPlayer.dylib",
+            "Resources/unity default resources",
+        ] {
+            assert!(
+                inventory
+                    .files
+                    .contains_key(&format!("{MODULE}/{PLAYER}/{member}"))
+            );
+        }
+        let classes = |os: &str| {
+            let prefix = format!("monolibs/unityjit-{os}/");
+            inventory
+                .files
+                .keys()
+                .filter_map(|path| path.strip_prefix(&prefix))
+                .collect::<BTreeSet<_>>()
+        };
+        let mac = classes("macos");
+        assert!(mac.contains("mscorlib.dll"));
+        assert_eq!(mac, classes("win32"));
+        for digest in inventory
+            .files
+            .values()
+            .chain(release.compiler.values())
+            .chain([
+                &release.patch_sha256,
+                &inventory.editor_sha256,
+                &inventory.module_sha256,
+            ])
+        {
+            assert!(digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit()));
+        }
+        let managed = version.mac_assemblies()?;
+        assert!(
+            managed
+                .keys()
+                .any(|f| f.ends_with("UnityEngine.CoreModule.dll"))
+        );
+        assert!(managed.keys().any(|f| f.ends_with("mscorlib.dll")));
+        assert!(
+            managed
+                .keys()
+                .all(|f| !f.starts_with("monolibs/unityjit-win32"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires a verified Unity runtime or original installers in UNITY_MAC_CACHE"]
+    fn offline_player() -> Result<()> {
+        let cache =
+            PathBuf::from(std::env::var_os("UNITY_MAC_CACHE").context("set UNITY_MAC_CACHE")?)
+                .canonicalize()?;
+        let player = UNITY_2022_3_7F1.provision(&cache, true)?;
+        assert!(player.player().join("MacOS/UnityPlayer").is_file());
+        assert!(player.patched_player().is_file());
+        assert!(player.template().join("Info.plist").is_file());
+        assert!(player.path().join("roslyn/csc.dll").is_file());
+        for (path, hash) in UNITY_2022_3_7F1.mac_assemblies()? {
+            verify(&player.path().join(path), &hash)?;
+        }
+        Ok(())
+    }
 
     #[test]
     fn installer_downloads_are_temporary_and_supplied_archives_are_preserved() -> Result<()> {

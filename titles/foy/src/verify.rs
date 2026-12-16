@@ -17,7 +17,7 @@ use walkdir::WalkDir;
 
 use crate::{
     convert::{self, CATALOG, PREFIX, PROGRESS},
-    packages, player, publish,
+    packages, publish,
     source::{self, BUILD, EXECUTABLE, IDENTIFIER, PHOTON, PRODUCT, STEAM_ID, UNITY},
 };
 
@@ -86,7 +86,7 @@ fn managed_files(files: &unity_packager::Inventory) -> Result<BTreeMap<String, A
             Some((name.strip_prefix(&prefix)?.to_owned(), digest.to_string()))
         })
         .collect();
-    expected_assemblies(originals, player::LOCK, packages::assemblies())
+    expected_assemblies(originals, source::RUNTIME.inventory, packages::assemblies())
 }
 
 /// Check all files against their declared provenance. Only known categories

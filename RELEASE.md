@@ -86,9 +86,10 @@ installation, rollback, profile handling and input validation. Native
 fixtures use temporary applications with a substitute Unity entry point.
 `make test-ui` checks the same-process launcher handoff and signed rollback
 across the separate, embedded and game-only layouts.
-With a project-local `game/` and a populated default cache,
-`make test-app` builds an isolated, signed player using the
-actual inputs and checks its contents. It does not need Steam.
+With a populated cache, `make test-app` builds an isolated, signed player
+using the actual inputs and checks its contents. Set `FOY_GAME_DIR` and
+`FOY_CACHE` to use paths outside the checkout. The defaults are `game/`
+and `.build/`. The test does not need Steam.
 
 The Git checkout keeps research and experimental source under `experiments/`.
 The release kit excludes that directory. The old automated viewer and host

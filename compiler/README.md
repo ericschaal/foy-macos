@@ -47,10 +47,13 @@ Use a separate Cargo project with path dependencies on
 with the latter's `packaging` feature enabled. See the [type-checked staging
 example](crates/packager/src/lib.rs). The caller owns title-specific policy.
 
-1. Supply a trusted inventory of original files and an exact runtime inventory
-   for the selected [Unity release](runtime/2022.3.7f1.json). Verify the
-   Windows files with `Installation::inspect` and provision the matching
-   Apple silicon Mono player with `Runtime::provision`.
+1. Supply a trusted inventory of the original Windows files and check it
+   with `Installation::inspect`. For Unity 2022.3.7f1, call
+   `unity_packager::UNITY_2022_3_7F1.provision(cache, offline)` for the
+   Apple silicon Mono player. The [release descriptor](runtime/2022.3.7f1.json)
+   and [runtime checksums](runtime/2022.3.7f1-mono.json) ship with this kit.
+   The cache holds the selected files only. Existing installer archives in
+   `<cache>/runtime/` remain untouched.
 2. Point `Compilation.input.tools` to the built helpers. Use `bundle::build`
    to create a checked shader pack. A profile is optional.
 3. Stage the bundle in an empty private directory with `Bundle::stage`.
@@ -65,9 +68,17 @@ example](crates/packager/src/lib.rs). The caller owns title-specific policy.
    the app. Use `audit_binaries` and `bundle::verify_receipt` before publishing.
    Verify the title's own startup, graphics, save and networking behavior.
 
+The pinned inventory includes a selection of Mono class libraries for
+Windows and macOS. Check that the selected libraries cover the input
+before treating other DLLs as game code. For a different selection or
+compatible player version, supply a `UnityRelease` with its own audited
+descriptor and inventory. Each pair has a separate cache key.
+
 ## Tests
 
 * `make test` runs formatting, Clippy, workspace tests and Rust examples.
+* `UNITY_MAC_CACHE=/absolute/path/to/cache make test-runtime` checks the
+  pinned player and managed libraries offline, using a populated cache.
 * `make test-native` adds a standalone integration check. It builds a
   read-only Unity project in a temporary directory, translates vertex,
   fragment and compute DXBC through the worker, checks a repeat build

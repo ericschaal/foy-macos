@@ -10,7 +10,6 @@ use std::{
 use anyhow::Result;
 use dotnetdll::{binary::heap::Reader, dll::DLL};
 use regex::Regex;
-use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -83,11 +82,6 @@ fn candidates(root: &Path) -> Result<Vec<Image>> {
 
     // macOS engine and class libraries have independent MVIDs. Only exact
     // release-inventory bytes are eligible, even in an installed app.
-    #[derive(Deserialize)]
-    struct Runtime {
-        files: BTreeMap<String, String>,
-    }
-    let runtime: Runtime = serde_json::from_slice(crate::player::LOCK)?;
     let cache = root.join(".build");
     let mut roots = vec![cache.join("runtime")];
     if let Ok(dirs) = std::fs::read_dir(cache.join("unity-mac/runtime")) {
@@ -101,13 +95,8 @@ fn candidates(root: &Path) -> Result<Vec<Image>> {
                 .map(|d| d.path()),
         );
     }
-    for (name, digest) in runtime.files {
-        if name.ends_with(".dll")
-            && (name.starts_with("monolibs/unityjit-macos/")
-                || name
-                    .starts_with("module/TargetSupport.pkg.tmp/Payload/Variations/mono/Managed/"))
-            && let Some(file) = Path::new(&name).file_name()
-        {
+    for (name, digest) in source::RUNTIME.mac_assemblies()? {
+        if let Some(file) = name.file_name() {
             let paths = std::iter::once(installed.join(file))
                 .chain(roots.iter().map(|dir| dir.join(&name)))
                 .collect();

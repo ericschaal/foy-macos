@@ -6,7 +6,6 @@ mod hangs;
 mod launcher;
 mod options;
 mod packages;
-mod player;
 mod publish;
 mod source;
 mod verify;
@@ -217,7 +216,7 @@ fn run(cli: Cli) -> Result<Value> {
                     && !cache.ancestors().any(|dir| dir.join(&exe).is_file()),
                 "runtime cache must stay outside the Windows installation"
             );
-            let player = player::runtime(&cache, cli.offline)?;
+            let player = source::RUNTIME.provision(&cache, cli.offline)?;
             Ok(json!({"runtime":player.path(), "unity":player.version}))
         }
         Action::Convert { input, options } => {

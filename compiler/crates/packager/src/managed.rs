@@ -33,6 +33,25 @@ const MAC: &str = "monolibs/unityjit-macos";
 
 type Libraries<T> = BTreeMap<String, T>;
 
+impl crate::UnityRelease<'_> {
+    /// Eligible managed engine and class libraries, keyed by their paths
+    /// relative to the runtime cache. Useful for matching debug images.
+    pub fn mac_assemblies(self) -> Result<BTreeMap<PathBuf, String>> {
+        let inventory: runtime::Inventory = serde_json::from_slice(self.inventory)?;
+        let engine = Path::new(runtime::MODULE).join(ENGINE);
+        let mut files = BTreeMap::new();
+        for (name, digest) in inventory.files {
+            let path = crate::files::relative(&name)?;
+            if (path.starts_with(&engine) || path.starts_with(MAC))
+                && path.extension().is_some_and(|ext| ext == "dll")
+            {
+                files.insert(path.to_owned(), digest);
+            }
+        }
+        Ok(files)
+    }
+}
+
 /// Resolve the same precedence over staged files and over trusted hash lists.
 /// A report cannot change the origin of a game DLL to excuse a new digest.
 fn resolve<T>(

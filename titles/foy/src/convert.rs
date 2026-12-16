@@ -20,7 +20,7 @@ use unity_serialized::{instancer, managed, mesh, settings, warmup};
 use crate::{
     launcher,
     options::Settings,
-    packages, player,
+    packages,
     source::{self, BUILD, EXECUTABLE, IDENTIFIER, PHOTON, PRODUCT, STEAM_ID, UNITY},
 };
 
@@ -108,7 +108,7 @@ impl Build<'_> {
         let work = tempfile::Builder::new()
             .prefix(".foy-work-")
             .tempdir_in(stage.parent().context("missing output volume")?)?;
-        let runtime = player::runtime(self.cache, self.offline)?;
+        let runtime = source::RUNTIME.provision(self.cache, self.offline)?;
         ensure!(runtime.version == UNITY, "Unity release mismatch");
         eprintln!("Building and testing Steamworks, text, input and rendering packages");
         let built = work.path().join("packages");
@@ -262,8 +262,11 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .canonicalize()?;
-        let source = source::inspect(&root.join("game"), true)?;
-        let cache = root.join(".build");
+        let input = root.join(std::env::var_os("FOY_GAME_DIR").unwrap_or_else(|| "game".into()));
+        let source = source::inspect(&input, true)?;
+        let cache = source.destination(
+            &root.join(std::env::var_os("FOY_CACHE").unwrap_or_else(|| ".build".into())),
+        )?;
         let stage = tempfile::tempdir_in(&cache)?;
         let build = Build {
             root: &root,

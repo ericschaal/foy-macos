@@ -48,7 +48,7 @@ pub use app::{Bundle, Contents, Identity, SHADER_RECEIPT};
 pub use binaries::{audit_binaries, library_payload};
 pub use files::{cache_directory, copy, copy_tree, fetch, output, run, sha256, verify};
 pub use managed::{Assembly, Origin, expected_assemblies};
-pub use runtime::Runtime;
+pub use runtime::{Runtime, UNITY_2022_3_7F1, UnityRelease};
 pub use signing::{sign, verify_signature};
 pub use source::{Installation, Inventory, SourceReport};
 pub use unity_mac::{
