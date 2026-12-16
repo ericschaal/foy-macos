@@ -14,6 +14,9 @@ mod prepare;
 mod readback;
 mod volume;
 
+#[cfg(test)]
+mod tests;
+
 pub use archive::{Inspection, inspect};
 pub use overlay::write_overlay;
 pub use prepare::{Bytecode, prepare};
