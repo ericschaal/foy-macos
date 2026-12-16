@@ -47,8 +47,9 @@ in Finder. If an earlier build closes during loading, check the
 
 Allow time for the first launch after conversion. Two newly signed test
 builds took 45–55 seconds to reach Unity on an M5 Pro, before the optional
-shader progress window could appear. The next two launches of the compact
-build reached Unity in under a second.
+shader progress window could appear. With the embedded launcher, the first
+panel preview took about a minute to appear. The next preview opened
+immediately. Subsequent game launches reached Unity in about a second.
 
 * The converter produces one `out/Survival Fountain of Youth.app`. With
   `--launcher`, opening it in Finder shows settings first. Click **Play**

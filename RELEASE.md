@@ -11,9 +11,12 @@ The reference Mac was an Apple M5 Pro with 48 GB of unified memory.
 The Rust build on 16 December 2026 passed offline conversion from an
 exported source kit, starting with original vendor archives and zero shader
 cache hits. The signed player rendered with Steam and Metal in an isolated
-profile and exited normally. The gameplay and instrumented measurements
-below are from the preceding prototype on 14–15 December. They still need
-to be repeated on the Rust-built player.
+profile and exited normally. With the embedded launcher, the game window
+appeared in one second on a repeat launch and the full warmup marker
+completed at 43 seconds. A first signed preview took 65 seconds including
+the four-second preview. A repeated preview took four seconds. The broader
+gameplay measurements below are from the preceding prototype on 14–15
+December and need to be repeated on the Rust-built player.
 
 | Area | Evidence | Still to check |
 | --- | --- | --- |
@@ -26,8 +29,9 @@ to be repeated on the Rust-built player.
 | Visual checks | Both normal and low-memory viewer tours passed all 14 views. The clear-water controls passed. | The strict ocean test failed with one exposed pixel in 108 live frames and ten in 16 extreme displacement frames. No aligned line was measured. Keep the zero-gap test. [Method](diagnostics/VIEWER.md#ocean-coverage) |
 | TAA | A private Mac host retained active temporal jitter, motion vectors and depth after applying Off, resizing from 1280 × 720 to 1600 × 900 and back, and restarting. The underlying AA field stayed Off. | Check more camera transitions, resolutions and fast pans on M1. [Procedure](diagnostics/README.md#verifying-the-persistent-taa-override) |
 | Presets | [Paired private host runs](diagnostics/README.md#changing-presets-with-and-without-taa) matched the game’s saved choices and live graphics values across Low, High, Ultra, manual FXAA and Low again. Only the effective AA changed. | These runs used the game's settings API. Check the actual menu with mouse and controller. |
-| Launcher | Synthetic settings tests cover AA, shader warmup, hang reports, conflicting edits and upgrade from earlier display preferences. The [AppKit smoke test](titles/foy/launcher/README.md#developer-checks) exercises Restore Defaults, Save and Play. A separate native fixture checks Unity argument forwarding. | Compare saved graphics settings after reopening from both Finder and the launcher. |
+| Launcher | The signed [AppKit test](titles/foy/launcher/README.md#developer-checks) exercises the Play button through a same-process restart into a substitute Unity entry point. The signed game was tested separately with the panel in preview mode and direct play with Steam. | Test Finder → Play → menu interactively and compare saved graphics settings. |
 | Multiplayer | The offline comparison checked 148 managed assemblies, six byte-identical gameplay and networking assemblies, 17 scenes and five scene streams. One private Mac host connected, saved and reloaded. | Two licensed players must join one another in both directions. No Windows peer was available. [Test matrix](diagnostics/CROSSPLAY.md) |
+| Exit from menu | One integrated-player run exited with status 0 and logged a null reference in `JoinWindow.OnDisable`. The two menu frames and offsets also occur in the December 14 prototype log. | Compare the game at shutdown on Windows. The trace predates this launcher. |
 | Stability | [Four traced hosts](diagnostics/ERRORS.md) exited normally with zero errors during control. The original game and Photon emitted the loading, saving and exit errors. | Strict diagnostics still fail. Compare frequency and timing on Windows. Investigate any recurrence during control. |
 | Host freezes | macOS confirmed two force-quits. The [opt-in recorder](titles/foy/launcher/README.md#local-hang-reports) identified a deliberate sleep in all 148 main-thread samples on recovery and all 74 after a forced exit. The offline `foy hangs` command checks local native and C# symbols. Two further [private walks](diagnostics/README.md#walking-a-private-host) completed on Low and Ultra. | Determine the cause on a live co-op host with another player. Existing logs lack samples of the actual hangs. Check the [reproduction plan](diagnostics/ERRORS.md#host-freezes). |
 | Controller | A Bluetooth DualSense operated both sticks in the private world using the game's PlayStation path. | Verify remapping through Steam Input and test a physical Xbox controller. |

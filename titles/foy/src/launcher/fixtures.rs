@@ -43,10 +43,13 @@ fn launch(command: &mut Command) -> Result<Output> {
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("starting {command:?}"))?;
-    if child.wait_timeout(Duration::from_secs(15))?.is_none() {
+    // macOS may queue a new executable behind another app's first-launch
+    // assessment. Allow for that delay even when the fixture itself runs fast.
+    const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
+    if child.wait_timeout(STARTUP_TIMEOUT)?.is_none() {
         let _ = child.kill();
         child.wait()?;
-        bail!("native fixture timed out: {command:?}");
+        bail!("native fixture timed out after {STARTUP_TIMEOUT:?}: {command:?}");
     }
     Ok(child.wait_with_output()?)
 }
