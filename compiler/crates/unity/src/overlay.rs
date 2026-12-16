@@ -4,6 +4,7 @@ use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
+    os::unix::fs::PermissionsExt,
     path::Path,
 };
 
@@ -38,6 +39,12 @@ impl Writer {
         let parent = destination.parent().context("missing output folder")?;
         fs::create_dir_all(parent)?;
         fs::copy(source, destination)?;
+        // Steam files and mounted Windows installations can be read-only.
+        // Grant write access to the owner of the private copy alone.
+        let mode = destination.metadata()?.permissions().mode();
+        if mode & 0o200 == 0 {
+            fs::set_permissions(destination, fs::Permissions::from_mode(mode | 0o200))?;
+        }
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)

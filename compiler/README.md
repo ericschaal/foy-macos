@@ -20,8 +20,7 @@ target/release/unity-mac build ../game --output ../.build/unity-mac/default.shad
 target/release/unity-mac verify ../.build/unity-mac/default.shaderpack --source ../game --gpu
 ```
 
-The CLI emits JSON to stdout and progress to stderr. All tests run on
-synthetic data without a game or Metal device. Use `make cli` to build
+The CLI emits JSON to stdout and progress to stderr. Use `make cli` to build
 only the inspector and offline verifier. Translation requires `make tools`.
 
 `make` also puts the complete native toolset in `../.build/unity-mac/bin/`.
@@ -32,6 +31,17 @@ Use `--tools` and `--cache` to override those directories.
 In the full Git checkout, `make source` exports the committed compiler,
 native sources and license notices to `../dist/`. The standalone archive
 builds with the same commands from its `compiler/` directory.
+
+## Tests
+
+* `make test` runs formatting, Clippy and the portable Rust tests.
+* `make test-native` adds a standalone integration check. It builds a
+  read-only Unity project in a temporary directory, translates vertex,
+  fragment and compute DXBC through the actual native executables, checks
+  a repeat build from cache and verifies source and output integrity.
+* `make test-gpu` runs the same integration check with Metal compilation,
+  compute pipeline creation and render pipeline linking. This needs a local
+  Metal device. None of these tests needs game files or Steam.
 
 ## Commands
 

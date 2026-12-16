@@ -765,6 +765,7 @@ dependencies = [
  "rabex",
  "regex",
  "serde",
+ "serde_json",
  "tempfile",
  "unity-shader-plan",
 ]

@@ -1,4 +1,5 @@
 //! A second, synthetic Unity project. No game files or GPU are needed.
+mod native;
 use std::{collections::BTreeMap, fs, path::Path};
 
 use anyhow::Result;

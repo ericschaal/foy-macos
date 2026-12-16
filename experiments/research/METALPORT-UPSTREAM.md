@@ -93,6 +93,31 @@ workload before proposing it separately.
   destinations. This exercises the compiler interface, without establishing
   a performance comparison or gameplay parity.
 
+## Native compiler follow-up
+
+The [Rust workspace](../../compiler/README.md) replaces the replay experiment.
+It reads the original Unity assets with typed records generated from a public
+TypeTree package. It plans, translates, packs and verifies the shaders with
+no Python dependency. The existing HLSLcc backend and two Objective-C Metal
+checkers build directly from source. The [archive target](../../compiler/source.sh)
+selects only the required native source files, compiler workspace and notices.
+The existing FOY converter remains responsible for complete app assembly.
+
+On the local Steam build, 395 shader objects in 13 files round-tripped
+byte-for-byte before conversion. The Rust planner produced 28,819 graphics
+jobs and 124 compute jobs. All 52,083 packed destinations matched the
+corresponding player. Both the default overlay and optional shared-color
+profile matched their own reference shader metadata after decompression.
+An independent build from the exported tree, with an empty translation cache
+and no interpreter on the search path, reproduced the same plan and sources.
+
+The M5 Pro compiled 25,522 distinct packed programs and linked all 27,035
+requested test descriptors for the shared-color profile. The sorted request
+list matched the previous validator. Three particle fragment variants had
+no exact vertex match. Their standalone stages compiled. The new verifier
+reports them separately. These [synthetic pipeline checks](../../graphics/README.md#pipeline-linking)
+do not test runtime draws or enumerate every possible frame.
+
 Keep game fingerprints, package versions, Steam identity, preferences and
 co-op requirements in the title profile. Keep the original managed gameplay
 assemblies. [Unity Mono uses JIT](https://docs.unity3d.com/2022.3/Documentation/Manual/scripting-backends.html).
