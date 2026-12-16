@@ -63,9 +63,11 @@ is removed. All intermediate overlays are temporary.
   read-only Unity project in a temporary directory, translates vertex,
   fragment and compute DXBC through the actual native executables, checks
   a repeat build from cache and verifies source and output integrity.
-* `make test-gpu` runs the same integration check with Metal compilation,
-  compute pipeline creation and render pipeline linking. This needs a local
-  Metal device. None of these tests needs game files or Steam.
+* `make test-gpu` adds Metal compilation, compute pipeline creation and
+  render pipeline linking on a local GPU. The [draw tests](crates/unity/src/tests/native/draws.rs)
+  read programs back from the packed assets. They check seven sampler states
+  and 80 storage draws under Metal API and shader validation. None of these
+  tests needs game files or Steam.
 * `make test-app` builds and verifies a temporary signed installation using
   the local `../game/` and `../.build/` cache. It never starts the game.
 

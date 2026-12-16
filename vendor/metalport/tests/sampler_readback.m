@@ -1,6 +1,7 @@
 // Draw a point for each translated fragment program and return one RGBA8 pixel per draw.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import "../tools/metal_entry.h"
 
 static id<MTLFunction> shader(id<MTLDevice> device, const char *path) {
     NSError *error = nil;
@@ -8,7 +9,8 @@ static id<MTLFunction> shader(id<MTLDevice> device, const char *path) {
     MTLCompileOptions *options = [MTLCompileOptions new];
     options.languageVersion = MTLLanguageVersion2_3;
     id<MTLLibrary> library = source ? [device newLibraryWithSource:source options:options error:&error] : nil;
-    id<MTLFunction> function = [library newFunctionWithName:@"xlatMtlMain"];
+    NSString *entry = graphicsEntry(source);
+    id<MTLFunction> function = entry ? [library newFunctionWithName:entry] : nil;
     if (!function) {
         NSLog(@"Cannot load %s: %@", path, error);
         exit(1);

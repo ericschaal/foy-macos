@@ -12,7 +12,7 @@ tools:
 	cmake -S . -B $(BUILD) -DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$(MACOSX_DEPLOYMENT_TARGET)" \
 		-DCMAKE_OSX_SYSROOT="$(SDKROOT)"
-	cmake --build $(BUILD) --parallel $(JOBS) --target h2m dxbc2msl check check-links
+	cmake --build $(BUILD) --parallel $(JOBS) --target h2m dxbc2msl check check-links $(TEST_PROBES)
 
 checks: tools
 	cmake --build $(BUILD) --parallel $(JOBS) --target foy-checks
@@ -38,6 +38,7 @@ test-app: all
 	cargo test -p foy-mac --locked --release offline_ -- --ignored --nocapture
 
 test-gpu: export UNITY_MAC_TEST_GPU = 1
+test-gpu: TEST_PROBES = sampler_readback storage_readback
 test-gpu: test-native
 
 test-native: all

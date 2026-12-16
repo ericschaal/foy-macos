@@ -1,5 +1,7 @@
 //! End-to-end test of the actual binaries on a game-independent SM5 project.
-use std::{env, os::unix::fs::PermissionsExt, process::Command};
+mod draws;
+
+use std::{env, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
 use anyhow::{Context, ensure};
 use dxbc::chunks::signature::{SignatureElement, write_signature};
@@ -28,7 +30,19 @@ fn instructions(version: u32, body: &[u32]) -> WritableChunk {
     }
 }
 
-fn program(vertex: bool) -> Result<Vec<u8>> {
+// An inputless vertex at the center of the target and an opaque black output.
+#[rustfmt::skip]
+const VERTEX: &[u32] = &[
+    0x04000067, 0x001020f2, 0, 1,
+    0x08000036, 0x001020f2, 0, 0x4002, 0, 0, 0, 1f32.to_bits(),
+];
+#[rustfmt::skip]
+const FRAGMENT: &[u32] = &[
+    0x03000065, 0x001020f2, 0,
+    0x08000036, 0x001020f2, 0, 0x4002, 0, 0, 0, 1f32.to_bits(),
+];
+
+fn program(vertex: bool, body: &[u32]) -> Result<Vec<u8>> {
     let output = SignatureElement {
         semantic_name: if vertex { "SV_Position" } else { "SV_Target" }.into(),
         semantic_index: 0,
@@ -40,17 +54,10 @@ fn program(vertex: bool) -> Result<Vec<u8>> {
         stream: None,
         min_precision: None,
     };
-    // Declare o0 and write a literal float4. No vertex attributes are needed.
-    let mut body = if vertex {
-        vec![0x04000067, 0x001020f2, 0, 1]
-    } else {
-        vec![0x03000065, 0x001020f2, 0]
-    };
-    body.extend([0x08000036, 0x001020f2, 0, 0x4002, 0, 0, 0, 1f32.to_bits()]);
     let bytes = dxbc::build_dxbc(&[
         write_signature(*b"ISGN", &[]),
         write_signature(*b"OSGN", &[output]),
-        instructions(if vertex { 0x10050 } else { 0x50 }, &body),
+        instructions(if vertex { 0x10050 } else { 0x50 }, body),
     ]);
     Program {
         kind: if vertex { 16 } else { 18 },
@@ -62,14 +69,14 @@ fn program(vertex: bool) -> Result<Vec<u8>> {
     .encode()
 }
 
-fn graphics() -> Result<Shader> {
+fn graphics(name: &str, vs: &[u32], ps: &[u32], parameters: [Parameters; 2]) -> Result<Shader> {
     let stage = |gpu_program_type, blob_index| SerializedProgram {
         player_sub_programs: vec![vec![SerializedPlayerSubProgram {
             gpu_program_type,
             blob_index,
             ..Default::default()
         }]],
-        parameter_blob_indices: vec![vec![2]],
+        parameter_blob_indices: vec![vec![2 + blob_index]],
         ..Default::default()
     };
     let mut object = Shader {
@@ -77,7 +84,7 @@ fn graphics() -> Result<Shader> {
         stage_counts: vec![1],
         ..Default::default()
     };
-    object.parsed_form.name = "Synthetic/Constant".into();
+    object.parsed_form.name = format!("Synthetic/{name}");
     object.parsed_form.sub_shaders.push(SerializedSubShader {
         passes: vec![SerializedPass {
             program_mask: 6,
@@ -88,9 +95,10 @@ fn graphics() -> Result<Shader> {
         ..Default::default()
     });
     let records = vec![
-        program(true)?,
-        program(false)?,
-        Parameters::default().encode()?,
+        program(true, vs)?,
+        program(false, ps)?,
+        parameters[0].encode()?,
+        parameters[1].encode()?,
     ];
     Table {
         segmented: true,
@@ -122,37 +130,58 @@ fn compute_shader() -> ComputeShader {
     }
 }
 
-#[test]
-#[ignore = "make test-native builds and exercises the C++ translators"]
-fn converts_a_read_only_installation_without_external_interpreters() -> Result<()> {
-    let temp = tempfile::tempdir()?;
-    let root = temp.path().canonicalize()?;
+fn installation(
+    root: &Path,
+    shaders: &[Shader],
+    compute: Option<ComputeShader>,
+) -> Result<PathBuf> {
     let data = root.join("Windows/Test_Data");
     project(&data)?;
     let version = UnityVersion::new(2022, 3, 18);
     let provider = TpkTypeTreeBlob::embedded();
     let offsets = CommonOffsetMap::default();
     let mut file = SerializedFileBuilder::new(&version, &provider, &offsets, false);
-    file.add_object_at(400, &graphics()?)?;
-    file.add_object_at(101, &compute_shader())?;
-    let bytes = file.write_vec()?;
+    for (index, shader) in shaders.iter().enumerate() {
+        file.add_object_at(400 + i64::try_from(index)?, shader)?;
+    }
+    if let Some(kernel) = compute {
+        file.add_object_at(101, &kernel)?;
+    }
     let asset = data.join("resources.assets");
-    fs::write(&asset, &bytes)?;
+    fs::write(&asset, file.write_vec()?)?;
     fs::set_permissions(&asset, fs::Permissions::from_mode(0o444))?;
-    let binary = env::var_os("UNITY_MAC_TEST_CLI").context("run make test-native")?;
-    let run = |args: &[&str]| -> Result<serde_json::Value> {
-        let output = Command::new(&binary)
-            .current_dir(&root)
-            .env("PATH", "/nonexistent")
-            .args(args)
-            .output()?;
-        ensure!(
-            output.status.success(),
-            "{args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Ok(serde_json::from_slice(&output.stdout)?)
-    };
+    Ok(asset)
+}
+
+fn cli() -> Result<PathBuf> {
+    env::var_os("UNITY_MAC_TEST_CLI")
+        .map(PathBuf::from)
+        .context("run make test-native")
+}
+
+fn invoke(root: &Path, args: &[&str]) -> Result<serde_json::Value> {
+    let output = Command::new(cli()?)
+        .current_dir(root)
+        .env("PATH", "/nonexistent")
+        .args(args)
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "{args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+#[test]
+#[ignore = "make test-native builds and exercises the C++ translators"]
+fn converts_a_read_only_installation_without_external_interpreters() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let shader = graphics("Constant", VERTEX, FRAGMENT, Default::default())?;
+    let asset = installation(&root, &[shader], Some(compute_shader()))?;
+    let bytes = fs::read(&asset)?;
+    let run = |args: &[&str]| invoke(&root, args);
     let first = run(&["build", "Windows", "-o", "first", "--cache", "cache"])?;
     assert_eq!(first["cache_hits"], 0);
     assert_eq!(first["summary"]["placements"], 3);

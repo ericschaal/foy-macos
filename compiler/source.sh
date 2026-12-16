@@ -19,6 +19,7 @@ for source in foy build.sh compiler/Cargo.lock compiler/Makefile compiler/CMakeL
     input/xbox-paths.patch text/ActiveQuadIndices.cs postprocessing/Warmup.cs \
     launcher/Launcher.m launcher/PlayerEntry.mm vendor/steamworks.net/LICENSE.md \
     vendor/metalport/tools/h2m.cpp vendor/metalport/tools/compute_shader/dxbc2msl.cpp \
+    vendor/metalport/tests/sampler_readback.m vendor/metalport/tests/storage_readback.mm \
     vendor/hlslcc/license.txt vendor/metalport/LICENSE vendor/metalport/THIRD-PARTY-NOTICES.md \
     vendor/metalport/tools/shaderconv-LICENSE.txt; do
     grep -Fqx "$source" "$work/list" || { echo "Missing $source" >&2; exit 1; }

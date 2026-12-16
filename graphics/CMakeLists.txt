@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(UnityShaderTools LANGUAGES C CXX OBJC)
+project(UnityShaderTools LANGUAGES C CXX OBJC OBJCXX)
 
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,5 +13,13 @@ foreach(tool h2m dxbc2msl)
     target_link_libraries(${tool} PRIVATE hlslcc)
 endforeach()
 add_executable(check check.m)
-target_compile_options(check PRIVATE -fobjc-arc)
-target_link_libraries(check PRIVATE "-framework Foundation" "-framework Metal")
+
+# Only the hardware regression tests need the offscreen draw programs.
+set(probes "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/metalport/tests")
+add_executable(sampler_readback EXCLUDE_FROM_ALL "${probes}/sampler_readback.m")
+add_executable(storage_readback EXCLUDE_FROM_ALL "${probes}/storage_readback.mm")
+set_target_properties(storage_readback PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED YES)
+foreach(tool check sampler_readback storage_readback)
+    target_compile_options(${tool} PRIVATE -fobjc-arc)
+    target_link_libraries(${tool} PRIVATE "-framework Foundation" "-framework Metal")
+endforeach()
