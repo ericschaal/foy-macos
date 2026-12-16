@@ -6,7 +6,7 @@ Tested on Steam build 26728037, Coop_1842, Unity 2022.3.7f1, on an Apple M5 Pro.
 
 Use specific components from the MIT-licensed toolkit. The full default command still has blockers for this game. The Mac player runs the supplied managed assemblies through ARM64 Mono with JIT. For a strict no-JIT experiment, evaluate DAISY separately.
 
-This is the initial framework evaluation. See [the current graphics build](../../graphics/README.md) for the integrated source forks and their validation.
+This is the initial framework evaluation. See the [upstream comparison](METALPORT-UPSTREAM.md) for isolated fixes and the [current graphics build](../../graphics/README.md) for the integrated source forks and their validation.
 
 ## What worked locally
 
