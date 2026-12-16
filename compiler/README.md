@@ -1,26 +1,30 @@
 # Unity shader compiler for Apple silicon
 
-This Cargo workspace is independent of the Python FOY converter. It uses
-Rust throughout the CLI, asset reader, planner and verifier. Build it on an
-Apple silicon Mac with Rust, Cargo, CMake and Apple's command line tools. The first
-Cargo build needs access to the locked crates or a populated local cache.
+Convert loose Unity 2022.3 Mono shader assets from a Windows installation
+into a verified Metal overlay. The Rust CLI handles input, planning, cache,
+packing and verification. It calls the C++ HLSLcc translators and optional
+Objective-C Metal checkers directly. No Python interpreter, Unity Editor, or
+intermediate data from a previous conversion is needed.
 
-From `compiler/`, run the following.
+Build on Apple silicon with stable Rust, Cargo, CMake and the macOS SDK.
+The first Cargo build needs access to the locked crates or a populated local
+cache. Select a matching Xcode with `DEVELOPER_DIR` if necessary. Run these
+commands from `compiler/`. Substitute a local Windows installation for `../game`.
 
 ```sh
-MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --locked --release
-cargo test --locked --release
+make
+make test
 target/release/unity-mac inspect ../game --round-trip
-export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-cmake -S ../graphics -B ../.build/unity-mac/native -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_OSX_SYSROOT="$SDKROOT"
-cmake --build ../.build/unity-mac/native --parallel 4 --target h2m dxbc2msl check
 target/release/unity-mac plan ../game
-target/release/unity-mac compile ../game --against "../out/Survival Fountain of Youth.app"
 target/release/unity-mac build ../game --output ../.build/unity-mac/default.shaderpack
 target/release/unity-mac verify ../.build/unity-mac/default.shaderpack --gpu
-target/release/unity-mac compare "../out/Survival Fountain of Youth.app" ../.build/unity-mac/default.shaderpack
 ```
+
+The CLI emits JSON to stdout and progress to stderr. All tests run on
+synthetic data without a game or Metal device. Use `make cli` to build
+only the inspector and offline verifier. Translation requires `make tools`.
+
+## Commands
 
 `inspect` accepts a Windows installation, executable or `*_Data` folder. It
 lists loose shader objects in Unity 2022.3 serialized files and the extra
@@ -32,8 +36,7 @@ Inspection does not establish that the game is playable.
 counter usage. It selects compatible passes and plans buffer and sampler
 layouts across variants. Add `--full` for JSON with every job and its
 destinations. The plan includes the hashes of both translator executables.
-Use `--tools DIR` to select an alternate build. Set `DEVELOPER_DIR` before
-selecting the SDK if more than one Xcode is installed.
+Use `--tools DIR` to select an alternate build.
 
 `compile` runs each distinct translation once. The cache binds the executable,
 flags, reconstructed bytecode, constant relocations and inline sampler state
@@ -55,18 +58,27 @@ passes where all variants provably produce identical color targets. It
 adds a capability tag to the asset. It never changes graphics preferences.
 The generic compiler has no game names, object IDs or shader allowlists.
 
-`verify` checks each file digest and all ordered shader placements against
-the pack manifest. Add `--against PATH` for independent comparison of
+`verify` checks file digests and shader placements against the pack
+manifest. It independently checks resource slots, stage references,
+keywords, varyings, attachment formats and point topology. Add
+`--against PATH` for independent comparison of
 serialized shader fields, bindings and decompressed program tables. Use an
 app or folder built with the same profile. LZ4 encoders can produce
 different compressed bytes for identical tables.
 
 With `--gpu`, the native checker compiles each distinct packed source at
 Metal 2.3, verifies its entry point and stage, and creates the compute
-pipelines on this Mac. The CLI requires one successful result per source.
-It cleans up its temporary source directory on exit. This check needs a
-local Metal device. It does not create render pipelines for every combination
-of attachments, blend state and vertex layout.
+pipelines on this Mac. It also links representative render pipelines
+matched by hardware tier, shared keywords and varying layout. Attachment
+formats include RGB expansion and any verified shared-color alternatives.
+Every requested program and pipeline must return a matching success.
+The CLI removes temporary source files on normal exit.
+
+The linker submits no draws. These synthetic descriptors cover the
+identified shader interfaces. A real frame can have additional vertex
+layouts, render states or formats. Entries without an exact vertex match
+appear under `unmatched_fragment_variants`. Their standalone stages are
+compiled and they are excluded from the linked count.
 
 `compare` accepts two macOS apps or loose overlay directories and checks
 the same shader data as `verify --against` without requiring a manifest.

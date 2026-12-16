@@ -7,6 +7,8 @@ use unity_shader_plan::{Digest, Readback, Stage};
 use crate::{
     archive::{Archive, Object, Schemas, assets, file_path},
     blob::{self, D3D11, FRAGMENT, METAL, Program, Table, VERTEX},
+    interface::{Interface, Parser},
+    pipelines::Pipelines,
     schema::ComputeShader,
 };
 
@@ -16,6 +18,7 @@ use crate::{
 pub struct Snapshot {
     pub programs: Readback,
     pub objects: BTreeMap<String, BTreeMap<i64, Digest>>,
+    pub pipelines: Pipelines,
 }
 
 impl Snapshot {
@@ -35,21 +38,30 @@ impl Snapshot {
 
 type Sink<'a> = dyn FnMut(Stage, Digest, &[u8]) -> Result<()> + 'a;
 
-fn graphics(table: &Table, emit: &mut Sink<'_>) -> Result<Vec<Digest>> {
-    let mut digests = Vec::new();
-    for raw in &table.records {
+fn graphics(
+    table: &Table,
+    parser: &Parser,
+    emit: &mut Sink<'_>,
+) -> Result<BTreeMap<usize, Interface>> {
+    let mut interfaces = BTreeMap::new();
+    for (index, raw) in table.records.iter().enumerate() {
         match blob::kind(raw) {
             Some(VERTEX | FRAGMENT) => {
                 let program = Program::parse(raw)?;
-                let text = program.metal_source()?.as_bytes();
-                let digest = Digest::of(text);
+                let text = program.metal_source()?;
+                let digest = Digest::of(text.as_bytes());
                 let stage = if program.kind == VERTEX {
                     Stage::Vertex
                 } else {
                     Stage::Fragment
                 };
-                emit(stage, digest, text)?;
-                digests.push(digest);
+                emit(stage, digest, text.as_bytes())?;
+                interfaces.insert(
+                    index,
+                    parser
+                        .parse(&program, text, digest)
+                        .with_context(|| format!("Metal program {index}"))?,
+                );
             }
             Some(15..=22) if memchr::memmem::find(raw, b"DXBC").is_some() => {
                 anyhow::bail!("D3D program in Metal table")
@@ -57,7 +69,7 @@ fn graphics(table: &Table, emit: &mut Sink<'_>) -> Result<Vec<Digest>> {
             _ => {}
         }
     }
-    Ok(digests)
+    Ok(interfaces)
 }
 
 fn compute(shader: &ComputeShader, emit: &mut Sink<'_>) -> Result<Vec<Digest>> {
@@ -103,10 +115,12 @@ fn hashes(table: &Table) -> Vec<Digest> {
 
 pub fn snapshot(
     data: &Path,
+    color_tag: Option<&str>,
     mut emit: impl FnMut(Stage, Digest, &[u8]) -> Result<()>,
 ) -> Result<Snapshot> {
     let mut output = Snapshot::default();
     let tpk = Schemas::embedded();
+    let parser = Parser::new()?;
     for name in assets(data)? {
         let mut archive = Archive::open(&file_path(data, &name)?).with_context(|| name.clone())?;
         archive
@@ -118,14 +132,19 @@ pub fn snapshot(
                             shader.platforms == [D3D11, METAL],
                             "unexpected renderer list"
                         );
-                        records.push(hashes(&Table::read(shader, D3D11)?));
+                        let d3d = Table::read(shader, D3D11)?;
+                        records.push(hashes(&d3d));
                         let metal = Table::read(shader, METAL)?;
                         records.push(hashes(&metal));
+                        let interfaces = graphics(&metal, &parser, &mut emit)?;
+                        output
+                            .pipelines
+                            .include(shader, &d3d, &metal, &interfaces, color_tag)?;
                         shader.compressed_blob.clear();
                         shader.offsets.clear();
                         shader.compressed_lengths.clear();
                         shader.decompressed_lengths.clear();
-                        graphics(&metal, &mut emit)?
+                        interfaces.values().map(|record| record.digest).collect()
                     }
                     Object::Compute(shader) => compute(shader, &mut emit)?,
                 };
@@ -145,10 +164,17 @@ pub fn snapshot(
             })
             .with_context(|| name.clone())?;
     }
-    ensure!(!output.programs.is_empty(), "no shader assets to verify");
+    ensure!(
+        output
+            .programs
+            .values()
+            .flat_map(|file| file.values())
+            .any(|p| !p.is_empty()),
+        "no shader programs to verify"
+    );
     Ok(output)
 }
 
 pub fn readback(data: &Path) -> Result<Readback> {
-    Ok(snapshot(data, |_, _, _| Ok(()))?.programs)
+    Ok(snapshot(data, None, |_, _, _| Ok(()))?.programs)
 }

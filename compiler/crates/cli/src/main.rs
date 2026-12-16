@@ -38,7 +38,7 @@ enum Action {
         /// Compare the shader metadata, bindings and programs to an app or folder.
         #[arg(long)]
         against: Option<PathBuf>,
-        /// Use Metal to compile each distinct source and create compute pipelines.
+        /// Compile Metal stages, create compute pipelines and link render interfaces.
         #[arg(long)]
         gpu: bool,
         /// Directory containing the native Metal checker.
@@ -122,7 +122,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             candidate,
         } => {
             let snapshot =
-                |path| unity_serialized::snapshot(&paths::metal(path)?, |_, _, _| Ok(()));
+                |path| unity_serialized::snapshot(&paths::metal(path)?, None, |_, _, _| Ok(()));
             let expected = snapshot(&reference)?;
             let actual = snapshot(&candidate)?;
             expected.compare(&actual)?;

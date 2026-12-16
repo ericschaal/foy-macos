@@ -116,9 +116,13 @@ pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Re
         profile,
     };
     eprintln!("Checking packed shader tables and each destination");
-    manifest
-        .evidence
-        .verify(&unity_serialized::readback(working.path())?)?;
+    let tag = manifest
+        .profile
+        .as_ref()
+        .map(|p| p.identical_color_targets_tag.as_str());
+    let snapshot = unity_serialized::snapshot(working.path(), tag, |_, _, _| Ok(()))?;
+    manifest.evidence.verify(&snapshot.programs)?;
+    let pipelines = snapshot.pipelines.requests()?.len();
     let record = File::create_new(working.path().join(MANIFEST))?;
     serde_json::to_writer(&record, &manifest)?;
     record.sync_all()?;
@@ -127,6 +131,7 @@ pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Re
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
             "output":output,"summary":summary,"cache_hits":compiled.hits,"packed_sources_verified":true,
+            "render_pipeline_requests":pipelines,"unmatched_fragment_variants":snapshot.pipelines.unmatched,
         }))?
     );
     Ok(())
@@ -158,7 +163,11 @@ pub fn verify(folder: &Path, against: Option<&Path>, mut check: Option<gpu::Chec
             "file digest mismatch for {name}"
         );
     }
-    let snapshot = unity_serialized::snapshot(&root, |stage, digest, text| {
+    let tag = manifest
+        .profile
+        .as_ref()
+        .map(|p| p.identical_color_targets_tag.as_str());
+    let snapshot = unity_serialized::snapshot(&root, tag, |stage, digest, text| {
         if let Some(check) = &mut check {
             check.include(stage, digest, text)?;
         }
@@ -168,13 +177,18 @@ pub fn verify(folder: &Path, against: Option<&Path>, mut check: Option<gpu::Chec
     if let Some(other) = against {
         snapshot.compare(&unity_serialized::snapshot(
             &paths::metal(other)?,
+            tag,
             |_, _, _| Ok(()),
         )?)?;
     }
-    let checked = check.map(gpu::Check::run).transpose()?;
+    let requests = snapshot.pipelines.requests()?;
+    let checked = check.map(|checker| checker.run(&requests)).transpose()?;
     println!(
         "{}",
         serde_json::json!({"verified":true,"assets":manifest.files.len(),
+        "render_pipeline_requests":requests.len(),"requests_sha256":Digest::of_record(&requests)?,
+        "render_pipelines_linked":checked.map(|_| requests.len()),
+        "unmatched_fragment_variants":snapshot.pipelines.unmatched,
         "plan":manifest.evidence.plan,"compared":against.is_some(),"metal_programs_checked":checked})
     );
     Ok(())

@@ -32,13 +32,19 @@ impl ClassIdType for Shader {
 // Both passes share the same bytecode. The second reverses the order of the samplers.
 fn shader() -> Result<Shader> {
     let instructions = [0x40, 6, 0x0300005a, 0x00106000, 3, 0x0100003e];
-    let bytes = dxbc::build_dxbc(&[WritableChunk {
-        fourcc: *b"SHDR",
-        data: instructions
-            .into_iter()
-            .flat_map(u32::to_le_bytes)
-            .collect(),
-    }]);
+    let bytes = dxbc::build_dxbc(&[
+        WritableChunk {
+            fourcc: *b"OSGN",
+            data: vec![0, 0, 0, 0, 8, 0, 0, 0],
+        },
+        WritableChunk {
+            fourcc: *b"SHDR",
+            data: instructions
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect(),
+        },
+    ]);
     let program = Program {
         kind: 17,
         stats: [0; 4],

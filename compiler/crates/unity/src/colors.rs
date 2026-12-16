@@ -77,30 +77,22 @@ impl Proof {
     }
 }
 
-pub fn annotate(shader: &mut Shader, table: &Table, tag: &str) -> Result<()> {
-    let parsed = &mut shader.parsed_form;
-    ensure!(
-        !parsed
-            .sub_shaders
-            .iter()
-            .flat_map(|s| s.tags.tags.keys())
-            .any(|name| name.eq_ignore_ascii_case(tag)),
-        "color capability tag is already in use"
-    );
-    let [sub] = parsed.sub_shaders.as_mut_slice() else {
-        return Ok(());
+fn eligible(shader: &Shader, table: &Table) -> Result<bool> {
+    let parsed = &shader.parsed_form;
+    let [sub] = parsed.sub_shaders.as_slice() else {
+        return Ok(false);
     };
     if !parsed.fallback_name.is_empty()
         || !parsed.dependencies.is_empty()
         || !shader.dependencies.is_empty()
         || sub.passes.is_empty()
     {
-        return Ok(());
+        return Ok(false);
     }
     let mut indices = BTreeSet::new();
     for pass in &sub.passes {
         if !full_overwrite(pass) || pass.state.rt_blend0 != pass.state.rt_blend1 {
-            return Ok(());
+            return Ok(false);
         }
         let stage = &pass.prog_fragment;
         let variants = stage.player_sub_programs.iter().flatten();
@@ -110,7 +102,7 @@ pub fn annotate(shader: &mut Shader, table: &Table, tag: &str) -> Result<()> {
             .collect::<Vec<_>>();
         if !stage.sub_programs.is_empty() || metal.is_empty() || variants.count() != metal.len() * 2
         {
-            return Ok(());
+            return Ok(false);
         }
         indices.extend(metal.iter().map(|v| v.blob_index as usize));
     }
@@ -119,11 +111,46 @@ pub fn annotate(shader: &mut Shader, table: &Table, tag: &str) -> Result<()> {
         let program = Program::parse(table.records.get(index).context("missing fragment")?)?;
         let source = program.metal_source()?;
         if program.kind != FRAGMENT || !proof.accepts(source) {
-            return Ok(());
+            return Ok(false);
         }
     }
-    sub.tags.tags.insert(tag.into(), "float4-v1".into());
+    Ok(true)
+}
+
+const CAPABILITY: &str = "float4-v1";
+
+fn tags<'a>(shader: &'a Shader, tag: &'a str) -> impl Iterator<Item = &'a str> {
+    shader
+        .parsed_form
+        .sub_shaders
+        .iter()
+        .flat_map(|s| s.tags.tags.iter())
+        .filter(move |(key, _)| key.eq_ignore_ascii_case(tag))
+        .map(|(_, value)| value.as_str())
+}
+
+pub fn annotate(shader: &mut Shader, table: &Table, tag: &str) -> Result<()> {
+    ensure!(
+        tags(shader, tag).next().is_none(),
+        "color capability tag is already in use"
+    );
+    if eligible(shader, table)? {
+        shader.parsed_form.sub_shaders[0]
+            .tags
+            .tags
+            .insert(tag.into(), CAPABILITY.into());
+    }
     Ok(())
+}
+
+pub fn verified(shader: &Shader, table: &Table, tag: Option<&str>) -> Result<bool> {
+    let Some(tag) = tag else { return Ok(false) };
+    let expected = eligible(shader, table)?;
+    ensure!(
+        tags(shader, tag).eq(expected.then_some(CAPABILITY)),
+        "incorrect color capability tag"
+    );
+    Ok(expected)
 }
 
 #[cfg(test)]

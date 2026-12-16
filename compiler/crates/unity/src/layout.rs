@@ -18,14 +18,16 @@ pub struct Layout {
     pub expanded: bool,
 }
 
-fn custom(name: &str) -> bool {
+pub(crate) fn custom(name: &str) -> bool {
     !name.is_empty()
         && !name
             .get(..5)
             .is_some_and(|s| s.eq_ignore_ascii_case("Unity"))
 }
 
-fn trailing_scalars<'a>(fields: impl Iterator<Item = &'a Field> + Clone) -> Vec<&'a Field> {
+pub(crate) fn trailing_scalars<'a>(
+    fields: impl Iterator<Item = &'a Field> + Clone,
+) -> Vec<&'a Field> {
     let ends: BTreeSet<_> = fields
         .clone()
         .filter(|p| p.cols == 3 && p.rows == 1 && p.array == 0)

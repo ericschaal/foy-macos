@@ -5,10 +5,12 @@ mod colors;
 mod compute;
 mod d3d;
 mod graphics;
+mod interface;
 mod layout;
 mod overlay;
 mod params;
 mod passes;
+mod pipelines;
 mod point;
 mod prepare;
 mod readback;
@@ -19,6 +21,7 @@ mod tests;
 
 pub use archive::{Inspection, inspect};
 pub use overlay::write_overlay;
+pub use pipelines::{Pipelines, Request};
 pub use prepare::{Bytecode, prepare};
 pub use readback::{Snapshot, readback, snapshot};
 
