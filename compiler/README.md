@@ -16,6 +16,7 @@ cmake -S ../graphics -B ../.build/unity-mac/native -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_OSX_SYSROOT="$SDKROOT"
 cmake --build ../.build/unity-mac/native --parallel 4 --target h2m dxbc2msl check
 target/release/unity-mac plan ../game
+target/release/unity-mac compile ../game --against "../out/Survival Fountain of Youth.app"
 target/release/unity-mac compare "../out/Survival Fountain of Youth.app" ../.build/graphics/staged
 ```
 
@@ -31,6 +32,14 @@ layouts across variants. Add `--full` for JSON with every job and its
 destinations. The plan includes the hashes of both translator executables.
 Use `--tools DIR` to select an alternate build. Set `DEVELOPER_DIR` before
 selecting the SDK if more than one Xcode is installed.
+
+`compile` runs each distinct translation once. The cache binds the executable,
+flags, reconstructed bytecode, constant relocations and inline sampler state
+to the source and reflection from the same invocation. It verifies checksums
+and recompiles corrupt entries. Use `--cache DIR` and `-j 2` to change the
+location and worker count. `--against` checks the resulting source digests
+at every destination in an existing app or Metal asset directory. These jobs
+produce Metal source. Actual pipeline creation is a separate operation.
 
 `compare` accepts two macOS apps or loose overlay directories. It checks
 Metal program headers, diagnostic symbols and ordered source digests by

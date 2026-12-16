@@ -13,6 +13,23 @@ pub struct GraphicsReflection {
     pub point_size: bool,
 }
 
+/// HLSLcc stores the data slot in the low word. A nonzero high word is the
+/// append/consume counter slot plus one (vendor/hlslcc/src/toMetal.cpp).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BufferSlots(pub u32);
+
+impl BufferSlots {
+    pub fn split(self) -> Result<(u8, Option<u8>), ProductError> {
+        let data = self.0 & 0xffff;
+        let counter = (self.0 >> 16).checked_sub(1);
+        if data >= 128 || counter.is_some_and(|s| s >= 128 || s == data) {
+            return Err(ProductError::Buffer(self.0));
+        }
+        Ok((data as u8, counter.map(|s| s as u8)))
+    }
+}
+
 /// The native compute translator reports a tagged stream, consumed by Unity's
 /// buffer-layout and kernel adapters. Preserve the native wire names exactly.
 #[derive(Debug, Serialize, Deserialize)]
@@ -54,7 +71,7 @@ pub enum ComputeBinding {
     },
     Buffer {
         name: String,
-        index: u8,
+        index: BufferSlots,
         uav: bool,
     },
 }
@@ -75,6 +92,8 @@ pub struct Product {
 
 #[derive(Debug, Error)]
 pub enum ProductError {
+    #[error("invalid packed compute buffer slots {0:#x}")]
+    Buffer(u32),
     #[error("shader stage, entry point and reflection do not agree")]
     Stage,
     #[error("duplicate or invalid resource binding at register {0}")]
@@ -93,8 +112,16 @@ impl Product {
             (Reflection::Compute(rows), Stage::Compute) if self.msl.contains("computeMain") => {
                 for row in rows {
                     let (space, slot) = match *row {
-                        ComputeBinding::Cbuffer { index, .. }
-                        | ComputeBinding::Buffer { index, .. } => (0, index),
+                        ComputeBinding::Cbuffer { index, .. } => (0, index),
+                        ComputeBinding::Buffer { index, uav, .. } => {
+                            let (slot, counter) = index.split()?;
+                            if let Some(extra) = counter
+                                && (!uav || !used.insert((0, extra)))
+                            {
+                                return Err(ProductError::Binding(extra));
+                            }
+                            (0, slot)
+                        }
                         ComputeBinding::Texture { index, .. } => (1, index),
                         _ => continue,
                     };

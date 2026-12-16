@@ -4,6 +4,34 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub fn outside_install(path: &Path, data: &Path) -> Result<()> {
+    let absolute = std::path::absolute(path)?;
+    let existing = absolute
+        .ancestors()
+        .find(|p| p.exists())
+        .context("no existing parent")?;
+    let canonical = existing.canonicalize()?;
+    let root = data.parent().context("missing installation directory")?;
+    ensure!(
+        !canonical.starts_with(root),
+        "outputs must stay outside the Windows installation"
+    );
+    ensure!(
+        !canonical
+            .ancestors()
+            .any(|a| a.extension().is_some_and(|ext| ext == "app")),
+        "outputs must stay outside application bundles"
+    );
+    ensure!(
+        !absolute
+            .strip_prefix(existing)?
+            .components()
+            .any(|part| part == std::path::Component::ParentDir),
+        "cannot resolve parent directories in a new path"
+    );
+    Ok(())
+}
+
 pub fn metal(source: &Path) -> Result<PathBuf> {
     let path = source
         .canonicalize()

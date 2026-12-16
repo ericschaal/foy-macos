@@ -1,5 +1,38 @@
 use std::collections::BTreeMap;
 
+#[test]
+fn compute_counter_slots_do_not_alias_another_binding() -> Result<(), Box<dyn std::error::Error>> {
+    use unity_shader_plan::{BufferSlots, ComputeBinding};
+    assert_eq!(BufferSlots(0x0004_0001).split()?, (1, Some(3)));
+    assert_eq!(BufferSlots(0x0001_0001).split()?, (1, Some(0)));
+    assert_eq!(BufferSlots(2).split()?, (2, None));
+    for bad in [0x0002_0001, 128, 0x0081_0000] {
+        assert!(BufferSlots(bad).split().is_err());
+    }
+    let job = Job {
+        stage: Stage::Compute,
+        samplers: vec![],
+        moves: vec![],
+        ..job()
+    };
+    let program = Product {
+        msl: "kernel void computeMain() {}".into(),
+        reflection: Reflection::Compute(vec![
+            ComputeBinding::Buffer {
+                name: "indices".into(),
+                index: BufferSlots(0x0004_0001),
+                uav: true,
+            },
+            ComputeBinding::Cbuffer {
+                name: "params".into(),
+                index: 3,
+            },
+        ]),
+    };
+    assert!(program.validate(&job).is_err());
+    Ok(())
+}
+
 use unity_shader_plan::{
     Asset, Digest, GraphicsReflection, InlineSampler, Inventory, Job, Kind, Mismatch, Plan,
     PlanError, Product, Reflection, Relocation, ShaderObject, Stage, Tools,

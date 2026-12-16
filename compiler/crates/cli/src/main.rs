@@ -3,9 +3,12 @@ use std::{path::PathBuf, process::ExitCode};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
+mod cache;
+mod driver;
 mod paths;
 mod planning;
 mod tools;
+mod translation;
 
 #[derive(Debug, Parser)]
 #[command(version, about = "Compile Unity Mono shader assets for Apple silicon")]
@@ -16,6 +19,14 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Action {
+    /// Translate all shaders and optionally compare their sources to a Mac build.
+    Compile {
+        #[command(flatten)]
+        options: driver::Compilation,
+        /// A known-good Mac app or unpacked Metal asset folder.
+        #[arg(long)]
+        against: Option<PathBuf>,
+    },
     /// Resolve render passes, bindings and cache identities without translating.
     Plan {
         #[command(flatten)]
@@ -41,6 +52,22 @@ enum Action {
 
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
+        Action::Compile { options, against } => {
+            let prepared = planning::Prepared::read(&options.input)?;
+            let compiled = options.compile(&prepared)?;
+            if let Some(other) = &against {
+                compiled
+                    .evidence
+                    .verify(&unity_serialized::readback(&paths::metal(other)?)?)?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                   "summary":prepared.summary()?, "programs":compiled.programs.len(),
+                   "cache_hits":compiled.hits, "compared":against.is_some()
+                }))?
+            );
+        }
         Action::Plan { input, full } => {
             let prepared = planning::Prepared::read(&input)?;
             if full {

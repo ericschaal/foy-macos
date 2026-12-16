@@ -12,5 +12,7 @@ pub use model::{
     Asset, Digest, InlineSampler, Inventory, Job, Kind, Relocation, ShaderObject, Stage, is_asset,
 };
 pub use plan::{GRAPHICS_FLAGS, JobId, Placements, Plan, PlanError, Tools};
-pub use product::{ComputeBinding, GraphicsReflection, Product, ProductError, Reflection};
+pub use product::{
+    BufferSlots, ComputeBinding, GraphicsReflection, Product, ProductError, Reflection,
+};
 pub use verify::{Evidence, Mismatch, Readback, compare};
