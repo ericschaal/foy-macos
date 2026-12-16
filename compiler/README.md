@@ -24,6 +24,10 @@ The CLI emits JSON to stdout and progress to stderr. All tests run on
 synthetic data without a game or Metal device. Use `make cli` to build
 only the inspector and offline verifier. Translation requires `make tools`.
 
+In the full Git checkout, `make source` exports the committed compiler,
+native sources and license notices to `../dist/`. The standalone archive
+builds with the same commands from its `compiler/` directory.
+
 ## Commands
 
 `inspect` accepts a Windows installation, executable or `*_Data` folder. It

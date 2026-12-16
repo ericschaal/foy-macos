@@ -4,7 +4,7 @@ export SDKROOT ?= $(shell xcrun --sdk macosx --show-sdk-path)
 BUILD := ../.build/unity-mac/cmake
 JOBS ?= 4
 
-.PHONY: all tools cli test
+.PHONY: all tools cli test source
 all: tools cli
 
 tools:
@@ -20,3 +20,7 @@ test:
 	cargo fmt --all --check
 	cargo test --workspace --locked --release
 	cargo clippy --workspace --locked --release --all-targets -- -D warnings
+
+# Run in the full repository. The archive builds without the original FOY tree.
+source:
+	sh source.sh
