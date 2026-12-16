@@ -279,7 +279,7 @@ uses no Windows player, Wine or Rosetta.
 | --- | --- |
 | CLI and installation | [FOY commands](compiler/titles/foy/src/main.rs), [title recipe](compiler/titles/foy/src/convert.rs), [publication](compiler/titles/foy/src/publish/), [release checks](RELEASE.md) |
 | Platform support | [Unity packager](compiler/crates/packager/), [CPU mesh access and M1 checks](compiler/titles/foy/compatibility/README.md), [Steamworks.NET](compiler/titles/foy/packages/steam/README.md) |
-| Rendering | [MetalPort and HLSLcc forks](graphics/README.md), [TextMesh Pro](compiler/titles/foy/packages/text/README.md), [post-processing](compiler/titles/foy/packages/postprocessing/README.md) |
+| Rendering | [HLSLcc and Metal translation](graphics/README.md), [TextMesh Pro](compiler/titles/foy/packages/text/README.md), [post-processing](compiler/titles/foy/packages/postprocessing/README.md) |
 | Input and diagnostics | [Input System](compiler/titles/foy/packages/input/README.md), [co-op audit](diagnostics/CROSSPLAY.md), [hang reports](diagnostics/ERRORS.md#host-freezes) |
 | Testing | [Developer checks](RELEASE.md#developer-checks), [rendering measurements](diagnostics/VIEWER.md), [private host checks](diagnostics/README.md) |
 

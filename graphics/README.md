@@ -151,10 +151,10 @@ and pipeline states remain local to the check.
 ## Local compiler forks
 
 The [Rust frontend](../compiler/crates/unity/src/) reads Unity assets and
-Direct3D bytecode. Its plan drives the native [MetalPort translators](../vendor/metalport/tools/). [HLSLcc](../vendor/hlslcc/) emits Metal Shading Language (MSL).
-[CMakeLists.txt](CMakeLists.txt) builds both translators, `h2m` for graphics
-and `dxbc2msl` for compute, against one local HLSLcc library. The executables
-and the Metal checker go under `.build/unity-mac/bin/` and target arm64 with a
+Direct3D bytecode. Its plan drives the isolated [unity-hlslcc worker](translate.cpp).
+The worker links [our HLSLcc fork](../vendor/hlslcc/) directly for both graphics
+and compute. Each call returns typed reflection and Metal Shading Language
+(MSL) together. The worker and the Metal checkers go under `.build/unity-mac/bin/` and target arm64 with a
 macOS 11 deployment target. The deployment target applies to these tools.
 
 Before compiling a graphics program, [the layout planner](../compiler/crates/unity/src/layout.rs)
@@ -281,7 +281,7 @@ conversion preserves the original keyword sets.
   including Crest ocean rendering. The Rust reader verifies the packed slots
   against shared and per-variant bindings after serialization.
 * **Inline samplers.** The inspected Unity Metal player does no work in
-  `GfxDevice::SetSamplers`. MetalPort now passes the filter, address modes
+  `GfxDevice::SetSamplers`. The Rust planner passes the filter, address modes
   and comparison state from Unity's shared and per-variant records into
   DXBC reflection. HLSLcc emits Metal `constexpr sampler` declarations.
   The packer retains the D3D descriptors, removes the corresponding Metal
@@ -293,7 +293,7 @@ conversion preserves the original keyword sets.
   The inspected graphics data has 250 inline sampler bindings across 248
   stage entries in 18 shaders, including ocean displacement and terrain.
   These comprise 247 bilinear clamp, two bilinear repeat and one point
-  clamp binding. The [GPU regression](../vendor/metalport/tests/sampler_readback.m)
+  clamp binding. The [GPU regression](tests/sampler_readback.m)
   draws a one-pixel point for each translated shader using a two-by-two
   texture and a separate mip. It checks nearest, bilinear and trilinear
   filtering, clamp, repeat, mirror and independent axis addressing without
@@ -325,7 +325,7 @@ conversion preserves the original keyword sets.
   RGB calculations and supplies an opaque alpha for the missing fourth channel.
   The linker test checks RGBA16Float, RG11B10Float, BGRA8Unorm and RGBA8Unorm.
 * **Point draws.** DXBC omits the draw topology. For a vertex program with
-  no inputs and only a position output, MetalPort enables HLSLcc's one-pixel
+  no inputs and only a position output, the driver enables HLSLcc's one-pixel
   point size. This matches the D3D11 point-list default. Existing `PSIZE`
   outputs keep their authored value. The compiler reflects both cases, and
   the packer clears bit zero of Metal header word 9 when a point size is
@@ -365,7 +365,7 @@ conversion preserves the original keyword sets.
   An out-of-range positive index below that limit can still fail against
   a shorter buffer. The guard does not change byte offsets within a record,
   raw buffers, atomics or threadgroup storage.
-  The [Metal readback test](../vendor/metalport/tests/storage_readback.mm)
+  The [Metal readback test](tests/storage_readback.mm)
   exercises records 0 and 1, −1, −2 and 2²⁷. It requires exact float bits
   on all four channels and distinguishes a zero result from an absent
   fragment. Guard words on both sides detect unintended writes.
@@ -382,7 +382,7 @@ three stripped shader tables and 51 compute shaders. The build produced
 On the same Mac, all 27,035 synthetic render pipelines linked successfully
 across 328 shader names, including one point pipeline and 27,034 triangle
 pipelines. The archived prototype results include 76 MetalPort regressions.
-Current tests exercise the Rust frontend, both native translators and
+Current tests exercise the Rust frontend, the shared native translator and
 the real Metal compiler with synthetic inputs. Full app verification
 adds shader readback and native GPU dispatch checks.
 
@@ -404,6 +404,6 @@ Shader compilation alone cannot verify the rendered image or network play.
 
 The revisions above identify upstream sources. Local changes are tracked under
 `vendor/` from the import in `2912079`. See the [HLSLcc license](../vendor/hlslcc/license.txt),
-[MetalPort license](../vendor/metalport/LICENSE), [upstream notices](../vendor/metalport/THIRD-PARTY-NOTICES.md)
-and [compute helper license](../vendor/metalport/tools/shaderconv-LICENSE.txt).
+[MetalPort license](../compiler/notices/MetalPort-MIT.txt), [upstream notices](../compiler/notices/MetalPort-upstream.md)
+and [compute helper license](../compiler/notices/shaderconv-LICENSE.txt).
 The full Git checkout keeps the early measurements under `experiments/research/`.

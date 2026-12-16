@@ -25,7 +25,7 @@ The CLI emits JSON to stdout and progress to stderr. Use `make cli` to build
 the Rust binaries. Translation requires `make tools`.
 
 `make` also puts the native programs in `../.build/unity-mac/bin/`.
-For standalone shader work, move `unity-mac`, `h2m`, `dxbc2msl`, `check`
+For standalone shader work, move `unity-mac`, `unity-hlslcc`, `check`
 and `check-links` together. Outside a checkout the shader CLI looks beside
 itself and uses `~/Library/Caches/unity-mac` for translations. The FOY
 adapter uses the source kit to build its title-specific packages and helpers.
@@ -82,7 +82,7 @@ Inspection does not establish that the game is playable.
 `plan` reads D3D11 programs and reconstructs reflection, including compute
 counter usage. It selects compatible passes and plans buffer and sampler
 layouts across variants. Add `--full` for JSON with every job and its
-destinations. The plan includes the hashes of both translator executables.
+destinations. The plan records the worker digest for each stage.
 Use `--tools DIR` to select an alternate build.
 
 `compile` runs each distinct translation once. The cache binds the executable,
@@ -158,8 +158,9 @@ Keep the Windows folder, generated programs and converted data outside Git.
 
 ## Sources
 
-The shader algorithms build on the [MetalPort fork](../vendor/metalport/)
-and the [HLSLcc backend](../vendor/hlslcc/). Retain the
-[MetalPort license](../vendor/metalport/LICENSE), [notices](../vendor/metalport/THIRD-PARTY-NOTICES.md),
-[compute and program format license](../vendor/metalport/tools/shaderconv-LICENSE.txt)
+The [worker](../graphics/translate.cpp) calls [HLSLcc](../vendor/hlslcc/) directly.
+The fork retains compiler fixes from MetalPort, including structured buffer
+stride decoding and Metal constant layout. Keep the
+[MetalPort license](notices/MetalPort-MIT.txt), [notices](notices/MetalPort-upstream.md),
+[compute and program format license](notices/shaderconv-LICENSE.txt)
 and [HLSLcc license](../vendor/hlslcc/license.txt).

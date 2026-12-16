@@ -1,7 +1,7 @@
 // Verify storage side effects from a translated point pass with only fragment buffers bound.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#import "../tools/metal_entry.h"
+#import "../metal_entry.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>

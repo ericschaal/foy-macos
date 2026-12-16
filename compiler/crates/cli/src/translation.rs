@@ -2,7 +2,7 @@
 //! invocation together and drain diagnostics without blocking on pipe capacity.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{Read, Seek, Write},
     path::Path,
     process::Command,
@@ -42,61 +42,64 @@ fn run(mut command: Command, work: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn graphics(bytes: &[u8]) -> Result<Product> {
+fn decode(bytes: &[u8], stage: Stage) -> Result<Product> {
     let mut lines = bytes.splitn(2, |&b| b == b'\n');
-    let header = lines.next().context("missing graphics reflection")?;
-    let source = lines.next().context("missing graphics program")?;
+    let header = lines.next().context("missing shader reflection")?;
+    let source = lines.next().context("missing shader program")?;
+    ensure!(!source.is_empty(), "empty shader program");
+    let reflection = match stage {
+        Stage::Compute => {
+            Reflection::Compute(serde_json::from_slice(header).context("compute reflection")?)
+        }
+        Stage::Vertex | Stage::Fragment => {
+            Reflection::Graphics(serde_json::from_slice(header).context("graphics reflection")?)
+        }
+    };
     Ok(Product {
         msl: std::str::from_utf8(source)?.to_owned(),
-        reflection: Reflection::Graphics(
-            serde_json::from_slice(header).context("graphics reflection")?,
-        ),
+        reflection,
     })
-}
-
-fn bounded(path: &Path) -> Result<Vec<u8>> {
-    ensure!(
-        fs::metadata(path)?.len() <= MAX_RESULT,
-        "oversized compiler record"
-    );
-    Ok(fs::read(path)?)
 }
 
 pub fn translate(tool: &Toolchain, work: &Path, job: &Job, code: &[u8]) -> Result<Product> {
     let folder = TempDir::new_in(work)?;
     let input = folder.path().join("input.dxbc");
     File::create_new(&input)?.write_all(code)?;
+    let mut command = Command::new(&tool.worker);
     match job.stage {
         Stage::Compute => {
-            let metal = folder.path().join("output.metal");
-            let bindings = folder.path().join("bindings.json");
-            let mut command = Command::new(&tool.compute);
-            command.arg(input).arg(&metal).arg(&bindings);
-            run(command, folder.path())?;
-            Ok(Product {
-                msl: String::from_utf8(bounded(&metal)?)?,
-                reflection: Reflection::Compute(
-                    serde_json::from_slice(&bounded(&bindings)?).context("compute reflection")?,
-                ),
-            })
+            command.arg("compute").arg(input);
         }
         Stage::Fragment | Stage::Vertex => {
-            let mut command = Command::new(&tool.graphics);
-            command.arg(input).args([GRAPHICS_FLAGS, "--bindings"]);
+            command.arg("graphics").arg(input).arg(GRAPHICS_FLAGS);
             for Relocation(cb, register, lane, target) in &job.moves {
                 command.arg(format!("{cb}:{register}:{lane}:{target}"));
             }
-            graphics(&run(command, folder.path())?)
         }
     }
+    decode(&run(command, folder.path())?, job.stage)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn rejects_truncated_reflection() {
-        assert!(graphics(br#"{"bindings":[], "point_size":false}"#).is_err());
-        assert!(graphics(b"{}\nvoid xlatMtlMain() {}").is_err());
+    fn requires_a_complete_record_of_the_requested_kind() -> Result<()> {
+        let graphics = b"{\"bindings\":[],\"point_size\":false}\nvoid xlatMtlMain() {}";
+        let compute = b"[]\nkernel void computeMain() {}\n";
+        for stage in [Stage::Fragment, Stage::Vertex] {
+            assert!(decode(compute, stage).is_err());
+            assert!(decode(b"{}\nvoid xlatMtlMain() {}", stage).is_err());
+            assert_eq!(decode(graphics, stage)?.msl, "void xlatMtlMain() {}");
+        }
+        assert!(decode(graphics, Stage::Compute).is_err());
+        assert!(decode(b"[]", Stage::Compute).is_err());
+        assert!(decode(b"[]\n", Stage::Compute).is_err());
+        assert!(decode(b"[]\n\xff", Stage::Compute).is_err());
+        assert_eq!(
+            decode(compute, Stage::Compute)?.msl,
+            "kernel void computeMain() {}\n"
+        );
+        Ok(())
     }
 }

@@ -2,7 +2,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#import "../vendor/metalport/tools/metal_entry.h"
+#import "metal_entry.h"
 
 static NSString *sourceDigest(NSData *data) {
     if (!data || data.length > UINT32_MAX) return nil;

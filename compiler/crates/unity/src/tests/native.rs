@@ -159,6 +159,34 @@ fn cli() -> Result<PathBuf> {
         .context("run make test-native")
 }
 
+#[test]
+#[ignore = "make test-native builds the isolated HLSLcc worker"]
+fn rejects_invalid_worker_requests_before_translation() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let invalid = temp.path().join("input.dxbc");
+    let mut bytes = [0; 32];
+    bytes[..4].copy_from_slice(b"DXBC");
+    fs::write(&invalid, bytes)?;
+    let worker = cli()?.with_file_name("unity-hlslcc");
+    for (stage, args, expected) in [
+        ("compute", vec![], "container size"),
+        ("graphics", vec!["0x12z"], "numeric argument"),
+        ("graphics", vec!["0x1", "3:3:4:1"], "out of range"),
+        ("graphics", vec!["0x1", "3:3:2:1", "3:3:2:0"], "duplicate"),
+        ("unknown", vec![], "usage"),
+    ] {
+        let out = Command::new(&worker)
+            .arg(stage)
+            .arg(&invalid)
+            .args(args)
+            .output()?;
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(expected));
+    }
+    Ok(())
+}
+
 fn invoke(root: &Path, args: &[&str]) -> Result<serde_json::Value> {
     let output = Command::new(cli()?)
         .current_dir(root)

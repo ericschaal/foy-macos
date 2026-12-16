@@ -140,7 +140,7 @@ static bool test(id<MTLDevice> gpu, id<MTLCommandQueue> queue, NSString *folder,
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        if (argc!=2) { fprintf(stderr,"Usage: fft <MetalPort directory>\n"); return 2; }
+        if (argc!=2) { fprintf(stderr,"Usage: fft <HLSLcc directory>\n"); return 2; }
         id<MTLDevice> gpu=MTLCreateSystemDefaultDevice();
         auto queue=[gpu newCommandQueue];
         if (!queue) { fprintf(stderr,"No Metal device available\n"); return 2; }

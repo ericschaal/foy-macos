@@ -1,7 +1,7 @@
 // Draw a point for each translated fragment program and return one RGBA8 pixel per draw.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#import "../tools/metal_entry.h"
+#import "../metal_entry.h"
 
 static id<MTLFunction> shader(id<MTLDevice> device, const char *path) {
     NSError *error = nil;

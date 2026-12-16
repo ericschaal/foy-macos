@@ -21,10 +21,10 @@ for source in foy build.sh compiler/Cargo.lock compiler/Makefile compiler/CMakeL
     "$adapter/packages/text/ActiveQuadIndices.cs" "$adapter/packages/postprocessing/Warmup.cs" \
     "$adapter/launcher/Launcher.m" "$adapter/launcher/PlayerEntry.mm" \
     vendor/steamworks.net/Steam.cs vendor/steamworks.net/LICENSE.md \
-    vendor/metalport/tools/h2m.cpp vendor/metalport/tools/compute_shader/dxbc2msl.cpp \
-    vendor/metalport/tests/sampler_readback.m vendor/metalport/tests/storage_readback.mm \
-    vendor/hlslcc/license.txt vendor/metalport/LICENSE vendor/metalport/THIRD-PARTY-NOTICES.md \
-    vendor/metalport/tools/shaderconv-LICENSE.txt; do
+    graphics/translate.cpp graphics/metal_entry.h graphics/tests/sampler_readback.m \
+    graphics/tests/storage_readback.mm vendor/hlslcc/license.txt \
+    compiler/notices/MetalPort-MIT.txt compiler/notices/MetalPort-upstream.md \
+    compiler/notices/shaderconv-LICENSE.txt; do
     grep -Fqx "$source" "$work/list" || { echo "Missing $source" >&2; exit 1; }
 done
 if grep -Ei -e '(^|/)(game|target|\.build|\.venv|experiments|converter|[^/]*\.app)/' \

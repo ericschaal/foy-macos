@@ -11,7 +11,7 @@ use unity_shader_plan::{Digest, Plan, Stage};
 pub struct Source {
     /// Windows installation, executable or a *_Data folder.
     pub source: PathBuf,
-    /// Folder containing the h2m and dxbc2msl binaries.
+    /// Folder containing the unity-hlslcc translator.
     #[arg(long)]
     pub tools: Option<PathBuf>,
 }

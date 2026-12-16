@@ -115,7 +115,7 @@ static id<MTLTexture> upload(id<MTLDevice> device, MTLPixelFormat format, const 
 }
 
 static bool run(id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTLComputePipelineState> pipeline,
-                bool metalport, Pattern pattern, float &worst) {
+                bool hlslcc, Pattern pattern, float &worst) {
     Ocean f(pattern);
     auto storage=MTLResourceStorageModeShared;
     id<MTLBuffer> out=[device newBufferWithLength:sizeof(f.positions) options:storage];
@@ -126,13 +126,13 @@ static bool run(id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTLComputePi
     if (!out || !wave || !depth || !enc) return false;
     memset(out.contents, 0xff, sizeof(f.positions)); // NaN sentinel for missing writes
     [enc setComputePipelineState:pipeline];
-    [enc setBuffer:out offset:0 atIndex:metalport ? 0 : 3];
-    [enc setBytes:&f.frame length:sizeof(f.frame) atIndex:metalport ? 1 : 0];
-    [enc setBytes:f.positions length:sizeof(f.positions) atIndex:metalport ? 2 : 1];
-    [enc setBytes:f.cascade length:sizeof(f.cascade) atIndex:metalport ? 3 : 2];
+    [enc setBuffer:out offset:0 atIndex:hlslcc ? 0 : 3];
+    [enc setBytes:&f.frame length:sizeof(f.frame) atIndex:hlslcc ? 1 : 0];
+    [enc setBytes:f.positions length:sizeof(f.positions) atIndex:hlslcc ? 2 : 1];
+    [enc setBytes:f.cascade length:sizeof(f.cascade) atIndex:hlslcc ? 3 : 2];
     [enc setTexture:wave atIndex:0];
     [enc setTexture:depth atIndex:1];
-    if (!metalport) {
+    if (!hlslcc) {
         MTLSamplerDescriptor *sd=[MTLSamplerDescriptor new];
         sd.minFilter=sd.magFilter=MTLSamplerMinMagFilterLinear;
         sd.sAddressMode=sd.tAddressMode=MTLSamplerAddressModeClampToEdge;
@@ -166,7 +166,7 @@ static bool run(id<MTLDevice> device, id<MTLCommandQueue> queue, id<MTLComputePi
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc!=2 && argc!=3) {
-            fprintf(stderr,"Usage: crest <MetalPort directory> [SPIRV-Cross directory]\n");
+            fprintf(stderr,"Usage: crest <HLSLcc directory> [SPIRV-Cross directory]\n");
             return 2;
         }
         id<MTLDevice> device=MTLCreateSystemDefaultDevice();
@@ -175,7 +175,7 @@ int main(int argc, const char *argv[]) {
         NSMutableArray *results=[NSMutableArray array];
         NSArray *patterns=@[@"flat",@"constant",@"layered",@"sloped"];
         for (int arg=1; arg<argc; ++arg) {
-            bool metalport=arg==1;
+            bool hlslcc=arg==1;
             NSString *dir=[NSString stringWithUTF8String:argv[arg]];
             NSData *data=[NSData dataWithContentsOfFile:[dir stringByAppendingPathComponent:@"programs.json"]];
             NSArray *rows=data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
@@ -191,7 +191,7 @@ int main(int argc, const char *argv[]) {
             MTLCompileOptions *opts=[MTLCompileOptions new];
             opts.languageVersion=MTLLanguageVersion2_3;
             id<MTLLibrary> lib=source ? [device newLibraryWithSource:source options:opts error:&error] : nil;
-            id<MTLFunction> fn=[lib newFunctionWithName:(metalport ? @"computeMain" : @"main0")];
+            id<MTLFunction> fn=[lib newFunctionWithName:(hlslcc ? @"computeMain" : @"main0")];
             id<MTLComputePipelineState> pso=fn ? [device newComputePipelineStateWithFunction:fn error:&error] : nil;
             if (!pso || pso.maxTotalThreadsPerThreadgroup < queries) {
                 NSLog(@"Crest compile failed %@",error);
@@ -199,8 +199,8 @@ int main(int argc, const char *argv[]) {
             }
             for (Pattern pat : {Flat, Uniform, Layers, Sloped}) {
                 float worst=0;
-                if (!run(device,queue,pso,metalport,pat,worst)) return 1;
-                [results addObject:@{@"route":metalport ? @"MetalPort" : @"SPIRV-Cross",
+                if (!run(device,queue,pso,hlslcc,pat,worst)) return 1;
+                [results addObject:@{@"route":hlslcc ? @"HLSLcc" : @"SPIRV-Cross",
                      @"case":patterns[pat], @"vectors":@(queries), @"maxAbsError":@(worst)}];
             }
         }

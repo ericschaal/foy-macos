@@ -11,8 +11,7 @@ use unity_shader_plan::{Digest, Tools};
 use wait_timeout::ChildExt;
 
 pub struct Toolchain {
-    pub graphics: PathBuf,
-    pub compute: PathBuf,
+    pub worker: PathBuf,
     pub identity: Tools,
 }
 
@@ -92,24 +91,24 @@ pub fn run(command: &mut Command, budget: Duration) -> Result<ExitStatus> {
 impl Toolchain {
     pub fn load(folder: Option<&Path>) -> Result<Self> {
         let root = directory(folder)?;
-        let graphics = root.join("h2m");
-        let compute = root.join("dxbc2msl");
+        let worker = root.join("unity-hlslcc");
+        let digest = hash(&worker)?;
+        // Existing receipts identify the backend per stage. Both stages now
+        // use the same executable. Prior receipts remain independently readable.
         let identity = Tools {
-            graphics: hash(&graphics)?,
-            compute: hash(&compute)?,
+            graphics: digest,
+            compute: digest,
         };
         Ok(Self {
-            graphics: graphics.canonicalize()?,
-            compute: compute.canonicalize()?,
+            worker: worker.canonicalize()?,
             identity,
         })
     }
 
     pub fn check(&self) -> Result<()> {
         ensure!(
-            hash(&self.graphics)? == self.identity.graphics
-                && hash(&self.compute)? == self.identity.compute,
-            "native translators changed during the build"
+            hash(&self.worker)? == self.identity.graphics,
+            "native translator changed during the build"
         );
         Ok(())
     }
@@ -118,6 +117,19 @@ impl Toolchain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_stages_share_one_verified_worker() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("unity-hlslcc");
+        std::fs::write(&path, "first")?;
+        let tool = Toolchain::load(Some(dir.path()))?;
+        assert_eq!(tool.identity.graphics, tool.identity.compute);
+        tool.check()?;
+        std::fs::write(&path, "changed")?;
+        assert!(tool.check().is_err());
+        Ok(())
+    }
 
     #[test]
     fn portable_toolkits_do_not_assume_a_source_checkout() {

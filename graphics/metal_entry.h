@@ -1,4 +1,4 @@
-// Match the optional entry definition emitted by the MetalPort packer.
+// Read the content-addressed entry name emitted by the Rust packer.
 #import <Foundation/Foundation.h>
 
 static NSString *graphicsEntry(NSString *source) {

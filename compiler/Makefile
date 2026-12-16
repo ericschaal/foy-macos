@@ -12,7 +12,7 @@ tools:
 	cmake -S . -B $(BUILD) -DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$(MACOSX_DEPLOYMENT_TARGET)" \
 		-DCMAKE_OSX_SYSROOT="$(SDKROOT)"
-	cmake --build $(BUILD) --parallel $(JOBS) --target h2m dxbc2msl check check-links $(TEST_PROBES)
+	cmake --build $(BUILD) --parallel $(JOBS) --target unity-hlslcc check check-links $(TEST_PROBES)
 
 checks: tools
 	cmake --build $(BUILD) --parallel $(JOBS) --target foy-checks

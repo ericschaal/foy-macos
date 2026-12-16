@@ -1,24 +1,22 @@
 # Source provenance
 
-The local shader compiler forks start at commit `2912079`. The converter
-builds the translators from these sources. Review changes with
+The local HLSLcc fork starts at commit `2912079`. Review changes with
 `git diff 2912079 -- vendor`. See the [graphics guide](../graphics/README.md#sources-and-credits)
 for the translation rules and tests.
 
 | Source | Imported revision | Notices |
 | --- | --- | --- |
-| [MetalPort](https://github.com/zeriaxdev/metalport) shader tools and tests | `b1c006bd5b59985a47bb9a93dc695355236e9b2b` | [License](metalport/LICENSE), [notices](metalport/THIRD-PARTY-NOTICES.md), [compute helpers](metalport/tools/shaderconv-LICENSE.txt) |
+| [MetalPort](https://github.com/zeriaxdev/metalport) inherited HLSLcc fixes and compute adapter | `b1c006bd5b59985a47bb9a93dc695355236e9b2b` | [License](../compiler/notices/MetalPort-MIT.txt), [notices](../compiler/notices/MetalPort-upstream.md), [compute helpers](../compiler/notices/shaderconv-LICENSE.txt) |
 | [Unity HLSLcc](https://github.com/Unity-Technologies/HLSLcc) | `3ea1fcd6bd0ac445bc078de0bf32f0950188577b` | [HLSLcc and bstring](hlslcc/license.txt) |
 | [Steamworks.NET](https://github.com/rlabrecque/Steamworks.NET) [startup source](steamworks.net/Steam.cs) | `53d17180582752d7d8c9a757742da3a52dfc33d4` | [MIT](steamworks.net/LICENSE.md) |
 
 Review the Mac startup change against the imported source with
 `git diff e6a9a5d -- vendor/steamworks.net`.
 
-The retained MetalPort code consists of native translators, the Metal
-entry-point reader and two readback programs. The Rust workspace handles
-Unity serialization, reflection and orchestration. The upstream notice
-lists the original toolkit’s dependencies. Its full tool list does not
-describe this checkout's build requirements.
+The [translator](../graphics/translate.cpp) calls HLSLcc directly. We retain
+the structured-buffer, multisample, precision and layout fixes imported in
+`0c0fa30` along with the later local changes. The upstream notice documents
+the original toolkit. Its other dependencies are unnecessary here.
 
 ## Inputs obtained during conversion
 
