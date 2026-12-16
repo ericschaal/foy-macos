@@ -5,6 +5,25 @@ conversion. The CLI can check the player offline, run synthetic Metal draws
 and read local hang reports. Gameplay checks use the normal game menus.
 The Rust build does not install a test assembly or automate Steam.
 
+## Isolating display preferences
+
+Unity stores [macOS player preferences](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/PlayerPrefs.html)
+under the app's bundle identifier. Every playable conversion uses
+`local.foy.prototype`, including builds in different output folders.
+On the test Mac, both Core Foundation and `NSUserDefaults` returned the
+live fullscreen mode and resolution even with `HOME` and
+`CFFIXED_USER_HOME` pointing to an empty directory.
+
+For a normal launch check, leave display arguments out. To test forced
+window sizes, use a separate macOS account or a dedicated test build with
+its own signed bundle identifier and matching native entry. Check that the
+test domain starts empty before changing display settings. Never restore
+an entire preferences file over changes the player made during a session.
+
+To check persistence, choose fullscreen and a resolution in the game,
+quit normally, then start the game from the launcher again and compare
+the selected mode and resolution. The launcher panel itself is windowed.
+
 ## Private Mac host
 
 1. Use a disposable game profile or a separate macOS test account. A different

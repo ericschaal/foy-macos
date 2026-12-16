@@ -10,8 +10,10 @@ source control. Keep the original Windows folder available for verification.
 The reference Mac was an Apple M5 Pro with 48 GB of unified memory.
 The Rust build on 16 December 2026 passed offline conversion from an
 exported source kit, starting with original vendor archives and zero shader
-cache hits. The signed player rendered with Steam and Metal in an isolated
-profile and exited normally. With the embedded launcher, the game window
+cache hits. The signed player rendered with Steam and Metal and exited
+normally. The temporary home separated save files, but macOS still shared
+[display preferences](diagnostics/README.md#isolating-display-preferences)
+with the playable app. With the embedded launcher, the game window
 appeared in one second on a repeat launch and the full warmup marker
 completed at 43 seconds. A first signed preview took 65 seconds including
 the four-second preview. A repeated preview took four seconds. The broader
@@ -62,7 +64,8 @@ make -C compiler test-gpu
    **Play**. Confirm that the prompt preserves the selection without
    writing to disk. Check a direct CLI launch too. Choose **Open Steam**,
    sign in, then retry from the launcher and confirm the game reaches the menu.
-   On this disposable installation, change a launcher setting and reopen it.
+   Check [display isolation](diagnostics/README.md#isolating-display-preferences)
+   before testing any screen overrides. Change a launcher setting and reopen it.
    Reconvert without new options. Confirm the previous preferences and
    launcher remain. Use `--reset --memory game --no-launcher` on another
    conversion to exercise the defaults. Run `rollback` with the same `-o`
