@@ -10,9 +10,13 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
-use unity_shader_plan::{Digest, Evidence, Tools, is_asset};
+use unity_shader_plan::{Digest, Evidence, Plan, Tools, is_asset};
 
-use crate::{driver::Compilation, gpu, paths, planning::Prepared};
+use crate::{
+    driver::Compilation,
+    gpu, paths,
+    planning::{self, Prepared},
+};
 
 const MANIFEST: &str = "shader-pack.json";
 #[derive(Serialize, Deserialize)]
@@ -36,18 +40,63 @@ struct Profile {
 
 impl Profile {
     fn load(path: &Path, unity: &str) -> Result<Self> {
-        let profile: Self = serde_json::from_slice(&fs::read(path)?)?;
         ensure!(
-            profile.version == 1 && profile.unity == unity,
-            "profile does not match Unity {unity}"
+            path.metadata()?.len() <= 64 * 1024,
+            "oversized compiler profile"
         );
-        let tag = &profile.identical_color_targets_tag;
+        let profile: Self = serde_json::from_slice(&fs::read(path)?)?;
+        profile.validate(Some(unity))?;
+        Ok(profile)
+    }
+
+    fn validate(&self, unity: Option<&str>) -> Result<()> {
+        ensure!(
+            self.version == 1 && !self.unity.is_empty(),
+            "unsupported or incomplete profile"
+        );
+        if let Some(version) = unity {
+            ensure!(
+                self.unity == version,
+                "profile does not match Unity {version}"
+            );
+        }
+        let tag = &self.identical_color_targets_tag;
         ensure!(
             (1..=128).contains(&tag.len())
                 && tag.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
             "expected an identifier as the color capability tag"
         );
-        Ok(profile)
+        Ok(())
+    }
+}
+
+impl Manifest {
+    fn tag(&self) -> Option<&str> {
+        self.profile
+            .as_ref()
+            .map(|p| p.identical_color_targets_tag.as_str())
+    }
+
+    fn verify_source(&self, source: &Path) -> Result<()> {
+        let data = paths::windows(source)?;
+        let unity = planning::supported_version(&data)?;
+        if let Some(profile) = &self.profile {
+            profile.validate(Some(&unity))?;
+        }
+        let (inventory, _) = unity_serialized::prepare(&data)?;
+        let plan = Plan::new(inventory, self.tools)?;
+        ensure!(
+            plan.files().keys().eq(self.windows.keys()),
+            "source asset inventory changed"
+        );
+        for (file, placements) in plan.files() {
+            ensure!(
+                self.windows[file] == placements.original,
+                "Windows asset changed: {file}"
+            );
+        }
+        self.evidence.check_plan(&plan)?;
+        Ok(())
     }
 }
 
@@ -116,11 +165,7 @@ pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Re
         profile,
     };
     eprintln!("Checking packed shader tables and each destination");
-    let tag = manifest
-        .profile
-        .as_ref()
-        .map(|p| p.identical_color_targets_tag.as_str());
-    let snapshot = unity_serialized::snapshot(working.path(), tag, |_, _, _| Ok(()))?;
+    let snapshot = unity_serialized::snapshot(working.path(), manifest.tag(), |_, _, _| Ok(()))?;
     manifest.evidence.verify(&snapshot.programs)?;
     let pipelines = snapshot.pipelines.requests()?.len();
     let record = File::create_new(working.path().join(MANIFEST))?;
@@ -137,9 +182,19 @@ pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Re
     Ok(())
 }
 
-pub fn verify(folder: &Path, against: Option<&Path>, mut check: Option<gpu::Check>) -> Result<()> {
+pub fn verify(
+    folder: &Path,
+    source: Option<&Path>,
+    against: Option<&Path>,
+    mut check: Option<gpu::Check>,
+) -> Result<()> {
     let root = folder.canonicalize()?;
-    let file = File::open(root.join(MANIFEST))?;
+    let path = root.join(MANIFEST);
+    ensure!(
+        path.symlink_metadata()?.is_file(),
+        "expected an unlinked pack manifest"
+    );
+    let file = File::open(path)?;
     ensure!(
         file.metadata()?.len() <= 64 * 1024 * 1024,
         "oversized shader pack manifest"
@@ -163,10 +218,12 @@ pub fn verify(folder: &Path, against: Option<&Path>, mut check: Option<gpu::Chec
             "file digest mismatch for {name}"
         );
     }
-    let tag = manifest
-        .profile
-        .as_ref()
-        .map(|p| p.identical_color_targets_tag.as_str());
+    if let Some(source) = source {
+        manifest.verify_source(source)?;
+    } else if let Some(profile) = &manifest.profile {
+        profile.validate(None)?;
+    }
+    let tag = manifest.tag();
     let snapshot = unity_serialized::snapshot(&root, tag, |stage, digest, text| {
         if let Some(check) = &mut check {
             check.include(stage, digest, text)?;
@@ -186,6 +243,7 @@ pub fn verify(folder: &Path, against: Option<&Path>, mut check: Option<gpu::Chec
     println!(
         "{}",
         serde_json::json!({"verified":true,"assets":manifest.files.len(),
+        "source_verified":source.is_some(),
         "render_pipeline_requests":requests.len(),"requests_sha256":Digest::of_record(&requests)?,
         "render_pipelines_linked":checked.map(|_| requests.len()),
         "unmatched_fragment_variants":snapshot.pipelines.unmatched,

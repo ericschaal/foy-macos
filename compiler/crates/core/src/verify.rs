@@ -17,6 +17,10 @@ pub struct Evidence {
 
 #[derive(Debug, Error)]
 pub enum Mismatch {
+    #[error("shader pack was made from a different compilation plan")]
+    Fingerprint,
+    #[error("one translation job was assigned conflicting packed sources")]
+    InconsistentJob,
     #[error("compilation produced an incomplete or unexpected job inventory")]
     Jobs,
     #[error("asset inventory changed during packing")]
@@ -61,6 +65,43 @@ impl Plan {
 }
 
 impl Evidence {
+    /// Validate the complete source-to-destination mapping without translating.
+    pub fn check_plan(&self, plan: &Plan) -> Result<(), Mismatch> {
+        if self.plan != plan.fingerprint()? {
+            return Err(Mismatch::Fingerprint);
+        }
+        if !self.programs.keys().eq(plan.files().keys()) {
+            return Err(Mismatch::Files);
+        }
+        let mut assigned = BTreeMap::new();
+        for (file, placements) in plan.files() {
+            let actual = &self.programs[file];
+            if !placements.objects.keys().eq(actual.keys()) {
+                return Err(Mismatch::Objects(file.clone()));
+            }
+            for (&id, jobs) in &placements.objects {
+                let records = &actual[&id];
+                if jobs.len() != records.len() {
+                    return Err(Mismatch::Count {
+                        file: file.clone(),
+                        id,
+                        expected: jobs.len(),
+                        found: records.len(),
+                    });
+                }
+                for (job, digest) in jobs.iter().zip(records) {
+                    if assigned
+                        .insert(job, digest)
+                        .is_some_and(|old| old != digest)
+                    {
+                        return Err(Mismatch::InconsistentJob);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn verify(&self, actual: &Readback) -> Result<(), Mismatch> {
         compare(&self.programs, actual)
     }

@@ -17,7 +17,7 @@ make test
 target/release/unity-mac inspect ../game --round-trip
 target/release/unity-mac plan ../game
 target/release/unity-mac build ../game --output ../.build/unity-mac/default.shaderpack
-target/release/unity-mac verify ../.build/unity-mac/default.shaderpack --gpu
+target/release/unity-mac verify ../.build/unity-mac/default.shaderpack --source ../game --gpu
 ```
 
 The CLI emits JSON to stdout and progress to stderr. All tests run on
@@ -65,7 +65,10 @@ The generic compiler has no game names, object IDs or shader allowlists.
 `verify` checks file digests and shader placements against the pack
 manifest. It independently checks resource slots, stage references,
 keywords, varyings, attachment formats and point topology. Add
-`--against PATH` for independent comparison of
+`--source PATH` to replan from the Windows files and verify input hashes,
+the original job assignments and all repeated uses of a translation.
+This needs no translator binaries. The manifest checks consistency and
+does not authenticate its author. Add `--against PATH` for comparison of
 serialized shader fields, bindings and decompressed program tables. Use an
 app or folder built with the same profile. LZ4 encoders can produce
 different compressed bytes for identical tables.

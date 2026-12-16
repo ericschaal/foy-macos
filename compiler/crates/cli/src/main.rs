@@ -35,6 +35,9 @@ enum Action {
     /// Verify asset integrity, shader placements and optional reference or GPU checks.
     Verify {
         pack: PathBuf,
+        /// Reconstruct the translation plan from the original Windows installation.
+        #[arg(long)]
+        source: Option<PathBuf>,
         /// Compare the shader metadata, bindings and programs to an app or folder.
         #[arg(long)]
         against: Option<PathBuf>,
@@ -85,12 +88,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
         } => bundle::build(&options, &output, profile.as_deref())?,
         Action::Verify {
             pack,
+            source,
             against,
             gpu,
             tools,
         } => {
             let check = gpu.then(|| gpu::Check::new(tools.as_deref())).transpose()?;
-            bundle::verify(&pack, against.as_deref(), check)?;
+            bundle::verify(&pack, source.as_deref(), against.as_deref(), check)?;
         }
         Action::Compile { options, against } => {
             let prepared = planning::Prepared::read(&options.input)?;

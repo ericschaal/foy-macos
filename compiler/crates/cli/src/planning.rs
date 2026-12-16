@@ -1,7 +1,7 @@
 use anyhow::{Result, ensure};
 use clap::Args;
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{paths, tools::Toolchain};
 use unity_serialized::Bytecode;
@@ -34,20 +34,25 @@ pub struct Summary {
     pub compute_jobs: usize,
 }
 
+pub fn supported_version(data: &Path) -> Result<String> {
+    let inspection = unity_serialized::inspect(data, false)?;
+    ensure!(
+        inspection.blockers.is_empty(),
+        "{}",
+        inspection.blockers.join(", ")
+    );
+    Ok(inspection.unity)
+}
+
 impl Prepared {
     pub fn read(args: &Source) -> Result<Self> {
         let data = paths::windows(&args.source)?;
-        let inspection = unity_serialized::inspect(&data, false)?;
-        ensure!(
-            inspection.blockers.is_empty(),
-            "{}",
-            inspection.blockers.join(", ")
-        );
+        let unity = supported_version(&data)?;
         let tools = Toolchain::load(args.tools.as_deref())?;
         let (input, code) = unity_serialized::prepare(&data)?;
         let plan = Plan::new(input, tools.identity)?;
         Ok(Self {
-            unity: inspection.unity,
+            unity,
             data,
             tools,
             plan,

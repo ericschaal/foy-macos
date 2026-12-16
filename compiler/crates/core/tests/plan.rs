@@ -226,6 +226,30 @@ fn the_same_source_set_in_different_slots_fails_verification() -> Result<(), Mis
 }
 
 #[test]
+fn reconstructed_plans_bind_every_use_of_a_shared_job() -> Result<(), Mismatch> {
+    let plan = Plan::new(inventory(vec![job(), job()]), tools())?;
+    let id = plan.files()["shared.assets"].objects[&7][0];
+    let mut evidence = plan.evidence(&BTreeMap::from([(id, Digest::of(b"packed"))]))?;
+    evidence.check_plan(&plan)?;
+    let changed = Plan::new(inventory(vec![job()]), tools())?;
+    assert!(matches!(
+        evidence.check_plan(&changed),
+        Err(Mismatch::Fingerprint)
+    ));
+    evidence
+        .programs
+        .entry("shared.assets".to_owned())
+        .or_default()
+        .entry(7)
+        .or_default()[1] = Digest::of(b"other");
+    assert!(matches!(
+        evidence.check_plan(&plan),
+        Err(Mismatch::InconsistentJob)
+    ));
+    Ok(())
+}
+
+#[test]
 fn invalid_reflection_is_rejected() {
     for bindings in [
         vec![(4, 3, 2)],
