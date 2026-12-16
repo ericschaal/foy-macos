@@ -13,10 +13,24 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::options::{Aa, Settings};
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{APPKIT, EXECUTABLE, IDENTIFIER, PRODUCT, STEAM_ID, compile, compile_player, compiler};
+
+#[test]
+#[ignore = "requires macOS and Xcode but no game files or Steam session"]
+fn native_startup_contract() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()?;
+    let scratch = tempfile::tempdir()?;
+    let work = scratch.path();
+    entry(&root, work)?;
+    helpers(&root, work)?;
+    settings(&root, work)
+}
 
 fn launch(command: &mut Command) -> Result<Output> {
     let mut child = command
@@ -102,18 +116,20 @@ pub(super) fn settings(root: &Path, work: &Path) -> Result<()> {
     });
     fs::write(folder.join("manifest.json"), manifest.to_string())?;
     fs::write(folder.join("steam_appid.txt"), format!("{STEAM_ID}\n"))?;
-    let sidecar = folder.join("foy-fixes.json");
-    let mut options = json!({"version":1, "aa":"taa", "prewarm":true, "hang_reports":true});
+    let mut options = Settings::load(&folder, false)?;
+    options.aa = Aa::Taa;
+    options.prewarm = true;
+    options.hang_reports = true;
     {
         let lock = File::open(&folder)?;
         lock.try_lock()?;
-        fs::write(&sidecar, options.to_string())?;
+        options.write(&folder)?;
         check(Command::new(&binary).current_dir(&folder).arg("--locked"))?;
     }
-    check(Command::new(binary).current_dir(folder))?;
-    options["aa"] = json!("smaa");
+    check(Command::new(binary).current_dir(&folder))?;
+    options.aa = Aa::Smaa;
     ensure!(
-        serde_json::from_slice::<Value>(&fs::read(sidecar)?)? == options,
+        Settings::load(&folder, false)? == options,
         "launcher settings round trip changed"
     );
     Ok(())
