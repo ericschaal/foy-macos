@@ -1,9 +1,9 @@
 # Loading, saving and returning to the menu
 
-> These notes document the original instrumented builds. The experimental
-> scripts require a full development checkout and their historical dependencies.
-> They are excluded from the Rust source kit. Use the [current release checks](../RELEASE.md#repeatable-checks)
-> for the playable app.
+The measurements below came from the instrumented prototype. Current
+builds retain [local hang reporting](../launcher/README.md#local-hang-reports)
+and the [manual host checks](README.md#private-mac-host). Git revision
+`fec3113` contains the original diagnostic runners.
 
 The reproducible errors in the 14 December 2026 Mac tests came from the
 original game and Photon code. The scene data explains the physics and
@@ -41,17 +41,8 @@ The host covered 401 metres, then exited normally. There was no guest.
 
 One allocation can stay overdue across several frames. Subtracting these
 counts cannot identify outstanding allocations. Neither a leak nor a link
-to the host freezes has been established. In a developer checkout, run
-
-```sh
-python experiments/player/errors.py "$HOME/Library/Logs/Odinsoft/Survival Fountain of Youth/Player.log"
-```
-
-The `job_temp` section separates warning lines from explicit late frees
-and their age range. The private host summary also records it after exit.
-An interrupted diagnostic event file retains its valid prefix in the
-analysis. A malformed record fails `telemetry_intact` even if a later
-record says the game quit cleanly.
+to the host freezes has been established. Count `JobTempAlloc`
+warnings and explicit late frees separately in the local player log. Record the age range and the phase of play.
 
 ### Next incident
 
@@ -104,7 +95,7 @@ The forced exit left the report without its footer. Neither launch joined
 a room. These deliberate pauses validate the recorder and leave the two
 actual incidents unexplained.
 
-The [standalone C# check](../launcher/README.md#developer-checks)
+The standalone C# check
 exercised the other case, a main thread busy in a loop. The most
 frequently sampled branch contained the planned `BusyLoop` method in
 180 of 182 observations. Process CPU use averaged 99.5% of one core
@@ -193,38 +184,19 @@ platform timing.
   for nine frames in each run, stopped on island unload and preceded the
   quit request. It concerns the in-world player, not a physical gamepad.
 
-## Reproduce locally
+## Comparing a new run
 
-Follow the [private host safety checks](README.md#private-mac-host).
-Use the converter's Python environment. Each invocation prints its run
-directory. Resolve traces while the corresponding test app is still present.
+Follow the [private host checks](README.md#private-mac-host) on both systems.
+Use the same build, region, scene, settings and menu sequence. Preserve the
+[Unity player log](https://docs.unity3d.com/2022.3/Documentation/Manual/LogFiles.html)
+before restarting the game. The default locations for this title are
 
-```sh
-python assemble.py --diagnostic --fresh-profile --memory game
-python -m experiments.player.host --low-memory --trace-errors --seconds 360
-# Check the private host, save, completion and game return code in summary.json.
-python -m experiments.player.error_trace .build/logs/host-EXAMPLE --playable "out/Survival Fountain of Youth.app"
-python -m experiments.player.host --low-memory --trace-errors --reload --seconds 270
-python -m experiments.player.error_trace .build/logs/reload-EXAMPLE --playable "out/Survival Fountain of Youth.app"
-```
+* macOS — `~/Library/Logs/Odinsoft/Survival Fountain of Youth/Player.log`
+* Windows — `%USERPROFILE%\AppData\LocalLow\Odinsoft\Survival Fountain of Youth\Player.log`
 
-The optional observer records the first 64 error call chains as allowlisted
-module names and method row numbers, with a limit of 24 methods per chain.
-It reads the existing scene, query results and saved child identities.
-The offline report resolves method names only from hash-verified code.
-`all_resolved` describes trace coverage. `strict_host_passed` preserves
-the separate host verdict. A missing or changed assembly, unknown error
-or incomplete trace requires review.
-
-For comparison on an unmodified Windows installation, use the same build,
-private room, scene, settings and menu sequence. Run this standard-library
-script locally on the [Unity player log](https://docs.unity3d.com/2022.3/Documentation/Manual/LogFiles.html)
-before relaunching the game.
-
-```powershell
-py -3 experiments/player/errors.py "$env:USERPROFILE\AppData\LocalLow\Odinsoft\Survival Fountain of Youth\Player.log"
-```
-
-It prints fixed category counts and version hints. A text match alone
-does not identify the severity, phase or exact caller. Keep the original
-logs, game files, screenshots, account data, save data and room codes private.
+The original observer captured up to 64 error call chains, each limited
+to 24 methods. It resolved callers against verified assemblies. The current
+player log can help compare message counts and timing, but a text match
+alone cannot identify the exact caller or establish severity. Record the
+phase, first symptom, whether control returned and whether the save could
+be reloaded. Keep raw logs, account data, save files and room codes private.

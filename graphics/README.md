@@ -87,10 +87,9 @@ number of enabled references first. Just 36 rows are exclusive to
 initially disabled renderers and appear at the end of the list.
 
 Inspect `warmup` in the output manifest for the plan digest, per-scene
-counts, exclusions and pass breakdown. Run the
-[isolated renderer tour](../diagnostics/VIEWER.md#shader-warmup-tour) for the
-five islands or the [private host comparison](../diagnostics/README.md#measuring-shader-warmup)
-for actual menu and gameplay measurements.
+counts, exclusions and pass breakdown. The [five-island viewer results](../diagnostics/VIEWER.md#shader-warmup-tour)
+document the original scene coverage. The [private host comparison](../diagnostics/README.md#measuring-shader-warmup)
+measured startup in the game.
 
 | Excluded mesh material slots | Count |
 | --- | ---: |
@@ -217,9 +216,8 @@ that also contains geometry, still goes through normal compilation, resource
 reflection and validation. Shared programs stay available to all their users.
 
 The selection uses no asset names, path IDs, fixed program indices or
-game-specific bytecode hashes. A regression test renames the shader, reverses
-the subshader and program order and adds an unrelated pass. It checks that the
-additional pass gets Metal programs and the D3D fallback remains intact.
+game-specific bytecode hashes. The [pass selector](../compiler/crates/unity/src/passes.rs)
+compares the alternatives before the compiler deduplicates programs.
 
 ## What goes into the overlay
 
@@ -408,4 +406,4 @@ The revisions above identify upstream sources. Local changes are tracked under
 `vendor/` from the import in `2912079`. See the [HLSLcc license](../vendor/hlslcc/license.txt),
 [MetalPort license](../vendor/metalport/LICENSE), [upstream notices](../vendor/metalport/THIRD-PARTY-NOTICES.md)
 and [compute helper license](../vendor/metalport/tools/shaderconv-LICENSE.txt).
-The full checkout includes the original comparisons under `experiments/research/`.
+The full Git checkout keeps the early measurements under `experiments/research/`.

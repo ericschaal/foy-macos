@@ -14,10 +14,17 @@ for the translation rules and tests.
 Review the Mac startup change against the imported source with
 `git diff e6a9a5d -- vendor/steamworks.net`.
 
+The retained MetalPort code consists of native translators, the Metal
+entry-point reader and two readback programs. The Rust workspace handles
+Unity serialization, reflection and orchestration. The upstream notice
+lists the original toolkit’s dependencies. Its full tool list does not
+describe this checkout's build requirements.
+
 ## Inputs obtained during conversion
 
-The following sources and binaries stay in the ignored local build cache.
-The converter verifies the input versions before using them.
+The converter verifies the following inputs. The local cache keeps the
+selected runtime and package dependencies. Fresh installer downloads are
+temporary.
 
 * [Unity runtime](../compiler/crates/packager/src/runtime.rs) selects the Apple silicon player from
   2022.3.7f1, the corresponding player update, Mono libraries and Roslyn.

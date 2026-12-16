@@ -1,104 +1,37 @@
-# Island viewer and rendering checks
+# Island viewer measurements
 
-> These notes document the original instrumented builds. The experimental
-> scripts require a full development checkout and their historical dependencies.
-> They are excluded from the Rust source kit. Use the [current release checks](../RELEASE.md#repeatable-checks)
-> for the playable app.
+The early rendering tests used a separate Apple silicon Unity player with
+island geometry, Crest water, GPU Instancer managers and post-processing.
+It sampled clear daylight with a static sky. It omitted gameplay, Steam,
+saves and dynamic weather. The viewer and its runner were experimental.
+Git revision `fec3113` retains that setup.
 
-The viewer uses the native player and the converted Mac game's scene
-resources. It leaves out gameplay, login, room, save and Steam code. It
-retains the island geometry, Crest water, GPU Instancer managers and
-post-processing. Camera settings, light colors, texture quality, foliage
-and shadows come from the supplied data. The viewer samples clear daylight
-at a fixed time with a static sky. It omits dynamic weather and some effects
-that require gameplay systems. See [the controls](../README.md#explore-without-steam).
+For a new conversion, use the [current GPU checks](../compiler/README.md#tests)
+and [private host procedure](README.md#private-mac-host). The synthetic GPU
+tests exercise the compiler without launching Unity. Scene transitions and
+waterline checks still require gameplay.
 
-The viewer requires the full developer checkout. After conversion, run
-these commands from the repository root with the build environment active.
+## What the tests measured
 
-```sh
-python experiments/renderer/build.py --viewer
-python experiments/renderer/run.py --viewer
-python experiments/renderer/run.py --viewer --low-memory
-python experiments/renderer/run.py --viewer --temporal --validate
-python experiments/renderer/run.py --viewer --water --validate
-```
+The tour checked 14 camera positions, 512 Crest displacement, velocity and
+normal probes per frame, active GPU Instancer managers and CPU mesh consumers.
+The observer checked for blank images, error colors, missing texture streams,
+shader failures and crashes. It recorded geometry, cloth normals, transforms
+and light probes. The renderer kept the original streaming paths and object
+IDs. Missing gameplay components in this stripped viewer were counted
+separately from rendering failures.
 
-The first command signs and verifies a self-contained app under `.build/renderlab/`.
-The other commands run actual graphics windows and write new private
-directories under `.build/logs/`. Each run writes a summary, measurements,
-screenshots and Unity logs. Keep the tour window at the requested size.
-Water measurements use a separate 1280 × 720 target and are independent of
-window size. Unity disables the ocean geometry in batch mode.
-
-For shorter iteration cycles, build a temporary lab under `.build/renderlab/`.
-Omit `--island 6` on both commands to tour all five islands. The linked lab
-shares read-only inputs with the assembled app. Rebuild the lab after any
-change to the source assets and keep them stable while the lab is running.
-
-```sh
-python experiments/renderer/build.py --linked-test --island 6
-python experiments/renderer/run.py --island 6 --validate
-python experiments/renderer/run.py --water --validate
-```
-
-To reproduce a problem between scenes, build just the affected islands
-in the order you want to test. Use the same order when running the lab.
-Each cycle includes all views and, after the first cycle, the transition
-back to the starting island. Later screenshots have a `cycle2-` or
-similar prefix. The checker requires every visit and verifies its scene
-index and fresh capture.
+The smaller preset limited the initial window to 720p, targeted 30 FPS,
+omitted two top texture mips, reduced detail distance to 30% and disabled
+detail shadows. The full preset targeted 60 FPS. Low on the M5 does not
+simulate the memory or performance of a physical M1.
 
 ### Shader warmup tour
 
-Build the temporary lab from a conversion with shader warmup support.
-The remapper in `experiments/renderer/warmup_plan.py` checks the source plan and maps the original
-game scene indices to the chosen lab order. It retains all 1,702 startup
-entries and their exact shader references, including 173 entries with
-no island trigger. The five islands reference 1,529 distinct entries.
-Trigger counts are 699, 790, 757, 777 and 684 in the default order.
-Some combinations occur on multiple islands.
-
-```sh
-python experiments/renderer/build.py --warmup-lab --linked-test
-python -m experiments.renderer.run --warmup-tour off --low-memory
-python -m experiments.renderer.run --warmup-tour on --low-memory
-python -m experiments.renderer.run --warmup-tour prepare --offscreen --low-memory
-```
-
-These runs use only the lab's own settings file and restore the previous
-choices afterward. The lab uses its own bundle identifier and a preparation
-key that includes the remapped scene masks. A successful lab run cannot
-mark the playable game as prepared. The camera visits 14 positions. Each collects the first
-60 frame intervals, without a settling delay, PNG encoding or the separate
-mesh readback test. The first island entry starts at Unity startup. Later
-transitions include the scene switch. Inspect the first frames and worst
-intervals after camera cuts separately from the loads. Repeat in reverse
-order. Metal may already have cached programs on this device.
-
-Use `--validate` separately to check Apple diagnostics. `--offscreen`
-requests one manual camera render per view in batch mode. This only tests
-execution and cannot establish interactive frame rates or visual parity.
-The **prepare** mode uses the CLI's one-launch arguments with the lab's
-persistent option turned off. It checks every distinct row at the first
-view, before any island transition or retry. **On** also prepares the full
-list automatically on a new lab configuration. On repeat runs the startup
-budget can expire during catalog loading. The report flags that condition
-and requires a real submission later in the tour.
-
-```sh
-python -m experiments.renderer.run --warmup-tour sweep --low-memory --validate
-```
-
-The **sweep** always runs offscreen. The lab repeats the renderer's
-startup scan on each island until all available entries have been tried.
-The test calls the same bounded method as the game. It does not modify
-the player DLL, advance the game or force a level into the playable app.
-The report separates distinct rows, additional live shader instances and
-rows whose shaders were unavailable. Each run also records the time
-spent submitting requests, wall time and process memory peaks. The
-converter's plan is an inventory of candidates. A submission cannot
-establish that a real draw used the same Metal pipeline.
+The viewer mapped game scene indices to the five islands in its test order.
+The startup list retained all 1,702 shader entries, including 173 without an
+island trigger. The islands together referenced 1,529 distinct entries.
+Individual trigger counts were 699, 790, 757, 777 and 684 with overlap.
 
 #### Measurements with the complete list
 
@@ -148,82 +81,27 @@ With validation enabled, Prepare reached 8.18 GiB of peak footprint on
 the low-memory preset and 10.36 GiB on the highest preset. These values
 include the cost of the validation layers.
 
-```sh
-python experiments/renderer/build.py --linked-test --island 8 10
-python experiments/renderer/run.py --island 8 10 --cycles 3 --validate
-```
-
-Unity preloads `sharedassetsN.assets` by the scene's build index. When an
-island moves to a different index the fixture moves its companion with it,
-retargets serialized external references and verifies the rewritten files.
-Stream paths, object IDs and mesh payloads stay unchanged. Preloading the
-wrong companion can bring menu cameras into an island and leave render
-textures attached during a scene change. The viewer registers the cubemap
-as an explicit resource and uses the island's original directional light.
-
-## What the tests measure
-
-* The tour checks 14 known camera positions, 512 Crest displacement,
-  velocity and normal probes per frame, active GPU Instancer managers and
-  the CPU mesh consumers resolved at build time. It checks for crashes,
-  shader failures, missing texture streams, blank frames and error colors.
-  The stripped viewer emits messages about missing gameplay components in
-  prefabs. Those counts are reported separately from renderer failures.
-* The viewer chooses the authored Very High and Low presets based
-  on system memory. Below 15 GiB it limits the initial window to 720p,
-  targets 30 FPS and uses FXAA as the fallback. Low omits two top texture
-  mips, reduces detail distance to 30% and turns off detail shadows. The
-  full preset uses SMAA as the fallback and targets 60 FPS.
-  `--low-memory` forces the smaller preset
-  on a larger Mac. It does not emulate an M1 or constrain physical memory.
-* Interactive viewing starts with temporal AA when supported. Press T to
-  switch between temporal AA and the preset fallback. Changing islands
-  or viewpoints resets history. Automated tours use the preset unless
-  `--temporal` is set. With that option each view must show motion-vector
-  and depth requests and a complete eight-frame jitter sequence.
-* `--validate` enables [Metal API validation](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-api-usage)
-  and [shader validation](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-shader-usage)
-  only for the test process. Both startup banners must be present. The
-  runner collects errors without interrupting the first draw and fails the
-  check on missing bindings or other Metal diagnostics. Geometry checks
-  log the cloth normals, transforms and light probe health after each
-  measured view. Use uninstrumented
-  runs for frame timing. The [metal-ai-skill workflow](https://github.com/rudybear/metal-ai-skill)
-  informed these checks. No external server or agent installation is required.
-
 ## Ocean coverage
 
-The water check records three ordinary coastal views, then isolates the
-ocean in an offscreen render target. It clears to magenta, disables
-post-processing and tests the pixels below the horizon. A camera-scoped
-command buffer supplies controlled displacement textures and restores the
-simulated texture after each transparent pass. The game and interactive
-viewer never use this mode.
+Three coastal views established a reference. The test then isolated the
+ocean in an offscreen render target cleared to magenta with post-processing
+disabled. A camera-scoped command buffer supplied the controlled displacement
+patterns and restored the simulated texture after each transparent pass.
 
-The 133 coverage samples comprise nine flat, ramp and layer controls,
+The 133 coverage samples included nine flat, ramp and layer controls,
 16 alternating displacement tests and 108 live frames from nine camera
-locations. A missing slice, blank image, truncated run or any exposed
-pixel fails the strict test. Compare the number of affected frames,
-total pixels and worst frame by group. The deliberately steep alternating
-signals can expose single pixels at a tile edge due to finite sampler and
-raster precision. The check reports those too.
+locations. The test rejected missing slices, blank images, truncated runs
+and any exposed pixel. Steep displacement signals could expose isolated
+pixels at a tile edge due to finite sampler and raster precision.
 
-For each affected frame the lab saves a one-bit coverage mask in
-`gaps-<case>-<sample>.bin` after the sea-plane test. Bits run left to right,
-most significant first. Rows and reported zero-based `[x, y]` examples start
-at the PNG's top left. Unity readback starts at the bottom left, so its
-row is `719 - y`. The report shows up to eight frames per group and eight
-pixels per frame. Ring counts cover the 2×, 4×, 8×, 16× and 32× boundaries
-within the measured 48× ocean scale radius.
+The historical run found one exposed pixel across the 108 live frames and
+ten across the 16 extreme displacement frames. No aligned line was measured.
+These results failed the strict zero-gap test.
 
-`largest_component_px` counts pixels connected by sides or corners.
-`aligned_components` flags possible dotted lines by counting at least three
-separate component centers in a four-pixel-wide band spanning at least
-32 pixels. The offline check scans angles in 0.25° steps and marks frames
-with more than 512 centers as sampled for alignment. Neither measurement
-changes the zero-gap rule. For legacy runs only matching first and worst
-PNGs can supply shapes. `unknown_frames` counts affected frames without
-verified shapes. Their gaps still contribute to the totals.
-
-For an offline reread, pass a completed run directory to
-`python experiments/renderer/check_water.py` or `python experiments/renderer/check.py --require-meshes`.
+The analyzer counted connected pixels using sides and corners. It flagged
+a possible dotted line when at least three component centers fell within a
+four-pixel-wide band spanning at least 32 pixels. It tested angles in 0.25°
+steps. Reported pixel locations were measured from the top left. The Unity
+readback started at the bottom left, so the corresponding row was `719 - y`.
+These tests examined gaps in the water surface. The [underwater camera
+results](README.md#underwater-camera) cover a separate compositing issue.

@@ -15,7 +15,7 @@ This is the initial framework evaluation. See the [upstream comparison](METALPOR
 | [SPIRV-Reflect](https://github.com/KhronosGroup/SPIRV-Reflect) on the first translation route | Workgroup sizes agreed with Unity for 126/126 programs. 624 descriptor bindings, including 10 counter bindings across six programs. |
 | [MetalPort compute converter](https://github.com/zeriaxdev/metalport/blob/b1c006bd5b59985a47bb9a93dc695355236e9b2b/tools/compute_support.py) | All 51 game compute assets serialized and read back in memory. All 126 records preserved kernel mappings, thread sizes and embedded Metal source through this round trip. |
 | Upstream translation, independent Metal 2.3 compiler and pipeline check | 120/126 passed. All six failures referenced undeclared GPU Instancer counters. |
-| With [counter recovery](probe_metalport.py) | **126/126 passed.** Exactly six Metal source files changed and the 10 counter slot declarations agreed with the serialized binding values. |
+| With [counter recovery](#why-the-counter-fix-works) | **126/126 passed.** Exactly six Metal source files changed and the 10 counter slot declarations agreed with the serialized binding values. |
 | [Standalone Metal dispatch](check_visibility.mm) of three visibility kernels through both routes | **6/6 passed.** Each dispatch used 1,031 synthetic inputs, three groups of 512 threads, and a CPU calculation of expected counters and index sets. The unused region of each output buffer remained untouched. |
 
 [Results and binding slots](metalport-results.json) cover object-level serialization and standalone Metal. There was no Unity launch, Windows GPU comparison, frame rendering or live multiplayer test. The tests used the supplied game files read-only. No Steam configuration, accounts or saves were touched.
@@ -55,20 +55,11 @@ The probe finds the affected registers from the DXBC allocation and consumption 
 
 Only MetalPort, HLSLcc, the existing SPIR-V route and SPIRV-Reflect were exercised for these local shader checks. The other project assessments come from documentation or source review.
 
-## Check the current MetalPort fork
+## Current checks
 
-Build the [local compiler](../../graphics/README.md) first. The optional probe routes
-the fork's validation callback into a comparison of the serialized programs.
-Counter bindings come from the compiler's DXBC reflection pass. The independent
-checker compiles the serialized results.
-
-```sh
-work=$(mktemp -d)
-python experiments/research/probe_metalport.py "$work/mp"
-clang -fobjc-arc -framework Metal -framework Foundation experiments/research/check_metal.m -o "$work/check-metal"
-"$work/check-metal" "$work/mp" > "$work/mp.json"
-```
-
-The original two-translator comparison is preserved in Git history. The
-current build never rewrites generated shader text. Use
-`sh compatibility/check.sh` for current dispatch tests.
+The [native compiler](../../graphics/README.md) incorporates the counter
+recovery in the Direct3D reflection pass. Use `make -C compiler test-gpu`
+to run the synthetic Metal tests. After conversion, `./foy verify --offline --gpu`
+checks the installed shaders, including dispatch and numerical readback
+from the actual game. The archived results above describe the original
+two-translator experiment.

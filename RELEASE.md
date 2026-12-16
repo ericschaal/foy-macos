@@ -41,6 +41,7 @@ choose a new output directory for the first-install test.
 export FOY_GAME_DIR="/path/to/Windows install"
 ./foy doctor --full --json
 ./foy test
+make -C compiler test-ui
 make -C compiler test-gpu
 ./foy convert -o "ports/Release Test" --launcher --aa taa --memory compact
 ./foy verify -o "ports/Release Test" --offline --gpu --json
@@ -59,10 +60,10 @@ make -C compiler test-gpu
    launcher remain. Use `--reset --memory game --no-launcher` on another
    conversion to exercise the defaults. Run `rollback` with the same `-o`
    and check that the previous choices return.
-3. In an isolated test profile, run the [viewer](diagnostics/VIEWER.md), the
-   [private host checks](diagnostics/README.md) and the [Windows join
-   matrix](diagnostics/CROSSPLAY.md). Preserve only sanitized outcomes
-   outside the development machine. Room codes, account identifiers, save
+3. In an isolated test profile, run the [private host checks](diagnostics/README.md)
+   and the [Windows join matrix](diagnostics/CROSSPLAY.md). Compare water
+   and foliage with the [prototype measurements](diagnostics/VIEWER.md).
+   Share only sanitized outcomes. Room codes, account identifiers, save
    data and raw player logs are private.
 4. On an 8 GB M1, compare the game and compact memory budgets using the same
    island, weather, camera path, resolution and frame cap. Record load time,
@@ -84,10 +85,10 @@ With a project-local `game/` and a populated default cache,
 `make -C compiler test-app` builds an isolated, signed player using the
 actual inputs and checks its contents. It does not need Steam.
 
-The full checkout contains earlier diagnostic harnesses and historical
-source comparisons. They are separate from conversion, runtime verification
-and the exported kit. Preserve the last working player until the replacement
-has passed its checks.
+The Git checkout keeps research and experimental source under `experiments/`.
+The release kit excludes that directory. The old automated viewer and host
+runners are in Git revision `fec3113`. Use the normal game menus for current
+gameplay checks.
 
 ### Package the converter
 

@@ -1,14 +1,15 @@
 # Steam co-op between Mac and Windows
 
-**Status on 14 December 2026** — The Mac and Windows builds use the same
-Photon matchmaking and gameplay protocol. No operating-system restriction
-appeared in the inspected join path. A second licensed Windows player is
-still needed to verify both directions.
+The Rust converter checks the original gameplay and networking assemblies
+and preserves the Photon version. No operating-system restriction appeared
+in the inspected join path. A second licensed Windows player is still needed
+to verify both directions.
 
-The [single-client checks](README.md) reached the EU lobby, hosted a private
-room on the Island of Hope, saved and reloaded on Mac. After the
-[text package rebuild](../text/README.md), both Metal validation layers
-reported zero errors. Unity still reported errors during loading and exit.
+On 14 December 2026 the [single-client prototype checks](README.md)
+reached the EU lobby, hosted a private room on the Island of Hope, saved and
+reloaded on Mac. After the [text package rebuild](../text/README.md),
+both Metal validation layers reported zero errors. Unity still reported
+errors during loading and exit.
 
 ## Repeat the offline comparison
 

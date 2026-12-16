@@ -64,7 +64,7 @@ Native plug-ins need separate handling. Exclude Windows DLLs from the Mac app. T
 |---|---|
 | [Casualties Unknown Apple Silicon port](https://github.com/Andreansx/casualties-unknown-apple-silicon) and its [converter](https://github.com/Andreansx/casualties-unknown-apple-silicon/blob/main/tools/rewrap/inject_custom_metal2.py) | Best starting reference for a 2022.3 player transplant, stock shader build, binding offsets and repacking. Its converter iterates vertex and fragment stages and contains game-specific assumptions. Adapt those tools selectively. The repository was reachable at revision `a183aae9faa7445d41dba5571e21e20dff04ce9c`. |
 | [UnityPy](https://github.com/K0lb3/UnityPy), [dnfile](https://github.com/malwarefrank/dnfile), [ILSpy](https://github.com/icsharpcode/ILSpy) | Used for this assessment. Use UnityPy for controlled edits on copies with a read-back check. Keep game assemblies byte-identical where possible. |
-| [MetalPort](https://github.com/zeriaxdev/metalport) | First choice for serialized compute assets with [local counter recovery](probe_metalport.py). Use selected components. Two engine resources and Steam compatibility need separate handling. |
+| [MetalPort](https://github.com/zeriaxdev/metalport) | First choice for serialized compute assets with [local counter recovery](FRAMEWORKS.md#why-the-counter-fix-works). Use selected components. Two engine resources and Steam compatibility need separate handling. |
 | [dxbc-spirv](https://github.com/doitsujin/dxbc-spirv) and [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) | Independent compute reference and source of the disassembler used to recover counters. [Results and alternatives](SHADERS.md). |
 | [Unity HLSLcc](https://github.com/Unity-Technologies/HLSLcc) | Strong graphics candidate given the existing Unity repacking tools. Preserve Unity's bindings and constant offsets. [Apple’s Metal Shader Converter](https://developer.apple.com/games/game-porting-toolkit/) expects DXIL, while the measured compute programs are DXBC. |
 | [vkd3d-shader](https://gitlab.winehq.org/wine/vkd3d) | Alternative SPIR-V generator if a translated kernel produces incorrect results. |
@@ -72,16 +72,18 @@ Native plug-ins need separate handling. Exclude Windows DLLs from the Mac app. T
 | [AssetRipper](https://github.com/AssetRipper/AssetRipper) | Useful for inspecting an individual scene or material. A whole-project reconstruction risks losing shader sources, importer settings, plug-in versions and serialized identities. Keep it as a fallback. |
 | [x64-mac-recomp](https://github.com/Zertrox123/x64-mac-recomp) and [recomp-toolkit](https://github.com/wraitii/recomp-toolkit) | The former advertises x64 lifting, a Mono bridge and D3D translation. It would add Windows ABI, engine, runtime and Steam compatibility work, and the managed game would still need a runtime. The latter targets older 32-bit games. Neither has demonstrated this build's online path. |
 
-## Repeat the inventory
+## Check a local installation
 
-Run from the workspace with Python 3.13. The script reads metadata only and prints JSON. The optional symbol check uses macOS nm and the [tagged Steamworks.NET Mac bundle](https://github.com/rlabrecque/Steamworks.NET/tree/20.1.0/com.rlabrecque.steamworks.net/Plugins/steam_api.bundle). Without it the symbols section is omitted.
+The [original survey](build-inventory.json) is a snapshot of the feasibility
+study. The current [input lock](../../checksums/windows-26728037.json)
+identifies the supported build. From the project root, check file sizes and
+hashes, then inspect the Unity assets with the standalone shader compiler.
 
 ```sh
-python3.13 -m venv .venv
-.venv/bin/python -m pip install UnityPy==1.25.4 dnfile==0.18.0 pefile==2024.8.26
-.venv/bin/python experiments/research/inspect_build.py game > .build/new-inventory.json
-# Optional, with the local path to the matching library
-.venv/bin/python experiments/research/inspect_build.py game --steam-library /path/to/libsteam_api.dylib > .build/inventory-with-steam.json
+./foy doctor "/path/to/Windows install" --full --json
+make -C compiler cli
+compiler/target/release/unity-mac inspect "/path/to/Windows install" --round-trip
 ```
 
-The inspector targets this Unity 2022 Windows layout. It counts serialized references, including inactive objects and prefabs. It does not infer reachability, inspect every media stream or replay the manual IL analysis. For a new game update compare the version, hashes, graphics settings, plug-ins and shader inventory, then repeat the Steam and cross-play tests.
+The [co-op audit](../../diagnostics/CROSSPLAY.md) checks the packaged
+gameplay files and reports which live network tests remain.

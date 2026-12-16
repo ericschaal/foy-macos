@@ -40,33 +40,12 @@ Compare one known shader from a matched Unity Metal build to establish the requi
 
 Only the primary toolchain was built and tested against this game. The other entries are research leads.
 
-## Reproduce the unmodified SPIR-V path
+## Reproducing the comparison
 
-The [Python probe](probe_shaders.py) uses UnityPy 1.25.4 and lz4. The [Metal checker](check_metal.m) uses the system Metal framework. Scratch folders contain derived shader files and should remain local. The checked-in report contains metadata only. From the workspace, with the Python environment described in [PORTING.md](PORTING.md) active, CMake, Ninja, [SPIRV-Tools](https://github.com/KhronosGroup/SPIRV-Tools) and a working Xcode SDK available, run the following.
-
-```sh
-python -m pip install meson==1.12.1
-work=$(mktemp -d)
-export SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
-git clone https://github.com/doitsujin/dxbc-spirv.git "$work/dxbc"
-git -C "$work/dxbc" checkout 2ecf5bc90a18faf8ed54d2e54f5bb973fdfc445f
-git -C "$work/dxbc" submodule update --init submodules/spirv_headers
-meson setup "$work/dxbc/build" "$work/dxbc" -Denable_tools=true
-ninja -C "$work/dxbc/build"
-git clone https://github.com/KhronosGroup/SPIRV-Cross.git "$work/cross"
-git -C "$work/cross" checkout 41c2648c7d1d45b9c97922af2f6ad75e26802c29
-cmake -S "$work/cross" -B "$work/cross/build" -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DSPIRV_CROSS_ENABLE_TESTS=OFF -DSPIRV_CROSS_ENABLE_C_API=OFF
-cmake --build "$work/cross/build" --target spirv-cross
-export PATH="$work/dxbc/build/tools:$work/cross/build:$PATH"
-clang -fobjc-arc -framework Metal -framework Foundation experiments/research/check_metal.m -o "$work/check-metal"
-python experiments/research/probe_shaders.py "$work/compute"
-"$work/check-metal" "$work/compute" > "$work/compute.json"
-python experiments/research/probe_shaders.py --graphics "$work/graphics"
-"$work/check-metal" "$work/graphics" > "$work/graphics.json"
-```
-
-The comparison probe now records undeclared workgroup sizes and preserves
-the generated files exactly. The historical edited-source experiment remains
-in Git history. The active [MetalPort pipeline](../../graphics/README.md) lowers
-the original DXBC in the compiler and validates the serialized Metal output.
+The [results](shader-results.json) record the original SPIR-V experiments.
+The [standalone Metal checker](check_metal.m) consumed their locally generated
+programs. The matching probe scripts are in Git revision `fec3113`.
+The [active compiler](../../graphics/README.md#reproduce-the-build) lowers the
+original DXBC and validates the serialized Metal output. Run
+`make -C compiler test-gpu` from the repository root for the current
+game-independent checks.

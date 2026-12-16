@@ -4,7 +4,7 @@ Compared on 16 December 2026 using FOY converter `173f213`, Steam build
 26728037 (Unity 2022.3.7f1, Mono), an Apple M5 Pro and Xcode 26.6.
 
 **Contribute the independent fixes upstream. Give the new compiler its own
-typed plan and verification interface.** The current FOY converter remains
+typed plan and verification interface.** The original FOY converter served as
 the reference for equivalence and local play. Supporting another title still
 requires a real compatibility check.
 
@@ -73,7 +73,7 @@ workload before proposing it separately.
   already covers discovery, player acquisition, bundles and app packaging.
   Its scan still rejects one Unity default compute resource and one extra
   geometry stage. The FOY path verifies matching Mac default resources and
-  [proves alternate passes](../../vendor/metalport/tools/capabilities.py).
+  [proves alternate passes](../../compiler/crates/unity/src/passes.rs).
   Retain those checks and the [Steam and gameplay requirements](../../RELEASE.md).
 * Original DXBC alone cannot identify every output. One original program
   needed separate regular and point-draw translations. Plan across complete
@@ -84,7 +84,7 @@ workload before proposing it separately.
   three deliberate mistakes involving a slot type, an omitted field and an
   incorrect call. All 28,819 graphics digests and 126 compute sources matched
   the counter candidate. Typing can improve the existing adapters independently.
-* A Rust replay used the current Python planner and C++ translator. Two runs
+* A Rust replay used the original Python planner and C++ translator. Two runs
   with different input orders and worker counts produced identical source
   assignments and reflection digests. All 51,957 graphics destinations in
   341 objects matched the installed player's packed sources after accounting
@@ -101,7 +101,8 @@ TypeTree package. It plans, translates, packs and verifies the shaders with
 no Python dependency. The existing HLSLcc backend and two Objective-C Metal
 checkers build directly from source. The [archive target](../../compiler/source.sh)
 selects only the required native source files, compiler workspace and notices.
-The existing FOY converter remains responsible for complete app assembly.
+The [Rust packager](../../compiler/crates/packager/) now assembles apps
+with the [FOY adapter](../../compiler/titles/foy/) providing the title recipe.
 
 On the local Steam build, 395 shader objects in 13 files round-tripped
 byte-for-byte before conversion. The Rust planner produced 28,819 graphics
