@@ -1,15 +1,14 @@
 //! Verify logical Unity shader objects, independent of their LZ4 representation.
 use anyhow::{Context, Result, ensure};
-use byteorder::{ByteOrder, LittleEndian as LE};
 use std::{collections::BTreeMap, path::Path};
 use unity_shader_plan::{Digest, Readback, Stage};
 
 use crate::{
     archive::{Archive, Object, Schemas, assets, file_path},
     blob::{self, D3D11, FRAGMENT, METAL, Program, Table, VERTEX},
+    compute,
     interface::{Interface, Parser},
     pipelines::Pipelines,
-    schema::ComputeShader,
 };
 
 /// Absolute offsets and LZ4 block sizes can vary across encoder releases.
@@ -72,43 +71,6 @@ fn graphics(
     Ok(interfaces)
 }
 
-fn compute(shader: &ComputeShader, emit: &mut Sink<'_>) -> Result<Vec<Digest>> {
-    let mut digests = Vec::new();
-    for renderer in shader.variants.iter().filter(|v| v.target_renderer == 16) {
-        for kernel in &renderer.kernels {
-            for entry in &kernel.unique_variants {
-                let code = &entry.code;
-                ensure!(
-                    code.len() > 20
-                        && LE::read_u32(code) == 0xdeadcafe
-                        && LE::read_u32(&code[4..]) == 1
-                        && LE::read_u32(&code[8..]) == 20
-                        && LE::read_u16(&code[18..]) == 1,
-                    "invalid compute header"
-                );
-                let group = code[12..18]
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|p| u32::from(LE::read_u16(p)));
-                ensure!(
-                    group.eq(entry.thread_group_size.iter().copied()),
-                    "compute workgroup changed"
-                );
-                ensure!(
-                    std::str::from_utf8(&code[20..])?.contains("computeMain"),
-                    "missing compute entry point"
-                );
-                let digest = Digest::of(&code[20..]);
-                emit(Stage::Compute, digest, &code[20..])?;
-                digests.push(digest);
-            }
-        }
-    }
-    ensure!(!digests.is_empty(), "no Metal compute programs");
-    Ok(digests)
-}
-
 fn hashes(table: &Table) -> Vec<Digest> {
     table.records.iter().map(|r| Digest::of(r)).collect()
 }
@@ -121,6 +83,7 @@ pub fn snapshot(
     let mut output = Snapshot::default();
     let tpk = Schemas::embedded();
     let parser = Parser::new()?;
+    let compute = compute::Check::new()?;
     for name in assets(data)? {
         let mut archive = Archive::open(&file_path(data, &name)?).with_context(|| name.clone())?;
         archive
@@ -146,7 +109,7 @@ pub fn snapshot(
                         shader.decompressed_lengths.clear();
                         interfaces.values().map(|record| record.digest).collect()
                     }
-                    Object::Compute(shader) => compute(shader, &mut emit)?,
+                    Object::Compute(shader) => compute.verify(shader, &mut emit)?,
                 };
                 let metadata = Digest::of(&obj.encode(node)?);
                 let digest = Digest::of_record(&(metadata, records))?;

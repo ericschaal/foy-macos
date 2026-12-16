@@ -1,6 +1,8 @@
 //! Construct stripped D3D11 compute reflection from Unity's typed kernel records.
 //! Based on the MIT-licensed MetalPort compute adapter (see compiler/README.md).
+mod check;
 mod pack;
+pub use check::Check;
 pub use pack::pack;
 use std::collections::{BTreeMap, BTreeSet};
 

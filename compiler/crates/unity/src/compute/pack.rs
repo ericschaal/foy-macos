@@ -10,13 +10,13 @@ use crate::schema::{
     ComputeShader, ComputeShaderCB, ComputeShaderKernel, ComputeShaderParam, ComputeShaderResource,
 };
 
-struct MetalLayout {
+pub(super) struct MetalLayout {
     member: Regex,
     matrix: Regex,
 }
 
 impl MetalLayout {
-    fn new() -> Result<Self> {
+    pub(super) fn new() -> Result<Self> {
         Ok(Self {
             member: Regex::new(
                 r"^\s*(packed_)?([a-z]+)([1-4])?(?:x([1-4]))?\s+(\w+)\s*(?:\[\s*(\d+)\s*\])?\s*;\s*$",
@@ -25,7 +25,7 @@ impl MetalLayout {
         })
     }
 
-    fn table(&self, msl: &str, name: &str) -> Result<ComputeShaderCB> {
+    pub(super) fn table(&self, msl: &str, name: &str) -> Result<ComputeShaderCB> {
         let declaration = format!("struct {name}_Type");
         let body = msl
             .split_once(&declaration)
