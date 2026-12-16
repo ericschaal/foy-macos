@@ -8,7 +8,7 @@ use unity_packager::{
     Bundle, Installation, SHADER_RECEIPT, audit_binaries, bundle, gpu, sha256, verify,
     verify_signature,
 };
-use unity_serialized::{settings, warmup};
+use unity_serialized::{instancer, settings, warmup};
 use walkdir::WalkDir;
 
 use crate::{
@@ -262,6 +262,16 @@ pub fn application(dir: &Path, source: &Installation, tools: Option<&Path>) -> R
     let checked = assets(&app.data, &report)?;
     let crossplay = same_program(source, &app)?;
     catalogue(&app, &report)?;
+    let mut dispatch = instancer::verify(&app.data)?;
+    // Whether the build made an edit is historical. Check every other field
+    // against the effective runtime settings and linked kernel groups.
+    dispatch.changed = report["gpu_instancer"]["changed"]
+        .as_bool()
+        .context("missing GPU Instancer build record")?;
+    ensure!(
+        json!(dispatch) == report["gpu_instancer"],
+        "GPU Instancer evidence mismatch"
+    );
     let gpu = tools.map(|path| gpu::Check::new(Some(path))).transpose()?;
     eprintln!("Reading back shader placements and render pipeline descriptors");
     let shaders = bundle::verify_receipt(
@@ -277,8 +287,22 @@ pub fn application(dir: &Path, source: &Installation, tools: Option<&Path>) -> R
                 == report["graphics"]["render_pipeline_requests"],
         "shader receipt does not match the conversion"
     );
+    let hardware = match tools {
+        Some(path) => {
+            eprintln!(
+                "Testing game and engine compute pipelines and reading back GPU dispatch results"
+            );
+            let probed = crate::gpu::verify(&app.data, path)?;
+            ensure!(
+                probed["metalThreads"] == dispatch.metal_threads,
+                "GPU dispatch width does not match the installed SDK"
+            );
+            probed
+        }
+        None => Value::Null,
+    };
     Ok(json!({
-        "format":1, "verified":true, "launcher":launcher.exists(),
+        "format":1, "verified":true, "launcher":launcher.exists(), "hardware":hardware,
         "manifest_sha256":sha256(&manifest_file)?, "source":source.summary,
         "data_files":checked,"crossplay":crossplay,"binaries":binaries,
         "warmup_rows":report["warmup"]["rows"],"shaders":shaders,

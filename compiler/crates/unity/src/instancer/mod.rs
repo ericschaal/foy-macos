@@ -152,6 +152,16 @@ pub struct Report {
 /// Apply to a private, staged player with both Windows and Metal shader variants.
 /// Compatible settings are left byte-for-byte unchanged.
 pub fn apply(data: &Path) -> Result<Report> {
+    evaluate(data, true)
+}
+
+/// Check the installed preset against the SDK and the actual Metal kernels.
+/// A conversion which still needs an edit is never valid on readback.
+pub fn verify(data: &Path) -> Result<Report> {
+    evaluate(data, false)
+}
+
+fn evaluate(data: &Path, allow_edits: bool) -> Result<Report> {
     let data = data.canonicalize()?;
     let api = Contract::read(&data).context("reading GPU Instancer SDK")?;
     let tpk = Schemas::embedded();
@@ -167,6 +177,10 @@ pub fn apply(data: &Path) -> Result<Report> {
     ensure!(compatible, "GPU Instancer dispatch preset is unstable");
     let changed = record.value != planned;
     if changed {
+        ensure!(
+            allow_edits,
+            "installed GPU Instancer dispatch preset does not match Metal kernels"
+        );
         record.write(&path, *id, planned)?;
     }
     let effective = api.effective(planned);

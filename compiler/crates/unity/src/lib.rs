@@ -1,5 +1,7 @@
 //! Read and write the Unity shader data used by the compiler.
 mod archive;
+#[cfg(feature = "packaging")]
+pub mod audit;
 mod blob;
 mod colors;
 mod compute;
@@ -29,9 +31,9 @@ pub mod warmup;
 #[cfg(test)]
 mod tests;
 
-pub use archive::{Inspection, inspect};
 #[cfg(feature = "packaging")]
 pub use archive::check_builtin_ids;
+pub use archive::{Inspection, inspect};
 pub use overlay::write_overlay;
 pub use pipelines::{Pipelines, Request};
 pub use prepare::{Bytecode, prepare};

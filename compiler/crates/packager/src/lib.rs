@@ -15,4 +15,4 @@ pub use managed::{Assembly, Origin};
 pub use runtime::Runtime;
 pub use signing::{sign, verify_signature};
 pub use source::{Installation, Inventory, SourceReport};
-pub use unity_mac::{bundle, driver::Compilation, gpu, planning::Source};
+pub use unity_mac::{bundle, driver::Compilation, gpu, planning::Source, run_bounded};

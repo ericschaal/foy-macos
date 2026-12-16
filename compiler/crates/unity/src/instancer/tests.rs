@@ -149,8 +149,11 @@ fn local_player() -> Result<()> {
             fs::copy(item.path(), managed.join(item.file_name()))?;
         }
     }
+    let before = verify(&stage);
     let first = apply(&stage)?;
-    let again = apply(&stage)?;
+    assert_eq!(before.is_err(), first.changed);
+    let again = verify(&stage)?;
+    assert!(!apply(&stage)?.changed);
     assert!(first.compatible && again.compatible && !again.changed);
     assert_eq!(first.sha256, again.sha256);
     let read = |folder: &Path| -> Result<Digest> {
