@@ -1,0 +1,48 @@
+# Unity shader compiler for Apple silicon
+
+This Cargo workspace is independent of the Python FOY converter. It uses
+Rust throughout the CLI, asset reader, planner and verifier. Build it on an
+Apple silicon Mac with Rust, Cargo and Apple's command line tools. The first
+Cargo build needs access to the locked crates or a populated local cache.
+
+From `compiler/`, run the following.
+
+```sh
+MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --locked --release
+cargo test --locked --release
+target/release/unity-mac inspect ../game --round-trip
+target/release/unity-mac compare "../out/Survival Fountain of Youth.app" ../.build/graphics/staged
+```
+
+`inspect` accepts a Windows installation, executable or `*_Data` folder. It
+lists loose shader objects in Unity 2022.3 serialized files and the extra
+built-ins. The optional round trip checks every original object byte without
+writing to the installation. Exit 2 indicates a reported eligibility blocker.
+Inspection does not establish that the game is playable.
+
+`compare` accepts two macOS apps or loose overlay directories. It checks
+Metal program headers, diagnostic symbols and ordered source digests by
+file and object ID. Comparison measures packed shader sources. Rendering,
+signing, Steam and Windows co-op require separate verification.
+
+## Module interfaces
+
+* `unity-shader-plan` makes a deterministic plan from typed inputs. A job
+  identifies one translation. A placement identifies where its result goes.
+  The library performs no file access and runs no subprocesses.
+* `unity-serialized` reads Unity files and LZ4 segments. Cargo generates
+  typed Rust records from the public TPK embedded in [rabex](https://github.com/jakobhellermann/RustyAssetBundleEXtractor).
+  The reader checks the file's actual class layout hash before decoding.
+* `unity-mac` handles local paths, command arguments, process status and JSON output.
+
+Keep the Windows folder, generated programs and converted data outside Git.
+The current FOY source release excludes this workspace. The original CLI
+and playable app remain independently usable.
+
+## Sources
+
+The shader algorithms build on the [MetalPort fork](../vendor/metalport/)
+and the [HLSLcc backend](../vendor/hlslcc/). Retain the
+[MetalPort license](../vendor/metalport/LICENSE), [notices](../vendor/metalport/THIRD-PARTY-NOTICES.md),
+[compute and program format license](../vendor/metalport/tools/shaderconv-LICENSE.txt)
+and [HLSLcc license](../vendor/hlslcc/license.txt).

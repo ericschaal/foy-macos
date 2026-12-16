@@ -1,0 +1,24 @@
+[package]
+name = "unity-serialized"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+binrw = "0.15"
+byteorder = "1.5"
+dxbc = "0.1"
+lz4_flex = "0.13"
+memchr = "2"
+indexmap = { version = "2", features = ["serde"] }
+rabex.workspace = true
+serde.workspace = true
+unity-shader-plan = { path = "../core" }
+
+[build-dependencies]
+heck = "0.5"
+rabex.workspace = true
+
+[lints]
+workspace = true

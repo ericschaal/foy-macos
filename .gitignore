@@ -5,6 +5,8 @@
 /out-preview/
 /dist/
 /ports/
+/compiler/target/
+*.shaderpack/
 *.app/
 *_Data/
 *.assets
