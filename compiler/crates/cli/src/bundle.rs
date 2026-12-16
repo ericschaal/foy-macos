@@ -4,7 +4,7 @@ use std::{
     collections::BTreeMap,
     fs::{self, File},
     io::BufReader,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -117,7 +117,48 @@ fn publish(working: tempfile::TempDir, output: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Result<()> {
+/// A checked pack, plus the shader-object identities needed to verify that
+/// later app packaging only changes unrelated objects in the same containers.
+#[derive(Serialize)]
+pub struct Pack {
+    pub output: PathBuf,
+    pub summary: planning::Summary,
+    pub cache_hits: usize,
+    pub packed_sources_verified: bool,
+    pub render_pipeline_requests: usize,
+    pub unmatched_fragment_variants: BTreeMap<String, usize>,
+    #[serde(skip)]
+    manifest: Manifest,
+    #[serde(skip)]
+    objects: BTreeMap<String, BTreeMap<i64, Digest>>,
+}
+
+impl Pack {
+    pub fn files(&self) -> &BTreeMap<String, Digest> {
+        &self.manifest.files
+    }
+
+    /// Embed the original compilation evidence beside the staged data. Some
+    /// Unity files also contain meshes or settings. Only their file hashes
+    /// may change, after an exact check of the logical shader records.
+    pub fn seal(mut self, data: &Path, receipt: &Path) -> Result<()> {
+        let actual = unity_serialized::snapshot(data, self.manifest.tag(), |_, _, _| Ok(()))?;
+        self.manifest.evidence.verify(&actual.programs)?;
+        ensure!(
+            actual.objects == self.objects,
+            "packaging changed shader metadata or bindings"
+        );
+        for (name, digest) in &mut self.manifest.files {
+            *digest = Digest::read(File::open(data.join(name))?)?;
+        }
+        let file = File::create_new(receipt)?;
+        serde_json::to_writer(&file, &self.manifest)?;
+        file.sync_all()?;
+        Ok(())
+    }
+}
+
+pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Result<Pack> {
     let data = paths::windows(&options.input.source)?;
     available(output)?;
     let output = paths::output(output, &options.cache_root()?, &data)?;
@@ -172,24 +213,37 @@ pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Re
     serde_json::to_writer(&record, &manifest)?;
     record.sync_all()?;
     publish(working, &output)?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&serde_json::json!({
-            "output":output,"summary":summary,"cache_hits":compiled.hits,"packed_sources_verified":true,
-            "render_pipeline_requests":pipelines,"unmatched_fragment_variants":snapshot.pipelines.unmatched,
-        }))?
-    );
-    Ok(())
+    Ok(Pack {
+        output,
+        summary,
+        cache_hits: compiled.hits,
+        packed_sources_verified: true,
+        render_pipeline_requests: pipelines,
+        unmatched_fragment_variants: snapshot.pipelines.unmatched,
+        manifest,
+        objects: snapshot.objects,
+    })
 }
 
 pub fn verify(
     folder: &Path,
     source: Option<&Path>,
     against: Option<&Path>,
-    mut check: Option<gpu::Check>,
-) -> Result<()> {
+    check: Option<gpu::Check>,
+) -> Result<serde_json::Value> {
     let root = folder.canonicalize()?;
-    let path = root.join(MANIFEST);
+    verify_receipt(&root, &root.join(MANIFEST), source, against, check)
+}
+
+/// Verify an embedded receipt against the final application data. This does
+/// not require keeping the intermediate pack or program cache after conversion.
+pub fn verify_receipt(
+    root: &Path,
+    path: &Path,
+    source: Option<&Path>,
+    against: Option<&Path>,
+    mut check: Option<gpu::Check>,
+) -> Result<serde_json::Value> {
     ensure!(
         path.symlink_metadata()?.is_file(),
         "expected an unlinked pack manifest"
@@ -224,7 +278,7 @@ pub fn verify(
         profile.validate(None)?;
     }
     let tag = manifest.tag();
-    let snapshot = unity_serialized::snapshot(&root, tag, |stage, digest, text| {
+    let snapshot = unity_serialized::snapshot(root, tag, |stage, digest, text| {
         if let Some(check) = &mut check {
             check.include(stage, digest, text)?;
         }
@@ -240,16 +294,14 @@ pub fn verify(
     }
     let requests = snapshot.pipelines.requests()?;
     let checked = check.map(|checker| checker.run(&requests)).transpose()?;
-    println!(
-        "{}",
+    Ok(
         serde_json::json!({"verified":true,"assets":manifest.files.len(),
         "source_verified":source.is_some(),
         "render_pipeline_requests":requests.len(),"requests_sha256":Digest::of_record(&requests)?,
         "render_pipelines_linked":checked.map(|_| requests.len()),
         "unmatched_fragment_variants":snapshot.pipelines.unmatched,
-        "plan":manifest.evidence.plan,"compared":against.is_some(),"metal_programs_checked":checked})
-    );
-    Ok(())
+        "plan":manifest.evidence.plan,"compared":against.is_some(),"metal_programs_checked":checked}),
+    )
 }
 
 #[cfg(test)]

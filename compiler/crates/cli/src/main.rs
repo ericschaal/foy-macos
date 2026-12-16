@@ -3,14 +3,7 @@ use std::{path::PathBuf, process::ExitCode};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-mod bundle;
-mod cache;
-mod driver;
-mod gpu;
-mod paths;
-mod planning;
-mod tools;
-mod translation;
+use unity_mac::{bundle, driver, gpu, paths, planning};
 
 #[derive(Debug, Parser)]
 #[command(version, about = "Compile Unity Mono shader assets for Apple silicon")]
@@ -85,7 +78,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             options,
             output,
             profile,
-        } => bundle::build(&options, &output, profile.as_deref())?,
+        } => {
+            let report = bundle::build(&options, &output, profile.as_deref())?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        }
         Action::Verify {
             pack,
             source,
@@ -94,7 +90,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             tools,
         } => {
             let check = gpu.then(|| gpu::Check::new(tools.as_deref())).transpose()?;
-            bundle::verify(&pack, source.as_deref(), against.as_deref(), check)?;
+            let report = bundle::verify(&pack, source.as_deref(), against.as_deref(), check)?;
+            println!("{report}");
         }
         Action::Compile { options, against } => {
             let prepared = planning::Prepared::read(&options.input)?;

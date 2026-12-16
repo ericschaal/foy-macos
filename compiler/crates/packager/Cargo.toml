@@ -6,13 +6,14 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1"
-object = { version = "0.39", default-features = false, features = ["read", "std"] }
+object.workspace = true
 plist.workspace = true
 rustix = { version = "1", features = ["fs"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"
 unity-shader-plan = { path = "../core" }
+unity-mac = { path = "../cli" }
 unity-serialized = { path = "../unity", features = ["packaging"] }
 walkdir.workspace = true
 

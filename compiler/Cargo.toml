@@ -16,6 +16,7 @@ rabex = { version = "0.3.3", default-features = false, features = ["embed-tpk"] 
 dotnetdll = "0.5.1"
 plist = "1.8"
 walkdir = "2"
+object = { version = "0.39", default-features = false, features = ["read", "std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
