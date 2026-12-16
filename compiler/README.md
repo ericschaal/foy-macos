@@ -36,7 +36,7 @@ builds with the same commands from its `compiler/` directory.
 
 ## Build a playable app
 
-The [FOY adapter](titles/foy/src/) is the first title. It also needs Git,
+The [FOY adapter](titles/foy/README.md) is the first title. It also needs Git,
 an arm64 .NET runtime and the [supported Windows files](../README.md#convert).
 From this directory run the following commands.
 

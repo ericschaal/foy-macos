@@ -86,7 +86,7 @@ pub(super) fn run(
 
     match kind {
         Kind::Text => {
-            let text = build.root.join("text");
+            let text = build.recipes.join("text");
             let files = [
                 text.join("IndexTests.cs"),
                 source.join("TMP_MeshInfo.cs"),
@@ -110,14 +110,14 @@ pub(super) fn run(
             ];
             let cases = fixture(
                 "PathTests",
-                &[build.root.join("input/PathTests.cs")],
+                &[build.recipes.join("input/PathTests.cs")],
                 &refs,
                 &layouts,
             )?;
             ensure!(cases == 100, "incomplete controller path checks");
         }
         Kind::Post => {
-            let post = build.root.join("postprocessing");
+            let post = build.recipes.join("postprocessing");
             let refs = host.references();
             let policy = [
                 "LayerPolicy.cs",

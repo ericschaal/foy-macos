@@ -1,7 +1,7 @@
 // A disposable embedder for the same Mono runtime as the converted player.
 #import <Foundation/Foundation.h>
-#include "../../launcher/HangReports.h"
-#include "../../launcher/ManagedFrames.h"
+#include "../../compiler/titles/foy/launcher/HangReports.h"
+#include "../../compiler/titles/foy/launcher/ManagedFrames.h"
 #include <assert.h>
 #include <dlfcn.h>
 

@@ -164,7 +164,7 @@ pub(super) fn entry(root: &Path, work: &Path) -> Result<()> {
     compile_player(
         root,
         &binary,
-        &root.join("launcher/EntryFixture.cpp"),
+        &super::sources(root).join("EntryFixture.cpp"),
         "SteamFixture.m",
     )?;
     let cwd = work.join("unrelated");

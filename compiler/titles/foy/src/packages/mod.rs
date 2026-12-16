@@ -18,7 +18,8 @@ use unity_packager::run;
 use walkdir::WalkDir;
 
 struct Build<'a> {
-    root: &'a Path,
+    recipes: PathBuf,
+    vendor: PathBuf,
     cache: &'a Path,
     runtime: &'a Path,
     data: &'a Path,
@@ -39,7 +40,8 @@ pub fn build(
 ) -> Result<()> {
     let resources = stage.join("Contents/Resources");
     let build = Build {
-        root,
+        recipes: root.join(crate::source::ADAPTER).join("packages"),
+        vendor: root.join("vendor"),
         cache,
         runtime,
         data,

@@ -4,6 +4,7 @@ use anyhow::{Result, ensure};
 use serde::Deserialize;
 use unity_packager::{Installation, Inventory};
 
+pub const ADAPTER: &str = "compiler/titles/foy";
 pub const PRODUCT: &str = "Survival Fountain of Youth";
 pub const EXECUTABLE: &str = "FountainOfYouth";
 pub const IDENTIFIER: &str = "local.foy.prototype";

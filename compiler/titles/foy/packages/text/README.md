@@ -36,10 +36,10 @@ The shader calculations and runtime callbacks stay unchanged.
 ./foy verify "/path/to/Windows install" --offline
 ```
 
-The [Rust package builder](../compiler/titles/foy/src/packages/unity.rs)
+The [Rust package builder](../../src/packages/unity.rs)
 checks the original DLL and the SHA-256 of the
 [3.0.6 archive](https://download.packages.unity.com/com.unity.textmeshpro/-/com.unity.textmeshpro-3.0.6.tgz).
-It reconstructs [Unity's script manifest](../compiler/titles/foy/src/packages/scripts.rs)
+It reconstructs [Unity's script manifest](../../src/packages/scripts.rs)
 from the installed assembly. This preserves the compilation order and
 mappings for 56 source files and 118 script records. The builder applies
 the source patch and uses Unity's pinned Roslyn through `dotnet`.

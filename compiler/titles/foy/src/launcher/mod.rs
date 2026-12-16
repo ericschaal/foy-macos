@@ -2,7 +2,11 @@
 //! AppKit and Unity are linked here. Only the headless fixtures run at build time.
 mod fixtures;
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use anyhow::{Context, Result, ensure};
 use object::{Architecture, Object, ObjectKind, macho::PLATFORM_MACOS, read::macho::MachOFile64};
@@ -22,11 +26,16 @@ const EXPORTS: &[&str] = &[
     "_FOYSteamInitializationFailed",
 ];
 
+fn sources(root: &Path) -> PathBuf {
+    root.join(crate::source::ADAPTER).join("launcher")
+}
+
 fn compiler(root: &Path, names: &[&str]) -> Command {
     compiler_for(root, names, IDENTIFIER)
 }
 
 fn compiler_for(root: &Path, names: &[&str], player_id: &str) -> Command {
+    let folder = sources(root);
     let mut cmd = Command::new("/usr/bin/xcrun");
     cmd.args([
         "--sdk",
@@ -44,7 +53,7 @@ fn compiler_for(root: &Path, names: &[&str], player_id: &str) -> Command {
     .arg(format!(r#"-DFOY_NAME=@"{PRODUCT}""#))
     .arg(format!(r#"-DFOY_PLAYER_ID=@"{player_id}""#))
     .arg(format!(r#"-DFOY_STEAM_ID=@"{STEAM_ID}""#))
-    .args(names.iter().map(|name| root.join("launcher").join(name)));
+    .args(names.iter().map(|name| folder.join(name)));
     cmd
 }
 

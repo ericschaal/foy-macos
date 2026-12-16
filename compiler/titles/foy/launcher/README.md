@@ -8,12 +8,12 @@ and `steam_appid.txt`.
 Under **Anti-aliasing**, choose **Use game setting** to follow the
 in-game menu. Choose **TAA** to keep temporal
 anti-aliasing active through graphics preset changes. **FXAA**, **SMAA**
-and **Off** are also available. With an [override](../postprocessing/README.md)
+and **Off** are also available. With an [override](../packages/postprocessing/README.md)
 active, the menu can still show the game's saved value.
 
 Launcher 1.2.0 adds **TAA (shared color, preview)** when the converted
 player reports support. It keeps TAA across preset changes and can reuse
-the [HDR history output](../postprocessing/README.md#shared-temporal-color).
+the [HDR history output](../packages/postprocessing/README.md#shared-temporal-color).
 Select **TAA** for the original two-output path. Replacing the launcher
 alone cannot enable shared color on an older conversion.
 
@@ -38,7 +38,7 @@ presets, resolution and window mode.
 Each command preserves any choice you leave out, except `--reset` which
 restores the defaults. The options also work during conversion.
 
-The launcher and [converter](../compiler/titles/foy/src/options.rs) share `foy-fixes.json`
+The launcher and [converter](../src/options.rs) share `foy-fixes.json`
 beside the game. Changes apply at the next launch, including when you
 open the game directly in Finder. A missing file has the same effect as
 `{"version":1,"aa":"game"}`. With shader warm-up enabled the file contains
@@ -67,11 +67,11 @@ check before starting Unity from Finder or the CLI. If Steamworks
 initialization later fails, the player explains the error once before
 the game's normal shutdown. Batch, no-graphics and silent-crash launches
 write to standard error without showing a dialog. See the
-[Steam integration notes](../steam/README.md#live-checks).
+[Steam integration notes](../packages/steam/README.md#live-checks).
 
 ### Moving the game to another Mac
 
-Copy the contents of the [conversion folder](../README.md#verify-update-and-recover)
+Copy the contents of the [conversion folder](../../../../README.md#verify-update-and-recover)
 together. Launcher 1.1.1 identifies a missing or invalid `steam_appid.txt`
 by name. Restore that file from the same conversion beside the game and
 click **Retry** or **Play**. The launcher leaves the file untouched.
@@ -100,13 +100,13 @@ exits when the game closes the pipe or exits. Batch mode skips the window.
 The [completion store](PreparationStore.m) uses the user's cache under
 `~/Library/Caches/local.foy.prototype/FOYShaderPreparation`. A one-byte
 record tracks the first or second attempt, then completion. Its key covers
-the [signed rendering inputs](../compiler/titles/foy/src/convert.rs), OS build and GPU
+the [signed rendering inputs](../src/convert.rs), OS build and GPU
 model. It contains no account information, device serial, shader code or
 driver binaries. Moving the app or changing AA, graphics quality or
 resolution leaves the key alone. The folder is disposable.
 
 Unity must accept each distinct row for the full pass to count as complete.
-A repeat launch still uses the [bounded startup and scene path](../postprocessing/README.md#shader-warmup).
+A repeat launch still uses the [bounded startup and scene path](../packages/postprocessing/README.md#shader-warmup).
 After two incomplete attempts the player uses that path until a manual
 retry or a change to the key. If the store is unavailable the player can
 still start. Run `./foy play --prepare-shaders` with the game closed to
@@ -149,9 +149,9 @@ They stay local. Review them before sharing. Disabling the checkbox leaves
 existing files intact. Delete unneeded reports in Finder.
 
 For a local summary run `./foy hangs`. Add `--json` to see longer call paths.
-The [analyzer](../compiler/titles/foy/src/hangs/) reads the specified sample or the most
+The [analyzer](../src/hangs/) reads the specified sample or the most
 recently modified report. It checks image identifiers before resolving native
-names with the Mac toolchain. The [C# resolver](../compiler/titles/foy/src/hangs/managed.rs)
+names with the Mac toolchain. The [C# resolver](../src/hangs/managed.rs)
 uses method rows from the same process, then checks local assemblies against
 the release checksums and embedded module IDs. It searches the Windows
 input, cached Mono and Unity files, and the default installed app. Set
@@ -171,7 +171,7 @@ A complete sample means that macOS returned thread evidence. It does
 not prove that the busiest stack caused the hang.
 
 For co-op investigation, keep the incident time and whether this Mac hosted.
-The [host freeze notes](../diagnostics/ERRORS.md#host-freezes) explain the
+The [host freeze notes](../../../../diagnostics/ERRORS.md#host-freezes) explain the
 limits of this evidence.
 
 ## Settings recovery
@@ -182,7 +182,7 @@ contents. If an upgrade was interrupted, use the converter's recovery command
 
 ## Developer checks
 
-The game [entry builder](../compiler/titles/foy/src/launcher/) runs checks with a
+The game [entry builder](../src/launcher/) runs checks with a
 [stand-in for PlayerMain](EntryFixture.cpp). They cover the app folder,
 missing or invalid settings, argument preservation, explicit overrides
 and return codes. A [Steam fixture](SteamFixture.m) checks missing and
@@ -198,13 +198,13 @@ Run the launcher tests from the project root on Apple silicon with Xcode selecte
 ./foy test
 ```
 
-The [fixture suite](../compiler/titles/foy/src/launcher/fixtures.rs) also
+The [fixture suite](../src/launcher/fixtures.rs) also
 checks the Rust and native settings formats in both directions. It covers
 directory locking, stale updates, malformed and linked files, the progress
 pipe and local hang reporting. No Steam client or installed game is needed.
 
 In a logged-in macOS session, `make -C compiler test-ui` runs the
-[offscreen panel and progress tests](../compiler/titles/foy/src/launcher/fixtures/ui.rs).
+[offscreen panel and progress tests](../src/launcher/fixtures/ui.rs).
 They use temporary signed bundles and a private home folder. The panel
 exercises every AA choice, Restore Defaults, Save, and Play after both
 a missing Steam client and a missing app ID. The test intercepts the
@@ -219,4 +219,4 @@ the game.
 ```
 
 For manual tests of Steam sign-in, progress and settings persistence see the
-[release checklist](../RELEASE.md#repeatable-checks).
+[release checklist](../../../../RELEASE.md#repeatable-checks).

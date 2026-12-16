@@ -34,9 +34,9 @@ connection, firmware revision or virtual gamepad needs a live test.
 ./foy verify "/path/to/Windows install" --offline
 ```
 
-The [Rust package builder](../compiler/titles/foy/src/packages/unity.rs)
+The [Rust package builder](../../src/packages/unity.rs)
 checks the original Windows DLL, the Unity Input System 1.6.3 archive and
-the compiler inputs. It reconstructs the [MonoScript tables](../compiler/titles/foy/src/packages/scripts.rs)
+the compiler inputs. It reconstructs the [MonoScript tables](../../src/packages/scripts.rs)
 and applies [the source change](xbox-paths.patch) before compiling for macOS.
 The output must reproduce the previously reviewed assembly digest exactly.
 Both the release inventory and the installed file are checked on verification.
@@ -60,7 +60,7 @@ Check left-stick menu navigation, south-button confirmation, east-button
 cancel, then movement and camera control in a world. Check for double
 input and changes in the displayed prompts.
 
-The [private host tests](../diagnostics/README.md#testing-controller-input)
+The [private host tests](../../../../../diagnostics/README.md#testing-controller-input)
 distinguished the game's active Unity input path from Steam's
 [session setting](https://partner.steamgames.com/doc/api/ISteamInput#GetSessionInputConfigurationSettings)
 and the mapping of connected handles to

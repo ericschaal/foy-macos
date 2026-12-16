@@ -48,7 +48,7 @@ host and guest counts, preset and memory policy. Keep M1 measurements separate.
 
 ## Shared temporal color
 
-The [optional preview](../../postprocessing/README.md#shared-temporal-color)
+The [optional preview](../../compiler/titles/foy/packages/postprocessing/README.md#shared-temporal-color)
 uses the game shader with a single HDR output after proving both writes
 identical. The [native readback](../renderer/temporal_readback.m) compared
 the two targets byte for byte and timed pairs with validation disabled.

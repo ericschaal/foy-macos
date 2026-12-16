@@ -141,7 +141,7 @@ pub(super) fn build(build: &Build<'_>) -> Result<()> {
     let wrapper = build.managed.join(format!("{PACKAGE}.dll"));
     let mut files = sources(&src.join("Runtime"))?;
     *files.get_mut("Steam.cs").context("missing Steam.cs")? =
-        build.root.join("vendor/steamworks.net/Steam.cs");
+        build.vendor.join("steamworks.net/Steam.cs");
     build.compile(
         &wrapper,
         &files.into_values().collect::<Vec<_>>(),
@@ -192,7 +192,7 @@ fn check_layout(
     fs::write(&entry, include_str!("CheckSurface.cs"))?;
     build.compile(
         &fixture,
-        &[build.root.join("steam/CheckLayout.cs"), entry],
+        &[build.recipes.join("steam/CheckLayout.cs"), entry],
         refs,
         None,
         &[],

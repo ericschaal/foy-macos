@@ -148,7 +148,7 @@ fn source_kit(explicit: Option<PathBuf>) -> Result<PathBuf> {
     ensure!(!path.is_symlink(), "linked source kit root");
     let root = path.canonicalize()?;
     ensure!(
-        root.join("compiler/titles/foy/Cargo.toml").is_file(),
+        root.join(source::ADAPTER).join("Cargo.toml").is_file(),
         "set FOY_ROOT to the source kit root"
     );
     Ok(root)

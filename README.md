@@ -2,7 +2,7 @@
 
 `foy` converts a local Windows Steam installation into a native ARM64 macOS
 app. The [Rust compiler and packager](compiler/README.md) run the complete
-conversion without Python. The optional [Mac launcher](launcher/README.md) can keep temporal
+conversion without Python. The optional [Mac launcher](compiler/titles/foy/launcher/README.md) can keep temporal
 anti-aliasing enabled across preset changes, prepare shaders on first launch
 and save local hang reports.
 Finder and the CLI can start the game directly.
@@ -43,7 +43,7 @@ Windows launch configuration and reports “Invalid platform” on macOS.
 If **Open Steam to play** appears, choose **Open Steam**, sign in and wait
 for your Library. Click **Play** in FOY Launcher or reopen the Mac game
 in Finder. If an earlier build closes during loading, check the
-[Steam startup notes](steam/README.md#live-checks) before changing graphics settings.
+[Steam startup notes](compiler/titles/foy/packages/steam/README.md#live-checks) before changing graphics settings.
 
 Allow time for the first launch after conversion. Two newly signed test
 builds took 45–55 seconds to reach Unity on an M5 Pro, before the optional
@@ -107,7 +107,7 @@ same `foy-fixes.json`.
 
 **For foliage shimmer**, try `./foy fixes --aa taa`. Changes take effect on the
 next launch. TAA stays active through in-game graphics changes, even when the
-menu shows Off. The [post-processing source](postprocessing/README.md) selects
+menu shows Off. The [post-processing source](compiler/titles/foy/packages/postprocessing/README.md) selects
 the effective mode without editing the saved game preference. Use `--aa game`
 to follow the current menu selection again. `--aa off` actively disables AA.
 The override leaves texture detail, shadows, foliage, ambient occlusion
@@ -116,7 +116,7 @@ compared the saved choices and active camera on Low, High and Ultra.
 
 **Shared TAA is an opt-in preview.** After converting with this version,
 use `./foy fixes --aa taa-shared` or **TAA (shared color, preview)** to
-[avoid a duplicate HDR output](postprocessing/README.md#shared-temporal-color).
+[avoid a duplicate HDR output](compiler/titles/foy/packages/postprocessing/README.md#shared-temporal-color).
 Use `./foy fixes --aa taa` to return to regular TAA. Regular TAA and
 **Use game setting** retain their existing render paths. The preview saved
 about 0.14 ms in an isolated M5 Pro test. A gameplay FPS gain and physical
@@ -160,7 +160,7 @@ Select **Save local hang reports** or run `./foy fixes --hang-reports`
 before launching. If the main queue stops responding, the player starts
 a local sample after about eight seconds. If practical, give it another
 few seconds before force-quitting. Use Finder's **Go to Folder** to open
-`~/Library/Logs/FOY`. The [recorder](launcher/README.md#local-hang-reports)
+`~/Library/Logs/FOY`. The [recorder](compiler/titles/foy/launcher/README.md#local-hang-reports)
 keeps up to six private reports containing game thread stacks, library paths,
 compiled method locations and recent CPU and memory measurements. It sends nothing. Check reports
 before sharing them. Turn it off with `./foy fixes --no-hang-reports`.
@@ -261,7 +261,7 @@ force-quitting. Their cause remains open. See the [private co-op checklist](diag
 
 A Bluetooth DualSense moved the character and camera on the private host.
 The game used its PlayStation input path. Steam Input remapping and physical
-Xbox controllers still need [live tests](input/README.md#steam-input-and-live-verification).
+Xbox controllers still need [live tests](compiler/titles/foy/packages/input/README.md#steam-input-and-live-verification).
 
 ## How it works
 
@@ -278,17 +278,19 @@ uses no Windows player, Wine or Rosetta.
 | Area | Source and evidence |
 | --- | --- |
 | CLI and installation | [FOY commands](compiler/titles/foy/src/main.rs), [title recipe](compiler/titles/foy/src/convert.rs), [publication](compiler/titles/foy/src/publish/), [release checks](RELEASE.md) |
-| Platform support | [Unity packager](compiler/crates/packager/), [CPU mesh access and M1 checks](compatibility/README.md), [Steamworks.NET](steam/README.md) |
-| Rendering | [MetalPort and HLSLcc forks](graphics/README.md), [TextMesh Pro](text/README.md), [post-processing](postprocessing/README.md) |
-| Input and diagnostics | [Input System](input/README.md), [co-op audit](diagnostics/CROSSPLAY.md), [hang reports](diagnostics/ERRORS.md#host-freezes) |
+| Platform support | [Unity packager](compiler/crates/packager/), [CPU mesh access and M1 checks](compiler/titles/foy/compatibility/README.md), [Steamworks.NET](compiler/titles/foy/packages/steam/README.md) |
+| Rendering | [MetalPort and HLSLcc forks](graphics/README.md), [TextMesh Pro](compiler/titles/foy/packages/text/README.md), [post-processing](compiler/titles/foy/packages/postprocessing/README.md) |
+| Input and diagnostics | [Input System](compiler/titles/foy/packages/input/README.md), [co-op audit](diagnostics/CROSSPLAY.md), [hang reports](diagnostics/ERRORS.md#host-freezes) |
 | Testing | [Developer checks](RELEASE.md#developer-checks), [rendering measurements](diagnostics/VIEWER.md), [private host checks](diagnostics/README.md) |
 
 ## Repository layout
 
 The framework lives in [compiler/crates](compiler/crates/). The
-[FOY adapter](compiler/titles/foy/) chooses the game, packages, Steam ID,
-launcher and settings. The shader profile is explicit. No game-specific
-defaults are compiled into the shared crates.
+[FOY adapter](compiler/titles/foy/README.md) contains the title’s CLI,
+native launcher, compatibility probes and managed package changes.
+The shared crates have no game-specific defaults. The adapter supplies a
+[shader profile](compiler/profiles/foy.json) and checks the
+[Windows release](checksums/windows-26728037.json) before conversion.
 
 Run `make -C compiler source` in a Git checkout to create a checked archive
 from the current commit. It includes the locked workspace, native helpers,

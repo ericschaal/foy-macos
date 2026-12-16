@@ -176,7 +176,7 @@ impl Package {
         let mut inputs = self.order(&mut scripts.files, files, metadata.clone())?;
         scripts.write(&metadata, &prefix)?;
         let refs = self.references(build, &scripts);
-        let local = build.root.join(self.folder);
+        let local = build.recipes.join(self.folder);
         for patch in self.patches {
             run(Command::new("/usr/bin/patch")
                 .current_dir(&source)

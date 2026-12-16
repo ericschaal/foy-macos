@@ -207,7 +207,7 @@ zero in a 30-second 1080p run. The playable app never included the observer.
 A Bluetooth DualSense moved the character and camera on the PlayStation
 path. To test Steam Input independently, use a distinctive, reversible menu
 binding, verify its effect and restore the original layout. Track direct HID,
-Steam remapping and Xbox hardware separately. See the [input checks](../input/README.md#steam-input-and-live-verification).
+Steam remapping and Xbox hardware separately. See the [input checks](../compiler/titles/foy/packages/input/README.md#steam-input-and-live-verification).
 
 ### Verifying the persistent TAA override
 

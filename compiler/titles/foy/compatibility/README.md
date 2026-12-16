@@ -27,7 +27,7 @@ A physical M1 run, a gameplay session and Windows co-op are separate checks.
 
 ## GPU Instancer
 
-The [GPU Instancer pass](../compiler/crates/unity/src/instancer/) reads resource paths, the Metal preset and the supported dispatch
+The [GPU Instancer pass](../../../crates/unity/src/instancer/) reads resource paths, the Metal preset and the supported dispatch
 divisors from the shipped managed library without executing it. It follows
 Unity's resource map to the settings and compute shaders, then verifies each
 thread group against its Metal header. Linear workloads constrain the 1D
@@ -54,9 +54,9 @@ modifying the application. `./foy test` exercises the selection rules.
 
 ## CPU mesh access
 
-The [mesh planner](../compiler/crates/unity/src/mesh/) follows Unity object references through
+The [mesh planner](../../../crates/unity/src/mesh/) follows Unity object references through
 the serialized asset and scene files. It also examines [managed startup
-code](../compiler/crates/unity/src/managed/) for reads through serialized fields or local mesh
+code](../../../crates/unity/src/managed/) for reads through serialized fields or local mesh
 providers. The strongest requirement across consumers determines storage.
 
 | Consumer | Storage policy |
@@ -79,6 +79,6 @@ fall outside static analysis.
 
 The conversion report's `meshes` section contains the recorded decisions,
 the bytes copied from streams and any remaining uncertainty. A previous
-[viewer tour](../diagnostics/VIEWER.md) also exercised 85 distinct CPU
+[viewer tour](../../../../diagnostics/VIEWER.md) also exercised 85 distinct CPU
 consumers in Unity, including 53 collider raycasts, 27 cloth cases, four
 script reads and one particle simulation.

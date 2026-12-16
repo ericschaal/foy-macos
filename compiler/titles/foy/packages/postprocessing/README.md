@@ -12,7 +12,7 @@ By default the renderer also follows the game's anti-aliasing setting,
 including changes made by presets during play.
 
 To override only anti-aliasing, use `./foy fixes --aa taa` or select **TAA**
-in [FOY Launcher](../launcher/README.md). Use `./foy fixes --aa game` to
+in [FOY Launcher](../../launcher/README.md). Use `./foy fixes --aa game` to
 follow the menu again. The layer reads `foy-fixes.json` beside the Mac app
 once, when setting up the first render context. Restart the app after
 changing this file. The complete default file is
@@ -23,7 +23,7 @@ changing this file. The complete default file is
 
 The file requires `version` (the integer `1`) and `aa` (`game`, `taa`, `taa-shared`, `fxaa`,
 `smaa` or `off`). Optional `prewarm` and `hang_reports` fields accept only
-JSON booleans. The renderer validates both. The [native entry](../launcher/PlayerEntry.mm)
+JSON booleans. The renderer validates both. The [native entry](../../launcher/PlayerEntry.mm)
 handles hang reporting independently.
 Use `./foy fixes --prewarm` or `./foy fixes --no-prewarm` to change it
 without changing AA. All keys can appear in any order, at most once.
@@ -59,7 +59,7 @@ Only the separate, identical temporary color is omitted. At 3456 × 1928
 this avoids one 50.84 MiB logical RGBA16Float store per frame. Actual memory
 traffic depends on the GPU caches and lossless compression.
 
-The [converter](../compiler/crates/unity/src/colors.rs) checks every packed fragment variant
+The [converter](../../../../crates/unity/src/colors.rs) checks every packed fragment variant
 and pass for two complete writes from the same float4 with fixed overwrite
 state. It marks the single eligible subshader and verifies the marker on
 readback. The renderer queries that subshader on the actual material.
@@ -81,13 +81,13 @@ byte for byte. No physical M1 was available for these tests.
 
 ## Shader warmup
 
-The [converter](../compiler/crates/unity/src/warmup/) writes a per-build list to
+The [converter](../../../../crates/unity/src/warmup/) writes a per-build list to
 `Contents/Resources/FOYWarmup.tsv` before signing. It describes the local
 game's passes, keywords, mesh layouts and scene membership. Keep it with
 the app. It is generated from local game data and does not belong in Git.
 
 With warmup enabled, [Warmup.cs](Warmup.cs) reads each needed shader
-from the converter's [resource catalog](../compiler/crates/unity/src/warmup/) with
+from the converter's [resource catalog](../../../../crates/unity/src/warmup/) with
 [`Resources.Load<Shader>`](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Resources.Load.html).
 Each numbered key selects the precise asset linked from the material.
 If the lookup fails or the name differs, the renderer skips the request.
@@ -100,11 +100,11 @@ each live shader instance are retained. The renderer destroys temporary
 variant collections after use. This requires no extra level loads,
 material instances, camera changes or graphics preset changes.
 
-The [native entry point](../launcher/README.md) selects Unity's parallel
+The [native entry point](../../launcher/README.md) selects Unity's parallel
 pipeline creation path at launch. The package checks for a positive
 worker count before calling Unity. An absent, malformed, duplicate or
 nonpositive option prevents warmup and leaves the AA policy unchanged.
-See the [Metal validation results](../graphics/README.md#optional-startup-and-scene-warmup)
+See the [Metal validation results](../../../../../graphics/README.md#optional-startup-and-scene-warmup)
 for the reason.
 
 Each submission groups up to eight variants at startup and
@@ -114,11 +114,11 @@ a batch. This keeps frequently referenced passes near the front even when
 less common variants use the same shader. If Unity rejects one entry,
 other valid entries can still proceed. On the first enabled startup the
 renderer submits the full list before the game enters co-op. Three private
-native calls start the [progress panel](../launcher/ShaderProgress.m), report
+native calls start the [progress panel](../../launcher/ShaderProgress.m), report
 cumulative accepted rows and finish the attempt. The panel runs its own
 AppKit loop while Unity's main thread prepares the shaders. It does not show
 in batch mode. Only a complete, distinct set with no rejected submissions
-earns a [completion record](../launcher/README.md#first-launch-preparation).
+earns a [completion record](../../launcher/README.md#first-launch-preparation).
 
 For subsequent startups, the player stops starting new batches after two
 seconds or 2,048 requests. The one-time `play --prepare-shaders` option
@@ -127,7 +127,7 @@ always lifts those two startup limits. Later scene callbacks use 250 ms or
 driver can finish work later. There is no per-frame warmup loop.
 
 The renderer keeps its deduplication set in memory for the current process.
-The [signed plan and Metal cache](../graphics/README.md#what-is-compiled-and-cached)
+The [signed plan and Metal cache](../../../../../graphics/README.md#what-is-compiled-and-cached)
 serve different purposes. A row sent during an earlier session cannot
 prove that a usable compiled pipeline still exists on this device.
 
@@ -145,7 +145,7 @@ pipelines.
 ./foy verify "/path/to/Windows install" --offline
 ```
 
-The [Rust builder](../compiler/titles/foy/src/packages/unity.rs) authenticates
+The [Rust builder](../../src/packages/unity.rs) authenticates
 the [Unity 3.0.1 archive](https://download.packages.unity.com/com.unity.postprocessing/-/com.unity.postprocessing-3.0.1.tgz)
 by SHA-256. It reconstructs the 55-file, 97-type MonoScript table from the
 original assembly and applies three reviewed changes before invoking Roslyn.
@@ -172,7 +172,7 @@ exercise aliasing, format changes, temporary ownership and fallback.
 The current build runs 315 policy
 checks outside Unity.
 They do not measure rendered image quality or hardware performance. See the
-[live resize and restart test](../diagnostics/README.md#verifying-the-persistent-taa-override)
+[live resize and restart test](../../../../../diagnostics/README.md#verifying-the-persistent-taa-override)
 for the separate camera check.
 
 The builder installs the DLL and its license in the app and records the

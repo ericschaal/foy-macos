@@ -36,12 +36,12 @@ evidence to skip preparation after a driver, hardware or content change.
 Enable **Warm up shaders** in the launcher or run `./foy fixes --prewarm`.
 Disable with `./foy fixes --no-prewarm`. The setting applies at next launch.
 On first use the game prepares the full list and shows progress. A
-[completion record](../launcher/README.md#first-launch-preparation)
+[completion record](../compiler/titles/foy/launcher/README.md#first-launch-preparation)
 selects shorter startup and scene budgets on repeat launches. A different
 plan, shader payload, renderer, OS build or GPU model needs a new full pass.
 Use `./foy play --prepare-shaders` with the game closed to force another one.
 It opens the game. Plan for a long initial wait on a new Mac or driver.
-The [source-built renderer](../postprocessing/README.md#shader-warmup)
+The [source-built renderer](../compiler/titles/foy/packages/postprocessing/README.md#shader-warmup)
 uses Unity's [ShaderWarmup API](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Experimental.Rendering.ShaderWarmup.html).
 It includes vertex layouts, which the synthetic link checks cannot predict.
 Unity's [shader loading guide](https://docs.unity3d.com/2022.3/Documentation/Manual/shader-loading.html)
@@ -238,7 +238,7 @@ compares the alternatives before the compiler deduplicates programs.
 `./foy convert` runs the full link check before installing the game.
 `./foy verify --gpu` rechecks the signed player using the original input.
 The [link planner](../compiler/crates/unity/src/pipelines.rs) includes
-the single-color layouts for [shared TAA](../postprocessing/README.md#shared-temporal-color).
+the single-color layouts for [shared TAA](../compiler/titles/foy/packages/postprocessing/README.md#shared-temporal-color).
 
 The checker and linker [verify source bytes](metal_source.h) against the
 requested SHA-256 before compilation. The linker reuses recently compiled
