@@ -15,17 +15,17 @@ use walkdir::WalkDir;
 
 use crate::{fetch, files::relative, verify};
 
-const MODULE: &str = "module/TargetSupport.pkg.tmp/Payload";
+pub(super) const MODULE: &str = "module/TargetSupport.pkg.tmp/Payload";
 const EDITOR: &str = "Unity/Unity.app/Contents";
 const PLAYER: &str = "Variations/macos_arm64_player_nondevelopment_mono/UnityPlayer.app/Contents";
 const PATCH: &str = "patched/UnityPlayer.dylib";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Inventory {
+pub(super) struct Inventory {
     module_sha256: String,
     editor_sha256: String,
-    files: BTreeMap<String, String>,
+    pub files: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]

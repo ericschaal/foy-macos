@@ -60,6 +60,10 @@ pub fn verify_installed(contents: &Path) -> Result<serde_json::Value> {
     Ok(report)
 }
 
+pub fn assemblies() -> BTreeMap<String, String> {
+    unity::assemblies().chain([steam::assembly()]).collect()
+}
+
 impl Build<'_> {
     fn compile(
         &self,

@@ -99,8 +99,16 @@ const POST: Package = Package {
     additions: &["LayerPolicy.cs", "Warmup.cs", "TemporalTargets.cs"],
 };
 
+const PACKAGES: [&Package; 3] = [&TEXT, &INPUT, &POST];
+
+pub(super) fn assemblies() -> impl Iterator<Item = (String, String)> {
+    PACKAGES
+        .into_iter()
+        .map(|p| (p.assembly.to_owned(), p.mac_sha.to_owned()))
+}
+
 pub(super) fn build(build: &Build<'_>, fixes: bool) -> Result<()> {
-    for package in [&TEXT, &INPUT, &POST] {
+    for package in PACKAGES {
         if package.kind != Kind::Post || fixes {
             package
                 .build(build)
@@ -112,7 +120,7 @@ pub(super) fn build(build: &Build<'_>, fixes: bool) -> Result<()> {
 
 pub(super) fn installed(contents: &Path) -> Result<serde_json::Value> {
     let mut result = serde_json::Map::new();
-    for package in [&TEXT, &INPUT, &POST] {
+    for package in PACKAGES {
         verify(
             &contents
                 .join("Resources/Data/Managed")

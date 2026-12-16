@@ -1,19 +1,23 @@
 //! Independent readback of the signed game, its embedded shader evidence and
 //! the network-critical assets. Never starts the player or contacts Steam.
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use unity_packager::{
-    Bundle, Installation, SHADER_RECEIPT, audit_binaries, bundle, gpu, sha256, verify,
-    verify_signature,
+    Assembly, Bundle, Installation, Origin, SHADER_RECEIPT, audit_binaries, bundle,
+    expected_assemblies, gpu, sha256, verify, verify_signature,
 };
 use unity_serialized::{instancer, settings, warmup};
 use walkdir::WalkDir;
 
 use crate::{
     convert::{self, CATALOG, PREFIX, PROGRESS},
-    packages,
+    packages, player,
     source::{self, BUILD, EXECUTABLE, IDENTIFIER, PHOTON, PRODUCT, STEAM_ID, UNITY},
 };
 
@@ -74,13 +78,30 @@ fn required_digest<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
         .with_context(|| format!("missing hash for {name}"))
 }
 
+fn managed_files(files: &unity_packager::Inventory) -> Result<BTreeMap<String, Assembly>> {
+    let prefix = format!("{PRODUCT}_Data/Managed/");
+    let originals = files
+        .iter()
+        .filter_map(|(name, (_, digest))| {
+            Some((name.strip_prefix(&prefix)?.to_owned(), digest.to_string()))
+        })
+        .collect();
+    expected_assemblies(originals, player::LOCK, packages::assemblies())
+}
+
 /// Check all files against their declared provenance. Only known categories
 /// of converted records can differ. This includes the original scene streams.
 fn assets(data: &Path, manifest: &Value) -> Result<usize> {
     let mut expected = BTreeSet::new();
     let mut protected = BTreeSet::new();
     let prefix = format!("{PRODUCT}_Data/");
-    for (name, (_, original)) in source::inventory()? {
+    let inventory = source::inventory()?;
+    let managed = managed_files(&inventory)?;
+    ensure!(
+        json!(managed) == manifest["managed"],
+        "assembly inventory differs from the supported release"
+    );
+    for (name, (_, original)) in inventory {
         let Some(rel) = name.strip_prefix(&prefix) else {
             continue;
         };
@@ -89,22 +110,17 @@ fn assets(data: &Path, manifest: &Value) -> Result<usize> {
         }
         let stock = original.to_string();
         let digest = if let Some(assembly) = rel.strip_prefix("Managed/") {
-            let item = &manifest["managed"][assembly];
-            let kind = item["source"]
-                .as_str()
+            let item = managed
+                .get(assembly)
                 .context("missing assembly provenance")?;
             if COOP.contains(&assembly) {
-                ensure!(kind == "original", "changed co-op assembly {assembly}");
+                ensure!(
+                    item.source == Origin::Original,
+                    "changed co-op assembly {assembly}"
+                );
                 protected.insert(assembly.to_owned());
             }
-            let recorded = required_digest(&item["sha256"], rel)?;
-            if kind == "original" {
-                ensure!(
-                    recorded == stock,
-                    "original assembly hash changed: {assembly}"
-                );
-            }
-            recorded
+            &item.sha256
         } else if rel == "globalgamemanagers"
             || rel == "Resources/unity default resources"
             || rel == "Resources/unity_builtin_extra"
@@ -141,6 +157,27 @@ fn assets(data: &Path, manifest: &Value) -> Result<usize> {
     }
     ensure!(expected.is_empty(), "missing game files {expected:?}");
     Ok(count)
+}
+
+#[test]
+fn release_locks_define_all_mac_assemblies_without_a_build_cache() -> Result<()> {
+    let files = managed_files(&source::inventory()?)?;
+    assert_eq!(files.len(), 148);
+    for (origin, count) in [
+        (Origin::Mono, 22),
+        (Origin::Player, 67),
+        (Origin::Rebuilt, 4),
+        (Origin::Original, 55),
+    ] {
+        assert_eq!(
+            files.values().filter(|item| item.source == origin).count(),
+            count
+        );
+    }
+    for name in COOP {
+        assert_eq!(files[*name].source, Origin::Original);
+    }
+    Ok(())
 }
 
 fn player_info(app: &Bundle, manifest: &Value) -> Result<()> {

@@ -2,11 +2,13 @@ use anyhow::Result;
 use std::path::Path;
 use unity_packager::Runtime;
 
+pub const LOCK: &[u8] = include_bytes!("../../../../checksums/unity-runtime.json");
+
 pub fn runtime(cache: &Path, offline: bool) -> Result<Runtime> {
     Runtime::provision(
         cache,
         include_bytes!("../../../runtime/2022.3.7f1.json"),
-        include_bytes!("../../../../checksums/unity-runtime.json"),
+        LOCK,
         offline,
     )
 }

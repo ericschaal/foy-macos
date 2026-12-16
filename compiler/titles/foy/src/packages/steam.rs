@@ -22,6 +22,10 @@ const ARM64: &str = "d4d9db2856c538ac5545d5b32a86a6c6eebf48de235c199d1325d1f229a
 const SYMBOLS: &str =
     "UNITY_STANDALONE_OSX,UNITY_STANDALONE,UNITY_64,UNITY_2017_1_OR_NEWER,UNITY_2022_3_OR_NEWER";
 
+pub(super) fn assembly() -> (String, String) {
+    (format!("{PACKAGE}.dll"), WRAPPER.to_owned())
+}
+
 fn tool(name: &str) -> Command {
     let mut cmd = Command::new("/usr/bin/xcrun");
     cmd.args(["--sdk", "macosx", name]);
