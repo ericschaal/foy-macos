@@ -1,0 +1,22 @@
+[package]
+name = "foy-mac"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.6", features = ["derive", "env"] }
+dotnetdll.workspace = true
+hex.workspace = true
+plist.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile = "3"
+unity-packager = { path = "../../crates/packager" }
+unity-serialized = { path = "../../crates/unity", features = ["packaging"] }
+walkdir.workspace = true
+
+[lints]
+workspace = true

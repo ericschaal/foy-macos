@@ -1,0 +1,15 @@
+{
+  "version": "2022.3.7f1",
+  "module_url": "https://download.unity3d.com/download_unity/b16b3b16c7a0/MacEditorTargetInstaller/UnitySetup-Mac-Mono-Support-for-Editor-2022.3.7f1.pkg",
+  "editor_url": "https://download.unity3d.com/download_unity/b16b3b16c7a0/MacEditorInstallerArm64/Unity-2022.3.7f1.pkg",
+  "patch_url": "https://security-patches.unity.com/bc0977e0-21a9-4f6e-9414-4f44b242110a/macplayers/c72217471719db74dc46ea69fee040489edf9345/UnityPlayerP.dylib",
+  "patch_sha256": "666e719f1f1ec0389838ec611230f3f39bc534ed6a61d0d0f7880004955fdd0a",
+  "compiler": {
+    "roslyn/csc.dll": "278abd7cc65665656604a8696f3bc6b9ccd5fc24b84851006420e8646571c5f9",
+    "roslyn/csc.deps.json": "0c52966d0d522d9bc8d9b3e0a4c2d617ac9f4ae39eafab2617884ad6af3ab97a",
+    "roslyn/csc.runtimeconfig.json": "a59da5af541e89cc30f1fbfb92c5bced23c3730de81a14365b0eb6a7af4726b5",
+    "roslyn/Microsoft.CodeAnalysis.dll": "b95956665a36c289dc72bc096be900f35e9af74c0af689be12f9f9eb7c3ea93d",
+    "roslyn/Microsoft.CodeAnalysis.CSharp.dll": "9952efddd2dbc5499c40f1ce39bda357bf6c849e49929485e73f776e789fa223",
+    "unity-4.8-api/mscorlib.dll": "800371597a06660e3f20251785d44cdab5edc681b9aa4b09120ad4a7ab2f9478"
+  }
+}

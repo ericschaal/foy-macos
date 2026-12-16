@@ -32,7 +32,7 @@ impl Writer {
     fn new(
         source: &Path,
         destination: &Path,
-        placements: &Placements,
+        expected: Option<Digest>,
         archive: &Archive,
     ) -> Result<Self> {
         ensure!(!destination.try_exists()?, "output asset already exists");
@@ -49,11 +49,13 @@ impl Writer {
             .read(true)
             .write(true)
             .open(destination)?;
-        ensure!(
-            Digest::read(&mut file)? == placements.original,
-            "Windows asset changed during compilation"
-        );
-        file.rewind()?;
+        if let Some(expected) = expected {
+            ensure!(
+                Digest::read(&mut file)? == expected,
+                "Windows asset changed during compilation"
+            );
+            file.rewind()?;
+        }
         let start = archive.file.m_Header.m_DataOffset;
         let mut header = vec![0; start.try_into()?];
         file.read_exact(&mut header)?;
@@ -95,6 +97,41 @@ impl Writer {
     }
 }
 
+/// Replace objects only in a private staging tree. Validate a fresh read of
+/// each replacement before atomically exchanging the asset.
+#[cfg(feature = "packaging")]
+pub(crate) fn replace(path: &Path, updates: &BTreeMap<i64, Vec<u8>>) -> Result<()> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    ensure!(
+        path.symlink_metadata()?.is_file(),
+        "expected a regular asset"
+    );
+    let work = tempfile::tempdir_in(path.parent().context("missing staging directory")?)?;
+    let staged = work.path().join("asset");
+    let before = Archive::open(path)?;
+    let mut writer = Writer::new(path, &staged, None, &before)?;
+    for (&id, bytes) in updates {
+        let obj = before
+            .file
+            .get_object_info(id)
+            .context("missing object to replace")?;
+        writer.append(obj, bytes)?;
+    }
+    writer.finish()?;
+    let after = Archive::open(&staged)?;
+    for (&id, bytes) in updates {
+        let obj = after
+            .file
+            .get_object_info(id)
+            .context("missing replacement")?;
+        ensure!(after.raw(obj)? == *bytes, "incorrect replacement for {id}");
+    }
+    fs::rename(staged, path)?;
+    Ok(())
+}
+
 fn asset(
     data: &Path,
     output: &Path,
@@ -110,7 +147,12 @@ fn asset(
         archive.shaders().count() == placements.objects.len(),
         "shader object inventory changed"
     );
-    let mut writer = Writer::new(&path, &output.join(name), placements, &archive)?;
+    let mut writer = Writer::new(
+        &path,
+        &output.join(name),
+        Some(placements.original),
+        &archive,
+    )?;
     archive.visit(tpk, |info, node, mut object| {
         let slots = placements
             .objects

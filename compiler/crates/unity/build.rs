@@ -24,6 +24,8 @@ impl Definitions {
             "UInt8" => "u8".into(),
             "UInt16" => "u16".into(),
             "SInt64" => "i64".into(),
+            "UInt64" => "u64".into(),
+            "TypelessData" => "Vec<u8>".into(),
             "bool" => "bool".into(),
             "float" => "f32".into(),
             "vector" | "staticvector" => {
@@ -37,6 +39,10 @@ impl Definitions {
                 format!("indexmap::IndexMap<{key},{value}>")
             }
             "pair" => self.record("KeywordIndex", node)?,
+            "AABB" => self.record("Aabb", node)?,
+            "PackedBitVector" if node.children.iter().any(|c| c.m_Name == "m_Range") => {
+                self.record("PackedFloatVector", node)?
+            }
             "PPtr<Shader>" | "PPtr<Texture>" => self.record("ObjectReference", node)?,
             name => self.record(name, node)?,
         })
@@ -76,7 +82,11 @@ fn main() -> Result<()> {
     let version = UnityVersion::new(2022, 3, 7);
     let mut defs = Definitions::default();
     let mut output = String::new();
-    for class in [ClassId::Shader, ClassId::ComputeShader] {
+    let mut classes = vec![ClassId::Shader, ClassId::ComputeShader];
+    if cfg!(feature = "packaging") {
+        classes.push(ClassId::Mesh);
+    }
+    for class in classes {
         let node = table
             .get_typetree_node(class, &version)
             .ok_or("missing shader schema")?;

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/core", "crates/cli", "crates/unity"]
+members = ["crates/core", "crates/cli", "crates/unity", "crates/packager", "titles/foy"]
 resolver = "3"
 
 [workspace.package]
@@ -13,6 +13,9 @@ serde_json = "1"
 sha2 = "0.11"
 hex = { version = "0.4", features = ["serde"] }
 rabex = { version = "0.3.3", default-features = false, features = ["embed-tpk"] }
+dotnetdll = "0.5.1"
+plist = "1.8"
+walkdir = "2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

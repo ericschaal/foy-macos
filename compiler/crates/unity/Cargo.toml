@@ -9,6 +9,8 @@ anyhow = "1"
 binrw = "0.15"
 byteorder = "1.5"
 dxbc = "0.1"
+hex.workspace = true
+glam = { version = "0.30", optional = true }
 lz4_flex = "0.13"
 lz4 = "1.28"
 memchr = "2"
@@ -16,7 +18,14 @@ indexmap = { version = "2", features = ["serde"] }
 rabex.workspace = true
 regex = "1"
 serde.workspace = true
+serde_json.workspace = true
 unity-shader-plan = { path = "../core" }
+dotnetdll = { workspace = true, optional = true }
+unity-typetree-gen = { version = "0.4.5", optional = true }
+tempfile = { version = "3", optional = true }
+
+[features]
+packaging = ["dep:dotnetdll", "dep:unity-typetree-gen", "dep:tempfile", "dep:glam"]
 
 [build-dependencies]
 heck = "0.5"
@@ -24,7 +33,6 @@ rabex.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
-serde_json.workspace = true
 
 [lints]
 workspace = true
