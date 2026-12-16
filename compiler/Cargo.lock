@@ -408,6 +408,7 @@ dependencies = [
  "hex",
  "object 0.39.1",
  "plist",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

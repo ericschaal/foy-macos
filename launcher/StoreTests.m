@@ -1,6 +1,8 @@
 // Only the disposable directory and synthetic hardware identity supplied here
 // reach the store. No calls to the user's cache or the Metal device.
 #import "PreparationStore.h"
+#include <limits.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -20,8 +22,12 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         CHECK(argc == 2);
         NSFileManager *fm = NSFileManager.defaultManager;
-        NSURL *temp = [NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]] isDirectory:YES];
-        NSURL *root = [temp.URLByResolvingSymlinksInPath URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        // NSURL can shorten /private/tmp to the /tmp symlink. The store
+        // checks every path component with O_NOFOLLOW, including in tests.
+        char resolved[PATH_MAX];
+        CHECK(realpath(argv[1], resolved));
+        NSURL *temp = [NSURL fileURLWithPath:[NSString stringWithUTF8String:resolved] isDirectory:YES];
+        NSURL *root = [temp URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
         CHECK(!mkdir(root.fileSystemRepresentation, 0700));
         NSString *identifier = @"local.foy.store-test";
         NSString *key = [@"a" stringByPaddingToLength:64 withString:@"a" startingAtIndex:0];
