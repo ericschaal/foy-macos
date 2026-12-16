@@ -1,5 +1,7 @@
 //! Survival Fountain of Youth adapter for the Unity macOS packager.
+mod clean;
 mod convert;
+mod hangs;
 mod launcher;
 mod options;
 mod packages;
@@ -12,7 +14,7 @@ mod workflow;
 use std::{
     env,
     path::{Path, PathBuf},
-    process::{Command, ExitCode},
+    process::{Command, ExitCode, Stdio},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -113,6 +115,22 @@ enum Action {
     },
     /// Fetch or verify the pinned Unity player and Roslyn compiler.
     Runtime,
+    /// Run the Rust source checks and native fixtures without a game or Steam.
+    Test,
+    /// Summarize a local hang report without exposing paths or addresses.
+    Hangs {
+        /// Defaults to the latest report in ~/Library/Logs/FOY.
+        report: Option<PathBuf>,
+    },
+    /// Preview obsolete diagnostic copies in this checkout's .build folder.
+    Clean {
+        /// Actually remove eligible files. The default is a dry run.
+        #[arg(long)]
+        apply: bool,
+        /// Include completed raw test frames and shadow planes.
+        #[arg(long)]
+        captures: bool,
+    },
 }
 
 fn source_kit(explicit: Option<PathBuf>) -> Result<PathBuf> {
@@ -126,7 +144,13 @@ fn source_kit(explicit: Option<PathBuf>) -> Result<PathBuf> {
                 .to_owned()
         }
     };
-    Ok(path.canonicalize()?)
+    ensure!(!path.is_symlink(), "linked source kit root");
+    let root = path.canonicalize()?;
+    ensure!(
+        root.join("compiler/titles/foy/Cargo.toml").is_file(),
+        "set FOY_ROOT to the source kit root"
+    );
+    Ok(root)
 }
 
 fn doctor(root: &Path, game: Option<PathBuf>, full: bool) -> Result<Value> {
@@ -141,7 +165,11 @@ fn doctor(root: &Path, game: Option<PathBuf>, full: bool) -> Result<Value> {
         "install the arm64 .NET runtime"
     );
     let mut report = json!({"architecture":"arm64", "sdk":sdk.trim(), "dotnet":dotnet.trim(),
-        "steam_build":source::BUILD});
+        "steam_build":source::BUILD, "ready":true});
+    for tool in ["git", "cmake", "cargo", "rustc"] {
+        let version = output(Command::new(tool).arg("--version"))?;
+        report[tool] = json!(version.lines().next().context("missing tool version")?);
+    }
     let input = game.unwrap_or_else(|| root.join("game"));
     if input.exists() || full || input != root.join("game") {
         let windows = source::inspect(&input, full)?;
@@ -155,6 +183,30 @@ fn run(cli: Cli) -> Result<Value> {
     let cache = cli.cache.unwrap_or_else(|| root.join(".build"));
     match cli.action {
         Action::Doctor { game, full } => doctor(&root, game, full),
+        Action::Hangs { report } => hangs::summarize(&root, report.as_deref()),
+        Action::Clean { apply, captures } => {
+            let build = root.join(".build");
+            let _guard = build
+                .try_exists()?
+                .then(|| publish::locked(&build))
+                .transpose()?;
+            if apply {
+                publish::ensure_idle()?;
+            }
+            clean::clean(&root, apply, captures)
+        }
+        Action::Test => {
+            let mut tests = Command::new("make");
+            tests
+                .current_dir(root.join("compiler"))
+                .arg("test")
+                .stdout(Stdio::from(std::io::stderr()));
+            if cli.offline {
+                tests.env("CARGO_NET_OFFLINE", "true");
+            }
+            ensure!(tests.status()?.success(), "source checks failed");
+            Ok(json!({"source_tests":"passed"}))
+        }
         Action::Runtime => {
             std::fs::create_dir_all(&cache)?;
             let player = player::runtime(&cache.canonicalize()?, cli.offline)?;
@@ -184,12 +236,23 @@ fn run(cli: Cli) -> Result<Value> {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) if error.use_stderr() && env::args_os().any(|arg| arg == "--json") => {
+            println!("{}", json!({"ok":false, "error":error.to_string()}));
+            return ExitCode::from(2);
+        }
+        Err(error) => error.exit(),
+    };
     let json = cli.json;
+    let hang = matches!(cli.action, Action::Hangs { .. });
     match run(cli) {
-        Ok(report) => {
+        Ok(mut report) => {
             if json {
+                report["ok"] = json!(true);
                 println!("{report}");
+            } else if hang {
+                println!("{}", hangs::describe(&report));
             } else {
                 println!("{report:#}");
             }
@@ -197,7 +260,7 @@ fn main() -> ExitCode {
         }
         Err(error) => {
             if json {
-                println!("{}", json!({"error":format!("{error:#}")}));
+                println!("{}", json!({"ok":false, "error":format!("{error:#}")}));
             } else {
                 eprintln!("foy: {error:#}");
             }

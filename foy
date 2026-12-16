@@ -1,20 +1,20 @@
-#!/usr/bin/env python3
-"""Developer entry point. Keep relative arguments anchored to the user's shell."""
-import os
-from pathlib import Path
-import shutil
-import sys
-
-if sys.version_info[:2] != (3, 13):
-    candidate = shutil.which(os.environ.get("PYTHON") or "python3.13")
-    if not candidate or Path(candidate).resolve() == Path(sys.executable).resolve() or os.environ.get("_FOY_REEXEC"):
-        sys.exit("foy requires ARM64 Python 3.13. Install python3.13 or set PYTHON to its path.")
-    os.environ["_FOY_REEXEC"] = "1"
-    os.execvp(candidate, [candidate, "-B", "-u", str(Path(__file__).resolve()), *sys.argv[1:]])
-
-os.environ.pop("_FOY_REEXEC", None)
-sys.dont_write_bytecode = True
-from converter.cli import main
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+#!/bin/sh
+# Bootstrap the Cargo binary from a source checkout. Keep user paths relative
+# to the invoking shell. All conversion and publication decisions are in Rust.
+set -eu
+FOY_ROOT=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
+export FOY_ROOT
+tools=false
+for arg in "$@"; do
+    case "$arg" in
+        --offline) export CARGO_NET_OFFLINE=true ;;
+        convert|--gpu) tools=true ;;
+        --help|-h|--version|-V) tools=false; break ;;
+    esac
+done
+case "${FOY_OFFLINE:-}" in 1|true|yes) export CARGO_NET_OFFLINE=true ;; esac
+if "$tools"; then
+    make -s -C "$FOY_ROOT/compiler" checks >&2
+fi
+make -s -C "$FOY_ROOT/compiler" adapter >&2
+exec "$FOY_ROOT/compiler/target/release/foy-mac" "$@"

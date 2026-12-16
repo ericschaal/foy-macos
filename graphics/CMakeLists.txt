@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(FoyShaderTools LANGUAGES C CXX OBJC)
+project(UnityShaderTools LANGUAGES C CXX OBJC)
 
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

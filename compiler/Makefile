@@ -4,9 +4,9 @@ export SDKROOT ?= $(shell xcrun --sdk macosx --show-sdk-path)
 BUILD := ../.build/unity-mac/cmake
 JOBS ?= 4
 
-.PHONY: all tools cli test test-native test-gpu source
-all: tools cli
-	install -m 755 target/release/unity-mac ../.build/unity-mac/bin/unity-mac
+.PHONY: all tools checks cli adapter test test-native test-gpu test-app source
+all: checks cli
+	install -C -m 755 target/release/unity-mac target/release/foy-mac ../.build/unity-mac/bin/
 
 tools:
 	cmake -S . -B $(BUILD) -DCMAKE_BUILD_TYPE=Release \
@@ -14,13 +14,24 @@ tools:
 		-DCMAKE_OSX_SYSROOT="$(SDKROOT)"
 	cmake --build $(BUILD) --parallel $(JOBS) --target h2m dxbc2msl check check-links
 
+checks: tools
+	cmake --build $(BUILD) --parallel $(JOBS) --target foy-checks
+
 cli:
-	cargo build --release --locked --jobs $(JOBS)
+	cargo build --release --locked --target-dir target --jobs $(JOBS)
+
+adapter:
+	cargo build --quiet --release --locked --target-dir target -p foy-mac --jobs $(JOBS)
 
 test:
 	cargo fmt --all --check
 	cargo test --workspace --locked --release
 	cargo clippy --workspace --locked --release --all-targets -- -D warnings
+	cargo test -p foy-mac --locked --release native_startup_contract -- --ignored
+
+# Local Windows install and original vendor downloads only. No account or GPU.
+test-app: all
+	cargo test -p foy-mac --locked --release offline_ -- --ignored --nocapture
 
 test-gpu: export UNITY_MAC_TEST_GPU = 1
 test-gpu: test-native
@@ -29,6 +40,6 @@ test-native: all
 	UNITY_MAC_TEST_CLI="$(CURDIR)/../.build/unity-mac/bin/unity-mac" \
 		cargo test -p unity-serialized --locked --release --lib tests::native:: -- --ignored
 
-# Run in the full repository. The archive builds without the original FOY tree.
+# Run in the full repository. Only committed native sources go into the kit.
 source:
 	sh source.sh
