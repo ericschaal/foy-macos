@@ -45,7 +45,7 @@ Only the primary toolchain was built and tested against this game. The other ent
 The [results](shader-results.json) record the original SPIR-V experiments.
 The [standalone Metal checker](check_metal.m) consumed their locally generated
 programs. The matching probe scripts are in Git revision `fec3113`.
-The [active compiler](../../graphics/README.md#reproduce-the-build) lowers the
+The [active compiler](../../titles/foy/GRAPHICS.md#reproduce-the-build) lowers the
 original DXBC and validates the serialized Metal output. Run
 `make -C compiler test-gpu` from the repository root for the current
 game-independent checks.

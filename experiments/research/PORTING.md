@@ -75,7 +75,7 @@ Native plug-ins need separate handling. Exclude Windows DLLs from the Mac app. T
 ## Check a local installation
 
 The [original survey](build-inventory.json) is a snapshot of the feasibility
-study. The current [input lock](../../checksums/windows-26728037.json)
+study. The current [input lock](../../titles/foy/checksums/windows-26728037.json)
 identifies the supported build. From the project root, check file sizes and
 hashes, then inspect the Unity assets with the standalone shader compiler.
 

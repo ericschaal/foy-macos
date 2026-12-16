@@ -14,7 +14,7 @@ for arg in "$@"; do
 done
 case "${FOY_OFFLINE:-}" in 1|true|yes) export CARGO_NET_OFFLINE=true ;; esac
 if "$tools"; then
-    make -s -C "$FOY_ROOT/compiler" checks >&2
+    make -s -C "$FOY_ROOT" checks >&2
 fi
-make -s -C "$FOY_ROOT/compiler" adapter >&2
-exec "$FOY_ROOT/compiler/target/release/foy-mac" "$@"
+make -s -C "$FOY_ROOT" adapter >&2
+exec "$FOY_ROOT/titles/foy/target/release/foy-mac" "$@"

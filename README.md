@@ -2,7 +2,7 @@
 
 `foy` converts a local Windows Steam installation into a native ARM64 macOS
 app. The [Rust compiler and packager](compiler/README.md) run the complete
-conversion without Python. The optional [Mac launcher](compiler/titles/foy/launcher/README.md) can keep temporal
+conversion without Python. The optional [Mac launcher](titles/foy/launcher/README.md) can keep temporal
 anti-aliasing enabled across preset changes, prepare shaders on first launch
 and save local hang reports.
 Finder and the CLI can start the game directly.
@@ -43,7 +43,7 @@ Windows launch configuration and reports “Invalid platform” on macOS.
 If **Open Steam to play** appears, choose **Open Steam**, sign in and wait
 for your Library. Click **Play** in FOY Launcher or reopen the Mac game
 in Finder. If an earlier build closes during loading, check the
-[Steam startup notes](compiler/titles/foy/packages/steam/README.md#live-checks) before changing graphics settings.
+[Steam startup notes](titles/foy/packages/steam/README.md#live-checks) before changing graphics settings.
 
 Allow time for the first launch after conversion. Two newly signed test
 builds took 45–55 seconds to reach Unity on an M5 Pro, before the optional
@@ -58,7 +58,7 @@ build reached Unity in under a second.
 * Use `-o "/path/to/Mac Games"` to choose another output directory. Supply the
   same `-o` to commands that operate on it. Relative paths start at your shell's
   working directory. The default is `out/` beside the CLI.
-* On first use, the shell entry point builds the Rust CLI from `compiler/Cargo.lock`.
+* On first use, the shell entry point builds the Rust CLI from `titles/foy/Cargo.lock`.
   Conversion also builds the native shader tools. The Rust adapter fetches
   pinned Unity archives, the player update, three Unity packages and
   Steamworks.NET. Use `--cache DIR` or `FOY_CACHE` for these inputs and the
@@ -107,7 +107,7 @@ same `foy-fixes.json`.
 
 **For foliage shimmer**, try `./foy fixes --aa taa`. Changes take effect on the
 next launch. TAA stays active through in-game graphics changes, even when the
-menu shows Off. The [post-processing source](compiler/titles/foy/packages/postprocessing/README.md) selects
+menu shows Off. The [post-processing source](titles/foy/packages/postprocessing/README.md) selects
 the effective mode without editing the saved game preference. Use `--aa game`
 to follow the current menu selection again. `--aa off` actively disables AA.
 The override leaves texture detail, shadows, foliage, ambient occlusion
@@ -116,7 +116,7 @@ compared the saved choices and active camera on Low, High and Ultra.
 
 **Shared TAA is an opt-in preview.** After converting with this version,
 use `./foy fixes --aa taa-shared` or **TAA (shared color, preview)** to
-[avoid a duplicate HDR output](compiler/titles/foy/packages/postprocessing/README.md#shared-temporal-color).
+[avoid a duplicate HDR output](titles/foy/packages/postprocessing/README.md#shared-temporal-color).
 Use `./foy fixes --aa taa` to return to regular TAA. Regular TAA and
 **Use game setting** retain their existing render paths. The preview saved
 about 0.14 ms in an isolated M5 Pro test. A gameplay FPS gain and physical
@@ -131,7 +131,7 @@ remains visible in some scenes.
 ### Preparing shaders
 
 Select **Warm up shaders** or run `./foy fixes --prewarm`. On the first
-enabled launch the player submits the [full catalog](graphics/README.md#optional-startup-and-scene-warmup)
+enabled launch the player submits the [full catalog](titles/foy/GRAPHICS.md#optional-startup-and-scene-warmup)
 before entering multiplayer. A separate window shows the number submitted,
 percentage and elapsed time. Allow a few minutes on a new Mac. The panel
 stays out of the way if you switch to another application.
@@ -160,7 +160,7 @@ Select **Save local hang reports** or run `./foy fixes --hang-reports`
 before launching. If the main queue stops responding, the player starts
 a local sample after about eight seconds. If practical, give it another
 few seconds before force-quitting. Use Finder's **Go to Folder** to open
-`~/Library/Logs/FOY`. The [recorder](compiler/titles/foy/launcher/README.md#local-hang-reports)
+`~/Library/Logs/FOY`. The [recorder](titles/foy/launcher/README.md#local-hang-reports)
 keeps up to six private reports containing game thread stacks, library paths,
 compiled method locations and recent CPU and memory measurements. It sends nothing. Check reports
 before sharing them. Turn it off with `./foy fixes --no-hang-reports`.
@@ -261,14 +261,14 @@ force-quitting. Their cause remains open. See the [private co-op checklist](diag
 
 A Bluetooth DualSense moved the character and camera on the private host.
 The game used its PlayStation input path. Steam Input remapping and physical
-Xbox controllers still need [live tests](compiler/titles/foy/packages/input/README.md#steam-input-and-live-verification).
+Xbox controllers still need [live tests](titles/foy/packages/input/README.md#steam-input-and-live-verification).
 
 ## How it works
 
 The ARM64 Unity player runs the original gameplay and networking assemblies
 through Mono. The converter translates Direct3D shader bytecode into Metal
 source ahead of time. The compiler preserves existing scene color where a
-[masked volume effect](graphics/README.md#masked-volume-effects) would leave
+[masked volume effect](titles/foy/GRAPHICS.md#masked-volume-effects) would leave
 pixels unwritten. The [underwater checks](diagnostics/README.md#underwater-camera)
 cover both sides of the waterline. The compiler and pipeline link checks run locally.
 Unity still creates GPU pipelines at runtime and Metal manages its own cache.
@@ -277,25 +277,28 @@ uses no Windows player, Wine or Rosetta.
 
 | Area | Source and evidence |
 | --- | --- |
-| CLI and installation | [FOY commands](compiler/titles/foy/src/main.rs), [title recipe](compiler/titles/foy/src/convert.rs), [publication](compiler/titles/foy/src/publish/), [release checks](RELEASE.md) |
-| Platform support | [Unity packager](compiler/crates/packager/), [CPU mesh access and M1 checks](compiler/titles/foy/compatibility/README.md), [Steamworks.NET](compiler/titles/foy/packages/steam/README.md) |
-| Rendering | [HLSLcc and Metal translation](graphics/README.md), [TextMesh Pro](compiler/titles/foy/packages/text/README.md), [post-processing](compiler/titles/foy/packages/postprocessing/README.md) |
-| Input and diagnostics | [Input System](compiler/titles/foy/packages/input/README.md), [co-op audit](diagnostics/CROSSPLAY.md), [hang reports](diagnostics/ERRORS.md#host-freezes) |
+| CLI and installation | [FOY commands](titles/foy/src/main.rs), [title recipe](titles/foy/src/convert.rs), [publication](titles/foy/src/publish/), [release checks](RELEASE.md) |
+| Platform support | [Unity packager](compiler/crates/packager/), [CPU mesh access and M1 checks](titles/foy/compatibility/README.md), [Steamworks.NET](titles/foy/packages/steam/README.md) |
+| Rendering | [HLSLcc and Metal translation](titles/foy/GRAPHICS.md), [TextMesh Pro](titles/foy/packages/text/README.md), [post-processing](titles/foy/packages/postprocessing/README.md) |
+| Input and diagnostics | [Input System](titles/foy/packages/input/README.md), [co-op audit](diagnostics/CROSSPLAY.md), [hang reports](diagnostics/ERRORS.md#host-freezes) |
 | Testing | [Developer checks](RELEASE.md#developer-checks), [rendering measurements](diagnostics/VIEWER.md), [private host checks](diagnostics/README.md) |
 
 ## Repository layout
 
 The framework lives in [compiler/crates](compiler/crates/). The
-[FOY adapter](compiler/titles/foy/README.md) contains the title’s CLI,
+[FOY adapter](titles/foy/README.md) contains the title’s CLI,
 native launcher, compatibility probes and managed package changes.
 The shared crates have no game-specific defaults. The adapter supplies a
-[shader profile](compiler/profiles/foy.json) and checks the
-[Windows release](checksums/windows-26728037.json) before conversion.
+[shader profile](titles/foy/profile.json) and checks the
+[Windows release](titles/foy/checksums/windows-26728037.json) before conversion.
 
-Run `make -C compiler source` in a Git checkout to create a checked archive
-from the current commit. It includes the locked workspace, native helpers,
-title sources, checksum lists and notices. It excludes Python, game data,
-captures and all generated binaries.
+The [framework](compiler/README.md) builds and tests independently.
+The title is a separate Cargo project with its own lockfile and direct
+dependencies on the framework. Run `make source` to export both the complete
+`foy-mac` converter and the standalone `unity-mac` framework from the current
+commit. Run `make -C compiler source` for the framework alone.
+Both archives are in `dist/`. They exclude game data, captures, Python and
+generated binaries.
 
 The full Git checkout also includes `experiments/` for the original research
 and C# instrumentation. The [diagnostic notes](diagnostics/README.md)

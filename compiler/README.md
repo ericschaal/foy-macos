@@ -1,75 +1,81 @@
-# Unity compiler and app packager for Apple silicon
+# Unity compiler and macOS packager
 
-The workspace turns a supported Windows Unity 2022.3 Mono installation
-into a native macOS app. The shader CLI can also produce a Metal overlay
-independently. The Rust libraries handle source checks, planning, translation
-caching, packaging, signing and verification. They call the C++ HLSLcc
-translators and Objective-C Metal checkers directly. No Python interpreter, Unity Editor, or
-intermediate data from a previous conversion is needed.
+This directory is a complete Rust workspace for Apple silicon. It includes
+the shader compiler, app packaging libraries, native Metal tools, runtime
+release descriptors and third-party notices. Build it on its own with
+stable Rust, Cargo, CMake and the Xcode macOS SDK. Select Xcode with
+`DEVELOPER_DIR` if needed. No Unity Editor, Python, Windows installation or
+separate game project is required to build or test the framework.
 
-Build on Apple silicon with stable Rust, Cargo, CMake and the macOS SDK.
-The first Cargo build needs access to the locked crates or a populated local
-cache. Select a matching Xcode with `DEVELOPER_DIR` if necessary. Run these
-commands from `compiler/`. Substitute a local Windows installation for `../game`.
+## Build
+
+Run `make` in the workspace root. `make cli` builds the Rust shader CLI.
+`make tools` builds its native helpers. The four programs in `target/release/`
+are relocatable together. Keep `unity-mac`, `unity-hlslcc`, `check` and
+`check-links` in one directory or pass an explicit `--tools DIR`.
+The CLI writes JSON to stdout and progress to stderr. Its default translation
+cache is `~/Library/Caches/unity-mac`.
+
+In a Git checkout, `make source` exports this committed directory to
+`dist/unity-mac-<revision>.tar.gz` at the Git root. Extract into an empty
+directory and run the same commands there. For offline builds, prepopulate
+Cargo's registry cache and set `CARGO_NET_OFFLINE=true`.
+
+## Inspect and translate a project
+
+Use a Windows x64 Unity 2022.3 Mono player with loose serialized assets
+and D3D11 Shader Model 4 or 5 programs. Keep the original data unchanged.
 
 ```sh
-make
-make test
-target/release/unity-mac inspect ../game --round-trip
-target/release/unity-mac plan ../game
-target/release/unity-mac build ../game --output ../.build/unity-mac/default.shaderpack
-target/release/unity-mac verify ../.build/unity-mac/default.shaderpack --source ../game --gpu
+game="/path/to/Windows installation"
+tool=target/release/unity-mac
+"$tool" inspect "$game" --round-trip
+"$tool" plan "$game"
+"$tool" build "$game" --output target/first.shaderpack
+"$tool" verify target/first.shaderpack --source "$game" --gpu
 ```
 
-The CLI emits JSON to stdout and progress to stderr. Use `make cli` to build
-the Rust binaries. Translation requires `make tools`.
-
-`make` also puts the native programs in `../.build/unity-mac/bin/`.
-For standalone shader work, move `unity-mac`, `unity-hlslcc`, `check`
-and `check-links` together. Outside a checkout the shader CLI looks beside
-itself and uses `~/Library/Caches/unity-mac` for translations. The FOY
-adapter uses the source kit to build its title-specific packages and helpers.
-
-In the full Git checkout, `make source` exports the committed compiler,
-native sources and license notices to `../dist/`. The standalone archive
-builds with the same commands from its `compiler/` directory.
+The schema generator uses Unity 2022.3.7 and the reader checks actual type
+hashes. The settings pass requires a single D3D11 graphics backend and
+compiler. Unsupported layouts and detected Addressables require more work.
+IL2CPP conversion and asset bundle rewriting are outside this scope.
 
 ## Build a playable app
 
-The [FOY adapter](titles/foy/README.md) is the first title. It also needs Git,
-an arm64 .NET runtime and the [supported Windows files](../README.md#convert).
-From this directory run the following commands.
+Use a separate Cargo project with path dependencies on
+[`unity-packager`](crates/packager/) and [`unity-serialized`](crates/unity/)
+with the latter's `packaging` feature enabled. See the [type-checked staging
+example](crates/packager/src/lib.rs). The caller owns title-specific policy.
 
-```sh
-../foy doctor ../game --full
-../foy convert ../game --launcher -o ../out
-../foy verify ../game -o ../out --gpu --json
-```
-
-The title calls the compiler through its library API. It rebuilds the
-platform packages, stages the macOS player, applies the required Unity
-data changes, and signs the app after checking its final shader objects.
-The installed `Contents/Resources/UnityShaders.json` records the inputs,
-program assignments and pipeline requests for later readback. Verification
-uses the installed assets and input inventories even after the build cache
-is removed. All intermediate overlays are temporary.
+1. Supply a trusted inventory of original files and an exact runtime inventory
+   for the selected [Unity release](runtime/2022.3.7f1.json). Verify the
+   Windows files with `Installation::inspect` and provision the matching
+   Apple silicon Mono player with `Runtime::provision`.
+2. Point `Compilation.input.tools` to the built helpers. Use `bundle::build`
+   to create a checked shader pack. A profile is optional.
+3. Stage the bundle in an empty private directory with `Bundle::stage`.
+   The caller supplies any rebuilt managed DLLs under `Resources/Data/Managed`,
+   compatible macOS native libraries under `PlugIns` and notices under
+   `Resources/Notices`. Check the list of omitted Windows plug-ins.
+4. Apply the required mesh and player settings changes. Select optional
+   passes such as GPU Instancer or scene warmup only when appropriate.
+   Warmup requires a corresponding runtime consumer.
+5. Supply a bundle identity and finish with the vendor entry point or a
+   staged custom entry. `Bundle::finish` seals the shader receipt and signs
+   the app. Use `audit_binaries` and `bundle::verify_receipt` before publishing.
+   Verify the title's own startup, graphics, save and networking behavior.
 
 ## Tests
 
-* `make test` runs formatting, Clippy, Rust tests and headless macOS launcher fixtures.
-* `make test-ui` exercises the real launcher controls offscreen and checks the
-  progress host in batch mode. Run it in a logged-in macOS session.
+* `make test` runs formatting, Clippy, workspace tests and Rust examples.
 * `make test-native` adds a standalone integration check. It builds a
   read-only Unity project in a temporary directory, translates vertex,
-  fragment and compute DXBC through the actual native executables, checks
-  a repeat build from cache and verifies source and output integrity.
+  fragment and compute DXBC through the worker, checks a repeat build
+  from cache and verifies source and output integrity.
 * `make test-gpu` adds Metal compilation, compute pipeline creation and
   render pipeline linking on a local GPU. The [draw tests](crates/unity/src/tests/native/draws.rs)
   read programs back from the packed assets. They check seven sampler states
-  and 80 storage draws under Metal API and shader validation. None of these
-  tests needs game files or Steam.
-* `make test-app` builds and verifies a temporary signed installation using
-  the local `../game/` and `../.build/` cache. It never starts the game.
+  and 80 storage draws under Metal API and shader validation.
 
 ## Commands
 
@@ -100,9 +106,10 @@ reads back the packed shaders and publishes the directory on success.
 The overlay is an intermediate artifact. Producing a playable app also
 requires the matching Unity player, runtime dependencies and signing.
 
-The optional `--profile profiles/foy.json` lets the FOY player recognize
-passes where all variants provably produce identical color targets. It
-adds a capability tag to the asset. It never changes graphics preferences.
+The optional `--profile PATH` takes a JSON object with `version` set to 1,
+the exact `unity` version string and an `identical_color_targets_tag`
+identifier. It tags passes where all variants provably produce identical
+color targets. Use it only with a compatible runtime consumer.
 The generic compiler has no game names, object IDs or shader allowlists.
 
 `verify` checks file digests and shader placements against the pack
@@ -132,7 +139,7 @@ compiled and they are excluded from the linked count.
 
 `compare` accepts two macOS apps or loose overlay directories and checks
 the same shader data as `verify --against` without requiring a manifest.
-Rendering, signing, Steam and Windows co-op require separate verification.
+Rendering, signing and online play require separate verification.
 
 ## Module interfaces
 
@@ -148,19 +155,15 @@ Rendering, signing, Steam and Windows co-op require separate verification.
 * [`unity-packager`](crates/packager/src/) verifies an input inventory, selects a
   Mono player and class libraries from pinned archives, stages assets, seals
   the shader receipt and signs the native bundle. It accepts a player identity
-  and package tree from a caller. It knows no Steam IDs, title names or launcher.
-* [`foy-mac`](titles/foy/src/) owns the release locks, source package recipes,
-  optional launcher, GPU tests, co-op constraints and installation lifecycle.
-  Other titles need their own adapter, verified inputs and compatibility tests.
-  IL2CPP, arbitrary native plug-ins and asset bundles are outside this scope.
+  and package tree from a caller. The caller controls the application identity and startup behavior.
 
 Keep the Windows folder, generated programs and converted data outside Git.
 
 ## Sources
 
-The [worker](../graphics/translate.cpp) calls [HLSLcc](../vendor/hlslcc/) directly.
+The [worker](graphics/translate.cpp) calls [HLSLcc](vendor/hlslcc/) directly.
 The fork retains compiler fixes from MetalPort, including structured buffer
 stride decoding and Metal constant layout. Keep the
 [MetalPort license](notices/MetalPort-MIT.txt), [notices](notices/MetalPort-upstream.md),
 [compute and program format license](notices/shaderconv-LICENSE.txt)
-and [HLSLcc license](../vendor/hlslcc/license.txt).
+and [HLSLcc license](vendor/hlslcc/license.txt).

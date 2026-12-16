@@ -1,14 +1,9 @@
 cmake_minimum_required(VERSION 3.18)
-project(UnityMacTools LANGUAGES C CXX OBJC)
+project(UnityMacTools LANGUAGES C CXX OBJC OBJCXX)
 
-# Reuse the standalone native tools. None needs a player or game to build.
-add_subdirectory(../graphics graphics)
-add_executable(check-links ../graphics/links.m)
-set_target_properties(check-links PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/../bin")
-target_compile_options(check-links PRIVATE -fobjc-arc)
-target_link_libraries(check-links PRIVATE "-framework Foundation" "-framework Metal")
-
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/titles/foy/CMakeLists.txt")
-    add_subdirectory(titles/foy EXCLUDE_FROM_ALL)
+if(NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 endif()
+set(HLSLCC_LIBRARY_SHARED OFF CACHE BOOL "" FORCE)
+add_subdirectory(vendor/hlslcc EXCLUDE_FROM_ALL)
+add_subdirectory(graphics)

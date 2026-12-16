@@ -77,7 +77,7 @@ workload before proposing it separately.
   Retain those checks and the [Steam and gameplay requirements](../../RELEASE.md).
 * Original DXBC alone cannot identify every output. One original program
   needed separate regular and point-draw translations. Plan across complete
-  passes before deduplication. Use [compiler reflection](../../graphics/README.md#local-compiler-forks)
+  passes before deduplication. Use [compiler reflection](../../titles/foy/GRAPHICS.md#local-compiler-forks)
   to populate packed bindings. Coordinate changes to injection or parallel
   validation with [MetalPort PR 4](https://github.com/zeriaxdev/metalport/pull/4).
 * A separate strict Python trial typed the reflection parser. It rejected
@@ -99,10 +99,10 @@ The [Rust workspace](../../compiler/README.md) replaces the replay experiment.
 It reads the original Unity assets with typed records generated from a public
 TypeTree package. It plans, translates, packs and verifies the shaders with
 no Python dependency. The existing HLSLcc backend and two Objective-C Metal
-checkers build directly from source. The [archive target](../../compiler/source.sh)
+checkers build directly from source. The [archive target](../../compiler/export.sh)
 selects only the required native source files, compiler workspace and notices.
 The [Rust packager](../../compiler/crates/packager/) now assembles apps
-with the [FOY adapter](../../compiler/titles/foy/) providing the title recipe.
+with the [FOY adapter](../../titles/foy/) providing the title recipe.
 
 On the local Steam build, 395 shader objects in 13 files round-tripped
 byte-for-byte before conversion. The Rust planner produced 28,819 graphics
@@ -116,7 +116,7 @@ The M5 Pro compiled 25,522 distinct packed programs and linked all 27,035
 requested test descriptors for the shared-color profile. The sorted request
 list matched the previous validator. Three particle fragment variants had
 no exact vertex match. Their standalone stages compiled. The new verifier
-reports them separately. These [synthetic pipeline checks](../../graphics/README.md#pipeline-linking)
+reports them separately. These [synthetic pipeline checks](../../titles/foy/GRAPHICS.md#pipeline-linking)
 do not test runtime draws or enumerate every possible frame.
 
 Keep game fingerprints, package versions, Steam identity, preferences and

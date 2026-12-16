@@ -1,7 +1,7 @@
 # Loading, saving and returning to the menu
 
 The measurements below came from the instrumented prototype. Current
-builds retain [local hang reporting](../compiler/titles/foy/launcher/README.md#local-hang-reports)
+builds retain [local hang reporting](../titles/foy/launcher/README.md#local-hang-reports)
 and the [manual host checks](README.md#private-mac-host). Git revision
 `fec3113` contains the original diagnostic runners.
 
@@ -46,14 +46,14 @@ warnings and explicit late frees separately in the local player log. Record the 
 
 ### Next incident
 
-Enable [local hang reports](../compiler/titles/foy/launcher/README.md#local-hang-reports) on the
+Enable [local hang reports](../titles/foy/launcher/README.md#local-hang-reports) on the
 host before play. Preserve the newest report and the time of the incident.
 Before another launch, preserve the current Unity log locally if needed.
 Unity rotates that log and it can contain player identifiers and room data.
 Do not post it unredacted. Compare the main thread, graphics worker and job
 queues. Check for sustained CPU use versus waiting, and inspect recent
 memory changes. Mono JIT addresses are specific to that launch. The
-[managed index](../compiler/titles/foy/launcher/README.md#local-hang-reports) travels with the
+[managed index](../titles/foy/launcher/README.md#local-hang-reports) travels with the
 sample. The CLI uses independently verified local libraries for method names.
 
 Use a separate private world for reproduction with an authenticated peer.
@@ -103,7 +103,7 @@ during that stall, compared with 3.04% during the forced-exit sleep.
 The CPU measurement covers all process threads. Even a high reading
 can include work unrelated to the stalled main thread.
 
-Run `./foy hangs` to [summarize the newest local sample](../compiler/titles/foy/src/hangs/).
+Run `./foy hangs` to [summarize the newest local sample](../titles/foy/src/hangs/).
 The command checks each native image's ARM64 identifier against the local
 Unity symbol files. It reports the most frequent sampled paths separately.
 An absent footer can mean that the player exited before recording the

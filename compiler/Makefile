@@ -1,50 +1,39 @@
-# Build the independent toolchain from this checkout.
+# This workspace and all its native dependencies are self-contained.
 export MACOSX_DEPLOYMENT_TARGET ?= 11.0
 export SDKROOT ?= $(shell xcrun --sdk macosx --show-sdk-path)
-BUILD := ../.build/unity-mac/cmake
+export CARGO_TARGET_DIR := $(CURDIR)/target
 JOBS ?= 4
 
-.PHONY: all tools checks cli adapter test test-native test-gpu test-ui test-app source
-all: checks cli
-	install -C -m 755 target/release/unity-mac target/release/foy-mac ../.build/unity-mac/bin/
+.PHONY: all tools cli test test-native test-gpu source
+all: tools cli
 
 tools:
-	cmake -S . -B $(BUILD) -DCMAKE_BUILD_TYPE=Release \
+	cmake -S . -B target/native -DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$(MACOSX_DEPLOYMENT_TARGET)" \
-		-DCMAKE_OSX_SYSROOT="$(SDKROOT)"
-	cmake --build $(BUILD) --parallel $(JOBS) --target unity-hlslcc check check-links $(TEST_PROBES)
-
-checks: tools
-	cmake --build $(BUILD) --parallel $(JOBS) --target foy-checks
+		-DCMAKE_OSX_SYSROOT="$(SDKROOT)" -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$(CURDIR)/target/release"
+	cmake --build target/native --parallel $(JOBS) --target unity-hlslcc check check-links $(TEST_PROBES)
 
 cli:
-	cargo build --release --locked --target-dir target --jobs $(JOBS)
-
-adapter:
-	cargo build --quiet --release --locked --target-dir target -p foy-mac --jobs $(JOBS)
+	cargo build --release --locked --jobs $(JOBS) -p unity-mac
 
 test:
 	cargo fmt --all --check
-	cargo test --workspace --locked --release
-	cargo clippy --workspace --locked --release --all-targets -- -D warnings
-	cargo test -p foy-mac --locked --release native_startup_contract -- --ignored
-
-# Exercise real AppKit controls with an isolated home and a stand-in player.
-test-ui:
-	cargo test -p foy-mac --bin foy-mac --locked --release launcher::fixtures::ui:: -- --ignored
-
-# Local Windows install and original vendor downloads only. No account or GPU.
-test-app: all
-	cargo test -p foy-mac --locked --release offline_ -- --ignored --nocapture
+	cargo test --workspace --locked --release --all-features
+	cargo clippy --workspace --locked --release --all-targets --all-features -- -D warnings
 
 test-gpu: export UNITY_MAC_TEST_GPU = 1
 test-gpu: TEST_PROBES = sampler_readback storage_readback
 test-gpu: test-native
 
 test-native: all
-	UNITY_MAC_TEST_CLI="$(CURDIR)/../.build/unity-mac/bin/unity-mac" \
+	UNITY_MAC_TEST_CLI="$(CURDIR)/target/release/unity-mac" \
 		cargo test -p unity-serialized --locked --release --lib tests::native:: -- --ignored
 
-# Run in the full repository. Only committed native sources go into the kit.
 source:
-	sh source.sh
+	sh export.sh unity-mac Cargo.toml Cargo.lock CMakeLists.txt Makefile export.sh \
+		crates/core/src/lib.rs crates/cli/src/main.rs crates/unity/src/lib.rs \
+		crates/packager/src/lib.rs runtime/2022.3.7f1.json \
+		graphics/translate.cpp graphics/check.m graphics/links.m graphics/metal_entry.h \
+		graphics/tests/sampler_readback.m graphics/tests/storage_readback.mm \
+		vendor/hlslcc/license.txt notices/MetalPort-MIT.txt notices/MetalPort-upstream.md \
+		notices/shaderconv-LICENSE.txt

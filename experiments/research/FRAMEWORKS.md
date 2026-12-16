@@ -6,7 +6,7 @@ Tested on Steam build 26728037, Coop_1842, Unity 2022.3.7f1, on an Apple M5 Pro.
 
 Use specific components from the MIT-licensed toolkit. The full default command still has blockers for this game. The Mac player runs the supplied managed assemblies through ARM64 Mono with JIT. For a strict no-JIT experiment, evaluate DAISY separately.
 
-This is the initial framework evaluation. See the [upstream comparison](METALPORT-UPSTREAM.md) for isolated fixes and the [current graphics build](../../graphics/README.md) for the integrated source forks and their validation.
+This is the initial framework evaluation. See the [upstream comparison](METALPORT-UPSTREAM.md) for isolated fixes and the [current graphics build](../../titles/foy/GRAPHICS.md) for the integrated source forks and their validation.
 
 ## What worked locally
 
@@ -57,7 +57,7 @@ Only MetalPort, HLSLcc, the existing SPIR-V route and SPIRV-Reflect were exercis
 
 ## Current checks
 
-The [native compiler](../../graphics/README.md) incorporates the counter
+The [native compiler](../../titles/foy/GRAPHICS.md) incorporates the counter
 recovery in the Direct3D reflection pass. Use `make -C compiler test-gpu`
 to run the synthetic Metal tests. After conversion, `./foy verify --offline --gpu`
 checks the installed shaders, including dispatch and numerical readback

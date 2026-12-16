@@ -7,7 +7,7 @@ to verify both directions.
 
 On 14 December 2026 the [single-client prototype checks](README.md)
 reached the EU lobby, hosted a private room on the Island of Hope, saved and
-reloaded on Mac. After the [text package rebuild](../compiler/titles/foy/packages/text/README.md),
+reloaded on Mac. After the [text package rebuild](../titles/foy/packages/text/README.md),
 both Metal validation layers reported zero errors. Unity still reported
 errors during loading and exit.
 
@@ -34,7 +34,7 @@ the app's local code signature and nested resource seals through macOS
 `codesign`. The signature establishes local integrity. The following
 checks compare the signed contents with independent release inputs.
 
-* The [tracked release checksums](../checksums/windows-26728037.json) cover
+* The [tracked release checksums](../titles/foy/checksums/windows-26728037.json) cover
   the original managed DLLs, startup files, Windows Steam library, scene
   files, streams and two Unity files used to resolve the build name.
   Changing the same file on both sides fails this comparison.
@@ -46,7 +46,7 @@ checks compare the signed contents with independent release inputs.
   and scene streams must match the original bytes. The two Unity resource
   files are compared with the converter's output hashes. The check resolves
   the Photon version, scene order and Unity player identity on each side.
-* The [Steamworks.NET build](../compiler/titles/foy/packages/steam/README.md) pins the wrapper and
+* The [Steamworks.NET build](../titles/foy/packages/steam/README.md) pins the wrapper and
   original universal Steam library. During conversion the builder compares the native imports
   and tests callback packing. The verifier checks the reviewed wrapper. It hashes the ARM64
   library against the upstream slice, excluding the local signature and
@@ -56,7 +56,7 @@ checks compare the signed contents with independent release inputs.
   for its public app and build numbers. If absent, the tracked inventory
   supplies the expected numbers.
 
-The [native compatibility checks](../compiler/titles/foy/compatibility/README.md) cover other
+The [native compatibility checks](../titles/foy/compatibility/README.md) cover other
 ARM64 binaries and GPU requirements. Passing these offline checks leaves
 both two-player tests below open.
 
@@ -79,7 +79,7 @@ files below. These prefixes identify the compared revisions.
   the scripting assembly list and startup callback registrations match too.
   The playable app contains no diagnostic assembly.
 - [x] The executable, Unity player, Mono runtime and native Steam library
-  have ARM64 slices. The [Mac Steam wrapper](../compiler/titles/foy/packages/steam/README.md) and native
+  have ARM64 slices. The [Mac Steam wrapper](../titles/foy/packages/steam/README.md) and native
   library match the verified Mac build. The Mac wrapper uses four-byte
   packing for local Steam callbacks. Photon serializes gameplay separately.
 - [x] The startup scene supplies the same Photon Realtime application

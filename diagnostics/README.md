@@ -94,7 +94,7 @@ fell inside the mask in the shallow and upward views.
 | Looking up | 120,232 | 0 |
 | Return to air | 0 | 0 |
 
-The [conversion change](../graphics/README.md#masked-volume-effects)
+The [conversion change](../titles/foy/GRAPHICS.md#masked-volume-effects)
 restored sand, shadows and nearby vegetation. With TAA selected, Low
 1280 × 720 and Ultra 1920 × 1080 also passed with Metal API and shader
 validation active. In each, all six submerged views changed across the
@@ -207,7 +207,7 @@ zero in a 30-second 1080p run. The playable app never included the observer.
 A Bluetooth DualSense moved the character and camera on the PlayStation
 path. To test Steam Input independently, use a distinctive, reversible menu
 binding, verify its effect and restore the original layout. Track direct HID,
-Steam remapping and Xbox hardware separately. See the [input checks](../compiler/titles/foy/packages/input/README.md#steam-input-and-live-verification).
+Steam remapping and Xbox hardware separately. See the [input checks](../titles/foy/packages/input/README.md#steam-input-and-live-verification).
 
 ### Verifying the persistent TAA override
 

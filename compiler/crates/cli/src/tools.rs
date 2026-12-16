@@ -30,28 +30,12 @@ fn hash(binary: &Path) -> Result<Digest> {
     Ok(Digest::read(file)?)
 }
 
-/// Development builds use the checkout's ignored .build directory. A copied
-/// binary finds only its adjacent helpers and never falls back to the build host.
-fn development_root(executable: &Path) -> Option<PathBuf> {
-    let bin = executable.parent()?;
-    if bin.ends_with(".build/unity-mac/bin") {
-        return Some(bin.parent()?.to_owned());
-    }
-    let target = bin.parent()?;
-    if target.ends_with("compiler/target") {
-        return Some(target.parent()?.parent()?.join(".build/unity-mac"));
-    }
-    None
-}
-
+/// The worker and checkers travel with the CLI. Embedders may supply a separate folder.
 pub fn directory(folder: Option<&Path>) -> Result<PathBuf> {
     if let Some(folder) = folder {
         return Ok(folder.to_owned());
     }
     let exe = std::env::current_exe()?;
-    if let Some(root) = development_root(&exe) {
-        return Ok(root.join("bin"));
-    }
     Ok(exe
         .parent()
         .context("missing executable directory")?
@@ -59,9 +43,6 @@ pub fn directory(folder: Option<&Path>) -> Result<PathBuf> {
 }
 
 pub fn cache_directory() -> Result<PathBuf> {
-    if let Some(root) = development_root(&std::env::current_exe()?) {
-        return Ok(root.join("cache"));
-    }
     Ok(std::env::home_dir()
         .context("cannot determine home directory, specify --cache")?
         .join("Library/Caches/unity-mac"))
@@ -132,17 +113,15 @@ mod tests {
     }
 
     #[test]
-    fn portable_toolkits_do_not_assume_a_source_checkout() {
-        for binary in [
-            "/repo/compiler/target/release/unity-mac",
-            "/repo/compiler/target/debug/unity-mac",
-            "/repo/.build/unity-mac/bin/unity-mac",
-        ] {
-            assert_eq!(
-                development_root(Path::new(binary)),
-                Some("/repo/.build/unity-mac".into())
-            );
-        }
-        assert!(development_root(Path::new("/local/tools/unity-mac")).is_none());
+    fn explicit_folder_overrides_the_executable_directory() -> Result<()> {
+        let custom = Path::new("tools with spaces");
+        assert_eq!(directory(Some(custom))?, custom);
+        assert_eq!(
+            directory(None)?,
+            std::env::current_exe()?
+                .parent()
+                .context("missing parent")?
+        );
+        Ok(())
     }
 }
