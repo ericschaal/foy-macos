@@ -1,0 +1,22 @@
+using System.Runtime.CompilerServices;
+[CompilerGenerated]
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+[System.CodeDom.Compiler.GeneratedCode("Unity.MonoScriptGenerator.MonoScriptInfoGenerator", null)]
+internal class UnitySourceGeneratedAssemblyMonoScriptTypes_v1
+{
+    private struct MonoScriptData
+    {
+        public byte[] FilePathsData, TypesData;
+        public int TotalTypes, TotalFiles;
+        public bool IsEditorOnly;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static MonoScriptData Get() => new MonoScriptData {
+        FilePathsData = new byte[] { @PATHS@ },
+        TypesData = new byte[] { @TYPES@ },
+        TotalFiles = @FILE_COUNT@,
+        TotalTypes = @TYPE_COUNT@,
+        IsEditorOnly = false
+    };
+}

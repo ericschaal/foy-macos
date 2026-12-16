@@ -5,6 +5,8 @@ use serde::Deserialize;
 use unity_packager::{Installation, Inventory};
 
 pub const PRODUCT: &str = "Survival Fountain of Youth";
+pub const EXECUTABLE: &str = "FountainOfYouth";
+pub const IDENTIFIER: &str = "local.foy.prototype";
 pub const STEAM_ID: &str = "1967630";
 pub const BUILD: &str = "26728037";
 pub const LOCK: &[u8] = include_bytes!("../../../../checksums/windows-26728037.json");

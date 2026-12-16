@@ -1,4 +1,5 @@
 //! Survival Fountain of Youth adapter for the Unity macOS packager.
+mod packages;
 mod player;
 mod source;
 
