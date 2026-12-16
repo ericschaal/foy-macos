@@ -1,9 +1,13 @@
 //! Survival Fountain of Youth adapter for the Unity macOS packager.
+mod convert;
 mod launcher;
 mod options;
 mod packages;
 mod player;
+mod publish;
 mod source;
+mod verify;
+mod workflow;
 
 use std::{
     env,
@@ -12,7 +16,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use serde_json::{Value, json};
 use unity_packager::output;
 
@@ -29,12 +33,76 @@ struct Cli {
     /// Machine-readable result on stdout, progress on stderr.
     #[arg(long, global = true)]
     json: bool,
+    /// Require cached vendor inputs. No network downloads.
+    #[arg(long, global = true, env = "FOY_OFFLINE", value_parser = clap::builder::BoolishValueParser::new())]
+    offline: bool,
+    /// Dependency and translation cache (defaults to .build in the source kit).
+    #[arg(long, global = true, env = "FOY_CACHE")]
+    cache: Option<PathBuf>,
     #[command(subcommand)]
     action: Action,
 }
 
+#[derive(Args, Default)]
+struct Destination {
+    /// Directory holding the game, launcher and sidecars (default: out).
+    #[arg(long, short)]
+    output: Option<PathBuf>,
+}
+
+impl Destination {
+    fn path(self, root: &Path) -> PathBuf {
+        self.output.unwrap_or_else(|| root.join("out"))
+    }
+}
+
+#[derive(Args)]
+struct Input {
+    /// Windows game folder, executable or its _Data directory.
+    #[arg(env = "FOY_GAME_DIR")]
+    game: Option<PathBuf>,
+    #[command(flatten)]
+    dest: Destination,
+}
+
 #[derive(Subcommand)]
 enum Action {
+    /// Build, sign, verify and install a native Mac game without launching it.
+    Convert {
+        #[command(flatten)]
+        input: Input,
+        #[command(flatten)]
+        options: workflow::Conversion,
+    },
+    /// Compare a signed game with the Windows build and its shader evidence.
+    Verify {
+        #[command(flatten)]
+        input: Input,
+        /// Compile Metal stages and link render pipelines on this GPU.
+        #[arg(long)]
+        gpu: bool,
+    },
+    /// Show or change persistent settings for the next launch.
+    Fixes {
+        #[command(flatten)]
+        dest: Destination,
+        #[command(flatten)]
+        overrides: options::Overrides,
+    },
+    /// Open the converted player or its optional launcher.
+    Play {
+        #[command(flatten)]
+        dest: Destination,
+        #[arg(long, conflicts_with = "prepare_shaders")]
+        launcher: bool,
+        /// Force a full shader preparation pass on this launch.
+        #[arg(long)]
+        prepare_shaders: bool,
+    },
+    /// Exchange the current and previous installations, including preferences.
+    Rollback(Destination),
+    /// Restore the previous installation after an interrupted update.
+    Recover(Destination),
     /// Inspect tools and optionally check a Windows installation.
     Doctor {
         #[arg(env = "FOY_GAME_DIR")]
@@ -44,13 +112,7 @@ enum Action {
         full: bool,
     },
     /// Fetch or verify the pinned Unity player and Roslyn compiler.
-    Runtime {
-        /// Use only locally cached originals.
-        #[arg(long)]
-        offline: bool,
-        #[arg(long, env = "FOY_CACHE")]
-        cache: Option<PathBuf>,
-    },
+    Runtime,
 }
 
 fn source_kit(explicit: Option<PathBuf>) -> Result<PathBuf> {
@@ -90,13 +152,33 @@ fn doctor(root: &Path, game: Option<PathBuf>, full: bool) -> Result<Value> {
 
 fn run(cli: Cli) -> Result<Value> {
     let root = source_kit(cli.root)?;
+    let cache = cli.cache.unwrap_or_else(|| root.join(".build"));
     match cli.action {
         Action::Doctor { game, full } => doctor(&root, game, full),
-        Action::Runtime { offline, cache } => {
-            let cache = cache.unwrap_or_else(|| root.join(".build"));
+        Action::Runtime => {
             std::fs::create_dir_all(&cache)?;
-            let player = player::runtime(&cache.canonicalize()?, offline)?;
+            let player = player::runtime(&cache.canonicalize()?, cli.offline)?;
             Ok(json!({"runtime":player.path(), "unity":player.version}))
+        }
+        Action::Convert { input, options } => {
+            workflow::convert(&root, input, &cache, cli.offline, options)
+        }
+        Action::Verify { input, gpu } => workflow::verify(&root, input, gpu),
+        Action::Fixes { dest, overrides } => workflow::fixes(&dest.path(&root), overrides),
+        Action::Play {
+            dest,
+            launcher,
+            prepare_shaders,
+        } => workflow::play(&dest.path(&root), launcher, prepare_shaders),
+        Action::Rollback(dest) => {
+            let output = dest.path(&root);
+            publish::rollback(&output)?;
+            Ok(json!({"rolled_back":output}))
+        }
+        Action::Recover(dest) => {
+            let output = dest.path(&root);
+            publish::recover(&output)?;
+            Ok(json!({"recovered":output}))
         }
     }
 }
