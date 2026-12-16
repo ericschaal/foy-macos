@@ -64,8 +64,11 @@ build reached Unity in under a second.
   Steamworks.NET. Use `--cache DIR` or `FOY_CACHE` for these inputs and the
   shader cache. The default is `.build/`. Cargo has its own registry cache.
 * Use `--offline` once Cargo and the vendor inputs are cached. `./foy runtime`
-  provisions just the player and compiler. The CLI extracts selected files
-  directly. It never runs the Unity installer or requires an editor project.
+  provisions just the player and compiler. Initial setup needs about 4 GB
+  for temporary Unity downloads. It keeps around 121 MiB of verified runtime
+  and compiler files for reuse. Installer archives you provide under
+  `<cache>/runtime/` stay in place. The CLI extracts selected files directly
+  without running the Unity installer or opening an editor project.
 * Windows data totals 24.4 GB. The player, temporary conversion and any
   previous build need space too. APFS can share unchanged data between
   copies on the same volume. Other filesystems may store every byte again.

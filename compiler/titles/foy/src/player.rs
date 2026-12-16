@@ -18,7 +18,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires the original Unity installer archives in the local cache"]
+    #[ignore = "requires the verified Unity runtime or original installer archives in the local cache"]
     fn offline_player() -> Result<()> {
         let cache = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../.build")

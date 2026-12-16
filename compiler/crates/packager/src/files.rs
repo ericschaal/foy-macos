@@ -63,9 +63,14 @@ pub fn cache_directory(path: &Path) -> Result<()> {
 /// hard error even in online mode, so it can be inspected before retrying.
 pub fn fetch(file: &Path, url: &str, expected: &str, offline: bool) -> Result<()> {
     let parent = file.parent().context("missing archive directory")?;
+    let missing = !file.try_exists()? && !file.is_symlink();
+    ensure!(
+        !missing || !offline,
+        "missing offline input {}",
+        file.display()
+    );
     cache_directory(parent)?;
-    if !file.try_exists()? && !file.is_symlink() {
-        ensure!(!offline, "missing offline input {}", file.display());
+    if missing {
         let tmp = NamedTempFile::new_in(parent)?;
         eprintln!("Downloading {}", file.display());
         run(Command::new("/usr/bin/curl")
@@ -156,7 +161,7 @@ mod tests {
         fs::create_dir(&target)?;
         let link = path.with_extension("linked-directory");
         symlink(&target, &link)?;
-        assert!(fetch(&link.join("unexpected/file"), "", &digest, true).is_err());
+        assert!(fetch(&link.join("unexpected/file"), "", &digest, false).is_err());
         assert!(!target.join("unexpected").exists());
         Ok(())
     }

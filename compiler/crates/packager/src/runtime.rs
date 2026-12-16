@@ -39,6 +39,28 @@ struct Release {
     compiler: BTreeMap<String, String>,
 }
 
+/// Pre-existing archives are read-only inputs. A new download belongs to
+/// the temporary extraction directory, never to the persistent runtime.
+struct Installers<'a> {
+    supplied: PathBuf,
+    scratch: &'a Path,
+    offline: bool,
+}
+
+impl Installers<'_> {
+    fn get(&self, name: &str, url: &str, digest: &str) -> Result<PathBuf> {
+        let name = relative(name)?;
+        let input = self.supplied.join(name);
+        if self.offline || input.try_exists()? || input.is_symlink() {
+            fetch(&input, url, digest, true)?;
+            return Ok(input);
+        }
+        let download = self.scratch.join(name);
+        fetch(&download, url, digest, false)?;
+        Ok(download)
+    }
+}
+
 #[derive(Debug)]
 pub struct Runtime {
     root: PathBuf,
@@ -94,26 +116,19 @@ impl Runtime {
         };
         if !runtime.root.try_exists()? {
             eprintln!("Provisioning Unity {} for arm64", runtime.version);
-            let archives = cache.join("runtime");
-            let module = archives.join("module.pkg");
-            let editor = archives.join("editor.pkg");
-            let patch = archives.join(PATCH);
-            fetch(
-                &module,
-                &release.module_url,
-                &inventory.module_sha256,
-                offline,
-            )?;
-            fetch(
-                &editor,
-                &release.editor_url,
-                &inventory.editor_sha256,
-                offline,
-            )?;
-            fetch(&patch, &release.patch_url, &release.patch_sha256, offline)?;
             let parent = runtime.root.parent().context("missing runtime directory")?;
             crate::cache_directory(parent)?;
             let work = tempfile::tempdir_in(parent)?;
+            let installers = Installers {
+                supplied: cache.join("runtime"),
+                scratch: work.path(),
+                offline,
+            };
+            let module =
+                installers.get("module.pkg", &release.module_url, &inventory.module_sha256)?;
+            let editor =
+                installers.get("editor.pkg", &release.editor_url, &inventory.editor_sha256)?;
+            let patch = installers.get(PATCH, &release.patch_url, &release.patch_sha256)?;
             let dist = work.path().join("runtime");
             let mut module_files = BTreeMap::new();
             let mut editor_files = BTreeMap::new();
@@ -230,6 +245,43 @@ fn check_tree(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installer_downloads_are_temporary_and_supplied_archives_are_preserved() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let cache = dir.path().canonicalize()?;
+        let supplied = cache.join("runtime");
+        let name = "editor.pkg";
+        let digest = Digest::of(b"valid").to_string();
+        let input = supplied.join(name);
+        let download;
+        {
+            let work = tempfile::tempdir_in(&cache)?;
+            let mut installers = Installers {
+                supplied: supplied.clone(),
+                scratch: work.path(),
+                offline: true,
+            };
+            // Stand in for a completed download, without network access.
+            download = work.path().join(name);
+            fs::write(&download, b"valid")?;
+            assert!(installers.get(name, "", &digest).is_err());
+            assert!(!supplied.exists());
+            installers.offline = false;
+            assert_eq!(installers.get(name, "", &digest)?, download);
+            fs::create_dir(&supplied)?;
+            fs::write(&input, b"wrong")?;
+            assert!(installers.get(name, "", &digest).is_err());
+            assert_eq!(fs::read(&input)?, b"wrong");
+            fs::write(&input, b"valid")?;
+            assert_eq!(installers.get(name, "", &digest)?, input);
+            installers.offline = true;
+            assert_eq!(installers.get(name, "", &digest)?, input);
+        }
+        assert!(!download.exists());
+        verify(&input, &digest)?;
+        Ok(())
+    }
 
     #[test]
     fn exact_runtime_inventory() -> Result<()> {
