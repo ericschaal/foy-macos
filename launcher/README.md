@@ -203,6 +203,13 @@ checks the Rust and native settings formats in both directions. It covers
 directory locking, stale updates, malformed and linked files, the progress
 pipe and local hang reporting. No Steam client or installed game is needed.
 
+In a logged-in macOS session, `make -C compiler test-ui` runs the
+[offscreen panel and progress tests](../compiler/titles/foy/src/launcher/fixtures/ui.rs).
+They use temporary signed bundles and a private home folder. The panel
+exercises every AA choice, Restore Defaults, Save, and Play after both
+a missing Steam client and a missing app ID. The test intercepts the
+request to open the player. The progress host checks completion in batch mode.
+
 After `./foy convert --launcher`, the installed launcher can display a
 disabled preview for four seconds without reading your settings or starting
 the game.

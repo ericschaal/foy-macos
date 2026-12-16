@@ -9,17 +9,6 @@ static NSURL *Fixture(void) {
     return directory;
 }
 
-#ifdef FOY_STUB
-int main(void) {
-    @autoreleasepool {
-        NSArray *args = NSProcessInfo.processInfo.arguments;
-        NSData *data = [NSJSONSerialization dataWithJSONObject:
-            [args subarrayWithRange:NSMakeRange(1, args.count - 1)] options:0 error:nil];
-        NSURL *path = [Fixture() URLByAppendingPathComponent:@"arguments.json"];
-        return [data writeToURL:path options:NSDataWritingAtomic error:nil] ? 0 : 1;
-    }
-}
-#else
 #import <AppKit/AppKit.h>
 #import "SteamStartup.h"
 #define CHECK(...) do { if (!(__VA_ARGS__)) { fprintf(stderr, "Launcher UI check failed at %d\n", __LINE__); \
@@ -41,24 +30,6 @@ static void Choose(NSPopUpButton *menu, NSString *value) {
     CHECK(menu.enabled && index >= 0);
     [menu selectItemAtIndex:index];
     CHECK([menu sendAction:menu.action to:menu.target]);
-}
-
-static void Snapshot(NSView *view, NSString *name) {
-    [view displayIfNeeded];
-    NSBitmapImageRep *image = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
-    [view cacheDisplayInRect:view.bounds toBitmapImageRep:image];
-    // AppKit draws the panel background separately from the content view.
-    // Composite only the window color behind the test controls.
-    [NSGraphicsContext saveGraphicsState];
-    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:image];
-    [view.effectiveAppearance performAsCurrentDrawingAppearance:^{
-        [NSColor.windowBackgroundColor setFill];
-        NSRectFillUsingOperation(NSMakeRect(0, 0, image.pixelsWide, image.pixelsHigh),
-                                 NSCompositingOperationDestinationOver);
-    }];
-    [NSGraphicsContext restoreGraphicsState];
-    NSData *png = [image representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-    CHECK([png writeToURL:[Fixture() URLByAppendingPathComponent:name] atomically:YES]);
 }
 
 static void Exercise(void) {
@@ -84,12 +55,10 @@ static void Exercise(void) {
     CHECK([aa.itemArray.firstObject.title isEqual:@"Use game setting"]);
     CHECK([aa.selectedItem.representedObject isEqual:@"taa"]);
     CHECK(!buttons[@"Save"].enabled && buttons[@"Play"].enabled && buttons[@"Restore Defaults"].enabled);
-    Snapshot(view, @"enabled.png");
     [buttons[@"Restore Defaults"] performClick:nil];
     CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
     CHECK([aa.selectedItem.representedObject isEqual:@"game"] && !buttons[@"Restore Defaults"].enabled);
     CHECK(prewarm.state == NSControlStateValueOff && reports.state == NSControlStateValueOff);
-    Snapshot(view, @"defaults.png");
     [reports performClick:nil];
     CHECK(buttons[@"Save"].enabled && buttons[@"Restore Defaults"].enabled);
     [buttons[@"Save"] performClick:nil];
@@ -120,8 +89,6 @@ static void Exercise(void) {
     CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
     CHECK([aa.selectedItem.representedObject isEqual:@"taa"] &&
           prewarm.state == NSControlStateValueOn && reports.state == NSControlStateValueOn);
-    CHECK(![NSFileManager.defaultManager fileExistsAtPath:
-             [Fixture() URLByAppendingPathComponent:@"arguments.json"].path]);
     clientRunning = YES;
     // Files can change between opening Steam and returning to the panel.
     NSURL *appID = [Fixture() URLByAppendingPathComponent:@"steam_appid.txt"];
@@ -138,7 +105,6 @@ static void Exercise(void) {
     [buttons[@"Play"] performClick:nil];
 }
 
-#ifdef FOY_OFFSCREEN
 #define main LauncherMain
 #import "Launcher.m"
 #undef main
@@ -164,16 +130,3 @@ int main(void) {
     }
     return 0;
 }
-#else
-__attribute__((constructor)) static void OnLaunch(void) {
-    @autoreleasepool {
-        [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification
-            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                (void)note;
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4),
-                               dispatch_get_main_queue(), ^{ Exercise(); });
-            }];
-    }
-}
-#endif
-#endif

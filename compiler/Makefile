@@ -4,7 +4,7 @@ export SDKROOT ?= $(shell xcrun --sdk macosx --show-sdk-path)
 BUILD := ../.build/unity-mac/cmake
 JOBS ?= 4
 
-.PHONY: all tools checks cli adapter test test-native test-gpu test-app source
+.PHONY: all tools checks cli adapter test test-native test-gpu test-ui test-app source
 all: checks cli
 	install -C -m 755 target/release/unity-mac target/release/foy-mac ../.build/unity-mac/bin/
 
@@ -28,6 +28,10 @@ test:
 	cargo test --workspace --locked --release
 	cargo clippy --workspace --locked --release --all-targets -- -D warnings
 	cargo test -p foy-mac --locked --release native_startup_contract -- --ignored
+
+# Exercise real AppKit controls with an isolated home and a stand-in player.
+test-ui:
+	cargo test -p foy-mac --bin foy-mac --locked --release launcher::fixtures::ui:: -- --ignored
 
 # Local Windows install and original vendor downloads only. No account or GPU.
 test-app: all

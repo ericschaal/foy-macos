@@ -1,5 +1,8 @@
 //! Exercise the real native code using a substitute PlayerMain, synthetic
 //! Steam status and disposable settings. Nothing touches a live game profile.
+#[cfg(test)]
+mod ui;
+
 use std::{
     fs::{self, File},
     io::{Write, pipe},
@@ -86,14 +89,7 @@ pub(super) fn progress(binary: &Path) -> Result<()> {
     check(Command::new(binary).arg("12").stdin(reader))
 }
 
-pub(super) fn settings(root: &Path, work: &Path) -> Result<()> {
-    let binary = work.join("CheckSettings");
-    compile(
-        compiler(root, &["ReadSettings.m", "Settings.m", "Tests.m"]),
-        &binary,
-        &["Foundation"],
-    )?;
-    let folder = work.join("fixture");
+fn player_fixture(folder: &Path, id: &str) -> Result<Settings> {
     let player = folder.join(format!("{PRODUCT}.app/Contents"));
     fs::create_dir_all(player.join("MacOS"))?;
     fs::write(folder.join(".foy-test-only"), [])?;
@@ -103,19 +99,31 @@ pub(super) fn settings(root: &Path, work: &Path) -> Result<()> {
     plist::to_file_xml(
         player.join("Info.plist"),
         &json!({
-            "CFBundleIdentifier": IDENTIFIER, "CFBundleExecutable": EXECUTABLE, "CFBundleName": PRODUCT
+        "CFBundleIdentifier": id, "CFBundleExecutable": EXECUTABLE, "CFBundleName": PRODUCT
         }),
     )?;
     let manifest = json!({
-        "game": PRODUCT, "diagnostic": false, "bundle_identifier": IDENTIFIER, "arch": "arm64",
+        "game": PRODUCT, "diagnostic": false, "bundle_identifier": id, "arch": "arm64",
         "fixes": {"version":1,"aa":true,"controls":["aa","prewarm","hang-reports","taa-shared"]}
     });
     fs::write(folder.join("manifest.json"), manifest.to_string())?;
     fs::write(folder.join("steam_appid.txt"), format!("{STEAM_ID}\n"))?;
-    let mut options = Settings::load(&folder, false)?;
+    let mut options = Settings::load(folder, false)?;
     options.aa = Aa::Taa;
     options.prewarm = true;
     options.hang_reports = true;
+    Ok(options)
+}
+
+pub(super) fn settings(root: &Path, work: &Path) -> Result<()> {
+    let binary = work.join("CheckSettings");
+    compile(
+        compiler(root, &["ReadSettings.m", "Settings.m", "Tests.m"]),
+        &binary,
+        &["Foundation"],
+    )?;
+    let folder = work.join("fixture");
+    let mut options = player_fixture(&folder, IDENTIFIER)?;
     {
         let lock = File::open(&folder)?;
         lock.try_lock()?;

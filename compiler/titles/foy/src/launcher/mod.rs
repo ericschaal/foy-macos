@@ -23,6 +23,10 @@ const EXPORTS: &[&str] = &[
 ];
 
 fn compiler(root: &Path, names: &[&str]) -> Command {
+    compiler_for(root, names, IDENTIFIER)
+}
+
+fn compiler_for(root: &Path, names: &[&str], player_id: &str) -> Command {
     let mut cmd = Command::new("/usr/bin/xcrun");
     cmd.args([
         "--sdk",
@@ -38,7 +42,7 @@ fn compiler(root: &Path, names: &[&str]) -> Command {
         "-Werror",
     ])
     .arg(format!(r#"-DFOY_NAME=@"{PRODUCT}""#))
-    .arg(format!(r#"-DFOY_PLAYER_ID=@"{IDENTIFIER}""#))
+    .arg(format!(r#"-DFOY_PLAYER_ID=@"{player_id}""#))
     .arg(format!(r#"-DFOY_STEAM_ID=@"{STEAM_ID}""#))
     .args(names.iter().map(|name| root.join("launcher").join(name)));
     cmd

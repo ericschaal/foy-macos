@@ -57,6 +57,8 @@ is removed. All intermediate overlays are temporary.
 ## Tests
 
 * `make test` runs formatting, Clippy, Rust tests and headless macOS launcher fixtures.
+* `make test-ui` exercises the real launcher controls offscreen and checks the
+  progress host in batch mode. Run it in a logged-in macOS session.
 * `make test-native` adds a standalone integration check. It builds a
   read-only Unity project in a temporary directory, translates vertex,
   fragment and compute DXBC through the actual native executables, checks
