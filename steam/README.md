@@ -1,10 +1,11 @@
 # Steam support for the local Mac conversion
 
-Use [the converter](../README.md#convert) to build the Steam integration as part of the signed app. The first run downloads [Steamworks.NET 20.1.0](https://github.com/rlabrecque/Steamworks.NET/releases/tag/20.1.0) into the ignored build directory. The builder checks the source revision, Unity compiler, rebuilt wrapper and universal library. To reproduce this step alone, set `FOY_GAME_DIR` to the Windows installation, then run `python3.13 -m runtime` and `python3.13 -m steam.build` from the repository root. Set `FOY_OFFLINE=1` to use the cached dependencies only.
+Use [the converter](../README.md#convert) to build the Steam integration as part of the signed app. The first run downloads [Steamworks.NET 20.1.0](https://github.com/rlabrecque/Steamworks.NET/releases/tag/20.1.0) into the ignored build directory. The builder checks the source revision, Unity compiler, rebuilt wrapper and universal library. Run `./foy convert "/path/to/Windows install"` to rebuild from the pinned inputs.
+Use `--offline` to require cached downloads.
 
-The script compiles the original runtime sources for Unity macOS, selects the ARM64 slice of the SDK 1.53a library, signs the local bundle and runs offline checks. The native library declares macOS 11.0 and ARM64, which are compatible with M1. The M1 runtime and performance still need hardware testing.
+The [Rust builder](../compiler/titles/foy/src/packages/steam.rs) compiles the original runtime sources for Unity macOS, selects the ARM64 slice of the SDK 1.53a library, signs the local bundle and runs offline checks. The native library declares macOS 11.0 and ARM64, which are compatible with M1. The M1 runtime and performance still need hardware testing.
 
-The [assembler](../assemble.py) verifies the files in `.build/steam/stage/Contents/` and includes them before signing. The overlay supplies the following files.
+The [assembler](../compiler/crates/packager/src/app.rs) verifies the staged files and includes them before signing. The overlay supplies the following files.
 
 * `Resources/Data/Managed/com.rlabrecque.steamworks.net.dll` replaces the Windows-specific managed wrapper.
 * `PlugIns/steam_api.bundle` supplies the matching native library for the wrapper's `steam_api` imports.
@@ -23,9 +24,9 @@ receive the failure result.
 
 ## What the checks prove
 
-The builder starts two isolated instances of Unity's Mac Mono VM to compare the original and rebuilt wrapper's assembly identity, exported types, public member signatures and Steam SDK imports. [CheckLayout.cs](CheckLayout.cs) tests the new wrapper's pack-size sentinel, manual callback structure, three stats callbacks used by `Platforms.SteamPlatform` and the private startup notification. It never calls `SteamAPI.Init`. The co-op audit accepts the previous wrapper only at its pinned digest and checks the exact imports for each revision.
+The builder starts two isolated instances of Unity's Mac Mono VM to compare the original and rebuilt wrapper's assembly identity, exported types, public member signatures and Steam SDK imports. [CheckLayout.cs](CheckLayout.cs) tests the new wrapper's pack-size sentinel, manual callback structure, three stats callbacks used by `Platforms.SteamPlatform` and the private startup notification. It never calls `SteamAPI.Init`. The installed wrapper and native SDK payload must match their pinned digests.
 
-For Steam build 26728037, all 924 wrapper imports exported by the supplied Windows DLL were also exported on ARM64. Six additional wrapper declarations are missing on both platforms. Those names appear in `.build/steam/verification.json`. The separate encrypted-ticket SDK isn't shipped with this game and its optional imports are excluded from that count. The official wrapper's `DllCheck.Test()` is a no-op in this build, so the script verifies hashes, symbols and code signatures independently.
+For Steam build 26728037, all 924 wrapper imports exported by the supplied Windows DLL were also exported on ARM64. Six additional wrapper declarations are missing on both platforms. The separate encrypted-ticket SDK isn't shipped with this game and its optional imports are excluded from that count. The official wrapper's `DllCheck.Test()` is a no-op in this build, so the adapter verifies hashes, symbols and code signatures independently.
 
 ## Live checks
 

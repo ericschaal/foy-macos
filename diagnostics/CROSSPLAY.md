@@ -12,23 +12,20 @@ reported zero errors. Unity still reported errors during loading and exit.
 
 ## Repeat the offline comparison
 
-After assembling the [playable app](../README.md), run the check from the
-repository root in the project's Python environment. It uses `out/` by
-default and reads the Windows installation from `FOY_GAME_DIR` or `game/`.
-The generated build cache can be removed before running the check.
+After assembling the [playable app](../README.md), verify it from the
+source kit. The default destination is `out/`. The Windows installation
+defaults to `FOY_GAME_DIR` or `game/`. Use the same `-o` as conversion
+for a different destination.
 
 ```sh
-python -m diagnostics.crossplay
-python -m unittest diagnostics.test_crossplay
+./foy verify --offline --json
+./foy verify "/path/to/Windows installation" -o "/path/to/candidate" --offline --json
 ```
 
-For a pre-promotion check, supply the directory containing the candidate
-`Survival Fountain of Youth.app`, `manifest.json` and `steam_appid.txt`.
-The source and output directories can both be outside the repository.
-
-```sh
-python -m diagnostics.crossplay --game "/path/to/Windows installation" --candidate "/path/to/candidate"
-```
+The `crossplay` object records the Photon version, Steam ID and build,
+six identical assemblies, 17 scenes and five streams. The verifier sets
+`network_tested` to false. Only a separate live test can establish that
+both directions work.
 
 The verifier prints a JSON report and returns status 1 on a failed check.
 It launches no app, contacts no service and reads no saves. It verifies
@@ -40,21 +37,23 @@ checks compare the signed contents with independent release inputs.
   the original managed DLLs, startup files, Windows Steam library, scene
   files, streams and two Unity files used to resolve the build name.
   Changing the same file on both sides fails this comparison.
-* The supplied and packaged managed assembly lists must match. Every
-  packaged DLL must match the generated manifest. The six gameplay and
+* The supplied and packaged managed assembly lists must match. The verifier
+  derives all 148 expected DLL digests from the original Windows release,
+  pinned Unity inventories and reviewed package recipes. It also checks the
+  manifest against that result. The six gameplay and
   networking assemblies below, both startup manifests, `app.info`, levels
   and scene streams must match the original bytes. The two Unity resource
   files are compared with the converter's output hashes. The check resolves
   the Photon version, scene order and Unity player identity on each side.
 * The [Steamworks.NET build](../steam/README.md) pins the wrapper and
-  original universal Steam library. The checker compares native import
-  names and callback packing in the actual wrapper. It hashes the ARM64
+  original universal Steam library. During conversion the builder compares the native imports
+  and tests callback packing. The verifier checks the reviewed wrapper. It hashes the ARM64
   library against the upstream slice, excluding the local signature and
   three signature-dependent size fields. It checks the plug-in metadata,
   license notice, recorded export coverage and adjacent Steam app ID.
 * An optional Steam manifest under the supplied installation is checked
-  for its public app and build numbers. If absent, `source_steam_manifest`
-  is false and the tracked inventory supplies the expected numbers.
+  for its public app and build numbers. If absent, the tracked inventory
+  supplies the expected numbers.
 
 The [native compatibility checks](../compatibility/README.md) cover other
 ARM64 binaries and GPU requirements. Passing these offline checks leaves

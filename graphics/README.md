@@ -1,9 +1,9 @@
 # Metal graphics and compute conversion
 
 The [converter](../README.md#convert) builds the shader overlay for the selected
-Unity 2022.3.7f1 Windows installation. For standalone checks, set `FOY_GAME_DIR`
-to that folder or use the default `game/`. It reads the local files, writes to
-`.build/graphics`, and leaves the original installation alone. The overlay contains
+Unity 2022.3.7f1 Windows installation. The [Rust workspace](../compiler/README.md)
+builds a private overlay on the destination volume and removes it after
+assembly. The Windows installation stays untouched. The overlay contains
 game data and belongs on the local machine. The graphics build never starts the
 game or Steam. App assembly separately installs Unity's macOS default resources.
 
@@ -16,12 +16,12 @@ creates 27,035 requested graphics pipelines with synthetic descriptors.
 Those tests discard the libraries and pipeline objects after validation.
 The app does not ship a `.metallib` or a Metal binary archive.
 
-The converter also maintains a local [translation cache](../vendor/metalport/tools/translation_cache.py)
-in `.build/graphics/cache`. Each checksum covers the compiler input key
-and output together. A compute kernel and its reflected bindings share one
-atomic write. A damaged record or a record copied under the wrong key
-triggers translation again. The first conversion after this format change
-rebuilds older entries. Existing apps and their warmup records need no update.
+The [translation cache](../compiler/crates/cli/src/cache.rs) defaults to
+`.build/unity-mac/cache/`. Each compressed record binds a typed job to its
+output with a checksum. The key includes translator identity, bytecode,
+relocation plan and sampler state. A damaged or misplaced record is a
+cache miss. Cache writes are atomic. The installed player needs no access
+to this directory.
 
 The player creates its own pipelines for actual meshes and render targets.
 [Metal's automatic shader cache](https://developer.apple.com/videos/play/wwdc2020/10615/)
@@ -47,7 +47,7 @@ It includes vertex layouts, which the synthetic link checks cannot predict.
 Unity's [shader loading guide](https://docs.unity3d.com/2022.3/Documentation/Manual/shader-loading.html)
 explains why a warmup with different render state can still miss a pipeline.
 
-The [plan builder](warmup.py) scans all 17 scenes at conversion. It matches
+The [plan builder](../compiler/crates/unity/src/warmup/) scans all 17 scenes at conversion. It matches
 the first compatible Metal subshader and same-tier vertex and fragment
 programs against material keywords, shadow settings, scene lights and
 serialized mesh channels. It follows each material's shader pointer to
@@ -64,7 +64,7 @@ layout, keywords and four-digit resource index. The player uses that
 index to look up the shader and checks its name before submission.
 The mask allows the player to retry relevant rows when an island loads.
 
-The [assembly test](../test_assembly.py) follows all resource keys in
+The [installed app verifier](../compiler/titles/foy/src/verify.rs) follows all resource keys in
 the converted player. It checks each requested pass and keyword set on
 that specific Metal shader. In this build, 192 rows use a shader name
 shared by multiple objects. For 107 of those rows another object with
@@ -136,60 +136,29 @@ would reach only currently loaded shaders and give up explicit layouts.
 
 ## Reproduce the build
 
-Use an Apple Silicon Mac with a working Metal device, a selected macOS SDK,
-Apple Clang, Make, CMake and Python 3.13. The compiler sources are part of this
-repository. From the repository root run
-
 ```sh
-sh graphics/build.sh
+make -C compiler
+make -C compiler test-gpu
+./foy convert "/path/to/Windows install" --launcher
+./foy verify "/path/to/Windows install" --gpu --json
 ```
 
-The first run creates a private virtual environment and installs UnityPy 1.25.4
-and lz4 4.4.5. For an offline build, set `PYTHON` to the absolute path of an
-interpreter with these packages already installed. No external shader
-disassembler is required.
-
-The build rejects symlinks and hard-linked files in the generated shader
-trees. Run `python3.13 -B -m unittest graphics.test_cache` to test these
-checks with temporary files, without a game installation or GPU.
-
-On repeat conversions, staging still generates the new payloads and reads
-back the serialized programs. It compares small files byte for byte and
-streams larger files through SHA-256 before reusing them. Modified or
-missing payloads are written atomically. The symbol index comes from the
-verified entry points in the packed programs.
-
-On the M5 Pro, repeating this step on the same input avoided rewriting
-25,522 Metal sources and 13 assets, totaling 2.36 GiB. Staging took
-30.1–32.1 seconds in two runs, compared with 39.3 seconds previously.
-Peak resident memory for the step fell from 3.09 GiB to 2.51–2.53 GiB.
-The source list, staging manifest and symbol index matched byte for byte.
-
-The script runs the MetalPort unit tests and always compiles the final
-packaged shaders on the local GPU. Set `RUN_METAL_TESTS=1` to also translate
-synthetic DXBC fixtures, compile their Metal output and check rendered pixels
-from an offscreen sampler test. With several Xcodes
-installed, select a matching compiler and SDK together. For example
-
-```sh
-export DEVELOPER_DIR=/Applications/Xcode-26.6.0.app/Contents/Developer
-export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
-RUN_METAL_TESTS=1 sh graphics/build.sh
-```
-
-The verified environment had Xcode 26.6 (17F113), macOS SDK 26.5, Apple Clang
-21.0.0, Python 3.13.18 and CMake 4.5.1. The checks use the system Metal framework.
+For shader work alone, use the [standalone compiler](../compiler/README.md#commands).
+The FOY adapter supplies its explicit shader profile for the shared TAA
+preview. The release checks compile all distinct programs and link all
+matched pipeline requests using the local Metal device. Compiled libraries
+and pipeline states remain local to the check.
 
 ## Local compiler forks
 
-[MetalPort](../vendor/metalport/tools/) handles Unity serialization and D3D11
-bytecode. [HLSLcc](../vendor/hlslcc/) emits Metal Shading Language (MSL).
+The [Rust frontend](../compiler/crates/unity/src/) reads Unity assets and
+Direct3D bytecode. Its plan drives the native [MetalPort translators](../vendor/metalport/tools/). [HLSLcc](../vendor/hlslcc/) emits Metal Shading Language (MSL).
 [CMakeLists.txt](CMakeLists.txt) builds both translators, `h2m` for graphics
 and `dxbc2msl` for compute, against one local HLSLcc library. The executables
-and the Metal checker go under `.build/graphics/bin/` and target arm64 with a
+and the Metal checker go under `.build/unity-mac/bin/` and target arm64 with a
 macOS 11 deployment target. The deployment target applies to these tools.
 
-Before compiling a graphics program, [layout.py](../vendor/metalport/tools/layout.py)
+Before compiling a graphics program, [the layout planner](../compiler/crates/unity/src/layout.rs)
 examines both stages and all variants of its pass. It expands shared parameter
 tables where necessary, reserves occupied registers, then generates a Metal
 parameter table and a list of D3D buffer, register and lane locations to move.
@@ -200,7 +169,7 @@ Unity-owned constant buffers keep their native layouts.
 the plan when reading a register, before applying swizzles and type conversions.
 The [declaration emitter](../vendor/hlslcc/src/toMetalDeclaration.cpp) reports
 each resource's D3D register and actual Metal slot through reflection callbacks.
-[inject.py](../vendor/metalport/tools/inject.py) writes these bindings to the
+[The packer](../compiler/crates/unity/src/graphics/pack.rs) writes these bindings to the
 Unity parameter tables. This keeps register allocation in the compiler and
 avoids editing generated MSL. The graphics cache key includes the compiler
 identity, bytecode, relocation plan and sorted inline sampler states.
@@ -217,7 +186,7 @@ The M5 test saw black at this stage. Other devices can show different
 contents. This is a plausible explanation for the reported M1 artifacts,
 pending a test on that hardware.
 
-[MetalPort's volume filter rule](../vendor/metalport/tools/volume_blit.py)
+[The volume filter rule](../compiler/crates/unity/src/volume.rs)
 matches the pass structure and data flow. It requires a single unblended
 full-color pass, unchanged screen coordinates, ordinary floating-point
 textures, one mask decision and a final `source.rgb * volume.a + volume.rgb`
@@ -228,15 +197,13 @@ calculation everywhere else.
 
 The rule changes only in-memory input to the Metal translator. It uses no
 shader name, object ID or program hash, and leaves original D3D blobs intact.
-One of 344 shader objects qualified here. The manifest tracks the count
-under `graphics.stats.preserved_blit_fragments`. The [translation fixtures](../vendor/metalport/tests/test_volume_blit.py)
-cover both discard polarities, SM4 and SM5, source alpha, alternate UVs,
-partial color writes and unrelated discards. See the [camera comparison](../diagnostics/README.md#underwater-camera)
+One of 344 graphics shader objects qualified in the original comparison.
+See the [camera comparison](../diagnostics/README.md#underwater-camera)
 for actual frame results.
 
 ## Choosing Metal passes
 
-[The pass selector](../vendor/metalport/tools/capabilities.py) checks the
+[The pass selector](../compiler/crates/unity/src/passes.rs) checks the
 stage masks and DXBC input and output signatures. Metal can use a vertex
 shader to choose a render target array layer. Some D3D builds also contain a
 geometry pass that adds that layer index to the same vertex outputs.
@@ -256,73 +223,36 @@ additional pass gets Metal programs and the D3D fallback remains intact.
 
 ## What goes into the overlay
 
-1. `translate.py` inventories loose `*.assets` files and
-   `Resources/unity_builtin_extra`, checking that the required D3D11 vertex and
-   fragment programs are available.
-2. `stage.py` compiles and adds Metal graphics and compute variants. It appends
-   replacement objects and patches only their offsets, sizes and the serialized
-   file size.
-   It reopens each staged file, checks object IDs and types, compares unmodified
-   objects byte for byte and compares the SHA-256 digests of the packed sources
-   with those produced during translation.
-3. `test_staging.py` checks platform tables, the array blit, compute counters,
-   resource slots and threadgroup dimensions. To rerun after staging, use
-   `.build/graphics/venv/bin/python graphics/test_staging.py -v` or the same
-   interpreter provided through `PYTHON`.
-4. `check.m` compiles every distinct packed program using Metal Shading Language
-   2.3, verifies entry points, creates compute pipelines and checks static
-   threadgroup memory. `publish.py` verifies original and staged file hashes and
-   matches the full set of packaged source digests to successful compiler results
-   before copying the files to `.build/graphics/overlay`.
-
-The app builder consumes the overlay relative to the game's data folder and
-`.build/graphics/coverage.json`. Diagnostic files in the same build directory
-include `index.json`, `staging.json`, `msl/sources.json` and `validation.ndjson`.
-The coverage report records the geometry and direct vertex pass coordinates
-for each alternative. A later build may leave cached
-programs in `msl/`. Only the manifest identifies the current set.
-
-The [MetalPort packer](../vendor/metalport/tools/metalsub.py) assigns a
-stable Metal function name to each distinct vertex and fragment program.
-The first letter identifies the stage. Ten hex digits come from the SHA-256
-digest of the translated source before the entry definition. The build
-checks for collisions, verifies the Unity header against the source and
-resolves the symbol on the GPU. Shader operations stay unchanged. Look up
-the name from an Apple validation report in `.build/graphics/symbols.json`
-to find the full compiled source digest and every shader sharing that code.
-This works even when the pipeline label is empty.
+1. The [planner](../compiler/crates/unity/src/prepare.rs) inventories the
+   loose shader assets, validates class layouts and resolves the original
+   shader variants. The renderer and compute paths share the job scheduler.
+2. The [overlay writer](../compiler/crates/unity/src/overlay.rs) adds
+   Metal variants and preserves Windows data, object identities and
+   unrelated serialized bytes. An ambiguous slot or unsupported stage
+   stops conversion.
+3. [Readback](../compiler/crates/unity/src/readback.rs) verifies all
+   placements. After changes to other objects in shared files, the
+   [packager](../compiler/crates/cli/src/bundle.rs) checks the shader
+   objects again and records the final digests in the signed app.
 
 ## Pipeline linking
 
 `./foy convert` runs the full link check before installing the game.
-Developers running only the graphics stage can also sample a smaller set.
-
-After building the overlay, run `python graphics/links.py` with the graphics
-Python environment. It samples up to 32 pairs across each shader's variants
-and always checks RGB-only color declarations with multiple render target
-formats. Two extra single-color layouts validate the
-[shared TAA preview](../postprocessing/README.md#shared-temporal-color).
-Use `python graphics/links.py --all` for all 27,035 matched
-requests. The job list and result rows are `.build/graphics/link-requests.json`
-and `.build/graphics/link-report.ndjson`. To separate preparation from GPU
-access, pass `--prepare-only` and run `./check-links > link-report.ndjson`
-from `.build/graphics`.
+`./foy verify --gpu` rechecks the signed player using the original input.
+The [link planner](../compiler/crates/unity/src/pipelines.rs) includes
+the single-color layouts for [shared TAA](../postprocessing/README.md#shared-temporal-color).
 
 The checker and linker [verify source bytes](metal_source.h) against the
 requested SHA-256 before compilation. The linker reuses recently compiled
 functions on the same device within one invocation. It still creates every
 requested pipeline, including distinct color formats. The converter requires
 one success per job and checks each result against the SHA-256 of the entire
-request file. Regenerate both files together after changing the overlay.
+request file. The temporary descriptors and compiled objects stay outside the app.
 
 With the same binary and a warmed Metal cache, four runs per configuration
 on the M5 Pro took a median 3.43 seconds without function reuse and 2.62
 seconds with it. Peak resident memory rose by about 14 MiB. A cold link
 step can take much longer. These measurements cover the linker alone.
-
-Run `python -B -m unittest graphics.test_metal_tools` on a Mac with Metal
-to check stage reuse, source changes and malformed descriptors with small
-synthetic shaders. This needs neither the game nor Steam.
 
 The test pairs stages within each pass by hardware tier and shared keywords,
 selecting one vertex program per matching output interface. It reads the packed
@@ -343,14 +273,14 @@ conversion preserves the original keyword sets.
 
 ## Results on this build
 
-* **Compute counters.** [DXBC reflection](../vendor/metalport/tools/dxbc_rdef.py)
+* **Compute counters.** [DXBC reflection](../compiler/crates/unity/src/d3d/)
   walks the instruction stream to find counter declarations, allocations and
   consumption. It restores the counter flag for structured buffers even when
   Unity stripped the original reflection data. The build checks kernel indices,
   keyword tables, dimensions and counter buffer indices in the packed MSL.
 * **Shared textures and buffers.** Metal assigns buffers and textures to
   different slot spaces. The planner expands 55 shared resource entries,
-  including Crest ocean rendering. `bindings.py` verifies the packed slots
+  including Crest ocean rendering. The Rust reader verifies the packed slots
   against shared and per-variant bindings after serialization.
 * **Inline samplers.** The inspected Unity Metal player does no work in
   `GfxDevice::SetSamplers`. MetalPort now passes the filter, address modes
@@ -365,7 +295,7 @@ conversion preserves the original keyword sets.
   The inspected graphics data has 250 inline sampler bindings across 248
   stage entries in 18 shaders, including ocean displacement and terrain.
   These comprise 247 bilinear clamp, two bilinear repeat and one point
-  clamp binding. The [GPU regression](../vendor/metalport/tests/test_inline_samplers.py)
+  clamp binding. The [GPU regression](../vendor/metalport/tests/sampler_readback.m)
   draws a one-pixel point for each translated shader using a two-by-two
   texture and a separate mip. It checks nearest, bilinear and trilinear
   filtering, clamp, repeat, mirror and independent axis addressing without
@@ -415,7 +345,7 @@ conversion preserves the original keyword sets.
 * **Random write targets.** The player supplies
   [graphics random write buffers](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Rendering.CommandBuffer.SetRandomWriteTarget.html)
   to the Metal fragment stage. A Windows pass used a vertex store with
-  an inputless point and a constant color. The [stage planner](../vendor/metalport/tools/point_storage.py)
+  an inputless point and a constant color. The [stage planner](../compiler/crates/unity/src/point.rs)
   moves deterministic stores and their uniform inputs into the fragment
   program before HLSLcc translation. It preserves the point's clip position
   and color and keeps the original D3D programs intact. It rejects ambiguous
@@ -453,13 +383,10 @@ three stripped shader tables and 51 compute shaders. The build produced
 
 On the same Mac, all 27,035 synthetic render pipelines linked successfully
 across 328 shader names, including one point pipeline and 27,034 triangle
-pipelines. All 76 MetalPort tests passed with
-`RUN_METAL_TESTS=1`, including a synthetic pixel shader that reads one moved
-scalar twice through a mixed swizzle. The test verifies both neighboring
-registers and a separate buffer at the same offset retain their original reads.
-The staging and link-plan tests also check point-size declarations and header
-flags against vertex signatures, validate inline sampler declarations and
-confirm that texture-bound sampler indices match the compiled Metal slots.
+pipelines. The archived prototype results include 76 MetalPort regressions.
+Current tests exercise the Rust frontend, both native translators and
+the real Metal compiler with synthetic inputs. Full app verification
+adds shader readback and native GPU dispatch checks.
 
 The M1 belongs to [Apple GPU family 7](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf).
 The checks cover the family limits for vertex attributes, buffer, texture and
@@ -475,7 +402,7 @@ Shader compilation alone cannot verify the rendered image or network play.
 | [MetalPort 0.7.0](https://github.com/zeriaxdev/metalport/tree/b1c006bd5b59985a47bb9a93dc695355236e9b2b) | `b1c006bd5b59985a47bb9a93dc695355236e9b2b`, MIT, zeriaxdev |
 | [Unity HLSLcc](https://github.com/Unity-Technologies/HLSLcc/tree/3ea1fcd6bd0ac445bc078de0bf32f0950188577b) | `3ea1fcd6bd0ac445bc078de0bf32f0950188577b`, MIT-style, James Jones and Unity Technologies, with BSD-style bstring by Paul Hsieh |
 | [ror2-silicon-macos](https://github.com/wisnuub/ror2-silicon-macos/tree/9c403754aa786c34465fba389719b703bc492070) | `9c403754aa786c34465fba389719b703bc492070`, MIT, wisnuub. MetalPort adapts its reflection and compute helpers |
-| [UnityPy](https://github.com/K0lb3/UnityPy) and [python-lz4](https://github.com/python-lz4/python-lz4) | 1.25.4 (MIT) and 4.4.5 (BSD-3-Clause) |
+| [Rust workspace](../compiler/Cargo.lock) | Locked versions of rabex, dxbc, LZ4 and the supporting crates |
 
 The revisions above identify upstream sources. Local changes are tracked under
 `vendor/` from the import in `2912079`. See the [HLSLcc license](../vendor/hlslcc/license.txt),

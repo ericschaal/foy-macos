@@ -59,7 +59,7 @@ Only the separate, identical temporary color is omitted. At 3456 × 1928
 this avoids one 50.84 MiB logical RGBA16Float store per frame. Actual memory
 traffic depends on the GPU caches and lossless compression.
 
-The [converter](../graphics/targets.py) checks every packed fragment variant
+The [converter](../compiler/crates/unity/src/colors.rs) checks every packed fragment variant
 and pass for two complete writes from the same float4 with fixed overwrite
 state. It marks the single eligible subshader and verifies the marker on
 readback. The renderer queries that subshader on the actual material.
@@ -71,11 +71,9 @@ marker, dynamic resolution, stereo, incompatible history or a different
 pipeline keeps the original dual output. Both **Use game setting** and
 **TAA** keep the original output path, including when the game selects TAA.
 
-In a full developer checkout, after the [pipeline checks](../graphics/README.md#pipeline-linking),
-run `python experiments/renderer/temporal_readback.py` to compare raw HDR output for
-both solver variants under Metal validation. Use `--benchmark` separately
-for alternating full-size draws with validation disabled. The fixture
-uses synthetic input and the actual packaged programs. Its GPU times
+The original renderer experiment compared raw HDR output for both solver
+variants under Metal validation, using synthetic input and the actual
+packaged programs. Its GPU times
 describe the isolated pass. Two runs of 40 paired 3456 × 1928 draws each
 saved a median 0.142 and 0.137 ms in the perspective solver on an M5 Pro.
 The first four full-size frames and 16 smaller frames per solver matched
@@ -83,13 +81,13 @@ byte for byte. No physical M1 was available for these tests.
 
 ## Shader warmup
 
-The [converter](../graphics/warmup.py) writes a per-build list to
+The [converter](../compiler/crates/unity/src/warmup/) writes a per-build list to
 `Contents/Resources/FOYWarmup.tsv` before signing. It describes the local
 game's passes, keywords, mesh layouts and scene membership. Keep it with
 the app. It is generated from local game data and does not belong in Git.
 
 With warmup enabled, [Warmup.cs](Warmup.cs) reads each needed shader
-from the converter's [resource catalog](../graphics/warmup.py) with
+from the converter's [resource catalog](../compiler/crates/unity/src/warmup/) with
 [`Resources.Load<Shader>`](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Resources.Load.html).
 Each numbered key selects the precise asset linked from the material.
 If the lookup fails or the name differs, the renderer skips the request.
@@ -142,42 +140,25 @@ pipelines.
 
 ## Build and verification
 
-Use the project's Python environment, the supplied Windows installation
-selected by `FOY_GAME_DIR` and the verified compiler provisioned by `runtime.py`.
-Run the following from the repository root.
-
 ```sh
-python runtime.py
-python -m postprocessing.build
-python -m unittest -v postprocessing.test_build
+./foy convert "/path/to/Windows install"
+./foy verify "/path/to/Windows install" --offline
 ```
 
-The builder verifies the [Unity 3.0.1 archive](https://download.packages.unity.com/com.unity.postprocessing/-/com.unity.postprocessing-3.0.1.tgz)
-against its pinned SHA-256 and the [Unity registry](https://packages.unity.com/com.unity.postprocessing)
-SHA-1. It extracts the C# sources into a temporary directory, reconstructs the
-55-file, 97-type MonoScript table from the local game and compiles four versions
-with Unity's Roslyn 4.1.0.
+The [Rust builder](../compiler/titles/foy/src/packages/unity.rs) authenticates
+the [Unity 3.0.1 archive](https://download.packages.unity.com/com.unity.postprocessing/-/com.unity.postprocessing-3.0.1.tgz)
+by SHA-256. It reconstructs the 55-file, 97-type MonoScript table from the
+original assembly and applies three reviewed changes before invoking Roslyn.
 
-1. The original package establishes the upstream build.
-2. [The project patch](project.patch) reproduces the game's disabled built-in
-   ambient occlusion and its placement of the opaque command buffer at
-   `BeforeForwardAlpha`. The verifier checks every executable IL byte and
-   exception section of all 591 original bodies. Roslyn drops an unused Boolean
-   local in the disabled AO stub, so the verifier compares resolved local
-   signatures and checks that one header difference explicitly. A changed
-   type scope requires a forwarding entry in the supplied managed libraries.
-3. [The renderer patch](layer.patch) changes one context assignment and six reads
-   in five methods. [The verifier](verify.py) resolves renumbered metadata
-   references and checks all existing fields, attributes, type layouts and
-   signatures. The added state consists of two nonserialized instance fields
-   and private static settings and warmup data. The verifier checks the
-   exact field and method lists and the three private `__Internal` imports
-   by name, signature and flags. No additional managed dependency is required.
-4. [The target patch](targets.patch) builds from that independently pinned
-   intermediate. The verifier checks the two changed render methods, the
-   order of the surrounding effects, history setup and the original fallback
-   calls. Other methods and declarations must still match. The builder
-   checks the final assembly digest before publication.
+1. The [project patch](project.patch) preserves disabled built-in ambient
+   occlusion and places the opaque command buffer at `BeforeForwardAlpha`.
+2. The [layer patch](layer.patch) integrates the optional camera policy
+   and shader warmup with the original rendering package.
+3. The [target patch](targets.patch) permits shared temporal color when
+   the shader and the runtime history buffers meet the requirements above.
+
+Verification pins the exact final DLL from the prior method-level comparison.
+A different assembly needs a separate review before the lock can change.
 
 [CPU fixtures](PolicyTests.cs) use synthetic camera and resource stand-ins
 to exercise the actual policy source. They cover configuration parsing,
@@ -194,9 +175,8 @@ They do not measure rendered image quality or hardware performance. See the
 [live resize and restart test](../diagnostics/README.md#verifying-the-persistent-taa-override)
 for the separate camera check.
 
-The builder publishes the verified DLL, `verification.json` and `LICENSE.md`
-under `.build/postprocessing/`. Keep the extracted sources, regenerated script
-tables and compiled assemblies local. Unity Post Processing 3.0.1 is copyright
+The builder installs the DLL and its license in the app and records the
+digests in `manifest.json`. Unity Post Processing 3.0.1 is copyright
 © 2020 Unity Technologies ApS, revision
 `a6dfd0808db2b14acfc32417e8c5c037ff934a28`, under the
 [Unity Companion License](https://unity.com/legal/licenses/unity-companion-license).

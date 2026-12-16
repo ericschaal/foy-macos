@@ -1,5 +1,10 @@
 # Island viewer and rendering checks
 
+> These notes document the original instrumented builds. The experimental
+> scripts require a full development checkout and their historical dependencies.
+> They are excluded from the Rust source kit. Use the [current release checks](../RELEASE.md#repeatable-checks)
+> for the playable app.
+
 The viewer uses the native player and the converted Mac game's scene
 resources. It leaves out gameplay, login, room, save and Steam code. It
 retains the island geometry, Crest water, GPU Instancer managers and

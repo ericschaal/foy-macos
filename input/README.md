@@ -29,43 +29,22 @@ connection, firmware revision or virtual gamepad needs a live test.
 
 ## Reproduce and verify
 
-Run from the repository root in the project's Python environment, with the
-original game in `game/` and a .NET runtime on the path.
-
 ```sh
-python runtime.py
-python -m input.build
-python -m unittest -v input.test_build text.test_build
+./foy convert "/path/to/Windows install" --launcher
+./foy verify "/path/to/Windows install" --offline
 ```
 
-The [source builder](build.py) checks the original DLL, Unity's compiler and
-the editor's `unity-4.8-api/mscorlib.dll` reference. The latter preserves
-the compiler's original interface ordering. It is a build dependency only.
-Keep the verified `com.unity.inputsystem-1.6.3.tgz` under `.build/input/`
-and the runtime components under `.build/runtime/` for offline builds.
-The [Unity release archive](https://download.packages.unity.com/com.unity.inputsystem/-/com.unity.inputsystem-1.6.3.tgz)
-is checked against its pinned SHA-256 and the registry's SHA-1.
+The [Rust package builder](../compiler/titles/foy/src/packages/unity.rs)
+checks the original Windows DLL, the Unity Input System 1.6.3 archive and
+the compiler inputs. It reconstructs the [MonoScript tables](../compiler/titles/foy/src/packages/scripts.rs)
+and applies [the source change](xbox-paths.patch) before compiling for macOS.
+The output must reproduce the previously reviewed assembly digest exactly.
+Both the release inventory and the installed file are checked on verification.
 
-1. Rebuild the unmodified Windows release. The same [metadata and IL
-   comparison](../text/verify.py) used for TextMesh Pro checks all 5,589
-   original method bodies byte for byte.
-2. Build stock Mac and patched Mac variants. The [script manifest generator](script_data.py)
-   preserves shared script entries and accounts for the different platform
-   classes. Both original player startup hooks remain in place.
-3. [Compare the two Mac builds](verify.py). Only the two name arguments in
-   `XInputSupport.Initialize` may change. Check the original assembly identity,
-   dependency list and all 23 top-level Input System type references in the
-   three consuming assemblies.
-4. Run [100 offline checks](PathTests.cs) in a standalone .NET process.
-   The test uses synthetic descriptors, inspects the actual HID control
-   declarations and builds paths through Unity's public control APIs. It
-   models the layout suffix rule. A separate [IL test](test_build.py) checks
-   that Unity's builder still strips namespaces. The checks never enumerate
-   connected devices or launch the game.
-
-The outputs are `.build/input/Unity.InputSystem.dll`, `verification.json`
-and `LICENSE.md`. The app uses the original gameplay and networking
-assemblies, `ScriptingAssemblies.json` and `RuntimeInitializeOnLoads.json`.
+[PathTests.cs](PathTests.cs) runs 100 layout and path checks against the
+rebuilt DLL. They cover the two macOS Xbox layouts and the Windows binding
+paths the game expects. A real device and Steam session are needed to
+check live input and glyph selection.
 
 ## Steam Input and live verification
 

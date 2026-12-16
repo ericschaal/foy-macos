@@ -1,9 +1,10 @@
-# Unity shader compiler for Apple silicon
+# Unity compiler and app packager for Apple silicon
 
-Convert loose Unity 2022.3 Mono shader assets from a Windows installation
-into a verified Metal overlay. The Rust CLI handles input, planning, cache,
-packing and verification. It calls the C++ HLSLcc translators and optional
-Objective-C Metal checkers directly. No Python interpreter, Unity Editor, or
+The workspace turns a supported Windows Unity 2022.3 Mono installation
+into a native macOS app. The shader CLI can also produce a Metal overlay
+independently. The Rust libraries handle source checks, planning, translation
+caching, packaging, signing and verification. They call the C++ HLSLcc
+translators and Objective-C Metal checkers directly. No Python interpreter, Unity Editor, or
 intermediate data from a previous conversion is needed.
 
 Build on Apple silicon with stable Rust, Cargo, CMake and the macOS SDK.
@@ -21,20 +22,41 @@ target/release/unity-mac verify ../.build/unity-mac/default.shaderpack --source 
 ```
 
 The CLI emits JSON to stdout and progress to stderr. Use `make cli` to build
-only the inspector and offline verifier. Translation requires `make tools`.
+the Rust binaries. Translation requires `make tools`.
 
-`make` also puts the complete native toolset in `../.build/unity-mac/bin/`.
-Move the five executables together. Outside a checkout the CLI looks beside
-itself for native helpers and uses `~/Library/Caches/unity-mac` for translations.
-Use `--tools` and `--cache` to override those directories.
+`make` also puts the native programs in `../.build/unity-mac/bin/`.
+For standalone shader work, move `unity-mac`, `h2m`, `dxbc2msl`, `check`
+and `check-links` together. Outside a checkout the shader CLI looks beside
+itself and uses `~/Library/Caches/unity-mac` for translations. The FOY
+adapter uses the source kit to build its title-specific packages and helpers.
 
 In the full Git checkout, `make source` exports the committed compiler,
 native sources and license notices to `../dist/`. The standalone archive
 builds with the same commands from its `compiler/` directory.
 
+## Build a playable app
+
+The [FOY adapter](titles/foy/src/) is the first title. It also needs Git,
+an arm64 .NET runtime and the [supported Windows files](../README.md#convert).
+From this directory run the following commands.
+
+```sh
+../foy doctor ../game --full
+../foy convert ../game --launcher -o ../out
+../foy verify ../game -o ../out --gpu --json
+```
+
+The title calls the compiler through its library API. It rebuilds the
+platform packages, stages the macOS player, applies the required Unity
+data changes, and signs the app after checking its final shader objects.
+The installed `Contents/Resources/UnityShaders.json` records the inputs,
+program assignments and pipeline requests for later readback. Verification
+uses the installed assets and input inventories even after the build cache
+is removed. All intermediate overlays are temporary.
+
 ## Tests
 
-* `make test` runs formatting, Clippy and the portable Rust tests.
+* `make test` runs formatting, Clippy, Rust tests and headless macOS launcher fixtures.
 * `make test-native` adds a standalone integration check. It builds a
   read-only Unity project in a temporary directory, translates vertex,
   fragment and compute DXBC through the actual native executables, checks
@@ -42,6 +64,8 @@ builds with the same commands from its `compiler/` directory.
 * `make test-gpu` runs the same integration check with Metal compilation,
   compute pipeline creation and render pipeline linking. This needs a local
   Metal device. None of these tests needs game files or Steam.
+* `make test-app` builds and verifies a temporary signed installation using
+  the local `../game/` and `../.build/` cache. It never starts the game.
 
 ## Commands
 
@@ -114,11 +138,19 @@ Rendering, signing, Steam and Windows co-op require separate verification.
 * `unity-serialized` reads Unity files and LZ4 segments. Cargo generates
   typed Rust records from the public TPK embedded in [rabex](https://github.com/jakobhellermann/RustyAssetBundleEXtractor).
   The reader checks the file's actual class layout hash before decoding.
-* `unity-mac` handles local paths, command arguments, process status and JSON output.
+  With the `packaging` feature, it also resolves CPU reads, inspects managed
+  metadata, updates player settings and builds scene-wide warmup catalogs.
+* `unity-mac` provides the shader CLI and the build and verification API.
+* [`unity-packager`](crates/packager/src/) verifies an input inventory, selects a
+  Mono player and class libraries from pinned archives, stages assets, seals
+  the shader receipt and signs the native bundle. It accepts a player identity
+  and package tree from a caller. It knows no Steam IDs, title names or launcher.
+* [`foy-mac`](titles/foy/src/) owns the release locks, source package recipes,
+  optional launcher, GPU tests, co-op constraints and installation lifecycle.
+  Other titles need their own adapter, verified inputs and compatibility tests.
+  IL2CPP, arbitrary native plug-ins and asset bundles are outside this scope.
 
 Keep the Windows folder, generated programs and converted data outside Git.
-The current FOY source release excludes this workspace. The original CLI
-and playable app remain independently usable.
 
 ## Sources
 

@@ -19,7 +19,7 @@ Review the Mac startup change against the imported source with
 The following sources and binaries stay in the ignored local build cache.
 The converter verifies the input versions before using them.
 
-* [Unity runtime](../runtime.py) selects the Apple silicon player from
+* [Unity runtime](../compiler/crates/packager/src/runtime.rs) selects the Apple silicon player from
   2022.3.7f1, the corresponding player update, Mono libraries and Roslyn.
   Extracted components are checked against the [runtime inventory](../checksums/unity-runtime.json).
 * The remaining [Steamworks.NET](../steam/README.md) sources use upstream 20.1.0 at
@@ -29,8 +29,8 @@ The converter verifies the input versions before using them.
   and [Post Processing 3.0.1](../postprocessing/README.md) are built from
   verified package sources with reviewed source changes. The assembled app
   includes their notices and the Steamworks.NET notice in `Contents/Resources/Notices`.
-* The Python [bootstrap](../checksums/python-build.txt) and
-  [runtime](../checksums/python-macos-arm64.txt) lists pin artifacts by
-  version and SHA-256 for ARM64 CPython 3.13 on macOS.
+* [Cargo.lock](../compiler/Cargo.lock) pins Rust dependencies and registry
+  checksums. The managed metadata reader `dotnetdll` 0.5.1 declares GPL-3.0+
+  in its crate metadata. Review the dependency licenses before distribution.
 * The [Windows inventory](../checksums/windows-26728037.json) records file
   names, lengths and digests. The user supplies the original installation.

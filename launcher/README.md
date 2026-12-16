@@ -38,7 +38,7 @@ presets, resolution and window mode.
 Each command preserves any choice you leave out, except `--reset` which
 restores the defaults. The options also work during conversion.
 
-The launcher and [converter](../converter/settings.py) share `foy-fixes.json`
+The launcher and [converter](../compiler/titles/foy/src/options.rs) share `foy-fixes.json`
 beside the game. Changes apply at the next launch, including when you
 open the game directly in Finder. A missing file has the same effect as
 `{"version":1,"aa":"game"}`. With shader warm-up enabled the file contains
@@ -100,7 +100,7 @@ exits when the game closes the pipe or exits. Batch mode skips the window.
 The [completion store](PreparationStore.m) uses the user's cache under
 `~/Library/Caches/local.foy.prototype/FOYShaderPreparation`. A one-byte
 record tracks the first or second attempt, then completion. Its key covers
-the [signed rendering inputs](../converter/preparation.py), OS build and GPU
+the [signed rendering inputs](../compiler/titles/foy/src/convert.rs), OS build and GPU
 model. It contains no account information, device serial, shader code or
 driver binaries. Moving the app or changing AA, graphics quality or
 resolution leaves the key alone. The folder is disposable.
@@ -149,14 +149,13 @@ They stay local. Review them before sharing. Disabling the checkbox leaves
 existing files intact. Delete unneeded reports in Finder.
 
 For a local summary run `./foy hangs`. Add `--json` to see longer call paths.
-The [analyzer](../diagnostics/hangs.py) reads the specified sample or the most
+The [analyzer](../compiler/titles/foy/src/hangs/) reads the specified sample or the most
 recently modified report. It checks image identifiers before resolving native
-names with the Mac toolchain. The [C# resolver](../diagnostics/managed_symbols.py)
+names with the Mac toolchain. The [C# resolver](../compiler/titles/foy/src/hangs/managed.rs)
 uses method rows from the same process, then checks local assemblies against
 the release checksums and embedded module IDs. It searches the Windows
 input, cached Mono and Unity files, and the default installed app. Set
-`FOY_GAME_DIR` if you keep the original files elsewhere. The command can
-read the converter's existing Python packages and works without internet.
+`FOY_GAME_DIR` if you keep the original files elsewhere. All symbol lookup runs locally, without an internet connection.
 Unavailable or ambiguous frames stay anonymous. Both output modes exclude
 raw addresses, paths and thread labels.
 
@@ -183,7 +182,7 @@ contents. If an upgrade was interrupted, use the converter's recovery command
 
 ## Developer checks
 
-The game [entry builder](entry.py) runs 38 checks with a
+The game [entry builder](../compiler/titles/foy/src/launcher/) runs checks with a
 [stand-in for PlayerMain](EntryFixture.cpp). They cover the app folder,
 missing or invalid settings, argument preservation, explicit overrides
 and return codes. A [Steam fixture](SteamFixture.m) checks missing and
@@ -193,63 +192,24 @@ working directory and an ID already supplied by the client.
 The converter records a digest of the signed executable
 and checks it when verifying the warmup plan.
 
-Build in a fresh staging directory on Apple silicon with Xcode selected.
+Run the launcher tests from the project root on Apple silicon with Xcode selected.
 
 ```sh
-python launcher/build.py .build/launcher-example
+./foy test
 ```
 
-The builder runs a Foundation-only test program against a disposable
-fixture before signing the ARM64 bundle. It checks the Python and native
-settings formats in both directions, directory locking,
-conflicting edits, malformed and linked files, interrupted upgrades and
-diagnostic app rejection. Neither the game nor the launcher UI opens during
-the build. An optional preview shows a disabled panel for four seconds
-without reading installation settings or opening a game.
+The [fixture suite](../compiler/titles/foy/src/launcher/fixtures.rs) also
+checks the Rust and native settings formats in both directions. It covers
+directory locking, stale updates, malformed and linked files, the progress
+pipe and local hang reporting. No Steam client or installed game is needed.
+
+After `./foy convert --launcher`, the installed launcher can display a
+disabled preview for four seconds without reading your settings or starting
+the game.
 
 ```sh
-".build/launcher-example/FOY Launcher.app/Contents/MacOS/FOYLauncher" --preview
+"out/FOY Launcher.app/Contents/MacOS/FOYLauncher" --preview
 ```
 
-Run `python3.13 -B launcher/smoke.py` from a logged-in Mac desktop for an
-end-to-end check. A disposable launcher and a small argument recorder use
-unique bundle IDs in a private directory. The test checks all five AA choices,
-both checkboxes and all three buttons. It reads back the settings
-and verifies that Launch Services supplied no game arguments. Only the test
-panel is captured. Its PNG stays under `.build/launcher/`. The recorder
-contains no game or Steam code.
-
-Use `python3.13 -B launcher/smoke.py --offscreen` to test the controls
-without ordering a window or opening another app. Both modes simulate
-a missing Steam client and removal of the app ID during sign-in. They
-check that Play leaves unsaved choices intact and that the retry works
-with the client and app ID present.
-
-```sh
-python3.13 -B launcher/progress_smoke.py
-python3.13 -B launcher/progress_smoke.py --parent-exit
-python3.13 -B launcher/progress_smoke.py --fullscreen
-python3.13 -B launcher/hang_smoke.py
-.build/venv/bin/python -B launcher/hang_smoke.py --managed
-```
-
-The progress test opens a disposable AppKit host. It checks the real
-pipe writer, progress window and focus during a busy main thread.
-The hang test pauses a synthetic process twice, once until recovery
-and once through a forced exit. It writes temporary reports beside
-the fixture only. Neither test runs the game.
-
-After conversion, `--managed` tests the real recorder and resolver with
-the cached Mono runtime. It compiles a standalone C# loop, keeps the
-main thread busy for 13 seconds, and checks for the exact method in
-the sampled call paths. This test needs neither Steam nor a game profile.
-
-To exercise detection in Unity, use the [isolated diagnostic build](../diagnostics/README.md)
-with `--fixes` and `"hang_reports":true` in the test player's settings.
-Give the test process an empty private `FOY_PROBE_DIR`, set
-`FOY_PROBE_MENU=test-hang`, `FOY_PROBE_SCREENSHOTS=0` and
-`FOY_PROBE_SECONDS=240`. At the sign-in screen the test waits seven
-seconds, blocks its own main thread for 13 seconds, then exits normally.
-It never requests entry to a room. Expect one report in the normal
-reports folder, subject to the same retention limit as gameplay.
-The released game does not include this test code.
+For manual tests of Steam sign-in, progress and settings persistence see the
+[release checklist](../RELEASE.md#repeatable-checks).

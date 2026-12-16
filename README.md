@@ -1,7 +1,8 @@
 # Survival: Fountain of Youth on Apple silicon
 
 `foy` converts a local Windows Steam installation into a native ARM64 macOS
-app. The optional [Mac launcher](launcher/README.md) can keep temporal
+app. The [Rust compiler and packager](compiler/README.md) run the complete
+conversion without Python. The optional [Mac launcher](launcher/README.md) can keep temporal
 anti-aliasing enabled across preset changes, prepare shaders on first launch
 and save local hang reports.
 Finder and the CLI can start the game directly.
@@ -14,7 +15,8 @@ remain on the [release checklist](RELEASE.md).
 ## Convert
 
 Use an Apple silicon Mac with a working Metal device, Xcode and its macOS SDK,
-CMake, Git, ARM64 Python 3.13 and the .NET SDK. Use `DEVELOPER_DIR` if more
+stable Rust with Cargo, CMake, Git and an ARM64 .NET runtime. The converter
+runs Unity’s pinned Roslyn compiler through `dotnet`. Use `DEVELOPER_DIR` if more
 than one Xcode is installed. Close the game and launcher before upgrading.
 
 Point the CLI at the **Windows installation folder**, the executable inside
@@ -56,11 +58,17 @@ build reached Unity in under a second.
 * Use `-o "/path/to/Mac Games"` to choose another output directory. Supply the
   same `-o` to commands that operate on it. Relative paths start at your shell's
   working directory. The default is `out/` beside the CLI.
-* The first conversion downloads pinned Python and Unity packages, the Unity
-  player update and Steamworks.NET into `.build/`. It extracts the required
-  components locally. A warm cache supports `--offline`. The Windows input is
-  about 24.4 GB. APFS allows copy-on-write clones on the same volume. Other
-  layouts may need several full copies plus room for dependencies and rollback.
+* On first use, the shell entry point builds the Rust CLI from `compiler/Cargo.lock`.
+  Conversion also builds the native shader tools. The Rust adapter fetches
+  pinned Unity archives, the player update, three Unity packages and
+  Steamworks.NET. Use `--cache DIR` or `FOY_CACHE` for these inputs and the
+  shader cache. The default is `.build/`. Cargo has its own registry cache.
+* Use `--offline` once Cargo and the vendor inputs are cached. `./foy runtime`
+  provisions just the player and compiler. The CLI extracts selected files
+  directly. It never runs the Unity installer or requires an editor project.
+* Windows data totals 24.4 GB. The player, temporary conversion and any
+  previous build need space too. APFS can share unchanged data between
+  copies on the same volume. Other filesystems may store every byte again.
 
 ## Optional settings
 
@@ -198,13 +206,17 @@ a macOS release supported by your Steam client.
 ./foy clean
 ```
 
-`doctor` checks tools, input names and sizes. `convert` and `verify` hash all
+`doctor` checks tools, input names and sizes. Add `--full` to hash the input.
+`convert` and `verify` hash all
 228 supported source files. Every conversion runs the compiler, links the
 matched render pipelines, signs a private candidate locally and checks
 ARM64 compatibility, Metal kernels and [co-op data](diagnostics/CROSSPLAY.md).
-`verify` repeats the installed bundle checks. Add `--gpu` to exercise the
-compute kernels. `test` runs isolated source tests without the game, Steam
-or GPU. Omit `--offline` to provision missing Python packages.
+`verify` checks the installed bundle against the Windows and runtime inventories
+and the signed shader receipt. It needs no translation cache. Add `--gpu` to
+compile the installed shaders, link pipelines and exercise the compute kernels.
+Older conversions can still be played and upgraded. Reconvert once to create
+their Rust verification receipt. `test` runs the Rust and native fixtures
+without game files, Steam or a GPU. It requires rustfmt and Clippy.
 
 Each command supports `--json`. Progress goes to stderr. Exit codes are 0
 for success, 1 for a failed check or operation and 2 for invalid arguments.
@@ -232,9 +244,8 @@ ad-hoc signatures. No game files, converted apps or user data belong in Git.
   copies. `--captures` also selects eligible raw diagnostic frames. Keep those
   frames if you plan to repeat visual comparisons. Rollbacks stay intact.
 * Existing Mac saves and preferences keep the original `local.foy.prototype`
-  identity. Back up important saves before testing. If you previously used
-  `mac_settings.py`, its `--restore` command remains available for that earlier
-  preference backup. The launcher does not need it.
+  identity. Back up important saves before testing. Neither conversion nor
+  rollback writes to your save directory.
 
 ## Online play and controllers
 
@@ -263,35 +274,25 @@ uses no Windows player, Wine or Rosetta.
 
 | Area | Source and evidence |
 | --- | --- |
-| CLI and installation | [Commands](converter/cli.py), [pipeline](converter/pipeline.py), [publication](converter/publish.py), [release checks](RELEASE.md) |
-| Platform support | [Unity inputs](runtime.py), [CPU mesh access and M1 checks](compatibility/README.md), [Steamworks.NET](steam/README.md) |
+| CLI and installation | [FOY commands](compiler/titles/foy/src/main.rs), [title recipe](compiler/titles/foy/src/convert.rs), [publication](compiler/titles/foy/src/publish/), [release checks](RELEASE.md) |
+| Platform support | [Unity packager](compiler/crates/packager/), [CPU mesh access and M1 checks](compatibility/README.md), [Steamworks.NET](steam/README.md) |
 | Rendering | [MetalPort and HLSLcc forks](graphics/README.md), [TextMesh Pro](text/README.md), [post-processing](postprocessing/README.md) |
 | Input and diagnostics | [Input System](input/README.md), [co-op audit](diagnostics/CROSSPLAY.md), [hang reports](diagnostics/ERRORS.md#host-freezes) |
 | Developer tools | [Developer checks](RELEASE.md#developer-checks), [viewer](diagnostics/VIEWER.md), [private host](diagnostics/README.md) |
 
 ## Production and experiments
 
-The converter, launcher and release checks work without `experiments/`.
-`./foy test --offline` exercises the release sources. Conversion also runs
-the integration checks against the signed candidate, including the offline
-co-op audit and checks for unwanted test code.
+The framework lives in [compiler/crates](compiler/crates/). The
+[FOY adapter](compiler/titles/foy/) chooses the game, packages, Steam ID,
+launcher and settings. The shader profile is explicit. No game-specific
+defaults are compiled into the shared crates.
 
-A full Git checkout adds the private test player, island viewer and earlier
-research under `experiments/`. Their build products go under `.build/`.
-See [developer checks](RELEASE.md#developer-checks) for the separate suites.
+Run `make -C compiler source` in a Git checkout to create a checked archive
+from the current commit. It includes the locked workspace, native helpers,
+title sources, checksum lists and notices. It excludes Python, game data,
+captures and all generated binaries.
 
-## Explore without Steam
-
-In a full checkout, build the optional island viewer after
-a default-output conversion using `.build/venv/bin/python experiments/renderer/build.py --viewer`.
-Set `FOY_GAME_DIR` first for an external Windows input. Open
-`.build/renderlab/FOY Island Viewer.app`. Weather and some gameplay-driven effects are absent.
-
-| Key | Action |
-| --- | --- |
-| 1 through 5 | Island of Hope, Copper, Iron, Sulfur or Bimini |
-| Tab | Next viewpoint |
-| WASD, Q / E, Shift | Fly, descend or ascend, move faster |
-| Drag or arrows | Look around |
-| T | Switch between temporal AA and the preset’s FXAA or SMAA |
-| H, Esc | Toggle help, quit |
+The full checkout retains the early converter and Python research tools for
+historical comparisons and the [experimental viewer](diagnostics/VIEWER.md).
+These use their own development environment. The production commands and
+exported source kit have no fallback to those tools.

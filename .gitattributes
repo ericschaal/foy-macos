@@ -6,7 +6,6 @@
 /build-inventory.json export-ignore
 /requirements.txt export-ignore
 /checksums/python-*.txt export-ignore
-/vendor/metalport/tests export-ignore
 /vendor/metalport/tools/mslcheck.m export-ignore
 /compatibility/check.sh export-ignore
 /graphics/build.sh export-ignore

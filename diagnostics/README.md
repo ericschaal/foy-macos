@@ -1,5 +1,10 @@
 # Optional Unity startup and co-op smoke tests
 
+> These notes document the original instrumented builds. The experimental
+> scripts require a full development checkout and their historical dependencies.
+> They are excluded from the Rust source kit. Use the [current release checks](../RELEASE.md#repeatable-checks)
+> for the playable app.
+
 The following procedures use `experiments/player/` in a full developer
 checkout. The [offline co-op audit](CROSSPLAY.md) and the [hang report
 reader](ERRORS.md#host-freezes) remain available in the release archive.

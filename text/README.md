@@ -31,50 +31,29 @@ The shader calculations and runtime callbacks stay unchanged.
 
 ## Reproduce the build
 
-Use the project's Python environment and a .NET runtime. Run these commands
-from the repository root with the original Windows data in `game/`.
-
 ```sh
-python runtime.py
-python text/build.py
-python -m unittest -v text.test_build
+./foy convert "/path/to/Windows install"
+./foy verify "/path/to/Windows install" --offline
 ```
 
-The first command provisions the pinned Unity editor compiler and runtime
-components under `.build/runtime/`. The text build checks all five compiler
-files and invokes Unity's Roslyn 4.1.0 through `dotnet`. It fetches the
-[Unity registry archive](https://download.packages.unity.com/com.unity.textmeshpro/-/com.unity.textmeshpro-3.0.6.tgz)
-and checks its pinned SHA-256 and published SHA-1. For an offline build, retain
-the verified compiler and `.build/text/com.unity.textmeshpro-3.0.6.tgz`.
+The [Rust package builder](../compiler/titles/foy/src/packages/unity.rs)
+checks the original DLL and the SHA-256 of the
+[3.0.6 archive](https://download.packages.unity.com/com.unity.textmeshpro/-/com.unity.textmeshpro-3.0.6.tgz).
+It reconstructs [Unity's script manifest](../compiler/titles/foy/src/packages/scripts.rs)
+from the installed assembly. This preserves the compilation order and
+mappings for 56 source files and 118 script records. The builder applies
+the source patch and uses Unity's pinned Roslyn through `dotnet`.
+The resulting assembly must match the reviewed Mac build byte for byte.
 
-The [source builder](build.py) extracts runtime C# files, package metadata and
-the license into a temporary directory under `.build/text/`. It verifies
-the installed assembly hash, then [regenerates Unity's script manifest](script_data.py)
-from the installed file and type records. This preserves the original
-compilation order and mappings for 56 source files and 118 script records.
-The player build uses `ENABLE_INPUT_SYSTEM` and the Unity version conditions
-listed in `build.py`. The unmodified package generates warnings about obsolete
-texture APIs and unused fields.
+[The CPU test](IndexTests.cs) compiles the patched mesh struct with a
+recording implementation of `Mesh.SetTriangles`. It covers 9,873 combinations
+of capacity, growth, glyphs, decorations and fallback materials. The
+game and Steam stay closed during these checks.
 
-[Verification](verify.py) requires a clean rebuild to match all 1,607 original
-method bodies byte for byte. It checks type identity, assembly references,
-field order, attributes, method signatures and static array data. It accepts a
-different reference scope only when the installed library forwards that type.
-The compiler can produce different debug data, module identifiers and ordering
-of equivalent interface declarations. The resulting DLL has its own hash.
-
-After applying the patch to the temporary sources, the verifier allows changes
-to the two text generation methods and one added internal mesh helper.
-[The CPU test](IndexTests.cs) compiles the patched mesh struct with a recording
-implementation of `Mesh.SetTriangles`. It covers 9,873 combinations of
-capacity, growth, glyphs, decorations and fallback materials. The integration
-tests also check all 2,433 references to eight TextMesh Pro types in the
-supplied loose assets and scenes. These checks do not start a player.
-
-The verified outputs are `.build/text/Unity.TextMeshPro.dll`,
-`.build/text/verification.json` and `.build/text/LICENSE.md`. The report
-includes the hashes of the original and rebuilt assemblies, source inputs
-and compiler. Keep the assembly and the original script data local.
+The Mac DLL goes into `Contents/Resources/Data/Managed/`, with its license
+in `Contents/Resources/Notices/`. The installation's `manifest.json`
+contains the Windows and Mac hashes under `text`. Temporary source and
+test files disappear when the build finishes.
 
 ## Upstream and notices
 

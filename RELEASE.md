@@ -7,9 +7,13 @@ source control. Keep the original Windows folder available for verification.
 
 ## Evidence and open checks
 
-The reference machine on 14–15 December 2026 was an Apple M5 Pro with 48 GB
-of unified memory. Results below include instrumented builds from the
-same source. The launcher and game checks are independent.
+The reference Mac was an Apple M5 Pro with 48 GB of unified memory.
+The Rust build on 16 December 2026 passed offline conversion from an
+exported source kit, starting with original vendor archives and zero shader
+cache hits. The signed player rendered with Steam and Metal in an isolated
+profile and exited normally. The gameplay and instrumented measurements
+below are from the preceding prototype on 14–15 December. They still need
+to be repeated on the Rust-built player.
 
 | Area | Evidence | Still to check |
 | --- | --- | --- |
@@ -30,28 +34,22 @@ same source. The launcher and game checks are independent.
 
 ## Repeatable checks
 
-From the repository on a Mac with a desktop session, set `FOY_GAME_DIR`
-to a supported Windows folder. Use a new output directory for a first-install
-check. Run the independent launcher smoke test only when the desktop is
-available. It opens a disposable app and exits automatically.
+On an Apple silicon Mac, point the CLI at a supported Windows folder and
+choose a new output directory for the first-install test.
 
 ```sh
 export FOY_GAME_DIR="/path/to/Windows install"
-./foy doctor --json
+./foy doctor --full --json
 ./foy test
-./foy convert -o "out/Release Test" --launcher --aa taa --memory compact
-./foy verify -o "out/Release Test" --offline --gpu --json
-.build/venv/bin/python -B launcher/smoke.py --offscreen
-.build/venv/bin/python -B launcher/smoke.py
-.build/venv/bin/python -B launcher/progress_smoke.py
-.build/venv/bin/python -B launcher/hang_smoke.py
-.build/venv/bin/python -B launcher/hang_smoke.py --managed
+make -C compiler test-gpu
+./foy convert -o "ports/Release Test" --launcher --aa taa --memory compact
+./foy verify -o "ports/Release Test" --offline --gpu --json
 ```
 
-1. Inspect `foy-checks.json` in the output directory. Confirm the expected
-   Steam and Photon build, empty co-op failure list, successful compatibility
-   result, device name and requested pipeline count. The report describes
-   the build machine. Run `verify --gpu` again on the target Mac.
+1. Inspect `foy-checks.json`. Check `crossplay`, `binaries`, `hardware`
+   and `shaders`. Run `verify --gpu` on the target Mac too. The build
+   machine’s device report only establishes results for that machine.
+   The offline co-op audit should report `network_tested: false`.
 2. With Steam closed on a test Mac, change a launcher option and click
    **Play**. Confirm that the prompt preserves the selection without
    writing to disk. Check a direct Finder launch too. Choose **Open Steam**,
@@ -79,36 +77,32 @@ export FOY_GAME_DIR="/path/to/Windows install"
 
 ## Developer checks
 
-The normal conversion validates the source installation, native components, managed
-packages and co-op data. The optional suites also exercise the private
-observer and the graphics-only viewer. Run them in a full checkout.
+`./foy test` runs the Rust workspace checks, including tests for interrupted
+installation, rollback, profile handling and input validation. Native
+fixtures use temporary applications with a substitute Unity entry point.
+With a project-local `game/` and a populated default cache,
+`make -C compiler test-app` builds an isolated, signed player using the
+actual inputs and checks its contents. It does not need Steam.
 
-```sh
-.build/venv/bin/python -B tools/test_source.py --experiments
-.build/venv/bin/python -B -m experiments.check
-```
-
-The first command needs only the Python environment. The second requires
-the Windows input and a matching conversion. Set `FOY_CANDIDATE_DIR` to
-the output directory if it differs from `out/`. Neither command starts
-Unity or connects to a lobby.
+The full checkout contains earlier diagnostic harnesses and historical
+source comparisons. They are separate from conversion, runtime verification
+and the exported kit. Preserve the last working player until the replacement
+has passed its checks.
 
 ### Package the converter
 
-Start from the reviewed commit. Git includes only tracked sources and
-uses `.gitattributes` to omit the experimental tree. The following commands
-write a local archive and a checksum that can be verified from `dist/`.
-
 ```sh
-mkdir -p dist
-archive="foy-macos-$(git rev-parse --short=12 HEAD).tar.gz"
-git archive --format=tar.gz --prefix=foy-macos/ -o "dist/$archive" HEAD
-(cd dist && shasum -a 256 "$archive" > "$archive.sha256" && shasum -a 256 -c "$archive.sha256")
+git diff --check
+make -C compiler source
+archive="unity-mac-$(git rev-parse --short HEAD).tar.gz"
+(cd dist && shasum -a 256 -c "$archive.sha256")
 ```
 
-Test the unpacked package with `./foy test --offline` when the dependency
-cache is present, or use `python -B tools/test_source.py` with an existing
-Python environment. Keep the game and build cache outside the archive.
+The archive reflects committed sources only. Extract into a fresh directory
+and repeat the checks above with the original Windows files outside the kit.
+Verify with an empty translation cache and the pinned vendor inputs alone.
+For an offline test, prepopulate Cargo and the vendor cache. No Python
+interpreter, copied assemblies or previously converted app should be available.
 
 ## Supporting another build
 

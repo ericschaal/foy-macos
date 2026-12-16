@@ -1,5 +1,10 @@
 # Loading, saving and returning to the menu
 
+> These notes document the original instrumented builds. The experimental
+> scripts require a full development checkout and their historical dependencies.
+> They are excluded from the Rust source kit. Use the [current release checks](../RELEASE.md#repeatable-checks)
+> for the playable app.
+
 The reproducible errors in the 14 December 2026 Mac tests came from the
 original game and Photon code. The scene data explains the physics and
 save messages. A lifetime mismatch explains the exit messages. The frame
@@ -107,7 +112,7 @@ during that stall, compared with 3.04% during the forced-exit sleep.
 The CPU measurement covers all process threads. Even a high reading
 can include work unrelated to the stalled main thread.
 
-Run `./foy hangs` to [summarize the newest local sample](hangs.py).
+Run `./foy hangs` to [summarize the newest local sample](../compiler/titles/foy/src/hangs/).
 The command checks each native image's ARM64 identifier against the local
 Unity symbol files. It reports the most frequent sampled paths separately.
 An absent footer can mean that the player exited before recording the
