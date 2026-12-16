@@ -288,3 +288,18 @@ pub fn inspect(data: &Path, round_trip: bool) -> Result<Inspection> {
     }
     Ok(report)
 }
+
+/// Built-in resources are referenced by numeric path ID, even across files.
+/// The native player resource file must supply each of the same object types.
+#[cfg(feature = "packaging")]
+pub fn check_builtin_ids(windows: &Path, mac: &Path) -> Result<()> {
+    let expected = Archive::open(windows)?;
+    let actual = Archive::open(mac)?;
+    ensure!(expected.file.objects().len() == actual.file.objects().len(),
+        "different built-in resource inventory");
+    for obj in expected.file.objects() {
+        ensure!(actual.file.get_object_info(obj.m_PathID).is_some_and(|new| new.m_ClassID == obj.m_ClassID),
+            "incompatible built-in resource {}", obj.m_PathID);
+    }
+    Ok(())
+}

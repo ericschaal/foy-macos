@@ -5,8 +5,12 @@ mod colors;
 mod compute;
 mod d3d;
 mod graphics;
+#[cfg(feature = "packaging")]
+pub mod instancer;
 mod interface;
 mod layout;
+#[cfg(feature = "packaging")]
+pub mod managed;
 #[cfg(feature = "packaging")]
 pub mod mesh;
 mod overlay;
@@ -16,6 +20,8 @@ mod pipelines;
 mod point;
 mod prepare;
 mod readback;
+#[cfg(feature = "packaging")]
+pub mod settings;
 mod volume;
 #[cfg(feature = "packaging")]
 pub mod warmup;
@@ -24,6 +30,8 @@ pub mod warmup;
 mod tests;
 
 pub use archive::{Inspection, inspect};
+#[cfg(feature = "packaging")]
+pub use archive::check_builtin_ids;
 pub use overlay::write_overlay;
 pub use pipelines::{Pipelines, Request};
 pub use prepare::{Bytecode, prepare};

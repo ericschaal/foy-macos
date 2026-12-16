@@ -28,7 +28,7 @@ impl Definitions {
             "TypelessData" => "Vec<u8>".into(),
             "bool" => "bool".into(),
             "float" => "f32".into(),
-            "vector" | "staticvector" => {
+            "vector" | "staticvector" | "fixed_bitset" => {
                 let item = self.field_type(&node.children[0].children[1])?;
                 format!("Vec<{item}>")
             }
@@ -36,14 +36,22 @@ impl Definitions {
                 let pair = &node.children[0].children[1];
                 let key = self.field_type(&pair.children[0])?;
                 let value = self.field_type(&pair.children[1])?;
-                format!("indexmap::IndexMap<{key},{value}>")
+                if node.m_Name == "m_Container" {
+                    // A resource path can have several sub-assets. The native
+                    // container serializes as an ordered array of pairs.
+                    format!("Vec<({key},{value})>")
+                } else {
+                    format!("indexmap::IndexMap<{key},{value}>")
+                }
             }
             "pair" => self.record("KeywordIndex", node)?,
             "AABB" => self.record("Aabb", node)?,
+            "GUID" => self.record("Guid", node)?,
+            "ResourceManager_Dependency" => self.record("ResourceDependency", node)?,
             "PackedBitVector" if node.children.iter().any(|c| c.m_Name == "m_Range") => {
                 self.record("PackedFloatVector", node)?
             }
-            "PPtr<Shader>" | "PPtr<Texture>" => self.record("ObjectReference", node)?,
+            name if name.starts_with("PPtr<") => self.record("ObjectReference", node)?,
             name => self.record(name, node)?,
         })
     }
@@ -55,10 +63,11 @@ impl Definitions {
         let mut fields = String::new();
         for field in &node.children {
             let native = &field.m_Name;
-            let mut field_name = native.strip_prefix("m_").unwrap_or(native).to_snake_case();
-            if field_name == "type" {
-                field_name = "ty".into();
-            }
+            let field_name = match native.strip_prefix("m_").unwrap_or(native) {
+                "type" | "Type" => "ty".into(),
+                "GraphicsAPIs" => "graphics_apis".into(),
+                name => name.to_snake_case(),
+            };
             let ty = self.field_type(field)?;
             writeln!(
                 fields,
@@ -84,12 +93,19 @@ fn main() -> Result<()> {
     let mut output = String::new();
     let mut classes = vec![ClassId::Shader, ClassId::ComputeShader];
     if cfg!(feature = "packaging") {
-        classes.push(ClassId::Mesh);
+        classes.extend([
+            ClassId::Mesh,
+            ClassId::BuildSettings,
+            ClassId::GraphicsSettings,
+            ClassId::PlayerSettings,
+            ClassId::QualitySettings,
+            ClassId::ResourceManager,
+        ]);
     }
     for class in classes {
         let node = table
             .get_typetree_node(class, &version)
-            .ok_or("missing shader schema")?;
+            .ok_or_else(|| format!("missing {class:?} schema"))?;
         defs.field_type(&node)?;
         let name = node.m_Type.to_snake_case().to_uppercase();
         writeln!(
