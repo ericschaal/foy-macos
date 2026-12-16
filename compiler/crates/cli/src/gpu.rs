@@ -110,7 +110,7 @@ fn validate_reports(mut expected: BTreeMap<Digest, Stage>, reports: impl BufRead
 
 impl Check {
     pub fn new(folder: Option<&Path>) -> Result<Self> {
-        let tools = tools::directory(folder)
+        let tools = tools::directory(folder)?
             .canonicalize()
             .context("open native tool directory")?;
         for tool in ["check", "check-links"] {

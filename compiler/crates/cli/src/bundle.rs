@@ -120,7 +120,7 @@ fn publish(working: tempfile::TempDir, output: &Path) -> Result<()> {
 pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Result<()> {
     let data = paths::windows(&options.input.source)?;
     available(output)?;
-    let output = paths::output(output, &options.cache_root(), &data)?;
+    let output = paths::output(output, &options.cache_root()?, &data)?;
     let parent = output.parent().context("missing output parent")?;
     fs::create_dir_all(parent)?;
     ensure!(

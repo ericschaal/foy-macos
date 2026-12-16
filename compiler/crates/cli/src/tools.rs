@@ -31,12 +31,41 @@ fn hash(binary: &Path) -> Result<Digest> {
     Ok(Digest::read(file)?)
 }
 
-pub fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.build/unity-mac")
+/// Development builds use the checkout's ignored .build directory. A copied
+/// binary finds only its adjacent helpers and never falls back to the build host.
+fn development_root(executable: &Path) -> Option<PathBuf> {
+    let bin = executable.parent()?;
+    if bin.ends_with(".build/unity-mac/bin") {
+        return Some(bin.parent()?.to_owned());
+    }
+    let target = bin.parent()?;
+    if target.ends_with("compiler/target") {
+        return Some(target.parent()?.parent()?.join(".build/unity-mac"));
+    }
+    None
 }
 
-pub fn directory(folder: Option<&Path>) -> PathBuf {
-    folder.map_or_else(|| workspace().join("bin"), Path::to_path_buf)
+pub fn directory(folder: Option<&Path>) -> Result<PathBuf> {
+    if let Some(folder) = folder {
+        return Ok(folder.to_owned());
+    }
+    let exe = std::env::current_exe()?;
+    if let Some(root) = development_root(&exe) {
+        return Ok(root.join("bin"));
+    }
+    Ok(exe
+        .parent()
+        .context("missing executable directory")?
+        .to_owned())
+}
+
+pub fn cache_directory() -> Result<PathBuf> {
+    if let Some(root) = development_root(&std::env::current_exe()?) {
+        return Ok(root.join("cache"));
+    }
+    Ok(std::env::home_dir()
+        .context("cannot determine home directory, specify --cache")?
+        .join("Library/Caches/unity-mac"))
 }
 
 /// Bound native subprocesses and always reap the child on a timeout or I/O error.
@@ -62,7 +91,7 @@ pub fn run(command: &mut Command, budget: Duration) -> Result<ExitStatus> {
 
 impl Toolchain {
     pub fn load(folder: Option<&Path>) -> Result<Self> {
-        let root = directory(folder);
+        let root = directory(folder)?;
         let graphics = root.join("h2m");
         let compute = root.join("dxbc2msl");
         let identity = Tools {
@@ -83,5 +112,25 @@ impl Toolchain {
             "native translators changed during the build"
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_toolkits_do_not_assume_a_source_checkout() {
+        for binary in [
+            "/repo/compiler/target/release/unity-mac",
+            "/repo/compiler/target/debug/unity-mac",
+            "/repo/.build/unity-mac/bin/unity-mac",
+        ] {
+            assert_eq!(
+                development_root(Path::new(binary)),
+                Some("/repo/.build/unity-mac".into())
+            );
+        }
+        assert!(development_root(Path::new("/local/tools/unity-mac")).is_none());
     }
 }

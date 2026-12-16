@@ -24,6 +24,11 @@ The CLI emits JSON to stdout and progress to stderr. All tests run on
 synthetic data without a game or Metal device. Use `make cli` to build
 only the inspector and offline verifier. Translation requires `make tools`.
 
+`make` also puts the complete native toolset in `../.build/unity-mac/bin/`.
+Move the five executables together. Outside a checkout the CLI looks beside
+itself for native helpers and uses `~/Library/Caches/unity-mac` for translations.
+Use `--tools` and `--cache` to override those directories.
+
 In the full Git checkout, `make source` exports the committed compiler,
 native sources and license notices to `../dist/`. The standalone archive
 builds with the same commands from its `compiler/` directory.

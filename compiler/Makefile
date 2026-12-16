@@ -6,6 +6,7 @@ JOBS ?= 4
 
 .PHONY: all tools cli test source
 all: tools cli
+	install -m 755 target/release/unity-mac ../.build/unity-mac/bin/unity-mac
 
 tools:
 	cmake -S . -B $(BUILD) -DCMAKE_BUILD_TYPE=Release \

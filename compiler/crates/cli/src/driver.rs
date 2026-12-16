@@ -29,14 +29,12 @@ pub struct Compiled {
 }
 
 impl Compilation {
-    pub fn cache_root(&self) -> PathBuf {
-        self.cache
-            .clone()
-            .unwrap_or_else(|| tools::workspace().join("cache"))
+    pub fn cache_root(&self) -> Result<PathBuf> {
+        self.cache.clone().map_or_else(tools::cache_directory, Ok)
     }
 
     pub fn compile(&self, source: &Prepared) -> Result<Compiled> {
-        let root = self.cache_root();
+        let root = self.cache_root()?;
         crate::paths::destination(&root, &source.data)?;
         let cache = Cache::open(&root)?;
         let scratch = tempfile::tempdir()?;
