@@ -92,8 +92,11 @@ fn unpack(build: &Build<'_>, work: &Path) -> Result<PathBuf> {
         );
         unity_packager::cache_directory(&base)?;
         let temp = tempfile::tempdir_in(&base)?;
+        // Keep the upstream license at the cache root. Only the package is
+        // extracted below, so the SDK tools and code generators stay packed.
         run(git(temp.path()).args([
             "clone",
+            "--sparse",
             "--depth",
             "1",
             "--branch",
