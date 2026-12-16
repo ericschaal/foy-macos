@@ -20,7 +20,7 @@ use crate::{
 
 #[derive(Args)]
 pub struct Conversion {
-    /// Include the optional native launcher (preserved on update).
+    /// Embed the settings panel in the game executable and show it on Finder launch.
     #[arg(long, conflicts_with = "no_launcher")]
     launcher: bool,
     /// Build just the game. The fixes command remains available.
@@ -68,7 +68,8 @@ pub fn convert(
     );
     let tx = publish::begin(&output)?;
     let previous = tx.current();
-    let launcher = opts.launcher || (!opts.no_launcher && previous.is_some_and(|p| p.launcher));
+    let launcher =
+        opts.launcher || (!opts.no_launcher && previous.is_some_and(|p| p.launcher.enabled()));
     let memory = opts.memory.unwrap_or_else(|| {
         if previous.is_some_and(|p| p.memory == "compact") {
             Memory::Compact
@@ -96,7 +97,8 @@ pub fn convert(
     eprintln!("Installing the signed and verified game");
     let backup = tx.commit()?;
     Ok(json!({"app":output.join(publish::APP),
-        "launcher":launcher.then(|| output.join(publish::LAUNCHER)),
+        "launcher":launcher.then(|| output.join(publish::APP)),
+        "launcher_mode":checks["launcher_mode"],
         "memory":memory,"fixes":settings,"backup":backup,
         "verified":true,"shaders":checks["shaders"],"crossplay":checks["crossplay"]}))
 }
@@ -104,8 +106,6 @@ pub fn convert(
 pub fn verify(root: &Path, input: Input, gpu: bool) -> Result<Value> {
     let (source, output) = inputs(root, input)?;
     let _lock = publish::locked(&output)?;
-    let installed = publish::installed(&output, false)?.context("no playable conversion")?;
-    installed.settings.validate_for(&installed.controls)?;
     verify::application(&output, &source, gpu.then_some(root))
 }
 
@@ -125,20 +125,38 @@ pub fn fixes(output: &Path, overrides: Overrides) -> Result<Value> {
     Ok(json!({"fixes":settings,"changed":changed}))
 }
 
+fn launch_target(
+    layout: publish::Launcher,
+    panel: bool,
+    prepare: bool,
+) -> Result<(&'static str, Vec<&'static str>)> {
+    use publish::Launcher;
+    if panel {
+        ensure!(
+            !prepare,
+            "choose either the launcher or one-time shader preparation"
+        );
+        return match layout {
+            Launcher::None => anyhow::bail!("use convert --launcher to include the launcher"),
+            Launcher::Embedded => Ok((publish::APP, vec![])),
+            Launcher::Separate => Ok((publish::LAUNCHER, vec![])),
+        };
+    }
+    let mut args = Vec::new();
+    if layout == Launcher::Embedded {
+        args.push(crate::launcher::PLAY_ARGUMENT);
+    }
+    if prepare {
+        args.extend(["-foy-prepare-shaders", "-max-async-pso-job-count", "1"]);
+    }
+    Ok((publish::APP, args))
+}
+
 pub fn play(output: &Path, launcher: bool, prepare: bool) -> Result<Value> {
-    let target = output.join(if launcher {
-        publish::LAUNCHER
-    } else {
-        publish::APP
-    });
-    {
+    let (member, args) = {
         let _lock = publish::locked(output)?;
         let current = publish::installed(output, false)?.context("no playable conversion")?;
         current.settings.validate_for(&current.controls)?;
-        ensure!(
-            !launcher || current.launcher,
-            "use convert --launcher to include the launcher"
-        );
         ensure!(
             !prepare
                 || current
@@ -147,18 +165,40 @@ pub fn play(output: &Path, launcher: bool, prepare: bool) -> Result<Value> {
                     .any(|option| option == "prepare-shaders"),
             "reconvert to enable shader preparation"
         );
+        let target = launch_target(current.launcher, launcher, prepare)?;
         publish::ensure_idle()?;
-    }
+        target
+    };
+    let target = output.join(member);
     let mut launch = Command::new("/usr/bin/open");
     launch.arg(target.canonicalize()?);
-    if prepare {
-        launch.args([
-            "--args",
-            "-foy-prepare-shaders",
-            "-max-async-pso-job-count",
-            "1",
-        ]);
+    if !args.is_empty() {
+        launch.arg("--args").args(args);
     }
     unity_packager::run(&mut launch)?;
     Ok(json!({"opened":target,"prepare_shaders":prepare}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use publish::{APP, LAUNCHER, Launcher::*};
+
+    #[test]
+    fn launcher_and_direct_play_are_distinct_for_both_layouts() -> Result<()> {
+        assert_eq!(launch_target(Separate, true, false)?, (LAUNCHER, vec![]));
+        assert_eq!(launch_target(Separate, false, false)?, (APP, vec![]));
+        assert_eq!(launch_target(None, false, false)?, (APP, vec![]));
+        assert!(launch_target(None, true, false).is_err());
+        assert_eq!(launch_target(Embedded, true, false)?, (APP, vec![]));
+        assert_eq!(
+            launch_target(Embedded, false, false)?,
+            (APP, vec!["--foy-play"])
+        );
+        assert!(launch_target(Embedded, true, true).is_err());
+        let flags = ["-foy-prepare-shaders", "-max-async-pso-job-count", "1"];
+        assert_eq!(launch_target(Separate, false, true)?.1, flags);
+        assert_eq!(launch_target(Embedded, false, true)?.1[1..], flags);
+        Ok(())
+    }
 }

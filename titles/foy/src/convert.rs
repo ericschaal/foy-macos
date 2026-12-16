@@ -216,7 +216,9 @@ impl Build<'_> {
             u64::try_from(warmup.rows)?.into(),
         );
         eprintln!("Building the native player entry and checking the final shader objects");
-        launcher::entry(self.root, &app.contents)?;
+        extra.insert(launcher::EMBEDDED_KEY.into(), self.launcher.into());
+        report["embedded_launcher"] = json!(self.launcher);
+        launcher::entry(self.root, &app.contents, self.launcher)?;
         let identity = Identity {
             name: PRODUCT,
             executable: EXECUTABLE,
@@ -230,14 +232,6 @@ impl Build<'_> {
             "sha256":sha256(&app.contents.join("MacOS").join(EXECUTABLE))?,
             "progress_helper_sha256":sha256(&app.contents.join(PROGRESS))?,
         });
-        if self.launcher {
-            eprintln!("Building and signing the optional launcher");
-            launcher::build(
-                self.root,
-                &stage.join("FOY Launcher.app"),
-                &app.resources.join("PlayerIcon.icns"),
-            )?;
-        }
         write_report(&stage.join("manifest.json"), &report)?;
         fs::write(stage.join("steam_appid.txt"), format!("{STEAM_ID}\n"))?;
         self.settings.write(stage)?;
@@ -255,7 +249,7 @@ mod tests {
             "default_resources":"builtins","postprocessing":{"sha256":"rendering"},
             "steam_build":"build","player":"engine"});
         let key = warmup_key(&report)?;
-        report["launcher"] = json!(true);
+        report["embedded_launcher"] = json!(true);
         assert_eq!(warmup_key(&report)?, key);
         report["graphics"]["files"]["a"]["sha256"] = json!("two");
         assert_ne!(warmup_key(&report)?, key);
@@ -312,6 +306,8 @@ mod tests {
         );
         let checked = crate::verify::application(stage.path(), &source, None)?;
         assert_eq!(checked["launcher"], true);
+        assert_eq!(checked["launcher_mode"], "embedded");
+        assert!(!stage.path().join(crate::publish::LAUNCHER).exists());
         assert_eq!(checked["crossplay"]["matching_assemblies"], 6);
         assert_eq!(checked["data_files"], 219);
         assert!(checked["hardware"].is_null());

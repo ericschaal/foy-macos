@@ -47,5 +47,6 @@ source:
 		$(TITLE)/profile.json $(TITLE)/compatibility/metal_audit.mm \
 		$(TITLE)/packages/steam/CheckLayout.cs $(TITLE)/packages/input/xbox-paths.patch \
 		$(TITLE)/packages/text/ActiveQuadIndices.cs $(TITLE)/packages/postprocessing/Warmup.cs \
+		$(TITLE)/launcher/Launcher.h $(TITLE)/launcher/LauncherApp.m \
 		$(TITLE)/launcher/Launcher.m $(TITLE)/launcher/PlayerEntry.mm \
 		$(TITLE)/vendor/steamworks.net/Steam.cs $(TITLE)/vendor/steamworks.net/LICENSE.md

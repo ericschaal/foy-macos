@@ -1,12 +1,14 @@
 //! Offscreen AppKit tests. Only run from the explicit test-ui target.
 use std::{fs, path::Path, process::Command};
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use serde_json::json;
 use unity_packager::{sign, verify_signature};
 
-use super::{Settings, check, player_fixture};
-use crate::launcher::{APPKIT, compile, compiler, compiler_for};
+use super::{
+    APPENDED, EXECUTABLE, PRODUCT, Settings, check, compile_player, launch, player_fixture,
+};
+use crate::launcher::{compile, compiler, sources};
 
 fn source_root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -43,25 +45,36 @@ fn app(
 
 #[test]
 #[ignore = "requires an AppKit session"]
-fn launcher_edits_and_retries_without_opening_a_player() -> Result<()> {
+fn embedded_panel_restarts_the_same_binary_and_reaches_player_main() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let folder = temp.path();
     let id = format!("local.foy.smoke.{}", std::process::id());
     let settings = player_fixture(folder, &id)?;
     settings.write(folder)?;
-    let sources = compiler_for(
+    let bundle = folder.join(format!("{PRODUCT}.app"));
+    let binary = bundle.join("Contents/MacOS").join(EXECUTABLE);
+    compile_player(
         source_root(),
-        &["ReadSettings.m", "Settings.m", "Smoke.m"],
+        &binary,
+        &sources(source_root()).join("EntryFixture.cpp"),
         &id,
-    );
-    let mut panel = app(
-        folder,
-        "LauncherTest",
-        &format!("{id}.panel"),
-        sources,
-        APPKIT,
+        &["Smoke.m"],
+        true,
     )?;
-    check(&mut panel)?;
+    sign(&bundle)?;
+    verify_signature(&bundle)?;
+    let result = launch(
+        Command::new(&binary)
+            .current_dir(folder)
+            .env("HOME", folder)
+            .env("CFFIXED_USER_HOME", folder),
+    )?;
+    ensure!(
+        result.status.code() == Some(APPENDED),
+        "embedded handoff failed ({}): {}",
+        result.status,
+        String::from_utf8_lossy(&result.stderr)
+    );
     assert_eq!(Settings::load(folder, false)?, settings);
     Ok(())
 }

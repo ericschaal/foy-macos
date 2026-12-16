@@ -35,16 +35,62 @@ pub(super) fn fixture(dir: &Path, label: &str, launcher: bool) -> Result<()> {
         "converter":"foy-mac","schema":1,"memory":"compact","test":label
     })
     .to_string();
-    fs::write(dir.join(MANIFEST), &report)?;
+    write_manifest(dir, &report)?;
+    fs::write(dir.join(ID_FILE), format!("{STEAM_ID}\n"))?;
+    let mut settings = crate::options::Settings::load(dir, false)?;
+    settings.aa = if launcher { Aa::Taa } else { Aa::Game };
+    settings.write(dir)?;
+    Ok(())
+}
+
+fn write_manifest(dir: &Path, report: &str) -> Result<()> {
+    fs::write(dir.join(MANIFEST), report)?;
     fs::write(
         dir.join(RECEIPT),
         json!({"format":1, "manifest_sha256":hex::encode(Sha256::digest(report.as_bytes()))})
             .to_string(),
     )?;
-    fs::write(dir.join(ID_FILE), format!("{STEAM_ID}\n"))?;
-    let mut settings = crate::options::Settings::load(dir, false)?;
-    settings.aa = if launcher { Aa::Taa } else { Aa::Game };
-    settings.write(dir)?;
+    Ok(())
+}
+
+fn set_embedded(dir: &Path, enabled: bool) -> Result<()> {
+    let path = dir.join(APP).join("Contents/Info.plist");
+    let mut info: plist::Dictionary = plist::from_file(&path)?;
+    info.insert(crate::launcher::EMBEDDED_KEY.into(), enabled.into());
+    plist::to_file_xml(&path, &info)?;
+    let mut report: serde_json::Value = serde_json::from_slice(&fs::read(dir.join(MANIFEST))?)?;
+    report["embedded_launcher"] = json!(enabled);
+    write_manifest(dir, &report.to_string())
+}
+
+#[test]
+fn rejects_a_contradictory_launcher_or_an_unrelated_second_app() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    fixture(root, "first", false)?;
+    let original = fs::read_to_string(root.join(MANIFEST))?;
+    set_embedded(root, true)?;
+    assert_eq!(
+        installed(root, false)?
+            .context("missing installation")?
+            .launcher,
+        Launcher::Embedded
+    );
+    write_manifest(root, &original)?;
+    assert!(installed(root, false).is_err());
+    set_embedded(root, false)?;
+    assert_eq!(
+        installed(root, false)?
+            .context("missing installation")?
+            .launcher,
+        Launcher::None
+    );
+    fs::create_dir(root.join(LAUNCHER))?;
+    for enabled in [false, true] {
+        set_embedded(root, enabled)?;
+        assert!(Transaction::start(root).is_err());
+        assert!(root.join(LAUNCHER).exists());
+    }
     Ok(())
 }
 
@@ -67,7 +113,8 @@ fn accepts_earlier_manifests_and_migrates_only_aa() -> Result<()> {
     )?;
     let prior = installed(root, false)?.context("missing installation")?;
     assert_eq!(prior.memory, "compact");
-    assert!(prior.legacy && prior.launcher);
+    assert!(prior.legacy);
+    assert_eq!(prior.launcher, Launcher::Separate);
     assert_eq!(prior.controls, ["aa"]);
     assert_eq!(prior.settings.aa, Aa::Fxaa);
     Ok(())
@@ -143,9 +190,15 @@ fn signed_update_and_rollback() -> Result<()> {
     fs::write(root.join("unrelated"), "untouched")?;
     let src = temp.path().join("sample.c");
     fs::write(&src, "int main(void) { return 0; }\n")?;
-    let publish = |label: &str, launcher: bool| -> Result<Option<PathBuf>> {
+    let publish = |label: &str, launcher: Launcher| -> Result<Option<PathBuf>> {
         let tx = begin(&root)?;
-        fixture(tx.stage(), label, launcher)?;
+        fixture(tx.stage(), label, launcher == Launcher::Separate)?;
+        if launcher != Launcher::Separate {
+            set_embedded(tx.stage(), launcher.enabled())?;
+        }
+        if let Some(prior) = tx.current() {
+            prior.settings.write(tx.stage())?;
+        }
         for (app, binary) in [(APP, EXECUTABLE), (LAUNCHER, "FOYLauncher")] {
             let path = tx.stage().join(app);
             if path.exists() {
@@ -165,22 +218,25 @@ fn signed_update_and_rollback() -> Result<()> {
         }
         tx.commit()
     };
-    assert!(publish("v1", true)?.is_none());
-    let backup = publish("v2", false)?.context("missing previous release")?;
-    assert!(
-        installed(&backup, true)?
-            .context("missing backup")?
-            .launcher
-    );
-    assert!(
-        !installed(&root, true)?
-            .context("missing live version")?
-            .launcher
-    );
+    let check = |dir: &Path, expected: Launcher| -> Result<()> {
+        let version = installed(dir, true)?.context("missing installation")?;
+        assert_eq!(version.launcher, expected);
+        assert_eq!(version.settings.aa, Aa::Taa);
+        assert_eq!(dir.join(LAUNCHER).exists(), expected == Launcher::Separate);
+        Ok(())
+    };
+    assert!(publish("v1", Launcher::Separate)?.is_none());
+    let backup = publish("v2", Launcher::Embedded)?.context("missing previous release")?;
+    check(&backup, Launcher::Separate)?;
+    check(&root, Launcher::Embedded)?;
     rollback(&root)?;
-    let restored = installed(&root, true)?.context("missing restored version")?;
-    assert!(restored.launcher);
-    assert_eq!(restored.settings.aa, Aa::Taa);
+    check(&root, Launcher::Separate)?;
+    rollback(&root)?;
+    check(&root, Launcher::Embedded)?;
+    publish("v3", Launcher::None)?;
+    check(&root, Launcher::None)?;
+    rollback(&root)?;
+    check(&root, Launcher::Embedded)?;
     assert_eq!(fs::read_to_string(root.join("unrelated"))?, "untouched");
     Ok(())
 }

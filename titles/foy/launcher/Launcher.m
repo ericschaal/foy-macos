@@ -1,19 +1,14 @@
-#import <AppKit/AppKit.h>
+#import "Launcher.h"
 #import "Settings.h"
 #import "SteamStartup.h"
+#include <unistd.h>
 
 static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     [menu addItemWithTitle:label];
     menu.lastItem.representedObject = value;
 }
 
-@interface Launcher : NSObject <NSApplicationDelegate>
-@property BOOL preview;
-- (NSWindow *)buildWindow;
-- (void)openPlayer:(NSURL *)player;
-@end
-
-@implementation Launcher {
+@implementation FOYLauncher {
     FOYSettings *_store;
     NSWindow *_window;
     NSPopUpButton *_aa;
@@ -76,9 +71,11 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
 
 - (void)play:(id)sender {
     if (_preview || !_store.values || !_play.enabled) return;
-    if ([NSRunningApplication runningApplicationsWithBundleIdentifier:FOYPlayerID].count) {
-        [self status:@"Quit the running game before starting a new session." error:YES];
-        return;
+    for (NSRunningApplication *other in [NSRunningApplication runningApplicationsWithBundleIdentifier:FOYPlayerID]) {
+        if (other.processIdentifier != getpid() && !other.terminated) {
+            [self status:@"Quit the running game before starting a new session." error:YES];
+            return;
+        }
     }
     if (!FOYSteamRunning()) {
         [self status:@"Sign in to Steam, then return here and click Play." error:YES];
@@ -89,19 +86,16 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     if (error) { [self status:error error:YES]; return; }
     [self status:@"Opening the game…" error:NO];
     _aa.enabled = _prewarm.enabled = _reports.enabled = _save.enabled = _reset.enabled = _play.enabled = NO;
-    [self openPlayer:_store.player];
-}
-
-- (void)openPlayer:(NSURL *)player {
-    NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
-    config.allowsRunningApplicationSubstitution = NO;
-    [NSWorkspace.sharedWorkspace openApplicationAtURL:player configuration:config
-        completionHandler:^(NSRunningApplication *app, NSError *failure) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                if (app && !failure) [NSApp terminate:nil];
-                else [self status:@"macOS could not open the game. Check the installation and try again." error:YES];
-            });
-        }];
+    // Replace this process image. Unity must own a fresh NSApplication and
+    // opening this bundle through Launch Services would activate this panel.
+    NSURL *executable = NSBundle.mainBundle.executableURL;
+    const char *path = executable.fileSystemRepresentation;
+    if (path) {
+        char *const arguments[] = {(char *)path, FOY_DIRECT_ARG, NULL};
+        execv(path, arguments);
+        perror("FOY: restarting the player");
+    }
+    [self status:@"macOS could not start the game. Check the installation and try again." error:YES];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
@@ -195,15 +189,3 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return YES; }
 @end
-
-int main(void) {
-    @autoreleasepool {
-        __attribute__((objc_precise_lifetime)) Launcher *delegate = [Launcher new];
-        delegate.preview = [NSProcessInfo.processInfo.arguments containsObject:@"--preview"];
-        NSApplication *app = NSApplication.sharedApplication;
-        app.delegate = delegate;
-        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
-        [app run];
-    }
-    return 0;
-}

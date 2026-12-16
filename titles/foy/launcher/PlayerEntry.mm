@@ -3,6 +3,10 @@
 #import "HangReports.h"
 #import "ManagedFrames.h"
 #import "SteamStartup.h"
+#ifdef FOY_EMBEDDED_LAUNCHER
+#import "Launcher.h"
+#include <vector>
+#endif
 #include <atomic>
 #include <climits>
 #include <fcntl.h>
@@ -90,7 +94,7 @@ static bool LoadOptions() {
     }
 }
 
-int main(int argc, const char *argv[]) {
+static int RunPlayer(int argc, const char *argv[]) {
     @autoreleasepool {
         if (ProductionPlayer()) {
             if (!HasAppID()) {
@@ -117,4 +121,23 @@ int main(int argc, const char *argv[]) {
     args[argc + 1] = "1";
     args[argc + 2] = nullptr;
     return PlayerMain(argc + 2, args.get());
+}
+
+int main(int argc, const char *argv[]) {
+#ifdef FOY_EMBEDDED_LAUNCHER
+    if (argc > 1 && !strcmp(argv[1], FOY_DIRECT_ARG)) {
+        // Keep argv[0], the user's original arguments and the terminating
+        // null intact. Never expose the private launch selector to Unity.
+        std::vector<const char *> player(argv, argv + argc + 1);
+        player.erase(player.begin() + 1);
+        return RunPlayer(argc - 1, player.data());
+    }
+    // Finder launches without arguments (older systems may add a PSN).
+    // Explicit Unity arguments, such as batch mode, always go to the player.
+    if (argc == 1 || (argc == 2 && !strncmp(argv[1], "-psn_", 5)))
+        return FOYRunLauncher(NO);
+    if (argc == 2 && !strcmp(argv[1], "--foy-preview"))
+        return FOYRunLauncher(YES);
+#endif
+    return RunPlayer(argc, argv);
 }

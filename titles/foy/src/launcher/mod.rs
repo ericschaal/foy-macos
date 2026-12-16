@@ -1,4 +1,4 @@
-//! Build the native bridge and optional launcher into a private staging tree.
+//! Link the player entry and optional launcher into one executable.
 //! AppKit and Unity are linked here. Only the headless fixtures run at build time.
 mod fixtures;
 
@@ -10,13 +10,13 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use object::{Architecture, Object, ObjectKind, macho::PLATFORM_MACOS, read::macho::MachOFile64};
-use serde_json::json;
 use unity_packager::{copy, run, sign, verify_signature};
 
 use crate::source::{EXECUTABLE, IDENTIFIER, PRODUCT, STEAM_ID};
 
 const PROGRESS: &str = "FOYShaderProgress";
-const LAUNCHER: &str = "FOYLauncher";
+pub const EMBEDDED_KEY: &str = "FOYEmbeddedLauncher";
+pub const PLAY_ARGUMENT: &str = "--foy-play";
 const APPKIT: &[&str] = &["AppKit", "Foundation"];
 const UNITY: &str = "@executable_path/../Frameworks/UnityPlayer.dylib";
 const EXPORTS: &[&str] = &[
@@ -62,10 +62,10 @@ fn compile(mut cmd: Command, binary: &Path, frameworks: &[&str]) -> Result<()> {
         cmd.arg("-framework").arg(framework);
     }
     run(cmd.arg("-o").arg(binary))?;
-    check_executable(binary, false)
+    check_executable(binary, None)
 }
 
-fn check_executable(path: &Path, player: bool) -> Result<()> {
+fn check_executable(path: &Path, player: Option<bool>) -> Result<()> {
     let bytes = fs::read(path)?;
     let file = MachOFile64::<object::LittleEndian>::parse(bytes.as_slice())?;
     let version = file
@@ -79,8 +79,12 @@ fn check_executable(path: &Path, player: bool) -> Result<()> {
         "expected an arm64 macOS 11 executable at {}",
         path.display()
     );
-    if player {
+    if let Some(embedded) = player {
         let exports = file.exports()?;
+        ensure!(
+            exports.iter().any(|e| e.name() == b"_FOYRunLauncher") == embedded,
+            "launcher export differs from the requested player layout"
+        );
         for name in EXPORTS {
             ensure!(
                 exports.iter().any(|e| e.name() == name.as_bytes()),
@@ -97,24 +101,35 @@ fn check_executable(path: &Path, player: bool) -> Result<()> {
     Ok(())
 }
 
-fn compile_player(root: &Path, binary: &Path, player: &Path, steam: &str) -> Result<()> {
-    let mut cmd = compiler(
-        root,
-        &[
-            "ReadSettings.m",
-            "PlayerEntry.mm",
-            steam,
-            "Preparation.m",
-            "PreparationStore.m",
-            "HangReports.m",
-            "ManagedFrames.m",
-        ],
-    );
+fn compile_player(
+    root: &Path,
+    binary: &Path,
+    player: &Path,
+    id: &str,
+    providers: &[&str],
+    embedded: bool,
+) -> Result<()> {
+    let mut files = vec![
+        "ReadSettings.m",
+        "PlayerEntry.mm",
+        "Preparation.m",
+        "PreparationStore.m",
+        "HangReports.m",
+        "ManagedFrames.m",
+    ];
+    files.extend_from_slice(providers);
+    if embedded {
+        files.extend(["Settings.m", "Launcher.m"]);
+    }
+    let mut cmd = compiler_for(root, &files, id);
+    if embedded {
+        cmd.arg("-DFOY_EMBEDDED_LAUNCHER=1");
+    }
     cmd.arg(player).args(["-lc++", "-Wl,-export_dynamic"]);
     compile(cmd, binary, &["Foundation", "Metal", "AppKit"])
 }
 
-pub fn entry(root: &Path, contents: &Path) -> Result<()> {
+pub fn entry(root: &Path, contents: &Path, embedded: bool) -> Result<()> {
     let unity = contents.join("Frameworks/UnityPlayer.dylib");
     ensure!(
         unity.symlink_metadata()?.is_file(),
@@ -122,7 +137,7 @@ pub fn entry(root: &Path, contents: &Path) -> Result<()> {
     );
     let scratch = tempfile::tempdir()?;
     let work = scratch.path();
-    fixtures::entry(root, work).context("player startup and Steam error handling")?;
+    fixtures::entry(root, work, embedded).context("player startup and Steam error handling")?;
     fixtures::helpers(root, work).context("shader preparation and hang reporting")?;
 
     // Run the signed helper in isolation. Launching it from a partially
@@ -137,47 +152,12 @@ pub fn entry(root: &Path, contents: &Path) -> Result<()> {
     verify_signature(&destination)?;
 
     let binary = work.join(EXECUTABLE);
-    compile_player(root, &binary, &unity, "SteamStartup.m")?;
-    check_executable(&binary, true)?;
+    let mut providers = vec!["SteamStartup.m"];
+    if embedded {
+        fixtures::settings(root, work).context("launcher settings")?;
+        providers.push("LauncherApp.m");
+    }
+    compile_player(root, &binary, &unity, IDENTIFIER, &providers, embedded)?;
+    check_executable(&binary, Some(embedded))?;
     copy(&binary, &contents.join("MacOS").join(EXECUTABLE))
-}
-
-pub fn build(root: &Path, app: &Path, icon: &Path) -> Result<()> {
-    let scratch = tempfile::tempdir()?;
-    fixtures::settings(root, scratch.path()).context("launcher settings")?;
-    fs::create_dir(app)?;
-    let contents = app.join("Contents");
-    let binary = contents.join("MacOS").join(LAUNCHER);
-    fs::create_dir_all(contents.join("MacOS"))?;
-    compile(
-        compiler(
-            root,
-            &[
-                "ReadSettings.m",
-                "Settings.m",
-                "Launcher.m",
-                "SteamStartup.m",
-            ],
-        ),
-        &binary,
-        &["Foundation", "AppKit"],
-    )?;
-    copy(icon, &contents.join("Resources/PlayerIcon.icns"))?;
-    plist::to_file_xml(
-        contents.join("Info.plist"),
-        &json!({
-            "CFBundleExecutable": LAUNCHER,
-            "CFBundleIdentifier": "local.foy.launcher",
-            "CFBundleName": "FOY Launcher",
-            "CFBundlePackageType": "APPL",
-            "CFBundleIconFile": "PlayerIcon.icns",
-            "CFBundleVersion": "4",
-            "CFBundleShortVersionString": "1.2.0",
-            "NSPrincipalClass": "NSApplication",
-            "NSHighResolutionCapable": true,
-            "LSMinimumSystemVersion": "11.0"
-        }),
-    )?;
-    sign(app)?;
-    verify_signature(app)
 }

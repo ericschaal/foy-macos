@@ -48,7 +48,7 @@ struct Cli {
 
 #[derive(Args, Default)]
 struct Destination {
-    /// Directory holding the game, launcher and sidecars (default: out).
+    /// Directory holding the game and its sidecars (default: out).
     #[arg(long, short)]
     output: Option<PathBuf>,
 }
@@ -92,10 +92,11 @@ enum Action {
         #[command(flatten)]
         overrides: options::Overrides,
     },
-    /// Open the converted player or its optional launcher.
+    /// Start Unity directly or show the optional launcher.
     Play {
         #[command(flatten)]
         dest: Destination,
+        /// Open the settings panel before playing.
         #[arg(long, conflicts_with = "prepare_shaders")]
         launcher: bool,
         /// Force a full shader preparation pass on this launch.

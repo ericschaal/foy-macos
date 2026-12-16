@@ -3,7 +3,7 @@ use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use rustix::fs::{Mode, OFlags, open};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use unity_packager::verify_signature;
@@ -16,9 +16,42 @@ use crate::{
     source::{EXECUTABLE, IDENTIFIER, PRODUCT, STEAM_ID},
 };
 
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Launcher {
+    None,
+    Embedded,
+    Separate,
+}
+
+impl Launcher {
+    pub fn enabled(self) -> bool {
+        self != Self::None
+    }
+
+    fn detect(plist: &plist::Dictionary, embedded: Option<bool>, separate: bool) -> Result<Self> {
+        let declared = plist
+            .get(crate::launcher::EMBEDDED_KEY)
+            .map(|v| v.as_boolean().context("invalid launcher flag"))
+            .transpose()?;
+        ensure!(
+            declared == embedded,
+            "launcher differs from the signed player"
+        );
+        // Only earlier releases lack the flag. Never adopt a second bundle
+        // that is unrelated to a new single-app installation.
+        match (embedded, separate) {
+            (None, true) => Ok(Self::Separate),
+            (Some(true), false) => Ok(Self::Embedded),
+            (None | Some(false), false) => Ok(Self::None),
+            (Some(_), true) => anyhow::bail!("unexpected second launcher beside this player"),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Installed {
-    pub launcher: bool,
+    pub launcher: Launcher,
     pub controls: Vec<String>,
     pub legacy: bool,
     pub memory: String,
@@ -34,6 +67,7 @@ struct Report {
     converter: Option<String>,
     schema: Option<u32>,
     memory: Option<String>,
+    embedded_launcher: Option<bool>,
     fixes: Option<Fixes>,
     #[serde(default)]
     settings: Value,
@@ -113,9 +147,9 @@ pub fn installed(dir: &Path, signed: bool) -> Result<Option<Installed>> {
         }
     }
 
-    let launcher = names.contains(&LAUNCHER);
-    bundle(&dir.join(APP), IDENTIFIER, EXECUTABLE, signed)?;
-    if launcher {
+    let player = bundle(&dir.join(APP), IDENTIFIER, EXECUTABLE, signed)?;
+    let launcher = Launcher::detect(&player, report.embedded_launcher, names.contains(&LAUNCHER))?;
+    if launcher == Launcher::Separate {
         bundle(
             &dir.join(LAUNCHER),
             "local.foy.launcher",
@@ -197,7 +231,7 @@ pub(super) fn regular(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn bundle(app: &Path, id: &str, name: &str, signed: bool) -> Result<()> {
+fn bundle(app: &Path, id: &str, name: &str, signed: bool) -> Result<plist::Dictionary> {
     let contents = app.join("Contents");
     let bin = contents.join("MacOS");
     for dir in [app, &contents, &bin] {
@@ -207,7 +241,7 @@ fn bundle(app: &Path, id: &str, name: &str, signed: bool) -> Result<()> {
         &contents.join("Info.plist"),
         1024 * 1024,
     )?))?;
-    let info = plist.as_dictionary().context("missing bundle metadata")?;
+    let info = plist.into_dictionary().context("missing bundle metadata")?;
     let executable = bin.join(name).symlink_metadata()?;
     ensure!(
         info.get("CFBundleIdentifier")
@@ -227,5 +261,5 @@ fn bundle(app: &Path, id: &str, name: &str, signed: bool) -> Result<()> {
     if signed {
         verify_signature(app)?;
     }
-    Ok(())
+    Ok(info)
 }

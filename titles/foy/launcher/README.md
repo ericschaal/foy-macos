@@ -1,9 +1,15 @@
 # FOY Launcher
 
-Include this companion with `./foy convert "/path/to/Windows install" --launcher`.
-Sign in to Steam, then open **FOY Launcher** in Finder or run
-`./foy play --launcher`. Keep the launcher beside the game, `manifest.json`
-and `steam_appid.txt`.
+Build with `./foy convert "/path/to/Windows install" --launcher`.
+Sign in to Steam, then open **Survival Fountain of Youth** in Finder
+or run `./foy play --launcher`. The settings panel and the game share one
+signed ARM64 executable. Use `./foy play` to skip the panel. Both launch
+paths read the same settings.
+
+A fresh build omits the panel unless you request it. Rebuilding an older
+two-app installation embeds the launcher automatically and keeps both
+previous apps together for rollback. Use `--no-launcher` during conversion
+to build only the player. The CLI settings commands work with either build.
 
 Under **Anti-aliasing**, choose **Use game setting** to follow the
 in-game menu. Choose **TAA** to keep temporal
@@ -11,19 +17,17 @@ anti-aliasing active through graphics preset changes. **FXAA**, **SMAA**
 and **Off** are also available. With an [override](../packages/postprocessing/README.md)
 active, the menu can still show the game's saved value.
 
-Launcher 1.2.0 adds **TAA (shared color, preview)** when the converted
+The panel offers **TAA (shared color, preview)** when the converted
 player reports support. It keeps TAA across preset changes and can reuse
 the [HDR history output](../packages/postprocessing/README.md#shared-temporal-color).
-Select **TAA** for the original two-output path. Replacing the launcher
-alone cannot enable shared color on an older conversion.
+Select **TAA** for the original two-output path.
 
 Both checkboxes are off by default. **Warm up shaders** can move some
 first-use work to startup. **Save local hang reports** can capture a stack
 sample if the game stops responding. Either can be used with any AA choice.
 If an option is unavailable, update the game with the converter.
 
-**Play** checks for the Steam client, saves your choices and opens the game
-through Launch Services.
+**Play** checks for the Steam client, saves your choices and starts Unity.
 **Save** records them for the next launch. **Restore Defaults** saves
 **Use game setting** and unchecks both options. The game controls graphics
 presets, resolution and window mode.
@@ -50,7 +54,7 @@ installation. The launcher never writes inside a game bundle or profile.
 
 ## When Steam is closed
 
-Launcher 1.1 and later keep your selections on screen and leave the settings file
+The panel keeps your selections on screen and leaves the settings file
 alone if it cannot find the running Mac client. Choose **Open Steam**,
 sign in and wait for your Library, then click **Play** again here.
 **Cancel** keeps the launcher open. You can use **Save** without Steam.
@@ -60,11 +64,8 @@ The [startup check](SteamStartup.m) looks for the running Mac application.
 Steamworks handles account and license checks. The button opens the
 client without asking Steam to launch the Windows game.
 
-To upgrade an existing installation with the same settings format, close
-the launcher and replace only `FOY Launcher.app` beside the game. This
-adds the early warning when using the launcher. New conversions also
-check before starting Unity from Finder or the CLI. If Steamworks
-initialization later fails, the player explains the error once before
+The player also checks Steam before starting Unity from the CLI or Finder.
+If Steamworks initialization later fails, the player explains the error once before
 the game's normal shutdown. Batch, no-graphics and silent-crash launches
 write to standard error without showing a dialog. See the
 [Steam integration notes](../packages/steam/README.md#live-checks).
@@ -72,12 +73,23 @@ write to standard error without showing a dialog. See the
 ### Moving the game to another Mac
 
 Copy the contents of the [conversion folder](../../../README.md#verify-update-and-recover)
-together. Launcher 1.1.1 identifies a missing or invalid `steam_appid.txt`
+together. The launcher identifies a missing or invalid `steam_appid.txt`
 by name. Restore that file from the same conversion beside the game and
 click **Retry** or **Play**. The launcher leaves the file untouched.
-Newly converted players also explain this problem when opened directly
-in Finder. Replacing just the launcher leaves an older player's own
-startup behavior unchanged.
+Direct launches also check the app ID.
+
+## One executable
+
+The [native entry point](PlayerEntry.mm) selects the panel for launches
+without arguments, including a Finder process serial number. **Play** calls
+`execv` on the same executable with `--foy-play`. This replaces the AppKit
+session, keeping the process ID and giving Unity a fresh application loop.
+It also avoids asking macOS to reopen an already running bundle.
+
+The CLI uses that flag for direct play. The entry point removes it before
+calling `PlayerMain`. Explicit game arguments, including batch mode and
+multiplayer launch arguments, bypass the panel. The separate progress
+helper inside the bundle stays responsive while Unity prepares shaders.
 
 ## First launch preparation
 
@@ -207,15 +219,17 @@ In a logged-in macOS session, `make test-ui` runs the
 [offscreen panel and progress tests](../src/launcher/fixtures/ui.rs).
 They use temporary signed bundles and a private home folder. The panel
 exercises every AA choice, Restore Defaults, Save, and Play after both
-a missing Steam client and a missing app ID. The test intercepts the
-request to open the player. The progress host checks completion in batch mode.
+a missing Steam client and a missing app ID. The test follows Play through
+the same executable and checks the process ID, saved options and arguments
+at a substitute Unity entry point. The progress host checks completion in
+batch mode.
 
-After `./foy convert --launcher`, the installed launcher can display a
+After `./foy convert --launcher`, the signed game can display a
 disabled preview for four seconds without reading your settings or starting
 the game.
 
 ```sh
-"out/FOY Launcher.app/Contents/MacOS/FOYLauncher" --preview
+"out/Survival Fountain of Youth.app/Contents/MacOS/FountainOfYouth" --foy-preview
 ```
 
 For manual tests of Steam sign-in, progress and settings persistence see the

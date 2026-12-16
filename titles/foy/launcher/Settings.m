@@ -69,14 +69,14 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
 // rename use that same descriptor. Never replace a file edited since loading.
 - (NSString *)access:(NSDictionary *)pending {
     int dir = FOYOpenDirectory(AT_FDCWD, _directory.fileSystemRepresentation);
-    if (dir < 0) return @"Keep the launcher in the folder containing the game.";
+    if (dir < 0) return @"Could not open the game folder.";
     @try {
         if (flock(dir, LOCK_EX | LOCK_NB)) return @"The game folder is busy. Try again shortly.";
         struct stat transaction;
         if (!fstatat(dir, ".foy-transaction.json", &transaction, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
             return @"Finish the interrupted upgrade with the converter, then reopen the launcher.";
         NSArray *controls;
-        if (!Playable(dir, &controls)) return @"Keep the launcher beside the game and manifest.json.";
+        if (!Playable(dir, &controls)) return @"Keep the game beside its original manifest.json.";
         if (!FOYValidSteamID(dir, NULL))
             return @"Restore steam_appid.txt from the conversion folder beside the game, then retry.";
         BOOL missing;

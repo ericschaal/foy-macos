@@ -2,10 +2,10 @@
 
 `foy` converts a local Windows Steam installation into a native ARM64 macOS
 app. The [Rust compiler and packager](compiler/README.md) run the complete
-conversion without Python. The optional [Mac launcher](titles/foy/launcher/README.md) can keep temporal
-anti-aliasing enabled across preset changes, prepare shaders on first launch
-and save local hang reports.
-Finder and the CLI can start the game directly.
+conversion without Python. The optional [settings panel](titles/foy/launcher/README.md)
+shares the game's executable. It can keep temporal anti-aliasing enabled
+across preset changes, prepare shaders on first launch and save local hang
+reports.
 
 **Supported input** is Steam build `26728037`, Unity `2022.3.7f1`, Photon
 `Coop_1842`. The converter checks the original files and leaves them in place.
@@ -37,7 +37,7 @@ Windows install/
 
 The second command builds the game without starting it. Sign in to the Mac
 Steam client with an account that owns the game before using the third command.
-Use the local app or launcher. Steam's Play button tries the publisher's
+Use the local app. Steam's Play button tries the publisher's
 Windows launch configuration and reports “Invalid platform” on macOS.
 
 If **Open Steam to play** appears, choose **Open Steam**, sign in and wait
@@ -50,8 +50,11 @@ builds took 45–55 seconds to reach Unity on an M5 Pro, before the optional
 shader progress window could appear. The next two launches of the compact
 build reached Unity in under a second.
 
-* Omit `--launcher` on a new conversion for a game-only installation. Use
-  `./foy play` or open `out/Survival Fountain of Youth.app` in Finder.
+* The converter produces one `out/Survival Fountain of Youth.app`. With
+  `--launcher`, opening it in Finder shows settings first. Click **Play**
+  to start Unity. `./foy play --launcher` also shows the panel.
+* `./foy play` starts the game directly, with your saved settings.
+  Omit `--launcher` on a new conversion to skip the panel in Finder too.
 * With the input under `game/`, simply run `./foy convert`. Alternatively set
   `FOY_GAME_DIR`. An explicit path takes precedence. `./build.sh` forwards
   its arguments to `./foy convert`.
@@ -198,7 +201,7 @@ upload buffer. A fresh conversion uses the game's budgets. The compact
 player still [peaked at 6.85–6.86 GiB](diagnostics/README.md#compact-memory-measurements)
 on a 48 GB M5 Pro at 720p Low. Allow room for macOS and Steam.
 
-The ARM64 game and launcher target macOS 11. Playing online also requires
+The ARM64 executable targets macOS 11. Playing online also requires
 a macOS release supported by your Steam client.
 
 ## Verify, update and recover
@@ -225,15 +228,16 @@ Each command supports `--json`. Progress goes to stderr. Exit codes are 0
 for success, 1 for a failed check or operation and 2 for invalid arguments.
 Use `./foy COMMAND --help` for flags.
 
-Keep the game, optional `FOY Launcher.app`, `steam_appid.txt`, `manifest.json`,
-`foy-checks.json` and `foy-fixes.json` together in their own folder.
-Keep that folder writable for the launcher. The generated apps use local
-ad-hoc signatures. No game files, converted apps or user data belong in Git.
+Keep the app, `steam_appid.txt`, `manifest.json`, `foy-checks.json`
+and `foy-fixes.json` together in a writable folder. The converter signs
+the app locally with an ad-hoc signature. No game files, converted apps or user data belong in Git.
 
 * Rerun `convert` to update. The previous launcher choice, memory budget,
   AA override, shader warmup and hang reporting choices carry forward.
-  Use `--no-launcher` to remove the launcher on the next conversion.
-  `--reset` restores the default runtime settings.
+  If the current build has a separate `FOY Launcher.app`, the next
+  conversion embeds the panel and moves both old apps into the backup.
+  Use `--no-launcher` to omit the panel. `--reset` restores the default
+  runtime settings.
   An upgrade from the early display launcher preserves its AA choice and
   leaves the old screen settings in the backup.
 * The installer preserves the previous build in a hidden `.foy-backup-*`

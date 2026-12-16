@@ -17,7 +17,7 @@ use walkdir::WalkDir;
 
 use crate::{
     convert::{self, CATALOG, PREFIX, PROGRESS},
-    packages, player,
+    packages, player, publish,
     source::{self, BUILD, EXECUTABLE, IDENTIFIER, PHOTON, PRODUCT, STEAM_ID, UNITY},
 };
 
@@ -246,12 +246,14 @@ fn catalogue(app: &Bundle, manifest: &Value) -> Result<()> {
 pub fn application(dir: &Path, source: &Installation, gpu_root: Option<&Path>) -> Result<Value> {
     ensure!(source.summary.hashes, "source verification required");
     let dir = dir.canonicalize()?;
-    let app = Bundle::at(&dir.join(format!("{PRODUCT}.app")));
+    let current = publish::installed(&dir, false)?.context("no playable conversion")?;
+    current.settings.validate_for(&current.controls)?;
+    let app = Bundle::at(&dir.join(publish::APP));
     eprintln!("Verifying signatures, arm64 deployment targets and co-op data");
     verify_signature(&app.app)?;
     let binaries = audit_binaries(&app.contents, EXECUTABLE)?;
-    let launcher = dir.join("FOY Launcher.app");
-    if launcher.try_exists()? {
+    if current.launcher == publish::Launcher::Separate {
+        let launcher = dir.join(publish::LAUNCHER);
         verify_signature(&launcher)?;
         audit_binaries(&launcher.join("Contents"), "FOYLauncher")?;
     }
@@ -344,7 +346,8 @@ pub fn application(dir: &Path, source: &Installation, gpu_root: Option<&Path>) -
         None => Value::Null,
     };
     Ok(json!({
-        "format":1, "verified":true, "launcher":launcher.exists(), "hardware":hardware,
+        "format":1, "verified":true, "launcher":current.launcher.enabled(),
+        "launcher_mode": current.launcher, "hardware":hardware,
         "manifest_sha256":sha256(&manifest_file)?, "source":source.summary,
         "data_files":checked,"crossplay":crossplay,"binaries":binaries,
         "warmup_rows":report["warmup"]["rows"],"shaders":shaders,

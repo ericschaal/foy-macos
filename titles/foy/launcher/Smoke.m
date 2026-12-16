@@ -1,5 +1,7 @@
 // Test-only launcher panel with a disposable player identity.
+#import "Launcher.h"
 #import "Settings.h"
+#include <unistd.h>
 
 static NSURL *Fixture(void) {
     NSURL *directory = NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent;
@@ -18,7 +20,18 @@ static NSURL *Fixture(void) {
 static BOOL clientRunning;
 static int prompts;
 
-BOOL FOYSteamRunning(void) { return clientRunning; }
+static NSURL *SmokeMarker(void) {
+    return [Fixture() URLByAppendingPathComponent:@".foy-test-only"];
+}
+
+BOOL FOYSteamRunning(void) {
+    if ([NSProcessInfo.processInfo.arguments containsObject:@FOY_DIRECT_ARG]) {
+        NSString *pid = [NSString stringWithContentsOfURL:SmokeMarker() encoding:NSUTF8StringEncoding error:nil];
+        CHECK([pid isEqual:@(getpid()).stringValue]);
+        return YES;
+    }
+    return clientRunning;
+}
 
 void FOYShowSteamProblem(FOYSteamProblem problem) {
     CHECK(problem == FOYSteamNeededByLauncher);
@@ -102,31 +115,21 @@ static void Exercise(void) {
             [((NSTextField *)child).stringValue containsString:@"steam_appid.txt"]) explained = YES;
     CHECK(explained && [original writeToURL:appID options:NSDataWritingWithoutOverwriting error:nil]);
     CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
+    CHECK([@(getpid()).stringValue writeToURL:SmokeMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil]);
     [buttons[@"Play"] performClick:nil];
+    CHECK(NO); // A successful exec replaces this process image.
 }
 
-#define main LauncherMain
-#import "Launcher.m"
-#undef main
-
-@interface TestLauncher : Launcher
-@property int launches;
-@end
-@implementation TestLauncher
-- (void)openPlayer:(NSURL *)player {
-    CHECK([player.lastPathComponent isEqual:FOY_NAME @".app"]);
-    _launches++;
-}
-@end
-
-int main(void) {
+// Only the application loop is replaced. The real panel's Play action
+// re-enters the signed executable and reaches the stand-in PlayerMain.
+int FOYRunLauncher(BOOL preview) {
     @autoreleasepool {
+        CHECK(!preview && [NSData dataWithContentsOfURL:SmokeMarker()].length == 0);
         [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        TestLauncher *test = [TestLauncher new];
-        NSWindow *window = [test buildWindow];
+        FOYLauncher *panel = [FOYLauncher new];
+        NSWindow *window = [panel buildWindow];
         CHECK(!window.visible);
         Exercise();
-        CHECK(!window.visible && prompts == 1 && test.launches == 1);
+        return 1;
     }
-    return 0;
 }

@@ -30,7 +30,9 @@ fn native_startup_contract() -> Result<()> {
         .canonicalize()?;
     let scratch = tempfile::tempdir()?;
     let work = scratch.path();
-    entry(&root, work)?;
+    entry(&root, work, false)?;
+    let panel = tempfile::tempdir()?;
+    entry(&root, panel.path(), true)?;
     helpers(&root, work)?;
     settings(&root, work)
 }
@@ -148,7 +150,7 @@ const LIMIT: &str = "-max-async-pso-job-count";
 const ORIGINAL: i32 = 41;
 const APPENDED: i32 = 42;
 
-pub(super) fn entry(root: &Path, work: &Path) -> Result<()> {
+pub(super) fn entry(root: &Path, work: &Path, embedded: bool) -> Result<()> {
     let app = work.join("Player fixture.app/Contents");
     let binary = app.join("MacOS/IslandView");
     fs::create_dir_all(app.join("MacOS"))?;
@@ -161,11 +163,17 @@ pub(super) fn entry(root: &Path, work: &Path) -> Result<()> {
         )
     };
     identity("local.foy.entry-test")?;
+    let mut providers = vec!["SteamFixture.m"];
+    if embedded {
+        providers.push("LauncherApp.m");
+    }
     compile_player(
         root,
         &binary,
         &super::sources(root).join("EntryFixture.cpp"),
-        "SteamFixture.m",
+        IDENTIFIER,
+        &providers,
+        embedded,
     )?;
     let cwd = work.join("unrelated");
     fs::create_dir(&cwd)?;
@@ -177,6 +185,7 @@ pub(super) fn entry(root: &Path, work: &Path) -> Result<()> {
             Command::new(&binary)
                 .current_dir(&cwd)
                 .arg0("caller-supplied argv0")
+                .args(embedded.then_some(super::PLAY_ARGUMENT))
                 .args(args),
         )?;
         ensure!(
@@ -242,10 +251,10 @@ pub(super) fn entry(root: &Path, work: &Path) -> Result<()> {
     fs::write(&sidecar, format!("{ON:4096}"))?;
     arguments(APPENDED, &["-screen-width", "1280"])?;
     identity(IDENTIFIER)?;
-    steam(&binary, work, &cwd)
+    steam(&binary, work, &cwd, embedded)
 }
 
-fn steam(binary: &Path, work: &Path, cwd: &Path) -> Result<()> {
+fn steam(binary: &Path, work: &Path, cwd: &Path, embedded: bool) -> Result<()> {
     const EX_CONFIG: i32 = 78;
     const EX_UNAVAILABLE: i32 = 69;
     let case = |args: &[&str],
@@ -255,7 +264,11 @@ fn steam(binary: &Path, work: &Path, cwd: &Path) -> Result<()> {
                 prompt: &str|
      -> Result<()> {
         let mut cmd = Command::new(binary);
-        cmd.current_dir(cwd).env_remove("SteamAppId").args(args);
+        cmd.current_dir(cwd).env_remove("SteamAppId");
+        if embedded && args.is_empty() {
+            cmd.arg(super::PLAY_ARGUMENT);
+        }
+        cmd.args(args);
         if let Some(id) = client_id {
             cmd.env("SteamAppId", id);
         }

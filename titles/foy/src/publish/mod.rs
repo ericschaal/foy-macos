@@ -23,9 +23,10 @@ use tempfile::{Builder, TempDir};
 use walkdir::WalkDir;
 
 use crate::{options::FILE, source::EXECUTABLE};
-pub use install::{Installed, installed};
+pub use install::{Installed, Launcher, installed};
 
 pub const APP: &str = "Survival Fountain of Youth.app";
+// Managed only for upgrades and rollback from earlier two-app conversions.
 pub const LAUNCHER: &str = "FOY Launcher.app";
 const MANIFEST: &str = "manifest.json";
 const ID_FILE: &str = "steam_appid.txt";

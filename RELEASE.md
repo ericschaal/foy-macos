@@ -48,12 +48,15 @@ make -C compiler test-gpu
 ```
 
 1. Inspect `foy-checks.json`. Check `crossplay`, `binaries`, `hardware`
-   and `shaders`. Run `verify --gpu` on the target Mac too. The build
+   and `shaders`. Confirm `launcher_mode` is `embedded` and only one
+   app is present at the top level. Use `./foy play --launcher` and Finder
+   to open the panel. Use `./foy play` to skip it. Pass the same `-o` to
+   each CLI command. Run `verify --gpu` on the target Mac too. The build
    machine’s device report only establishes results for that machine.
    The offline co-op audit should report `network_tested: false`.
 2. With Steam closed on a test Mac, change a launcher option and click
    **Play**. Confirm that the prompt preserves the selection without
-   writing to disk. Check a direct Finder launch too. Choose **Open Steam**,
+   writing to disk. Check a direct CLI launch too. Choose **Open Steam**,
    sign in, then retry from the launcher and confirm the game reaches the menu.
    On this disposable installation, change a launcher setting and reopen it.
    Reconvert without new options. Confirm the previous preferences and
@@ -81,6 +84,8 @@ make -C compiler test-gpu
 `./foy test` runs the Rust workspace checks, including tests for interrupted
 installation, rollback, profile handling and input validation. Native
 fixtures use temporary applications with a substitute Unity entry point.
+`make test-ui` checks the same-process launcher handoff and signed rollback
+across the separate, embedded and game-only layouts.
 With a project-local `game/` and a populated default cache,
 `make test-app` builds an isolated, signed player using the
 actual inputs and checks its contents. It does not need Steam.
