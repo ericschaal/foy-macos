@@ -4,7 +4,7 @@ export SDKROOT ?= $(shell xcrun --sdk macosx --show-sdk-path)
 export CARGO_TARGET_DIR := $(CURDIR)/target
 JOBS ?= 4
 
-.PHONY: all tools cli test test-native test-gpu test-runtime source
+.PHONY: all tools cli test test-native test-gpu test-runtime test-source source
 all: tools cli
 
 tools:
@@ -32,11 +32,21 @@ test-native: all
 test-runtime:
 	cargo test -p unity-packager --locked --release --lib runtime::tests::offline_player -- --ignored
 
+# Use the committed archive in a clean path outside the development tree.
+test-source: source
+	@set -eu; \
+	kit="$$(git rev-parse --show-toplevel)/dist/unity-mac-$$(git rev-parse --short HEAD).tar.gz"; \
+	work=$$(mktemp -d "$${TMPDIR:-/tmp}/unity-mac.XXXXXXXX"); \
+	trap 'rm -rf -- "$$work"' EXIT; \
+	tar -xzf "$$kit" -C "$$work"; \
+	$(MAKE) -C "$$work" test; \
+	$(MAKE) -C "$$work" test-native
+
 source:
-	sh export.sh unity-mac Cargo.toml Cargo.lock CMakeLists.txt Makefile export.sh \
+	sh export.sh unity-mac .gitignore Cargo.toml Cargo.lock CMakeLists.txt Makefile export.sh \
 		crates/core/src/lib.rs crates/cli/src/main.rs crates/unity/src/lib.rs \
 		crates/packager/src/lib.rs runtime/2022.3.7f1.json runtime/2022.3.7f1-mono.json \
-		graphics/translate.cpp graphics/check.m graphics/links.m graphics/metal_entry.h \
+		graphics/translate.cpp graphics/check.m graphics/links.m graphics/metal_entry.h graphics/metal_source.h \
 		graphics/tests/sampler_readback.m graphics/tests/storage_readback.mm \
 		vendor/hlslcc/license.txt notices/MetalPort-MIT.txt notices/MetalPort-upstream.md \
 		notices/shaderconv-LICENSE.txt

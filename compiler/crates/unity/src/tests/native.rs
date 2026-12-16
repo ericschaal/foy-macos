@@ -202,7 +202,7 @@ fn invoke(root: &Path, args: &[&str]) -> Result<serde_json::Value> {
 }
 
 #[test]
-#[ignore = "make test-native builds and exercises the C++ translators"]
+#[ignore = "make test-native builds and exercises the isolated HLSLcc worker"]
 fn converts_a_read_only_installation_without_external_interpreters() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().canonicalize()?;

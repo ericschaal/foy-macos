@@ -1,5 +1,5 @@
 //! Construct stripped D3D11 compute reflection from Unity's typed kernel records.
-//! Based on the MIT-licensed MetalPort compute adapter (see compiler/README.md).
+//! Based on the MIT-licensed MetalPort compute adapter (see the workspace README).
 mod check;
 mod pack;
 pub use check::Check;

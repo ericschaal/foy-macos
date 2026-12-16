@@ -76,6 +76,9 @@ descriptor and inventory. Each pair has a separate cache key.
 
 ## Tests
 
+* In a Git checkout, `make test-source` exports the committed framework and
+  runs `test` and `test-native` from an isolated temporary directory. This
+  catches build inputs accidentally left outside the kit.
 * `make test` runs formatting, Clippy, workspace tests and Rust examples.
 * `UNITY_MAC_CACHE=/absolute/path/to/cache make test-runtime` checks the
   pinned player and managed libraries offline, using a populated cache.

@@ -15,9 +15,9 @@ tar -tzf "$work/source.tar.gz" > "$work/list"
 for source do
     grep -Fqx "$source" "$work/list" || { echo "Missing $source" >&2; exit 1; }
 done
-if grep -Ei -e '(^|/)(game|target|\.build|\.venv|experiments|converter|[^/]*\.app)/' \
-    -e '(^|/)(requirements[^/]*\.txt|pyproject\.toml|python-[^/]+\.txt|uv\.lock)$|\.py[coiwz]?$' \
-    -e '\.(exe|dll|pkg|dylib|assets|resS|resource|metal|metallib|dxbc|sav|log)$' "$work/list"; then
+if grep -Ei -e '(^|/)(game|out|ports|target|dist|\.build|\.venv|experiments|converter|[^/]*(_Data|\.app|\.bundle|\.shaderpack))/' \
+    -e '(^|/)(requirements[^/]*\.txt|pyproject\.toml|python-[^/]+\.txt|uv\.lock)$|\.py[cdoiwz]?$' \
+    -e '\.(exe|dll|pdb|pkg|dylib|assets|resS|resource|metal|metallib|air|dxbc|bundle|unity3d|unitypackage|sav|log)$' "$work/list"; then
     echo "Unexpected files in the native source archive" >&2
     exit 1
 fi

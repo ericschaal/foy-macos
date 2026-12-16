@@ -1,5 +1,5 @@
 //! Unity's per-renderer LZ4 segments, program records and Metal headers.
-//! Format references and notices are listed in compiler/README.md.
+//! Format references and notices are listed in the workspace README.
 use crate::schema::Shader;
 use anyhow::{Context, Result, ensure};
 use binrw::{BinReaderExt, BinWriterExt, binrw};

@@ -1,3 +1,27 @@
 /target/
 /dist/
+# Inputs, caches and generated apps in a standalone checkout
+/.build/
+/game/
+/ports/
+/out/
+*.app/
+*_Data/
+*.shaderpack/
+*.exe
+*.dll
+*.dylib
+*.pdb
+*.pkg
+*.bundle
+*.assets
+*.resS
+*.resource
+*.dxbc
+*.air
+*.metallib
+*.unity3d
+*.unitypackage
+*.sav
+*.log
 .DS_Store
