@@ -1,5 +1,6 @@
 //! Package verified Unity Mono installations for Apple silicon.
 mod app;
+mod binaries;
 mod files;
 mod icon;
 mod managed;
@@ -8,6 +9,7 @@ mod signing;
 mod source;
 
 pub use app::{Bundle, Contents, Identity, SHADER_RECEIPT};
+pub use binaries::{audit_binaries, library_payload};
 pub use files::{copy, copy_tree, fetch, output, run, sha256, verify};
 pub use managed::{Assembly, Origin};
 pub use runtime::Runtime;

@@ -9,13 +9,13 @@ use std::{
     },
     path::Path,
     process::{Command, Output, Stdio},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use crate::options::{Aa, Settings};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
+use wait_timeout::ChildExt;
 
 use super::{APPKIT, EXECUTABLE, IDENTIFIER, PRODUCT, STEAM_ID, compile, compile_player, compiler};
 
@@ -38,14 +38,10 @@ fn launch(command: &mut Command) -> Result<Output> {
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("starting {command:?}"))?;
-    let start = Instant::now();
-    while child.try_wait()?.is_none() {
-        if start.elapsed() >= Duration::from_secs(15) {
-            let _ = child.kill();
-            child.wait()?;
-            bail!("native fixture timed out: {command:?}");
-        }
-        thread::sleep(Duration::from_millis(10));
+    if child.wait_timeout(Duration::from_secs(15))?.is_none() {
+        let _ = child.kill();
+        child.wait()?;
+        bail!("native fixture timed out: {command:?}");
     }
     Ok(child.wait_with_output()?)
 }

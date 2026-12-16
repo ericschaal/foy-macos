@@ -11,6 +11,7 @@ dotnetdll.workspace = true
 hex.workspace = true
 object.workspace = true
 plist.workspace = true
+regex = "1"
 rustix = { version = "1", features = ["fs"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -19,6 +20,7 @@ tempfile = "3"
 unity-packager = { path = "../../crates/packager" }
 unity-serialized = { path = "../../crates/unity", features = ["packaging"] }
 walkdir.workspace = true
+wait-timeout = "0.2"
 
 [lints]
 workspace = true

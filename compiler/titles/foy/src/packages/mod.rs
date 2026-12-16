@@ -54,6 +54,12 @@ pub fn build(
     steam::build(&build).context("Steamworks.NET")
 }
 
+pub fn verify_installed(contents: &Path) -> Result<serde_json::Value> {
+    let mut report = unity::installed(contents)?;
+    report["steam"] = steam::installed(contents)?;
+    Ok(report)
+}
+
 impl Build<'_> {
     fn compile(
         &self,

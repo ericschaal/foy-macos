@@ -9,6 +9,8 @@ pub const EXECUTABLE: &str = "FountainOfYouth";
 pub const IDENTIFIER: &str = "local.foy.prototype";
 pub const STEAM_ID: &str = "1967630";
 pub const BUILD: &str = "26728037";
+pub const PHOTON: &str = "Coop_1842";
+pub const UNITY: &str = "2022.3.7f1";
 pub const LOCK: &[u8] = include_bytes!("../../../../checksums/windows-26728037.json");
 
 #[derive(Deserialize)]
@@ -18,10 +20,14 @@ struct SteamBuild {
     files: Inventory,
 }
 
-pub fn inspect(input: &Path, full: bool) -> Result<Installation> {
+pub fn inventory() -> Result<Inventory> {
     let lock: SteamBuild = serde_json::from_slice(LOCK)?;
     ensure!(lock.steam_build == BUILD, "wrong Steam build in inventory");
-    let source = Installation::inspect(input, PRODUCT, &lock.files, full)?;
+    Ok(lock.files)
+}
+
+pub fn inspect(input: &Path, full: bool) -> Result<Installation> {
+    let source = Installation::inspect(input, PRODUCT, &inventory()?, full)?;
     let acf = source
         .root
         .join(format!("steamapps/appmanifest_{STEAM_ID}.acf"));

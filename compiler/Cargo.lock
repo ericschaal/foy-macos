@@ -408,6 +408,7 @@ dependencies = [
  "hex",
  "object 0.39.1",
  "plist",
+ "regex",
  "rustix",
  "serde",
  "serde_json",
@@ -415,6 +416,7 @@ dependencies = [
  "tempfile",
  "unity-packager",
  "unity-serialized",
+ "wait-timeout",
  "walkdir",
 ]
 

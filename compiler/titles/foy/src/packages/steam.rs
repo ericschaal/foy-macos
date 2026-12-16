@@ -18,6 +18,7 @@ const WRAPPER: &str = "02897a59e7f29aa54389277550f689576fd2c6c1394e8881667277b1b
 const UNIVERSAL: &str = "162b0c71e1e724582a884c95f2748cb20944a003e858c017dc6bdd10c18e1536";
 const PLIST: &str = "aec8ccc1d50d8d5b88865c59e25f64aa6d998342d28b5dc03e1ebd029d8fd2cd";
 const NOTICE: &str = "62a2721fc455344e00030d589dd8212e3b6716b586e68ce54e4c265e70b64c99";
+const ARM64: &str = "d4d9db2856c538ac5545d5b32a86a6c6eebf48de235c199d1325d1f229a3e540";
 const SYMBOLS: &str =
     "UNITY_STANDALONE_OSX,UNITY_STANDALONE,UNITY_64,UNITY_2017_1_OR_NEWER,UNITY_2022_3_OR_NEWER";
 
@@ -25,6 +26,30 @@ fn tool(name: &str) -> Command {
     let mut cmd = Command::new("/usr/bin/xcrun");
     cmd.args(["--sdk", "macosx", name]);
     cmd
+}
+
+pub(super) fn installed(contents: &Path) -> Result<serde_json::Value> {
+    let plugin = contents.join("PlugIns/steam_api.bundle/Contents");
+    verify(&plugin.join("Info.plist"), PLIST)?;
+    ensure!(
+        unity_packager::library_payload(&plugin.join("MacOS/libsteam_api.dylib"))? == ARM64,
+        "unexpected Steam arm64 payload"
+    );
+    verify(
+        &contents.join("Resources/Notices/Steamworks.NET.txt"),
+        NOTICE,
+    )?;
+    verify(
+        &contents
+            .join("Resources/Data/Managed")
+            .join(format!("{PACKAGE}.dll")),
+        WRAPPER,
+    )?;
+    Ok(serde_json::json!({
+        "revision": REV, "macos_library_sha256_before_thinning": UNIVERSAL,
+        "managed_sha256": WRAPPER, "native_sha256": ARM64,
+        "steam_api_imports": 930, "matched_windows_exports": 924, "matched_arm64_exports": 924
+    }))
 }
 
 fn git(path: &Path) -> Command {

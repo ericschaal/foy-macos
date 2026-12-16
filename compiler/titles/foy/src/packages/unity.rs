@@ -110,6 +110,26 @@ pub(super) fn build(build: &Build<'_>, fixes: bool) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn installed(contents: &Path) -> Result<serde_json::Value> {
+    let mut result = serde_json::Map::new();
+    for package in [&TEXT, &INPUT, &POST] {
+        verify(
+            &contents
+                .join("Resources/Data/Managed")
+                .join(package.assembly),
+            package.mac_sha,
+        )?;
+        result.insert(
+            package.folder.to_owned(),
+            serde_json::json!({
+                "package": package.name, "release": package.version, "sha256": package.mac_sha,
+                "original_sha256": package.windows_sha,
+            }),
+        );
+    }
+    Ok(result.into())
+}
+
 impl Package {
     fn build(&self, build: &Build<'_>) -> Result<()> {
         let original = build.data.join("Managed").join(self.assembly);
