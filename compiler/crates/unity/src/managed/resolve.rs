@@ -277,7 +277,12 @@ mod tests {
             std::env::var_os("UNITY_MAC_TEST_DATA").context("missing UNITY_MAC_TEST_DATA")?;
         let (reads, report) = analyze(Path::new(&input))?;
         eprintln!("{report:#?}\n{reads:#?}");
-        assert!(reads.len() >= report.meshes);
+        let distinct = reads
+            .iter()
+            .map(|r| (&r.file, r.path_id))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(distinct.len(), report.meshes);
+        assert!(report.references.values().sum::<usize>() >= reads.len());
         for item in reads {
             let archive = Archive::open(&Path::new(&input).join(item.file))?;
             let mesh = archive

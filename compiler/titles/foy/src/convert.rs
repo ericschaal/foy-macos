@@ -282,6 +282,26 @@ mod tests {
             settings: Settings::default(),
         };
         build.assemble(stage.path())?;
+        // These are reference results for this one pinned Windows release.
+        // The generic library never uses them when selecting assets or passes.
+        let report: Value = serde_json::from_slice(&fs::read(stage.path().join("manifest.json"))?)?;
+        let mesh = &report["meshes"];
+        assert_eq!(mesh["meshes"], 5070);
+        assert_eq!(mesh["changed"], 7);
+        assert_eq!(mesh["inline_bytes"], 101376);
+        let scripts = &mesh["managed"];
+        assert_eq!(scripts["meshes"], 4);
+        let references = scripts["references"].as_object().context("missing reads")?;
+        assert_eq!(
+            references.values().filter_map(Value::as_u64).sum::<u64>(),
+            15
+        );
+        assert_eq!(report["warmup"]["rows"], 1702);
+        assert_eq!(
+            report["warmup"]["sha256"],
+            "1b3a37b366681d7a3dfad9984b14a7cb6a5c1fae02d8901deb14d3a808f7409a"
+        );
+        assert_eq!(report["graphics"]["summary"]["placements"], 52083);
         let app = Bundle::at(&stage.path().join(format!("{PRODUCT}.app")));
         let player = settings::player(&app.data)?;
         assert_eq!(player.graphics_apis, [16]);
@@ -290,7 +310,11 @@ mod tests {
             settings::text_resource(&app.data, "build_name")?.trim(),
             PHOTON
         );
-        unity_packager::audit_binaries(&app.contents, EXECUTABLE)?;
+        let checked = crate::verify::application(stage.path(), &source, None)?;
+        assert_eq!(checked["launcher"], true);
+        assert_eq!(checked["crossplay"]["matching_assemblies"], 6);
+        assert_eq!(checked["data_files"], 219);
+        assert!(checked["hardware"].is_null());
         Ok(())
     }
 }

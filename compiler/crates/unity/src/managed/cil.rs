@@ -80,6 +80,7 @@ pub(super) struct Plan {
 enum Op {
     This,
     Field(String),
+    ForeignField,
     Load(u16),
     Store(u16),
     Dup,
@@ -114,6 +115,7 @@ fn translate(
             param0: FieldSource::Definition(index),
             ..
         } if index.parent_type() == class => Op::Field(dll[*index].name.to_string()),
+        I::LoadField { .. } => Op::ForeignField,
         I::LoadLocal(slot) => Op::Load(*slot),
         I::StoreLocal(slot) => Op::Store(*slot),
         I::Duplicate => Op::Dup,
@@ -215,6 +217,12 @@ impl Startup {
         for op in &method.ops {
             match op {
                 Op::This => stack.push(Value::This),
+                Op::ForeignField => {
+                    // ldfld replaces just the object on top. A receiver below
+                    // an argument like options.submesh is still identifiable.
+                    stack.pop();
+                    stack.push(Value::Unknown);
+                }
                 Op::Field(name) => {
                     let value = if stack.pop() == Some(Value::This) {
                         Value::Mesh(Origin {
@@ -420,6 +428,33 @@ mod tests {
                 .any(|reason| reason == "Script.source via Read -> Mesh.get_vertices")
         );
         assert!(plan.review.contains("outside startup calls"));
+    }
+
+    #[test]
+    fn a_field_argument_does_not_consume_or_become_the_mesh_receiver() {
+        use Op::*;
+        let call = Op::Unity {
+            owner: "Mesh".into(),
+            api: "GetTriangles".into(),
+            argc: 1,
+        };
+        let stage = method(
+            "Start",
+            vec![This, Field("shape".into()), Unknown, ForeignField, call],
+        );
+        let plan = analyze("Component", &[stage]);
+        assert_eq!(plan.reads.len(), 1);
+        assert!(
+            plan.reads
+                .values()
+                .any(|why| why.ends_with("Mesh.GetTriangles"))
+        );
+        assert!(plan.review.is_empty());
+
+        let stage = method("Start", vec![This, ForeignField, mesh("get_vertices")]);
+        let plan = analyze("Component", &[stage]);
+        assert!(plan.reads.is_empty());
+        assert!(plan.review.contains("runtime or computed mesh"));
     }
 
     #[test]
