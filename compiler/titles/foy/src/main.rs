@@ -209,8 +209,14 @@ fn run(cli: Cli) -> Result<Value> {
             Ok(json!({"source_tests":"passed"}))
         }
         Action::Runtime => {
-            std::fs::create_dir_all(&cache)?;
-            let player = player::runtime(&cache.canonicalize()?, cli.offline)?;
+            let cache = unity_packager::resolve_output(&cache)?;
+            let exe = format!("{}.exe", source::PRODUCT);
+            ensure!(
+                !cache.starts_with(root.join("game"))
+                    && !cache.ancestors().any(|dir| dir.join(&exe).is_file()),
+                "runtime cache must stay outside the Windows installation"
+            );
+            let player = player::runtime(&cache, cli.offline)?;
             Ok(json!({"runtime":player.path(), "unity":player.version}))
         }
         Action::Convert { input, options } => {

@@ -90,8 +90,7 @@ fn unpack(build: &Build<'_>, work: &Path) -> Result<PathBuf> {
             "missing offline Steamworks.NET source at {}",
             repo.display()
         );
-        fs::create_dir_all(&base)?;
-        ensure!(base.canonicalize()? == base, "linked Steamworks.NET cache");
+        unity_packager::cache_directory(&base)?;
         let temp = tempfile::tempdir_in(&base)?;
         run(git(temp.path()).args([
             "clone",

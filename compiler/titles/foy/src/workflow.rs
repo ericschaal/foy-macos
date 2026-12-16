@@ -1,7 +1,6 @@
 //! User operations. Only the transaction owns existing output files. No
 //! conversion step writes preferences or game state outside that directory.
 use std::{
-    fs,
     num::NonZeroUsize,
     path::{Path, PathBuf},
     process::Command,
@@ -80,8 +79,7 @@ pub fn convert(
     let settings = opts
         .overrides
         .apply(previous.map(|p| p.settings).unwrap_or_default())?;
-    fs::create_dir_all(&cache)?;
-    ensure!(cache.canonicalize()? == cache, "cache path changed");
+    unity_packager::cache_directory(&cache)?;
     let build = Build {
         root,
         source: &source,

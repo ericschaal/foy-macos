@@ -35,7 +35,8 @@ impl Compilation {
 
     pub fn compile(&self, source: &Prepared) -> Result<Compiled> {
         let root = self.cache_root()?;
-        crate::paths::destination(&root, &source.data)?;
+        ensure!(!root.is_symlink(), "linked shader cache");
+        let root = crate::paths::destination(&root, &source.data)?;
         let cache = Cache::open(&root)?;
         let scratch = tempfile::tempdir()?;
         let pool = rayon::ThreadPoolBuilder::new()

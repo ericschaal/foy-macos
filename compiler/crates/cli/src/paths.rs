@@ -6,10 +6,15 @@ use std::{
 
 /// Resolve existing aliases before considering a still-missing path.
 /// A suffix containing '..' depends on directories we have not created.
-pub fn destination(path: &Path, data: &Path) -> Result<PathBuf> {
+pub fn resolve_output(path: &Path) -> Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
     let mut existing = absolute.as_path();
     while !existing.try_exists()? {
+        ensure!(
+            !existing.is_symlink(),
+            "dangling link at {}",
+            existing.display()
+        );
         existing = existing.parent().context("no existing parent")?;
     }
     let suffix = absolute.strip_prefix(existing)?;
@@ -20,16 +25,21 @@ pub fn destination(path: &Path, data: &Path) -> Result<PathBuf> {
         "cannot resolve parent directories in a new path"
     );
     let canonical = existing.canonicalize()?.join(suffix);
-    let root = data.parent().context("missing installation directory")?;
-    ensure!(
-        !canonical.starts_with(root),
-        "outputs must stay outside the Windows installation"
-    );
     ensure!(
         !canonical.ancestors().any(|a| a
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))),
         "outputs must stay outside application bundles"
+    );
+    Ok(canonical)
+}
+
+pub fn destination(path: &Path, data: &Path) -> Result<PathBuf> {
+    let canonical = resolve_output(path)?;
+    let root = data.parent().context("missing installation directory")?;
+    ensure!(
+        !canonical.starts_with(root),
+        "outputs must stay outside the Windows installation"
     );
     Ok(canonical)
 }
@@ -138,6 +148,8 @@ mod tests {
         assert!(output(&cache.join("pack"), &cache, &data).is_err());
         std::os::unix::fs::symlink(&data, root.join("alias"))?;
         assert!(output(&root.join("alias/pack"), &cache, &data).is_err());
+        std::os::unix::fs::symlink(root.join("missing"), root.join("broken"))?;
+        assert!(resolve_output(&root.join("broken/pack")).is_err());
         assert!(!root.join("build").exists());
         assert!(!cache.exists());
         Ok(())

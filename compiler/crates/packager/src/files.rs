@@ -46,16 +46,24 @@ pub fn verify(path: &Path, expected: &str) -> Result<()> {
     Ok(())
 }
 
+/// The caller resolves the cache root once. Never follow a link *inside*
+/// that root to create directories under a source install or a signed app.
+pub fn cache_directory(path: &Path) -> Result<()> {
+    ensure!(
+        unity_mac::paths::resolve_output(path)? == path,
+        "expected an absolute, unlinked cache directory at {}",
+        path.display()
+    );
+    fs::create_dir_all(path)?;
+    ensure!(path.canonicalize()? == path, "cache directory changed");
+    Ok(())
+}
+
 /// Only publish authenticated downloads. A broken or linked cache entry is a
 /// hard error even in online mode, so it can be inspected before retrying.
 pub fn fetch(file: &Path, url: &str, expected: &str, offline: bool) -> Result<()> {
     let parent = file.parent().context("missing archive directory")?;
-    fs::create_dir_all(parent)?;
-    ensure!(
-        parent.canonicalize()? == parent,
-        "expected an absolute, unlinked cache directory at {}",
-        parent.display()
-    );
+    cache_directory(parent)?;
     if !file.try_exists()? && !file.is_symlink() {
         ensure!(!offline, "missing offline input {}", file.display());
         let tmp = NamedTempFile::new_in(parent)?;
@@ -144,6 +152,12 @@ mod tests {
         symlink(&path, &alias)?;
         assert!(fetch(&alias, "", &digest, true).is_err());
         assert!(copy(&path, &alias).is_err());
+        let target = tmp.path().canonicalize()?.join("original");
+        fs::create_dir(&target)?;
+        let link = path.with_extension("linked-directory");
+        symlink(&target, &link)?;
+        assert!(fetch(&link.join("unexpected/file"), "", &digest, true).is_err());
+        assert!(!target.join("unexpected").exists());
         Ok(())
     }
 

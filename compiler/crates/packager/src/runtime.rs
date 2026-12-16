@@ -112,8 +112,7 @@ impl Runtime {
             )?;
             fetch(&patch, &release.patch_url, &release.patch_sha256, offline)?;
             let parent = runtime.root.parent().context("missing runtime directory")?;
-            fs::create_dir_all(parent)?;
-            ensure!(parent.canonicalize()? == parent, "linked runtime cache");
+            crate::cache_directory(parent)?;
             let work = tempfile::tempdir_in(parent)?;
             let dist = work.path().join("runtime");
             let mut module_files = BTreeMap::new();

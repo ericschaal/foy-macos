@@ -116,31 +116,10 @@ impl Installation {
     /// Check new destinations before creating any directories. Canonicalizing
     /// the deepest existing ancestor resolves aliases to protected folders.
     pub fn destination(&self, path: &Path) -> Result<PathBuf> {
-        let abs = std::path::absolute(path)?;
-        let mut parent = abs.as_path();
-        while !parent.try_exists()? {
-            ensure!(
-                !parent.is_symlink(),
-                "dangling link at {}",
-                parent.display()
-            );
-            parent = parent.parent().context("no existing parent")?;
-        }
-        let suffix = abs.strip_prefix(parent)?;
+        let target = unity_mac::paths::resolve_output(path)?;
         ensure!(
-            !suffix
-                .components()
-                .any(|c| c == std::path::Component::ParentDir),
-            "ambiguous path through missing folder"
-        );
-        let target = parent.canonicalize()?.join(suffix);
-        ensure!(
-            !target.starts_with(&self.root)
-                && !self.root.starts_with(&target)
-                && !target
-                    .ancestors()
-                    .any(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("app"))),
-            "cache and output must be separate from the input and existing apps"
+            !target.starts_with(&self.root) && !self.root.starts_with(&target),
+            "cache and output must be separate from the input"
         );
         Ok(target)
     }
