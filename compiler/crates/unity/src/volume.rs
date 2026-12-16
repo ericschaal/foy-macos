@@ -13,6 +13,9 @@ use crate::{
 };
 use anyhow::Result;
 
+#[cfg(test)]
+mod tests;
+
 const TEMP: u32 = 0x00100002;
 const OUTPUT: u32 = 0x00102002;
 const TEMP_RGBA: u32 = 0x00100e46;
