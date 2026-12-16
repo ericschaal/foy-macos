@@ -17,7 +17,9 @@ cmake -S ../graphics -B ../.build/unity-mac/native -DCMAKE_BUILD_TYPE=Release \
 cmake --build ../.build/unity-mac/native --parallel 4 --target h2m dxbc2msl check
 target/release/unity-mac plan ../game
 target/release/unity-mac compile ../game --against "../out/Survival Fountain of Youth.app"
-target/release/unity-mac compare "../out/Survival Fountain of Youth.app" ../.build/graphics/staged
+target/release/unity-mac build ../game --output ../.build/unity-mac/default.shaderpack
+target/release/unity-mac verify ../.build/unity-mac/default.shaderpack
+target/release/unity-mac compare "../out/Survival Fountain of Youth.app" ../.build/unity-mac/default.shaderpack
 ```
 
 `inspect` accepts a Windows installation, executable or `*_Data` folder. It
@@ -40,6 +42,24 @@ and recompiles corrupt entries. Use `--cache DIR` and `-j 2` to change the
 location and worker count. `--against` checks the resulting source digests
 at every destination in an existing app or Metal asset directory. These jobs
 produce Metal source. Actual pipeline creation is a separate operation.
+
+`build` produces a directory containing complete replacement Unity asset
+files and a manifest. Choose a new directory outside the installation.
+The compiler checks the original files again, writes to a staging directory,
+reads back the packed shaders and publishes the directory on success.
+The overlay is an intermediate artifact. Producing a playable app also
+requires the matching Unity player, runtime dependencies and signing.
+
+The optional `--profile profiles/foy.json` lets the FOY player recognize
+passes where all variants provably produce identical color targets. It
+adds a capability tag to the asset. It never changes graphics preferences.
+The generic compiler has no game names, object IDs or shader allowlists.
+
+`verify` checks each file digest and all ordered shader placements against
+the pack manifest. Add `--against PATH` for independent comparison of
+serialized shader fields, bindings and decompressed program tables. Use an
+app or folder built with the same profile. LZ4 encoders can produce
+different compressed bytes for identical tables.
 
 `compare` accepts two macOS apps or loose overlay directories. It checks
 Metal program headers, diagnostic symbols and ordered source digests by

@@ -27,7 +27,7 @@ fn fixed(value: &SerializedShaderFloatValue, expected: f32) -> bool {
     value.val == expected && matches!(value.name.as_str(), "" | "<noninit>")
 }
 
-fn full_overwrite(pass: &SerializedPass) -> bool {
+pub fn full_overwrite(pass: &SerializedPass) -> bool {
     let s = &pass.state;
     let b = &s.rt_blend0;
     pass.ty == 0

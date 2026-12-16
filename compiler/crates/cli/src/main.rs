@@ -3,6 +3,7 @@ use std::{path::PathBuf, process::ExitCode};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
+mod bundle;
 mod cache;
 mod driver;
 mod paths;
@@ -19,6 +20,23 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Action {
+    /// Build and read back a new Metal asset overlay. Does not launch Unity.
+    Build {
+        #[command(flatten)]
+        options: driver::Compilation,
+        /// A new output directory outside the Windows installation.
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Optional JSON profile for the consuming player.
+        #[arg(long)]
+        profile: Option<PathBuf>,
+    },
+    /// Verify a packed overlay and optionally compare its sources to a Mac build.
+    Verify {
+        pack: PathBuf,
+        #[arg(long)]
+        against: Option<PathBuf>,
+    },
     /// Translate all shaders and optionally compare their sources to a Mac build.
     Compile {
         #[command(flatten)]
@@ -52,6 +70,12 @@ enum Action {
 
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
+        Action::Build {
+            options,
+            output,
+            profile,
+        } => bundle::build(&options, &output, profile.as_deref())?,
+        Action::Verify { pack, against } => bundle::verify(&pack, against.as_deref())?,
         Action::Compile { options, against } => {
             let prepared = planning::Prepared::read(&options.input)?;
             let compiled = options.compile(&prepared)?;

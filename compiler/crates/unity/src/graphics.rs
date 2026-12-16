@@ -1,4 +1,5 @@
 //! Plan the renderer table before translating any individual program.
+mod pack;
 use anyhow::{Context, Result, ensure};
 use indexmap::IndexMap;
 use std::collections::BTreeMap;

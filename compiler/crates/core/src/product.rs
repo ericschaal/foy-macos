@@ -151,6 +151,10 @@ impl Product {
     /// Predict the byte sequence Unity will actually store. The independent
     /// asset reader checks these digests in destination order after packing.
     pub fn packed_digest(&self, stage: Stage) -> Digest {
+        Digest::of(self.packed_source(stage).as_bytes())
+    }
+
+    pub fn packed_source(&self, stage: Stage) -> String {
         match stage {
             Stage::Compute => {
                 let mut packed = String::new();
@@ -158,17 +162,16 @@ impl Product {
                     packed.push_str(line);
                     packed.push('\n');
                 }
-                Digest::of(packed.as_bytes())
+                packed
             }
             Stage::Vertex | Stage::Fragment => {
                 let prefix = if stage == Stage::Vertex { 'v' } else { 'f' };
                 let symbol = Digest::of(self.msl.as_bytes()).to_string();
-                let packed = format!(
+                format!(
                     "#define xlatMtlMain {prefix}{}\n{}",
                     &symbol[..10],
                     self.msl
-                );
-                Digest::of(packed.as_bytes())
+                )
             }
         }
     }

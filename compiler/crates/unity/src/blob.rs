@@ -6,6 +6,7 @@ use binrw::{BinReaderExt, BinWriterExt, binrw};
 use byteorder::{ByteOrder, LittleEndian as LE};
 use std::io::Cursor;
 use unity_shader_plan::Digest;
+mod pack;
 
 pub const D3D11: u32 = 4;
 pub const METAL: u32 = 14;
@@ -48,7 +49,7 @@ impl Program {
         Ok(Cursor::new(raw).read_le()?)
     }
 
-    pub fn metal_digest(&self) -> Result<Digest> {
+    pub fn metal_source(&self) -> Result<&str> {
         let code = &self.code.bytes;
         ensure!(
             matches!(self.kind, VERTEX | FRAGMENT) && code.len() > 61,
@@ -73,7 +74,7 @@ impl Program {
                 && source.matches("xlatMtlMain(").count() == 1,
             "incorrect Metal source, symbol or stage"
         );
-        Ok(Digest::of(text.as_bytes()))
+        Ok(text)
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -144,7 +145,7 @@ impl Table {
             .context("truncated program offsets")?;
         let mut records = Vec::with_capacity(count);
         let mut remaining = MAX_DECOMPRESSED;
-        for entry in table.chunks_exact(12) {
+        for entry in table.as_chunks::<12>().0 {
             let offset = LE::read_u32(entry) as usize;
             let len = LE::read_u32(&entry[4..]) as usize;
             let segment = LE::read_u32(&entry[8..]) as usize;

@@ -17,6 +17,7 @@ pub struct Source {
 }
 
 pub struct Prepared {
+    pub unity: String,
     pub data: PathBuf,
     pub tools: Toolchain,
     pub plan: Plan,
@@ -46,6 +47,7 @@ impl Prepared {
         let (input, code) = unity_serialized::prepare(&data)?;
         let plan = Plan::new(input, tools.identity)?;
         Ok(Self {
+            unity: inspection.unity,
             data,
             tools,
             plan,
