@@ -2,7 +2,7 @@
 
 This Cargo workspace is independent of the Python FOY converter. It uses
 Rust throughout the CLI, asset reader, planner and verifier. Build it on an
-Apple silicon Mac with Rust, Cargo and Apple's command line tools. The first
+Apple silicon Mac with Rust, Cargo, CMake and Apple's command line tools. The first
 Cargo build needs access to the locked crates or a populated local cache.
 
 From `compiler/`, run the following.
@@ -18,7 +18,7 @@ cmake --build ../.build/unity-mac/native --parallel 4 --target h2m dxbc2msl chec
 target/release/unity-mac plan ../game
 target/release/unity-mac compile ../game --against "../out/Survival Fountain of Youth.app"
 target/release/unity-mac build ../game --output ../.build/unity-mac/default.shaderpack
-target/release/unity-mac verify ../.build/unity-mac/default.shaderpack
+target/release/unity-mac verify ../.build/unity-mac/default.shaderpack --gpu
 target/release/unity-mac compare "../out/Survival Fountain of Youth.app" ../.build/unity-mac/default.shaderpack
 ```
 
@@ -61,10 +61,16 @@ serialized shader fields, bindings and decompressed program tables. Use an
 app or folder built with the same profile. LZ4 encoders can produce
 different compressed bytes for identical tables.
 
-`compare` accepts two macOS apps or loose overlay directories. It checks
-Metal program headers, diagnostic symbols and ordered source digests by
-file and object ID. Comparison measures packed shader sources. Rendering,
-signing, Steam and Windows co-op require separate verification.
+With `--gpu`, the native checker compiles each distinct packed source at
+Metal 2.3, verifies its entry point and stage, and creates the compute
+pipelines on this Mac. The CLI requires one successful result per source.
+It cleans up its temporary source directory on exit. This check needs a
+local Metal device. It does not create render pipelines for every combination
+of attachments, blend state and vertex layout.
+
+`compare` accepts two macOS apps or loose overlay directories and checks
+the same shader data as `verify --against` without requiring a manifest.
+Rendering, signing, Steam and Windows co-op require separate verification.
 
 ## Module interfaces
 

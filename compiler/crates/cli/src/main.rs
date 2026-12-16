@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 mod bundle;
 mod cache;
 mod driver;
+mod gpu;
 mod paths;
 mod planning;
 mod tools;
@@ -31,11 +32,18 @@ enum Action {
         #[arg(long)]
         profile: Option<PathBuf>,
     },
-    /// Verify a packed overlay and optionally compare its sources to a Mac build.
+    /// Verify asset integrity, shader placements and optional reference or GPU checks.
     Verify {
         pack: PathBuf,
+        /// Compare the shader metadata, bindings and programs to an app or folder.
         #[arg(long)]
         against: Option<PathBuf>,
+        /// Use Metal to compile each distinct source and create compute pipelines.
+        #[arg(long)]
+        gpu: bool,
+        /// Directory containing the native Metal checker.
+        #[arg(long, requires = "gpu")]
+        tools: Option<PathBuf>,
     },
     /// Translate all shaders and optionally compare their sources to a Mac build.
     Compile {
@@ -53,7 +61,7 @@ enum Action {
         #[arg(long)]
         full: bool,
     },
-    /// Compare all compiled sources in two Mac apps or two unpacked data folders.
+    /// Compare shader programs and metadata in two Mac apps or asset folders.
     Compare {
         reference: PathBuf,
         candidate: PathBuf,
@@ -75,7 +83,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
             output,
             profile,
         } => bundle::build(&options, &output, profile.as_deref())?,
-        Action::Verify { pack, against } => bundle::verify(&pack, against.as_deref())?,
+        Action::Verify {
+            pack,
+            against,
+            gpu,
+            tools,
+        } => {
+            let check = gpu.then(|| gpu::Check::new(tools.as_deref())).transpose()?;
+            bundle::verify(&pack, against.as_deref(), check)?;
+        }
         Action::Compile { options, against } => {
             let prepared = planning::Prepared::read(&options.input)?;
             let compiled = options.compile(&prepared)?;
@@ -105,12 +121,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
             reference,
             candidate,
         } => {
-            use unity_shader_plan::{Digest, compare};
-            let programs = unity_serialized::readback(&paths::metal(&reference)?)?;
-            let other = unity_serialized::readback(&paths::metal(&candidate)?)?;
-            let digest = Digest::of_record(&programs)?;
-            compare(&programs, &other)?;
-            let total: usize = other
+            let snapshot =
+                |path| unity_serialized::snapshot(&paths::metal(path)?, |_, _, _| Ok(()));
+            let expected = snapshot(&reference)?;
+            let actual = snapshot(&candidate)?;
+            expected.compare(&actual)?;
+            let digest = unity_shader_plan::Digest::of_record(&expected.programs)?;
+            let total: usize = actual
+                .programs
                 .values()
                 .flat_map(|objects| objects.values())
                 .map(Vec::len)

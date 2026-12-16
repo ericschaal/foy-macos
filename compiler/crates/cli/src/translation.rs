@@ -5,14 +5,13 @@ use std::{
     fs::{self, File},
     io::{Read, Seek, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     time::Duration,
 };
 use tempfile::{TempDir, tempfile_in};
 use unity_shader_plan::{GRAPHICS_FLAGS, Job, Product, Reflection, Relocation, Stage};
-use wait_timeout::ChildExt;
 
-use crate::tools::Toolchain;
+use crate::tools::{self, Toolchain};
 
 const MAX_RESULT: u64 = 32 * 1024 * 1024;
 const BUDGET: Duration = Duration::from_secs(60);
@@ -20,24 +19,10 @@ const BUDGET: Duration = Duration::from_secs(60);
 fn run(mut command: Command, work: &Path) -> Result<Vec<u8>> {
     let mut output = tempfile_in(work)?;
     let mut errors = tempfile_in(work)?;
-    let mut child = command
-        .stdin(Stdio::null())
+    command
         .stdout(output.try_clone()?)
-        .stderr(errors.try_clone()?)
-        .spawn()
-        .with_context(|| format!("start {:?}", command.get_program()))?;
-    let status = match child.wait_timeout(BUDGET) {
-        Ok(Some(status)) => status,
-        short => {
-            let _ = child.kill();
-            child.wait()?;
-            short?;
-            bail!(
-                "native compiler timed out after {} seconds",
-                BUDGET.as_secs()
-            )
-        }
-    };
+        .stderr(errors.try_clone()?);
+    let status = tools::run(&mut command, BUDGET)?;
     if !status.success() {
         errors.rewind()?;
         let mut detail = Vec::new();

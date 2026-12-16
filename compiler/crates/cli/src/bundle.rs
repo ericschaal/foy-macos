@@ -11,7 +11,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use unity_shader_plan::{Digest, Evidence, Tools, is_asset};
 
-use crate::{driver::Compilation, paths, planning::Prepared};
+use crate::{driver::Compilation, gpu, paths, planning::Prepared};
 
 const MANIFEST: &str = "shader-pack.json";
 #[derive(Serialize, Deserialize)]
@@ -128,7 +128,7 @@ pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Re
     Ok(())
 }
 
-pub fn verify(folder: &Path, against: Option<&Path>) -> Result<()> {
+pub fn verify(folder: &Path, against: Option<&Path>, mut check: Option<gpu::Check>) -> Result<()> {
     let root = folder.canonicalize()?;
     let file = File::open(root.join(MANIFEST))?;
     ensure!(
@@ -154,7 +154,12 @@ pub fn verify(folder: &Path, against: Option<&Path>) -> Result<()> {
             "file digest mismatch for {name}"
         );
     }
-    let snapshot = unity_serialized::snapshot(&root, |_, _, _| Ok(()))?;
+    let snapshot = unity_serialized::snapshot(&root, |stage, digest, text| {
+        if let Some(check) = &mut check {
+            check.include(stage, digest, text)?;
+        }
+        Ok(())
+    })?;
     manifest.evidence.verify(&snapshot.programs)?;
     if let Some(other) = against {
         snapshot.compare(&unity_serialized::snapshot(
@@ -162,10 +167,11 @@ pub fn verify(folder: &Path, against: Option<&Path>) -> Result<()> {
             |_, _, _| Ok(()),
         )?)?;
     }
+    let checked = check.map(gpu::Check::run).transpose()?;
     println!(
         "{}",
         serde_json::json!({"verified":true,"assets":manifest.files.len(),
-        "plan":manifest.evidence.plan,"compared":against.is_some()})
+        "plan":manifest.evidence.plan,"compared":against.is_some(),"metal_programs_checked":checked})
     );
     Ok(())
 }
