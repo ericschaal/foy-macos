@@ -1,5 +1,6 @@
 """Pack Unity 2022 Metal programs and their reflected resource tables."""
 import collections
+from dataclasses import dataclass
 import re
 import struct
 
@@ -101,8 +102,30 @@ def sampler_variants(subs, users):
     return variants, uses
 
 
-def patch_shader(tt, stats, *, validate=None, map_programs=map, symbols=False):
-    """Translate a shader using each program's constant layout and sampler variants."""
+@dataclass(frozen=True)
+class GraphicsInput:
+    source: int
+    vertex: bool
+    program: bytes
+    moves: tuple
+    samplers: tuple
+
+
+@dataclass(frozen=True)
+class ShaderPlan:
+    programs: dict[int, GraphicsInput]
+    selection: capabilities.Selection
+    parameters: dict[int, bytes]
+    blobs: list[bytes]
+    multi: bool
+    users: dict[int, list[int]]
+    uses: dict[int, dict[int, int]]
+    points: dict[int, point_storage.Stage]
+    extra: int
+
+
+def plan_shader(tt, stats):
+    """Expand shared tables in the working tree, then resolve all compiler inputs."""
     plats = tt["platforms"]
     if plats != [4]:
         raise ValueError("Expected a single Direct3D renderer")
@@ -142,32 +165,44 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map, symbols=False):
     for i in ids:
         variants.setdefault(i, (i, ()))
 
-    def translate(i):
-        source, samplers = variants[i]
+    programs = {}
+    for i, (source, samplers) in variants.items():
         stage = points.get(source)
         dx = stage.program if stage else blits.get(source, subs[source])
         moves = plans.get(stage.constants if stage else source, ())
-        result = compile_program(dx, moves, samplers)
+        programs[i] = GraphicsInput(source, types[source] in VS_TYPES, dx, tuple(moves), samplers)
+    return ShaderPlan(programs, selected, params, subs, multi, users, uses, points, len(variants) - len(ids))
+
+
+def patch_shader(tt, stats, *, validate=None, map_programs=map, symbols=False, compiler=compile_program):
+    """Translate a shader using each program's constant layout and sampler variants."""
+    plan = plan_shader(tt, stats)
+    selected, subs = plan.selection, plan.blobs
+    users, uses = plan.users, plan.uses
+
+    def translate(i):
+        request = plan.programs[i]
+        result = compiler(request.program, request.moves, request.samplers)
         for (kind, reg), slot in result.bindings.items():
-            if kind == 3 and (types[source] not in PS_TYPES or reg != slot or slot >= 8):
+            if kind == 3 and (request.vertex or reg != slot or slot >= 8):
                 raise ValueError("Metal random write targets require matching fragment slots")
-        if source in selected.layer_programs and b"render_target_array_index" not in result.source:
-            raise ValueError(f"Vertex program {source} lost its array layer output")
+        if request.source in selected.layer_programs and b"render_target_array_index" not in result.source:
+            raise ValueError(f"Vertex program {request.source} lost its array layer output")
         return i, result
 
-    compiled = dict(map_programs(translate, variants))
-    sources = {i: (named_source(p.source, types[variants[i][0]] in VS_TYPES) if symbols else p.source)
+    compiled = dict(map_programs(translate, plan.programs))
+    sources = {i: (named_source(p.source, plan.programs[i].vertex) if symbols else p.source)
                for i, p in compiled.items()}
     (validate or require_valid)(sources.values())
-    new = [params.get(i, s) for i, s in enumerate(subs)]
-    new.extend([None] * (len(variants) - len(ids)))
+    new = [plan.parameters.get(i, s) for i, s in enumerate(subs)]
+    new.extend([None] * plan.extra)
     for i, result in compiled.items():
-        source, _ = variants[i]
+        source = plan.programs[i].source
         new[i] = build_metal_sub(subs[source], sources[i], point_size=result.point_size)
     metal_params = {}
     for pidx, programs in users.items():
         for program in programs:
-            stage = points.get(program)
+            stage = plan.points.get(program)
             table = stage.parameters if stage and stage.parameters is not None else new[pidx]
             data = remap_metal_params(table, compiled[uses[program][pidx]].bindings)
             if data != new[pidx]:
@@ -194,11 +229,11 @@ def patch_shader(tt, stats, *, validate=None, map_programs=map, symbols=False):
                     entries.extend([dict(e, m_GpuProgramType=kind, m_BlobIndex=metal_index[target])
                                     for e, target in zip(entries, targets, strict=True)])
                     stats["entries_added"] += len(new_indices)
-    raws = pack_chunks([new[i] for i in retained], multi)
+    raws = pack_chunks([new[i] for i in retained], plan.multi)
     mode = "default" if selected.omit else "high_compression"
     compressed = [lz4.block.compress(r, store_size=False, mode=mode, compression=9) for r in raws]
     offsets = []
-    output = bytearray(blob)
+    output = bytearray(tt["compressedBlob"])
     for chunk in compressed:
         offsets.append(len(output))
         output.extend(chunk)
