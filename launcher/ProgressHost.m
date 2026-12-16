@@ -1,4 +1,4 @@
-// Test-only, signed dummy game for progress_smoke.py. No Unity or Steam code.
+// Test-only, signed progress host. No Unity or Steam code.
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #include <errno.h>

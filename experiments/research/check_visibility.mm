@@ -1,5 +1,5 @@
 // Standalone GPU Instancer visibility fixture for build 26728037.
-// Args: output directories from probe_shaders.py and probe_metalport.py.
+// Args: archived SPIR-V and MetalPort probe directories, each with programs.json.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <algorithm>

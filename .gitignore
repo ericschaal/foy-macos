@@ -65,10 +65,15 @@ manifest.json
 /.foy-*
 steam_appid.txt
 
-# Local tooling, private configuration, diagnostics and captures
+# Keep existing development environments private across upgrades
 .venv/
 __pycache__/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+
+# Local tooling, private configuration, diagnostics and captures
 .DS_Store
 .idea/
 .env
@@ -78,12 +83,5 @@ __pycache__/
 *.ips
 *.sample.txt
 *.spin
-/check_metal
-/check_visibility
 /experiments/research/check_metal
 /experiments/research/check_visibility
-/new-inventory.json
-/inventory-with-steam.json
-.ruff_cache/
-.mypy_cache/
-.coverage

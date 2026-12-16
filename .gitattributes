@@ -1,13 +1,2 @@
-# Shipping source contains the complete Rust workspace, native tools, adapter
-# and checks. Older research harnesses stay usable in developer checkouts.
+# Keep research data and experimental player sources out of the converter kit.
 /experiments export-ignore
-/converter export-ignore
-/tools export-ignore
-/build-inventory.json export-ignore
-/requirements.txt export-ignore
-/checksums/python-*.txt export-ignore
-/vendor/metalport/tools/mslcheck.m export-ignore
-/compatibility/check.sh export-ignore
-/graphics/build.sh export-ignore
-*.py export-ignore
-*.pyc export-ignore

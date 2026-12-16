@@ -7,8 +7,8 @@ mkdir -p dist
 work=$(mktemp -d dist/.unity-mac.XXXXXX)
 trap 'rm -f "$work/source.tar.gz" "$work/list"; rmdir "$work"' EXIT
 
-# Read the allow/exclude rules from the same commit as the sources. A single
-# Git archive keeps the workspace, native inputs and title recipes together.
+# Use the export rules from the same commit as the sources. Reject unexpected
+# build inputs in the archive instead of hiding individual obsolete files.
 git archive --format=tar.gz -o "$work/source.tar.gz" "$revision"
 tar -tzf "$work/source.tar.gz" > "$work/list"
 for source in foy build.sh compiler/Cargo.lock compiler/Makefile compiler/CMakeLists.txt \
@@ -18,11 +18,14 @@ for source in foy build.sh compiler/Cargo.lock compiler/Makefile compiler/CMakeL
     graphics/CMakeLists.txt compatibility/metal_audit.mm steam/CheckLayout.cs \
     input/xbox-paths.patch text/ActiveQuadIndices.cs postprocessing/Warmup.cs \
     launcher/Launcher.m launcher/PlayerEntry.mm vendor/steamworks.net/LICENSE.md \
+    vendor/metalport/tools/h2m.cpp vendor/metalport/tools/compute_shader/dxbc2msl.cpp \
     vendor/hlslcc/license.txt vendor/metalport/LICENSE vendor/metalport/THIRD-PARTY-NOTICES.md \
     vendor/metalport/tools/shaderconv-LICENSE.txt; do
     grep -Fqx "$source" "$work/list" || { echo "Missing $source" >&2; exit 1; }
 done
-if grep -Ei '(^|/)(game|target|\.build|\.venv|experiments|converter|[^/]*\.app)/|\.(py[co]?|exe|dll|pkg|dylib|assets|resS|resource|metal|metallib|dxbc|sav|log)$' "$work/list"; then
+if grep -Ei -e '(^|/)(game|target|\.build|\.venv|experiments|converter|[^/]*\.app)/' \
+    -e '(^|/)(requirements[^/]*\.txt|pyproject\.toml|python-[^/]+\.txt|uv\.lock)$|\.py[coiwz]?$' \
+    -e '\.(exe|dll|pkg|dylib|assets|resS|resource|metal|metallib|dxbc|sav|log)$' "$work/list"; then
     echo "Unexpected files in the native source archive" >&2
     exit 1
 fi

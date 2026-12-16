@@ -281,9 +281,9 @@ uses no Windows player, Wine or Rosetta.
 | Platform support | [Unity packager](compiler/crates/packager/), [CPU mesh access and M1 checks](compatibility/README.md), [Steamworks.NET](steam/README.md) |
 | Rendering | [MetalPort and HLSLcc forks](graphics/README.md), [TextMesh Pro](text/README.md), [post-processing](postprocessing/README.md) |
 | Input and diagnostics | [Input System](input/README.md), [co-op audit](diagnostics/CROSSPLAY.md), [hang reports](diagnostics/ERRORS.md#host-freezes) |
-| Developer tools | [Developer checks](RELEASE.md#developer-checks), [viewer](diagnostics/VIEWER.md), [private host](diagnostics/README.md) |
+| Testing | [Developer checks](RELEASE.md#developer-checks), [rendering measurements](diagnostics/VIEWER.md), [private host checks](diagnostics/README.md) |
 
-## Production and experiments
+## Repository layout
 
 The framework lives in [compiler/crates](compiler/crates/). The
 [FOY adapter](compiler/titles/foy/) chooses the game, packages, Steam ID,
@@ -295,7 +295,8 @@ from the current commit. It includes the locked workspace, native helpers,
 title sources, checksum lists and notices. It excludes Python, game data,
 captures and all generated binaries.
 
-The full checkout retains the early converter and Python research tools for
-historical comparisons and the [experimental viewer](diagnostics/VIEWER.md).
-These use their own development environment. The production commands and
-exported source kit have no fallback to those tools.
+The full Git checkout also includes `experiments/` for the original research
+and C# instrumentation. The [diagnostic notes](diagnostics/README.md)
+separate current checks from the measurements made with the earlier private
+host and island viewer. Git revision `fec3113` retains the retired converter
+and experiment runners for historical comparisons.

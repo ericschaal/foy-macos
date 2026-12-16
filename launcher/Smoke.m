@@ -1,4 +1,4 @@
-// Only linked by smoke.py. Both apps use a private, random player identity.
+// Test-only launcher panel with a disposable player identity.
 #import "Settings.h"
 
 static NSURL *Fixture(void) {

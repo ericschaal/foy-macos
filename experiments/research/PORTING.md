@@ -26,7 +26,7 @@ Only standalone shader tests ran. No game process was launched, account accessed
 | All 51 game ComputeShader assets target D3D11 only. Their 125 kernel records contain 126 DXBC program records. None carries an RDEF reflection chunk. | Rebuild bindings from Unity's serialized metadata or compile matching shader source. A vertex/fragment converter alone cannot deliver gameplay. |
 | The separate Resources directory has 51 Shader and 6 ComputeShader assets. Six shaders in unity default resources include Metal. All 45 in unity_builtin_extra are D3D11-only. | Obtain matching Mac engine resources. Check object IDs and references before replacing either file. The default resources file itself reports 2022.3.6f1, while the game files report 2022.3.7f1. |
 
-[Build inventory](../../build-inventory.json) contains the hashes, scene list, native imports, asset names, object IDs, thread groups and counts. Its “game” category means outside the engine Resources directory, including bundled third-party and stock effects. Counts show what shipped, not how many variants run during play.
+The [build inventory](build-inventory.json) records hashes, scenes, native imports, asset names, object IDs and thread groups. Its “game” category includes all effects outside the engine Resources directory. The inventory counts shipped variants. Runtime usage varies by scene and graphics settings.
 
 ## Why Steam and Photon need separate tests
 
