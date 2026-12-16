@@ -60,14 +60,6 @@ def unpack(data):
     return Program(source, bindings, reflection['point_size'])
 
 
-def reflect(dx, moves, samplers):
-    """Prepare the exact bytecode the Metal translator consumes."""
-    minimum = {}
-    for slot, old_reg, lane, new_reg in moves:
-        minimum[slot] = max(minimum.get(slot, 0), new_reg + 1)
-    return add_rdef(dx, minimum, inline_samplers=samplers)
-
-
 def compile_program(sub, relocations=(), inline_samplers=()):
     dx = bytecode(sub)
     moves = sorted(relocations)
@@ -79,7 +71,10 @@ def compile_program(sub, relocations=(), inline_samplers=()):
     record = translation_cache.read(path)
     if record is not None:
         return unpack(record)
-    reflected = reflect(dx, moves, samplers)
+    minimum = {}
+    for slot, old_reg, lane, new_reg in moves:
+        minimum[slot] = max(minimum.get(slot, 0), new_reg + 1)
+    reflected = add_rdef(dx, minimum, inline_samplers=samplers)
     result = subprocess.run([H2M, '-', FLAGS, '--bindings', *args], input=reflected,
                             capture_output=True, timeout=60)
     if result.returncode:

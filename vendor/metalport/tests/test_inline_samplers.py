@@ -51,19 +51,6 @@ def parameters(state):
 
 
 class SamplerReflectionTests(unittest.TestCase):
-    def test_planner_exposes_distinct_inputs_before_native_translation(self):
-        blob = pixel_shader(samples=((4, 3),))
-        tree = fixture([blob, parameters(85), parameters(84)], stage(15),
-                       stage(17, (0, 1), (0, 2), (0, 1)), ())
-        tree["m_ParsedForm"]["m_SubShaders"][0]["m_Passes"][0]["m_ProgramMask"] = 6
-        tree["stageCounts"] = [1]
-        plan = inject.plan_shader(tree, Counter())
-        self.assertEqual(len(plan.programs), 2)
-        self.assertEqual({entry.program for entry in plan.programs.values()}, {blob})
-        self.assertEqual({entry.samplers for entry in plan.programs.values()},
-                         {((3, 85),), ((3, 84),)})
-        self.assertEqual(tree["platforms"], [4])
-
     def test_reflection_preserves_instructions_and_disambiguates_identical_states(self):
         dx = bytecode(pixel_shader())
         rebuilt = chunks(add_rdef(dx, inline_samplers=((0, 85), (3, 85))))

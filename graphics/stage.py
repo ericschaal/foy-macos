@@ -19,7 +19,6 @@ import metalsub
 import bindings
 import targets
 from metal_check import atomic_write
-from xlate_all import compile_program
 
 STAGE = BUILD / "staged"
 MSL = BUILD / "msl"
@@ -28,18 +27,16 @@ MSL = BUILD / "msl"
 class ProgramInventory:
     """Index the verified entry point while its packed source is in memory."""
 
-    def __init__(self, directory=MSL):
-        self.directory = directory
+    def __init__(self):
         self.stages = {}
         self.symbols = {}
 
     def register(self, code, kind, *, entry=None, shader=None):
         digest = hashlib.sha256(code).hexdigest()
         if digest not in self.stages:
-            if self.directory is not None:
-                path = self.directory / (digest + ".metal")
-                if not matches(path, code, digest):
-                    atomic_write(path, code)
+            path = MSL / (digest + ".metal")
+            if not matches(path, code, digest):
+                atomic_write(path, code)
             self.stages[digest] = kind
         elif self.stages[digest] != kind:
             raise RuntimeError(f"Conflicting stage for {digest}")
@@ -102,13 +99,11 @@ def packed_programs(obj, sources, stats, name):
     return hashes
 
 
-def append_asset(path, index, sources, pool, *, source=DATA, destination=STAGE,
-                 graphics=compile_program, compute=compute_support.compile_variant):
-    """Pack one loose Unity file and independently read its Metal tables back."""
+def append_asset(path, index, sources, pool):
     asset_name(path)
-    before = UnityPy.load(str(source / path))
+    before = UnityPy.load(str(DATA / path))
     header = before.file.header
-    with (source / path).open("rb") as stream:
+    with (DATA / path).open("rb") as stream:
         size = os.fstat(stream.fileno()).st_size
         if header.version != 22 or header.endian != "<" or header.file_size != size:
             raise ValueError(f"{path} has an unexpected serialized format")
@@ -134,13 +129,13 @@ def append_asset(path, index, sources, pool, *, source=DATA, destination=STAGE,
             if not row["programs"]:
                 bindings.patch_empty(tree)
             elif not inject.patch_shader(tree, stats, validate=schedule_validation, map_programs=pool.map,
-                                         symbols=True, compiler=graphics):
+                                         symbols=True):
                 raise RuntimeError(f"{path}, {pid}, {row['name']} incomplete. Stats {stats}")
             targets.annotate(tree, stats)
             if row.get("alternatives"):
                 preserved[pid] = row["alternatives"]
         else:
-            tree = compute_support.convert(tree, validate=schedule_validation, compiler=compute)
+            tree = compute_support.convert(tree, validate=schedule_validation)
         # Generate only the replacement object's bytes. Never serialize the whole file.
         payload = obj.save_typetree(tree)
         key = struct.pack("<qqI", pid, obj.byte_start - header.data_offset, obj.byte_size)
@@ -153,10 +148,10 @@ def append_asset(path, index, sources, pool, *, source=DATA, destination=STAGE,
         modified[pid] = row["name"]
     struct.pack_into(">q", data, 24, len(data))
     sha = hashlib.sha256(data).hexdigest()
-    if not matches(destination / path, data, sha):
-        atomic_write(destination / path, data)
+    if not matches(STAGE / path, data, sha):
+        atomic_write(STAGE / path, data)
     del data
-    after = UnityPy.load(str(destination / path))
+    after = UnityPy.load(str(STAGE / path))
     if after.file.objects.keys() != before.file.objects.keys():
         raise RuntimeError(f"Object ID mismatch on {path}")
     payloads = {}
