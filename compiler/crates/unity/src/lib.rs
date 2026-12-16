@@ -7,6 +7,8 @@ mod d3d;
 mod graphics;
 mod interface;
 mod layout;
+#[cfg(feature = "packaging")]
+pub mod mesh;
 mod overlay;
 mod params;
 mod passes;
@@ -15,6 +17,8 @@ mod point;
 mod prepare;
 mod readback;
 mod volume;
+#[cfg(feature = "packaging")]
+pub mod warmup;
 
 #[cfg(test)]
 mod tests;
