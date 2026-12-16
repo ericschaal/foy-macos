@@ -1,10 +1,16 @@
 //! Package verified Unity Mono installations for Apple silicon.
+mod app;
 mod files;
-mod signing;
+mod icon;
+mod managed;
 mod runtime;
+mod signing;
 mod source;
 
+pub use app::{Bundle, Contents, Identity, SHADER_RECEIPT};
 pub use files::{copy, copy_tree, fetch, output, run, sha256, verify};
+pub use managed::{Assembly, Origin};
 pub use runtime::Runtime;
 pub use signing::{sign, verify_signature};
 pub use source::{Installation, Inventory, SourceReport};
+pub use unity_mac::{bundle, driver::Compilation, gpu, planning::Source};

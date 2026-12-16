@@ -9,7 +9,7 @@ pub use resources::resources;
 
 use std::{collections::BTreeMap, path::Path};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
 use crate::{
@@ -28,6 +28,59 @@ const METAL_DEVICE: i32 = 16;
 pub struct Identity<'a> {
     pub company: &'a str,
     pub product: &'a str,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Player {
+    pub company: String,
+    pub product: String,
+    pub scenes: Vec<String>,
+    pub graphics_apis: Vec<i32>,
+    pub shader_compilers: Vec<i32>,
+}
+
+/// Read the live player records for cross-platform compatibility checks.
+pub fn player(data: &Path) -> Result<Player> {
+    let file = Managers::open(data)?;
+    let player = file.read::<PlayerSettings>()?.value;
+    let build = file.read::<BuildSettings>()?.value;
+    let graphics = file.read::<GraphicsSettings>()?.value;
+    Ok(Player {
+        company: player.company_name,
+        product: player.product_name,
+        scenes: build.scenes,
+        graphics_apis: build.graphics_apis,
+        shader_compilers: graphics
+            .shader_defines_per_shader_compiler
+            .iter()
+            .map(|entry| entry.shader_platform)
+            .collect(),
+    })
+}
+
+/// Resolve the resource key through the manager's actual external pointers.
+pub fn text_resource(data: &Path, key: &str) -> Result<String> {
+    use crate::archive::{Archive, Schemas, file_path};
+    use rabex::objects::ClassId;
+    #[derive(serde::Deserialize)]
+    struct TextAsset {
+        #[serde(rename = "m_Script")]
+        text: String,
+    }
+    let (name, id) = resources(data)?
+        .remove(&key.to_lowercase())
+        .with_context(|| format!("missing or ambiguous text resource {key}"))?;
+    let file = Archive::open(&file_path(data, &name)?)?;
+    let obj = file
+        .file
+        .get_object_info(id)
+        .context("missing text asset")?;
+    ensure!(
+        obj.m_ClassID == ClassId::TextAsset,
+        "resource {key} is not text"
+    );
+    let asset: TextAsset = file.decode(obj, &Schemas::embedded())?;
+    Ok(asset.text)
 }
 
 #[derive(Debug, Serialize)]
