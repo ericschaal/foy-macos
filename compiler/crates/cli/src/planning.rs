@@ -1,0 +1,72 @@
+use anyhow::{Result, ensure};
+use clap::Args;
+use serde::Serialize;
+use std::path::PathBuf;
+
+use crate::{paths, tools::Toolchain};
+use unity_serialized::Bytecode;
+use unity_shader_plan::{Digest, Plan, Stage};
+
+#[derive(Debug, Args)]
+pub struct Source {
+    /// Windows installation, executable or a *_Data folder.
+    pub source: PathBuf,
+    /// Folder containing the h2m and dxbc2msl binaries.
+    #[arg(long)]
+    pub tools: Option<PathBuf>,
+}
+
+pub struct Prepared {
+    pub data: PathBuf,
+    pub tools: Toolchain,
+    pub plan: Plan,
+    pub code: Bytecode,
+}
+
+#[derive(Serialize)]
+pub struct Summary {
+    pub plan: Digest,
+    pub assets: usize,
+    pub objects: usize,
+    pub placements: usize,
+    pub graphics_jobs: usize,
+    pub compute_jobs: usize,
+}
+
+impl Prepared {
+    pub fn read(args: &Source) -> Result<Self> {
+        let data = paths::windows(&args.source)?;
+        let inspection = unity_serialized::inspect(&data, false)?;
+        ensure!(
+            inspection.blockers.is_empty(),
+            "{}",
+            inspection.blockers.join(", ")
+        );
+        let tools = Toolchain::load(args.tools.as_deref())?;
+        let (input, code) = unity_serialized::prepare(&data)?;
+        let plan = Plan::new(input, tools.identity)?;
+        Ok(Self {
+            data,
+            tools,
+            plan,
+            code,
+        })
+    }
+
+    pub fn summary(&self) -> Result<Summary> {
+        let plan = &self.plan;
+        let compute_jobs = plan
+            .jobs()
+            .values()
+            .filter(|j| j.stage == Stage::Compute)
+            .count();
+        Ok(Summary {
+            plan: plan.fingerprint()?,
+            assets: plan.files().len(),
+            objects: plan.files().values().map(|f| f.objects.len()).sum(),
+            placements: plan.records(),
+            graphics_jobs: plan.jobs().len() - compute_jobs,
+            compute_jobs,
+        })
+    }
+}

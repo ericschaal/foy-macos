@@ -10,6 +10,19 @@ use sha2::{Digest as _, Sha256};
 pub struct Digest(#[serde(with = "hex::serde")] [u8; 32]);
 
 impl Digest {
+    pub fn read(mut reader: impl std::io::Read) -> std::io::Result<Self> {
+        let mut hash = Sha256::new();
+        let mut block = vec![0; 128 * 1024];
+        loop {
+            let n = reader.read(&mut block)?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&block[..n]);
+        }
+        Ok(Self(hash.finalize().into()))
+    }
+
     #[must_use]
     pub fn of(bytes: &[u8]) -> Self {
         Self(Sha256::digest(bytes).into())

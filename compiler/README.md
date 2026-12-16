@@ -11,6 +11,11 @@ From `compiler/`, run the following.
 MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --locked --release
 cargo test --locked --release
 target/release/unity-mac inspect ../game --round-trip
+export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+cmake -S ../graphics -B ../.build/unity-mac/native -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_OSX_SYSROOT="$SDKROOT"
+cmake --build ../.build/unity-mac/native --parallel 4 --target h2m dxbc2msl check
+target/release/unity-mac plan ../game
 target/release/unity-mac compare "../out/Survival Fountain of Youth.app" ../.build/graphics/staged
 ```
 
@@ -19,6 +24,13 @@ lists loose shader objects in Unity 2022.3 serialized files and the extra
 built-ins. The optional round trip checks every original object byte without
 writing to the installation. Exit 2 indicates a reported eligibility blocker.
 Inspection does not establish that the game is playable.
+
+`plan` reads D3D11 programs and reconstructs reflection, including compute
+counter usage. It selects compatible passes and plans buffer and sampler
+layouts across variants. Add `--full` for JSON with every job and its
+destinations. The plan includes the hashes of both translator executables.
+Use `--tools DIR` to select an alternate build. Set `DEVELOPER_DIR` before
+selecting the SDK if more than one Xcode is installed.
 
 `compare` accepts two macOS apps or loose overlay directories. It checks
 Metal program headers, diagnostic symbols and ordered source digests by

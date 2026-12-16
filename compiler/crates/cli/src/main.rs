@@ -4,6 +4,8 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 mod paths;
+mod planning;
+mod tools;
 
 #[derive(Debug, Parser)]
 #[command(version, about = "Compile Unity Mono shader assets for Apple silicon")]
@@ -14,6 +16,14 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Action {
+    /// Resolve render passes, bindings and cache identities without translating.
+    Plan {
+        #[command(flatten)]
+        input: planning::Source,
+        /// Emit the complete plan, including every placement and job digest.
+        #[arg(long)]
+        full: bool,
+    },
     /// Compare all compiled sources in two Mac apps or two unpacked data folders.
     Compare {
         reference: PathBuf,
@@ -31,6 +41,15 @@ enum Action {
 
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
+        Action::Plan { input, full } => {
+            let prepared = planning::Prepared::read(&input)?;
+            if full {
+                serde_json::to_writer(std::io::stdout().lock(), &prepared.plan)?;
+                println!();
+            } else {
+                println!("{}", serde_json::to_string_pretty(&prepared.summary()?)?);
+            }
+        }
         Action::Compare {
             reference,
             candidate,
