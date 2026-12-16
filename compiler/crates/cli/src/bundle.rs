@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
 use unity_shader_plan::{Digest, Evidence, Tools, is_asset};
 
@@ -59,19 +60,24 @@ fn available(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn publish(working: tempfile::TempDir, output: &Path) -> Result<()> {
+    // Another builder can finish at any time. Never replace even an empty directory.
+    renameat_with(CWD, working.path(), CWD, output, RenameFlags::NOREPLACE)
+        .with_context(|| format!("publish new pack at {}", output.display()))?;
+    let _ = working.keep();
+    Ok(())
+}
+
 pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Result<()> {
     let data = paths::windows(&options.input.source)?;
-    paths::outside_install(output, &data)?;
     available(output)?;
-    let parent = std::path::absolute(output)?
-        .parent()
-        .context("missing output parent")?
-        .to_owned();
-    fs::create_dir_all(&parent)?;
-    let parent = parent.canonicalize()?;
-    let resolved = parent.join(output.file_name().context("missing output name")?);
-    let output = resolved.as_path();
-    paths::outside_install(output, &data)?;
+    let output = paths::output(output, &options.cache_root(), &data)?;
+    let parent = output.parent().context("missing output parent")?;
+    fs::create_dir_all(parent)?;
+    ensure!(
+        parent.canonicalize()? == parent,
+        "output parent changed during build"
+    );
     let working = tempfile::Builder::new()
         .prefix(".unity-build-")
         .tempdir_in(parent)?;
@@ -116,9 +122,7 @@ pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Re
     let record = File::create_new(working.path().join(MANIFEST))?;
     serde_json::to_writer(&record, &manifest)?;
     record.sync_all()?;
-    available(output)?;
-    fs::rename(working.path(), output)?;
-    let _ = working.keep();
+    publish(working, &output)?;
     println!(
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
@@ -174,4 +178,43 @@ pub fn verify(folder: &Path, against: Option<&Path>, mut check: Option<gpu::Chec
         "plan":manifest.evidence.plan,"compared":against.is_some(),"metal_programs_checked":checked})
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn competing_output_is_never_replaced() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let output = temp.path().join("pack");
+        available(&output)?;
+        let working = tempfile::tempdir_in(temp.path())?;
+        fs::write(working.path().join("file"), b"new data")?;
+        fs::create_dir(&output)?;
+        assert!(publish(working, &output).is_err());
+        assert_eq!(fs::read_dir(output)?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn profiles_require_matching_unity_and_a_valid_tag() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let file = temp.path().join("profile.json");
+        let save = |tag| {
+            fs::write(
+                &file,
+                serde_json::json!({
+                    "version":1,"unity":"2022.3.18f1","identical_color_targets_tag":tag
+                })
+                .to_string(),
+            )
+        };
+        save("SharedTarget")?;
+        Profile::load(&file, "2022.3.18f1")?;
+        assert!(Profile::load(&file, "2022.3.1f1").is_err());
+        save("invalid value")?;
+        assert!(Profile::load(&file, "2022.3.18f1").is_err());
+        Ok(())
+    }
 }

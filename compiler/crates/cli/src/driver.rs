@@ -29,12 +29,15 @@ pub struct Compiled {
 }
 
 impl Compilation {
-    pub fn compile(&self, source: &Prepared) -> Result<Compiled> {
-        let root = self
-            .cache
+    pub fn cache_root(&self) -> PathBuf {
+        self.cache
             .clone()
-            .unwrap_or_else(|| tools::workspace().join("cache"));
-        crate::paths::outside_install(&root, &source.data)?;
+            .unwrap_or_else(|| tools::workspace().join("cache"))
+    }
+
+    pub fn compile(&self, source: &Prepared) -> Result<Compiled> {
+        let root = self.cache_root();
+        crate::paths::destination(&root, &source.data)?;
         let cache = Cache::open(&root)?;
         let scratch = tempfile::tempdir()?;
         let pool = rayon::ThreadPoolBuilder::new()

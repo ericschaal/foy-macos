@@ -9,6 +9,7 @@ anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
 lz4_flex = "0.13"
 rayon = "1.11"
+rustix = { version = "1", features = ["fs"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile = "3"

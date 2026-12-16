@@ -740,6 +740,7 @@ dependencies = [
  "clap",
  "lz4_flex",
  "rayon",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

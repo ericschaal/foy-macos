@@ -4,32 +4,44 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn outside_install(path: &Path, data: &Path) -> Result<()> {
+/// Resolve existing aliases before considering a still-missing path.
+/// A suffix containing '..' depends on directories we have not created.
+pub fn destination(path: &Path, data: &Path) -> Result<PathBuf> {
     let absolute = std::path::absolute(path)?;
-    let existing = absolute
-        .ancestors()
-        .find(|p| p.exists())
-        .context("no existing parent")?;
-    let canonical = existing.canonicalize()?;
+    let mut existing = absolute.as_path();
+    while !existing.try_exists()? {
+        existing = existing.parent().context("no existing parent")?;
+    }
+    let suffix = absolute.strip_prefix(existing)?;
+    ensure!(
+        !suffix
+            .components()
+            .any(|part| part == std::path::Component::ParentDir),
+        "cannot resolve parent directories in a new path"
+    );
+    let canonical = existing.canonicalize()?.join(suffix);
     let root = data.parent().context("missing installation directory")?;
     ensure!(
         !canonical.starts_with(root),
         "outputs must stay outside the Windows installation"
     );
     ensure!(
-        !canonical
-            .ancestors()
-            .any(|a| a.extension().is_some_and(|ext| ext == "app")),
+        !canonical.ancestors().any(|a| a
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))),
         "outputs must stay outside application bundles"
     );
+    Ok(canonical)
+}
+
+pub fn output(path: &Path, cache: &Path, data: &Path) -> Result<PathBuf> {
+    let output = destination(path, data)?;
+    let cache = destination(cache, data)?;
     ensure!(
-        !absolute
-            .strip_prefix(existing)?
-            .components()
-            .any(|part| part == std::path::Component::ParentDir),
-        "cannot resolve parent directories in a new path"
+        !cache.starts_with(&output) && !output.starts_with(&cache),
+        "choose separate directories for the pack and cache"
     );
-    Ok(())
+    Ok(output)
 }
 
 pub fn metal(source: &Path) -> Result<PathBuf> {
@@ -81,4 +93,53 @@ pub fn windows(source: &Path) -> Result<PathBuf> {
         "missing or linked Unity data"
     );
     Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn executable_disambiguates_two_games() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let install = temp.path().canonicalize()?;
+        for game in ["First", "Second"] {
+            let data = install.join(format!("{game}_Data"));
+            fs::create_dir(&data)?;
+            fs::write(data.join("globalgamemanagers"), [])?;
+            let exe = install.join(format!("{game}.exe"));
+            fs::write(&exe, [])?;
+            assert_eq!(windows(&exe)?, data);
+            assert_eq!(windows(&data)?, data);
+        }
+        assert!(windows(&install).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_source_aliases_bundles_and_nested_cache_before_writing() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let data = root.join("game/Test_Data");
+        fs::create_dir_all(&data)?;
+        let cache = root.join("cache");
+        let pack = root.join("build/pack");
+        assert_eq!(output(&pack, &cache, &data)?, pack);
+        for path in [
+            "game/new",
+            "game/Test_Data/a/b",
+            "Example.APP/data",
+            "new/../game",
+        ] {
+            assert!(output(&root.join(path), &cache, &data).is_err());
+        }
+        assert!(output(&pack, &pack.join("cache"), &data).is_err());
+        assert!(output(&pack, &pack, &data).is_err());
+        assert!(output(&cache.join("pack"), &cache, &data).is_err());
+        std::os::unix::fs::symlink(&data, root.join("alias"))?;
+        assert!(output(&root.join("alias/pack"), &cache, &data).is_err());
+        assert!(!root.join("build").exists());
+        assert!(!cache.exists());
+        Ok(())
+    }
 }
