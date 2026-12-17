@@ -1,11 +1,12 @@
 //! Match an immutable Windows installation to a title-provided inventory.
 use std::{
-    collections::BTreeMap,
-    fs::{self, File},
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, ensure};
+use rustix::fs::{Mode, OFlags, open};
 use serde::Serialize;
 use unity_shader_plan::Digest;
 use walkdir::WalkDir;
@@ -29,10 +30,60 @@ pub struct SourceReport {
     pub hashes: bool,
 }
 
+fn hash(path: &Path) -> Result<Digest> {
+    let file = open(
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .with_context(|| format!("opening {}", path.display()))?;
+    Ok(Digest::read(File::from(file))?)
+}
+
 impl Installation {
     /// Accept the game directory, its named Windows executable or its data
     /// directory. A single executable is never a substitute for the data.
     pub fn inspect(input: &Path, product: &str, files: &Inventory, full: bool) -> Result<Self> {
+        let mut missing: BTreeSet<_> = files.keys().map(String::as_str).collect();
+        let mut source = Self::visit(input, product, |name, path, size| {
+            let (expected, digest) = files
+                .get(name)
+                .with_context(|| format!("unrecognized file in input: {name}"))?;
+            ensure!(
+                missing.remove(name) && size == *expected,
+                "unexpected size or duplicate input {name}"
+            );
+            if full {
+                ensure!(hash(path)? == *digest, "checksum mismatch for {name}");
+            }
+            Ok(())
+        })?;
+        if let Some(name) = missing.first() {
+            anyhow::bail!("missing input {name}");
+        }
+        source.summary.hashes = full;
+        Ok(source)
+    }
+
+    /// A measured inventory needs independent review before it can verify a build.
+    pub fn inventory(input: &Path, product: &str) -> Result<(Self, Inventory)> {
+        let mut files = Inventory::new();
+        let source = Self::visit(input, product, |name, path, size| {
+            let digest = hash(path)?;
+            ensure!(
+                files.insert(name.to_owned(), (size, digest)).is_none(),
+                "duplicate input {name}"
+            );
+            Ok(())
+        })?;
+        Ok((source, files))
+    }
+
+    fn visit(
+        input: &Path,
+        product: &str,
+        mut file: impl FnMut(&str, &Path, u64) -> Result<()>,
+    ) -> Result<Self> {
         ensure!(
             relative(product)?.components().count() == 1,
             "invalid player name"
@@ -58,57 +109,44 @@ impl Installation {
             executable.is_file() && !executable.is_symlink() && data.is_dir() && !data.is_symlink(),
             "select the installation containing {exe} and {dir}"
         );
-        ensure!(
-            files.contains_key(&exe) && files.len() > 1,
-            "incomplete source inventory"
-        );
-        for entry in WalkDir::new(&data).follow_root_links(false) {
+        let mut bytes = 0u64;
+        let mut files = 0;
+        let entries = WalkDir::new(&executable)
+            .follow_root_links(false)
+            .into_iter()
+            .chain(WalkDir::new(&data).follow_root_links(false));
+        for entry in entries {
             let entry = entry?;
             let ty = entry.file_type();
-            let path = entry
-                .path()
+            if ty.is_dir() || ty.is_file() && entry.file_name() == ".DS_Store" {
+                continue;
+            }
+            let path = entry.path();
+            let name = path
                 .strip_prefix(&root)?
                 .to_str()
                 .context("non-UTF8 game path")?;
+            relative(name)?;
+            let info = path.symlink_metadata()?;
             ensure!(
-                ty.is_dir()
-                    || ty.is_file()
-                        && (entry.file_name() == ".DS_Store" || files.contains_key(path)),
-                "linked, special or unrecognized file in input: {path}"
+                ty.is_file() && info.is_file() && info.len() > 0,
+                "linked, special or empty input: {name}"
             );
-        }
-        let mut bytes = 0u64;
-        for (name, &(size, digest)) in files {
-            let rel = relative(name)?;
-            ensure!(
-                name == &exe || rel.starts_with(&dir),
-                "invalid player entry {name}"
-            );
-            let path = root.join(rel);
-            let meta =
-                fs::symlink_metadata(&path).with_context(|| format!("missing input {name}"))?;
-            ensure!(
-                size > 0 && meta.is_file() && meta.len() == size,
-                "unexpected size for {name}"
-            );
-            if full {
-                ensure!(
-                    Digest::read(File::open(&path)?)? == digest,
-                    "checksum mismatch for {name}"
-                );
-            }
+            file(name, path, info.len())?;
             bytes = bytes
-                .checked_add(size)
+                .checked_add(info.len())
                 .context("oversized Windows installation")?;
+            files += 1;
         }
+        ensure!(files > 1, "incomplete source inventory");
         Ok(Self {
             root,
             executable,
             data,
             summary: SourceReport {
-                files: files.len(),
+                files,
                 bytes,
-                hashes: full,
+                hashes: false,
             },
         })
     }
@@ -128,7 +166,7 @@ impl Installation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use std::{fs, os::unix::fs::symlink};
 
     #[test]
     fn checks_entire_data_tree_and_rejects_writes_inside_input() -> Result<()> {
@@ -143,6 +181,10 @@ mod tests {
         for name in files.keys() {
             fs::write(root.join(name), "x")?;
         }
+        fs::write(data.join(".DS_Store"), "metadata")?;
+        let (candidate, observed) = Installation::inventory(&data, "Player")?;
+        assert_eq!(files, observed);
+        assert!(!candidate.summary.hashes);
         let read = |p: &Path| Installation::inspect(p, "Player", &files, true);
         let source = read(&root.join("Player.exe"))?;
         assert_eq!(source.data, read(&data)?.data);
@@ -154,7 +196,11 @@ mod tests {
         fs::write(data.join("test"), "y")?;
         assert!(read(&root).is_err());
         assert!(Installation::inspect(&root, "Player", &files, false).is_ok());
+        let mut extra = files.clone();
+        extra.insert("Player_Data/missing".into(), (1, Digest::of(b"x")));
+        assert!(Installation::inspect(&root, "Player", &extra, false).is_err());
         symlink(&root, data.join("linked"))?;
+        assert!(Installation::inventory(&root, "Player").is_err());
         assert!(Installation::inspect(&root, "Player", &files, false).is_err());
         Ok(())
     }

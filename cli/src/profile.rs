@@ -25,7 +25,7 @@ pub struct Profile {
     pub unity: String,
     pub build: String,
     pub steam_id: Option<String>,
-    inventory: PathBuf,
+    pub inventory: PathBuf,
     pub inventory_sha256: String,
     #[serde(skip)]
     pub files: Inventory,
@@ -76,7 +76,7 @@ fn identifier(value: &str) -> bool {
 }
 
 impl Profile {
-    pub fn load(path: &Path) -> Result<Self> {
+    pub fn draft(path: &Path) -> Result<Self> {
         ensure!(
             path.symlink_metadata()?.is_file(),
             "expected a regular title profile"
@@ -90,12 +90,18 @@ impl Profile {
             .parent()
             .context("missing title folder")?
             .to_owned();
-        let lock = root.join(&profile.inventory);
+        profile.inventory = root.join(&profile.inventory);
+        Ok(profile)
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
+        let mut profile = Self::draft(path)?;
+        let lock = &profile.inventory;
         ensure!(
-            lock.canonicalize()? == lock && lock.is_file(),
+            lock.canonicalize()? == *lock && lock.is_file(),
             "expected an unlinked title inventory"
         );
-        let bytes = fs::read(&lock)?;
+        let bytes = fs::read(lock)?;
         ensure!(
             hex::encode(Sha256::digest(&bytes)) == profile.inventory_sha256,
             "inventory checksum mismatch for {}",

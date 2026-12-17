@@ -54,6 +54,35 @@ fn inputs(root: &Path, profile: &Profile, args: Input) -> Result<(Installation, 
     Ok((source, dest))
 }
 
+pub fn inventory(profile: &Profile, input: &Path) -> Result<Value> {
+    let path = &profile.inventory;
+    ensure!(
+        !path.try_exists()? && !path.is_symlink(),
+        "inventory already exists: {}",
+        path.display()
+    );
+    let parent = path.parent().context("missing inventory directory")?;
+    ensure!(
+        parent.canonicalize()? == parent,
+        "expected an unlinked title directory"
+    );
+    let (source, files) = Installation::inventory(input, &profile.product)?;
+    ensure!(
+        source.destination(path)? == *path,
+        "linked inventory destination"
+    );
+    write_report(
+        path,
+        &json!({(profile.build_field()):profile.build,"files":files}),
+    )?;
+    Ok(json!({
+        "inventory":path,
+        "inventory_sha256":unity_packager::sha256(path)?,
+        "files":source.summary.files,
+        "bytes":source.summary.bytes
+    }))
+}
+
 pub fn convert(
     root: &Path,
     profile: &Profile,

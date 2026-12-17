@@ -70,6 +70,12 @@ struct Input {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Hash a trusted Windows release for review. Creates a new inventory and prints its checksum.
+    Inventory {
+        /// Windows install, executable or its _Data directory.
+        #[arg(env = "UNITY_PORT_GAME_DIR")]
+        game: PathBuf,
+    },
     /// Build, sign, verify and install a native Mac game without launching it.
     Convert {
         #[command(flatten)]
@@ -179,9 +185,13 @@ fn doctor(root: &Path, profile: &Profile, game: Option<PathBuf>, full: bool) -> 
 
 fn run(cli: Cli) -> Result<Value> {
     let root = source_kit(cli.root)?;
-    let profile = Profile::load(&cli.profile)?;
+    let profile = match cli.action {
+        Action::Inventory { .. } => Profile::draft(&cli.profile)?,
+        _ => Profile::load(&cli.profile)?,
+    };
     let cache = cli.cache.unwrap_or_else(|| root.join(".build"));
     match cli.action {
+        Action::Inventory { game } => workflow::inventory(&profile, &game),
         Action::Doctor { game, full } => doctor(&root, &profile, game, full),
         Action::Hangs { report } => {
             ensure!(profile.runtime, "this title has no hang reporter");

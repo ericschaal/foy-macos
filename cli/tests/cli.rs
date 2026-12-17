@@ -10,13 +10,17 @@ fn kit(root: &Path) -> Result<()> {
     fs::write(root.join("cli/Cargo.toml"), [])?;
     let title = root.join("Sample Title");
     fs::create_dir(&title)?;
+    fs::create_dir_all(root.join("Windows/Example_Data/Managed"))?;
     let hash = hex::encode(Sha256::digest(b"x"));
     let lock = json!({"build":"123","files":{
         "Example.exe":[1,hash],
         "Example_Data/globalgamemanagers":[1,hash],
         "Example_Data/Managed/Example.dll":[1,hash]
-    }})
-    .to_string();
+    }});
+    for name in lock["files"].as_object().into_iter().flat_map(|f| f.keys()) {
+        fs::write(root.join("Windows").join(name), b"x")?;
+    }
+    let lock = lock.to_string();
     fs::write(title.join("windows.json"), &lock)?;
     fs::write(
         title.join("profile.toml"),
@@ -63,10 +67,6 @@ fn stock_profile_needs_no_packages_or_steam() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     kit(root)?;
-    fs::create_dir_all(root.join("Windows/Example_Data/Managed"))?;
-    fs::write(root.join("Windows/Example_Data/Managed/Example.dll"), b"x")?;
-    fs::write(root.join("Windows/Example.exe"), b"x")?;
-    fs::write(root.join("Windows/Example_Data/globalgamemanagers"), b"x")?;
     let report = invoke(root, &["doctor", "Windows/Example.exe", "--full"], 0)?;
     assert_eq!(report["product"], "Example");
     assert_eq!(report["windows"]["files"], 3);
@@ -83,6 +83,43 @@ fn stock_profile_needs_no_packages_or_steam() -> Result<()> {
             .as_str()
             .is_some_and(|m| m.contains("checksum"))
     );
+    Ok(())
+}
+
+#[test]
+fn inventory_writes_only_a_new_reviewable_file() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    kit(root)?;
+    let profile = root.join("Sample Title/profile.toml");
+    let file = root.join("Sample Title/windows.json");
+    let expected = fs::read(&file)?;
+    let scan = ["inventory", "Windows/Example_Data"];
+    invoke(root, &scan, 1)?;
+    assert_eq!(fs::read(&file)?, expected);
+    fs::remove_file(&file)?;
+    let draft = fs::read_to_string(&profile)?.replace(&hex::encode(Sha256::digest(&expected)), "");
+    fs::write(&profile, &draft)?;
+    let report = invoke(root, &scan, 0)?;
+    let bytes = fs::read(&file)?;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes)?,
+        serde_json::from_slice::<Value>(&expected)?
+    );
+    let digest = hex::encode(Sha256::digest(&bytes));
+    assert_eq!(report["inventory_sha256"], digest);
+    assert_eq!(fs::read_to_string(&profile)?, draft);
+    invoke(root, &["doctor"], 1)?;
+    fs::write(&profile, draft.replace("\"\"", &format!("\"{digest}\"")))?;
+    invoke(root, &["doctor", "Windows", "--full"], 0)?;
+    let nested = root.join("Sample Title/Windows");
+    fs::rename(root.join("Windows"), &nested)?;
+    fs::write(
+        &profile,
+        draft.replace("windows.json", "Windows/nested.json"),
+    )?;
+    invoke(root, &["inventory", "Sample Title/Windows"], 1)?;
+    assert!(!nested.join("nested.json").exists());
     Ok(())
 }
 

@@ -48,7 +48,8 @@ with the latter's `packaging` feature enabled. See the [type-checked staging
 example](crates/packager/src/lib.rs). The caller owns title-specific policy.
 
 1. Supply a trusted inventory of the original Windows files and check it
-   with `Installation::inspect`. For Unity 2022.3.7f1, call
+   with `Installation::inspect`. Use `Installation::inventory` to collect
+   a candidate list for review. A candidate cannot authorize packaging. For Unity 2022.3.7f1, call
    `unity_packager::UNITY_2022_3_7F1.provision(cache, offline)` for the
    Apple silicon Mono player. The [release descriptor](runtime/2022.3.7f1.json)
    and [runtime checksums](runtime/2022.3.7f1-mono.json) ship with this kit.

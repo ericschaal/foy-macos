@@ -22,7 +22,7 @@ release itself is safe.
 ## Profile
 
 A minimal profile for a player named `Crystal Basin.exe` looks like this.
-Replace the digest with the output of `shasum -a 256 windows.json`.
+Leave the digest empty until you have reviewed the inventory.
 
 ```toml
 id = "crystal-basin"
@@ -32,7 +32,7 @@ identifier = "local.example.crystal-basin"
 unity = "2022.3.7f1"
 build = "1"
 inventory = "windows.json"
-inventory_sha256 = "<64 lowercase hexadecimal digits>"
+inventory_sha256 = ""
 ```
 
 * `id` uses lowercase ASCII letters, digits and hyphens. It identifies the
@@ -44,7 +44,20 @@ inventory_sha256 = "<64 lowercase hexadecimal digits>"
 * `inventory` is relative to the profile directory. Both files must be
   regular files. Unknown profile keys and unrecognized packages are errors.
 
-The inventory contains `build` and `files`. Each key under `files` is a path
+## Recording the Windows files
+
+```sh
+./unity-port --profile /path/to/profile.toml inventory "/path/to/Windows install"
+```
+
+This creates `windows.json` beside the profile and prints its SHA-256 digest.
+It refuses to overwrite an existing file or write into the Windows installation.
+Review the recorded paths, hashes and native plug-ins against your trusted
+release. Set `inventory_sha256` in the TOML to the printed digest only after
+that review. Every other command requires a matching inventory. Use a new
+inventory filename for a new build.
+
+The inventory contains `build` (or `steam_build` for Steam) and `files`. Each key under `files` is a path
 relative to the Windows installation. Each value is the byte size and
 SHA-256 of that file. Include the executable and every file below `_Data/`.
 Keep the Mono DLLs directly in `_Data/Managed/`. The profile loader uses
