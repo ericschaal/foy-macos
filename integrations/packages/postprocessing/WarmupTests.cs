@@ -55,7 +55,7 @@ namespace UnityEngine
         public static string throwing;
         public static T Load<T>(string path)
         {
-            const string prefix = "foyshaderwarmup/";
+            const string prefix = "unityportshaderwarmup/";
             if (typeof(T) != typeof(Shader) || !path.StartsWith(prefix, StringComparison.Ordinal)) throw new Exception();
             string key = path.Substring(prefix.Length);
             requests.Add(key);
@@ -140,7 +140,7 @@ namespace UnityEngine.Rendering.PostProcessing
         internal static bool Automatic => s_WarmAutomatic;
         internal static bool Full => s_WarmFull;
 
-        static int FOYBeginShaderPreparation(int total, int force, int batch)
+        static int UnityPortBeginShaderPreparation(int total, int force, int batch)
         {
             ++Bridge.begins;
             if (Bridge.missingBegin) throw new EntryPointNotFoundException();
@@ -150,13 +150,13 @@ namespace UnityEngine.Rendering.PostProcessing
             return Bridge.decision;
         }
 
-        static void FOYShaderPreparationProgress(int submitted)
+        static void UnityPortShaderPreparationProgress(int submitted)
         {
             if (Bridge.missingProgress) throw new EntryPointNotFoundException();
             Bridge.progress.Add(submitted);
         }
 
-        static void FOYEndShaderPreparation(int success)
+        static void UnityPortEndShaderPreparation(int success)
         {
             ++Bridge.ends;
             Bridge.success = success;
@@ -187,7 +187,7 @@ namespace UnityEngine.Rendering.PostProcessing
             const string enabled = "{\"version\":1,\"aa\":\"taa\",\"prewarm\":true}";
             const string plan = "4\t4\tFirst\t0000030001010400\tLIGHT WIND\t0000\n" +
                                 "16\t8\tSecond\t00000300\t\t8191\n";
-            string path = Path.Combine(app, "Resources/FOYWarmup.tsv");
+            string path = Path.Combine(app, "Resources/UnityPortWarmup.tsv");
             var first = new Shader { name = "First", id = 14 };
             var second = new Shader { name = "Second", id = 73 };
             Catalog.assets["0000"] = first;
@@ -342,7 +342,7 @@ namespace UnityEngine.Rendering.PostProcessing
             SceneManager.Load(2);
             SceneManager.Load(2);
             Check(ShaderWarmup.entries == 2102, "resume batches on the next eligible load");
-            const string once = "-foy-prepare-shaders";
+            const string once = "-unity-port-prepare-shaders";
             Environment.command = new[] { "app", once, jobs, "0" };
             Check(Start(enabled) == "taa" && ShaderWarmup.entries == 0 &&
                   Catalog.requests.Count == 0 && Bridge.begins == 0 && !RuntimeUtilities.Full,

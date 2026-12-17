@@ -1,12 +1,12 @@
 // Only linked into the disposable player used by entry._fixture.
 #import "SteamStartup.h"
 
-BOOL FOYSteamRunning(void) {
+BOOL UnityPortSteamRunning(void) {
     return [NSProcessInfo.processInfo.arguments containsObject:@"--fixture-client"];
 }
 
-void FOYShowSteamProblem(FOYSteamProblem problem) {
-    if (problem == FOYSteamNeededByLauncher) abort();
-    if (problem == FOYSteamInvalidAppID) { puts("appid"); return; }
-    puts(problem == FOYSteamInitFailed ? "init" : "player");
+void UnityPortShowSteamProblem(UnityPortSteamProblem problem) {
+    if (problem == UnityPortSteamNeededByLauncher) abort();
+    if (problem == UnityPortSteamInvalidAppID) { puts("appid"); return; }
+    puts(problem == UnityPortSteamInitFailed ? "init" : "player");
 }

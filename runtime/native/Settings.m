@@ -4,56 +4,56 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-NSString *const FOYPlayerID = FOY_PLAYER_ID;
+NSString *const UnityPortPlayerID = UNITY_PORT_PLAYER_ID;
 
-NSDictionary *FOYDefaults(void) {
+NSDictionary *UnityPortDefaults(void) {
     return @{@"version": @1, @"aa": @"game"};
 }
 
 static BOOL Playable(int dir) {
-    NSDictionary *manifest = FOYJSON(FOYReadFile(dir, "manifest.json", 2 * 1024 * 1024, NULL));
+    NSDictionary *manifest = UnityPortJSON(UnityPortReadFile(dir, "manifest.json", 2 * 1024 * 1024, NULL));
     NSDictionary *fixes = manifest[@"fixes"];
-    if (manifest[@"diagnostic"] != (__bridge id)kCFBooleanFalse || ![manifest[@"game"] isEqual:FOY_NAME]
+    if (manifest[@"diagnostic"] != (__bridge id)kCFBooleanFalse || ![manifest[@"game"] isEqual:UNITY_PORT_NAME]
         || ![fixes isKindOfClass:NSDictionary.class] || ![fixes[@"version"] isEqual:@1]
         || fixes[@"aa"] != (__bridge id)kCFBooleanTrue
         || ![fixes[@"controls"] isEqual:@[@"aa", @"prewarm", @"prepare-shaders",
-                                               @"automatic-prewarm", @"hang-reports", FOYSharedTAA]]
-        || ![manifest[@"arch"] isEqual:@"arm64"] || ![manifest[@"bundle_identifier"] isEqual:FOYPlayerID]) return NO;
-    int app = FOYOpenDirectory(dir, (FOY_NAME @".app").fileSystemRepresentation);
+                                               @"automatic-prewarm", @"hang-reports", UnityPortSharedTAA]]
+        || ![manifest[@"arch"] isEqual:@"arm64"] || ![manifest[@"bundle_identifier"] isEqual:UnityPortPlayerID]) return NO;
+    int app = UnityPortOpenDirectory(dir, (UNITY_PORT_NAME @".app").fileSystemRepresentation);
     if (app < 0) return NO;
-    int contents = FOYOpenDirectory(app, "Contents");
+    int contents = UnityPortOpenDirectory(app, "Contents");
     close(app);
     if (contents < 0) return NO;
-    NSData *data = FOYReadFile(contents, "Info.plist", 1024 * 1024, NULL);
-    int bin = FOYOpenDirectory(contents, "MacOS");
+    NSData *data = UnityPortReadFile(contents, "Info.plist", 1024 * 1024, NULL);
+    int bin = UnityPortOpenDirectory(contents, "MacOS");
     close(contents);
     if (bin < 0) return NO;
     struct stat info;
-    BOOL regular = !fstatat(bin, FOY_EXECUTABLE.fileSystemRepresentation, &info, AT_SYMLINK_NOFOLLOW)
+    BOOL regular = !fstatat(bin, UNITY_PORT_EXECUTABLE.fileSystemRepresentation, &info, AT_SYMLINK_NOFOLLOW)
         && S_ISREG(info.st_mode) && (info.st_mode & 0111) && info.st_size > 0;
     close(bin);
     id plist = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:nil] : nil;
-    return regular && [plist isKindOfClass:NSDictionary.class] && [plist[@"CFBundleIdentifier"] isEqual:FOYPlayerID]
-        && [plist[@"CFBundleName"] isEqual:FOY_NAME] && [plist[@"CFBundleExecutable"] isEqual:FOY_EXECUTABLE];
+    return regular && [plist isKindOfClass:NSDictionary.class] && [plist[@"CFBundleIdentifier"] isEqual:UnityPortPlayerID]
+        && [plist[@"CFBundleName"] isEqual:UNITY_PORT_NAME] && [plist[@"CFBundleExecutable"] isEqual:UNITY_PORT_EXECUTABLE];
 }
 
 static BOOL Publish(int dir, NSData *data, NSData *before) {
-    NSString *temp = [@".foy-fixes-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSString *temp = [@".unity-port-fixes-" stringByAppendingString:NSUUID.UUID.UUIDString];
     const char *name = temp.fileSystemRepresentation;
     int fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return NO;
     NSFileHandle *file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
     BOOL written = [file writeData:data error:nil] && [file synchronizeAndReturnError:nil];
     BOOL closed = [file closeAndReturnError:nil], missing;
-    NSData *current = FOYReadFile(dir, FOYSettingsFile, FOYSettingsLimit, &missing);
+    NSData *current = UnityPortReadFile(dir, UnityPortSettingsFile, UnityPortSettingsLimit, &missing);
     if (closed && written && (before ? [before isEqualToData:current] : missing) &&
-        !renameatx_np(dir, name, dir, FOYSettingsFile, before ? 0 : RENAME_EXCL))
-        return [data isEqualToData:FOYReadFile(dir, FOYSettingsFile, FOYSettingsLimit, &missing)];
+        !renameatx_np(dir, name, dir, UnityPortSettingsFile, before ? 0 : RENAME_EXCL))
+        return [data isEqualToData:UnityPortReadFile(dir, UnityPortSettingsFile, UnityPortSettingsLimit, &missing)];
     unlinkat(dir, name, 0);
     return NO;
 }
 
-@implementation FOYSettings {
+@implementation UnityPortSettings {
     NSURL *_directory;
     NSData *_snapshot;
 }
@@ -61,7 +61,7 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
 - (instancetype)initWithDirectory:(NSURL *)directory {
     if ((self = [super init])) {
         _directory = directory;
-        _player = [directory URLByAppendingPathComponent:FOY_NAME @".app" isDirectory:YES];
+        _player = [directory URLByAppendingPathComponent:UNITY_PORT_NAME @".app" isDirectory:YES];
     }
     return self;
 }
@@ -69,21 +69,21 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
 // Coordinate with the CLI on the directory inode. All reads and the final
 // rename use that same descriptor. Never replace a file edited since loading.
 - (NSString *)access:(NSDictionary *)pending {
-    int dir = FOYOpenDirectory(AT_FDCWD, _directory.fileSystemRepresentation);
+    int dir = UnityPortOpenDirectory(AT_FDCWD, _directory.fileSystemRepresentation);
     if (dir < 0) return @"Could not open the game folder.";
     @try {
         if (flock(dir, LOCK_EX | LOCK_NB)) return @"The game folder is busy. Try again shortly.";
         struct stat transaction;
-        if (!fstatat(dir, ".foy-transaction.json", &transaction, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
+        if (!fstatat(dir, ".unity-port-transaction.json", &transaction, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
             return @"Finish the interrupted upgrade with the converter, then reopen the launcher.";
         if (!Playable(dir)) return @"Keep the game beside its original manifest.json.";
-        if (!FOYValidSteamID(dir, NULL))
+        if (!UnityPortValidSteamID(dir, NULL))
             return @"Restore steam_appid.txt from the conversion folder beside the game, then retry.";
         BOOL missing;
-        NSData *bytes = FOYReadFile(dir, FOYSettingsFile, FOYSettingsLimit, &missing);
-        if (!bytes && !missing) return @"Cannot read foy-fixes.json. Check the file and its permissions.";
-        NSDictionary *values = pending ?: (missing ? FOYDefaults() : FOYDecodeSettings(bytes));
-        if (!FOYValidSettings(values)) return @"Invalid foy-fixes.json. Correct it or move it aside, then click Retry.";
+        NSData *bytes = UnityPortReadFile(dir, UnityPortSettingsFile, UnityPortSettingsLimit, &missing);
+        if (!bytes && !missing) return @"Cannot read unity-port-fixes.json. Check the file and its permissions.";
+        NSDictionary *values = pending ?: (missing ? UnityPortDefaults() : UnityPortDecodeSettings(bytes));
+        if (!UnityPortValidSettings(values)) return @"Invalid unity-port-fixes.json. Correct it or move it aside, then click Retry.";
         if (!pending) {
             _snapshot = bytes;
             _values = values;
@@ -108,7 +108,7 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
 }
 
 - (NSString *)save:(NSDictionary *)values {
-    if (!_values || !FOYValidSettings(values)) return @"Check the launcher settings before saving.";
-    return [self access:FOYCanonicalSettings(values)];
+    if (!_values || !UnityPortValidSettings(values)) return @"Check the launcher settings before saving.";
+    return [self access:UnityPortCanonicalSettings(values)];
 }
 @end

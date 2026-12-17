@@ -18,11 +18,11 @@ namespace Steamworks {
 	public static class SteamAPI {
 #if UNITY_STANDALONE_OSX
 		[DllImport("__Internal")]
-		private static extern void FOYSteamInitializationFailed();
+		private static extern void UnityPortSteamInitializationFailed();
 
 		private static void ReportStartupFailure() {
 			// A stock Unity diagnostic player has no Mac entry point.
-			try { FOYSteamInitializationFailed(); }
+			try { UnityPortSteamInitializationFailed(); }
 			catch (System.EntryPointNotFoundException) {}
 			catch (System.DllNotFoundException) {}
 		}

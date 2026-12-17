@@ -14,16 +14,16 @@ use unity_packager::{copy, run, sign, verify_signature};
 
 use crate::Player;
 
-const PROGRESS: &str = "FOYShaderProgress";
-pub const EMBEDDED_KEY: &str = "FOYEmbeddedLauncher";
-pub const PLAY_ARGUMENT: &str = "--foy-play";
+const PROGRESS: &str = "UnityPortShaderProgress";
+pub const EMBEDDED_KEY: &str = "UnityPortEmbeddedLauncher";
+pub const PLAY_ARGUMENT: &str = "--unity-port-play";
 const APPKIT: &[&str] = &["AppKit", "Foundation"];
 const UNITY: &str = "@executable_path/../Frameworks/UnityPlayer.dylib";
 const EXPORTS: &[&str] = &[
-    "_FOYBeginShaderPreparation",
-    "_FOYShaderPreparationProgress",
-    "_FOYEndShaderPreparation",
-    "_FOYSteamInitializationFailed",
+    "_UnityPortBeginShaderPreparation",
+    "_UnityPortShaderPreparationProgress",
+    "_UnityPortEndShaderPreparation",
+    "_UnityPortSteamInitializationFailed",
 ];
 
 fn sources(root: &Path) -> PathBuf {
@@ -47,13 +47,17 @@ fn compiler(root: &Path, names: &[&str], player: Player<'_>) -> Command {
         "-Werror",
     ]);
     for (name, value) in [
-        ("FOY_NAME", player.product),
-        ("FOY_EXECUTABLE", player.executable),
-        ("FOY_PLAYER_ID", player.identifier),
-        ("FOY_STEAM_ID", player.steam_id),
+        ("UNITY_PORT_NAME", player.product),
+        ("UNITY_PORT_EXECUTABLE", player.executable),
+        ("UNITY_PORT_PLAYER_ID", player.identifier),
+        ("UNITY_PORT_STEAM_ID", player.steam_id),
     ] {
         cmd.arg(format!("-D{name}=@\"{}\"", value.replace('"', "\\\"")));
     }
+    cmd.arg(format!(
+        "-DUNITY_PORT_LOG_DIR=\"{}\"",
+        player.log_directory()
+    ));
     cmd.args(names.iter().map(|name| folder.join(name)));
     cmd
 }
@@ -83,7 +87,7 @@ fn check_executable(path: &Path, player: Option<bool>) -> Result<()> {
     if let Some(embedded) = player {
         let exports = file.exports()?;
         ensure!(
-            exports.iter().any(|e| e.name() == b"_FOYRunLauncher") == embedded,
+            exports.iter().any(|e| e.name() == b"_UnityPortRunLauncher") == embedded,
             "launcher export differs from the requested player layout"
         );
         for name in EXPORTS {
@@ -124,7 +128,7 @@ fn compile_player(
     }
     let mut cmd = compiler(root, &files, player);
     if embedded {
-        cmd.arg("-DFOY_EMBEDDED_LAUNCHER=1");
+        cmd.arg("-DUNITY_PORT_EMBEDDED_LAUNCHER=1");
     }
     cmd.arg(unity).args(["-lc++", "-Wl,-export_dynamic"]);
     compile(cmd, binary, &["Foundation", "Metal", "AppKit"])

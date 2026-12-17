@@ -5,11 +5,11 @@
 #include <assert.h>
 #include <dlfcn.h>
 
-unsigned FOYShaderPreparationSequence(void) { return 0; }
+unsigned UnityPortShaderPreparationSequence(void) { return 0; }
 
 int main(int argc, char **argv) {
     if (argc != 5) return 2;
-    FOYObserveManagedCode(argv[1]);
+    UnityPortObserveManagedCode(argv[1]);
     void *library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL | RTLD_FIRST);
     assert(library);
 #define MONO(name) dlsym(library, "mono_" #name)
@@ -24,7 +24,7 @@ int main(int argc, char **argv) {
 #undef MONO
     assert(setPath && init && load && image && findClass && findMethod && invoke && cleanup);
     setPath(argv[2]);
-    void *domain = init("FOYHangFixture", "v4.0.30319");
+    void *domain = init("UnityPortHangFixture", "v4.0.30319");
     assert(domain);
     void *assembly = load(domain, argv[3]);
     assert(assembly);
@@ -32,7 +32,7 @@ int main(int argc, char **argv) {
     assert(owner);
     void *method = findMethod(owner, "BusyLoop", 0);
     assert(method);
-    FOYStartHangReports(argv[4]);
+    UnityPortStartHangReports(argv[4]);
     __block int status = -1;
     @autoreleasepool {
         [NSTimer scheduledTimerWithTimeInterval:6 repeats:NO block:^(NSTimer *timer) {
@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
             void *exception = NULL;
             void *value = invoke(method, NULL, NULL, &exception);
             status = exception || !value;
-            FOYStopHangReports();
+            UnityPortStopHangReports();
         }];
         NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:30];
         while (status < 0 && deadline.timeIntervalSinceNow > 0)

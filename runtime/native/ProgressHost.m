@@ -12,7 +12,7 @@
 #import "Preparation.m"
 
 static BOOL completed;
-@implementation FOYPreparationStore
+@implementation UnityPortPreparationStore
 - (instancetype)initForTest { return [super init]; }
 + (instancetype)openForBundle:(NSBundle *)bundle total:(int)count force:(BOOL)force {
     if (bundle != NSBundle.mainBundle || count != 1702 || force) return nil;
@@ -23,7 +23,7 @@ static BOOL completed;
 
 static NSURL *FixtureFile(NSString *name) {
     NSURL *directory = NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent;
-    NSURL *marker = [directory URLByAppendingPathComponent:@".foy-test-only"];
+    NSURL *marker = [directory URLByAppendingPathComponent:@".unity-port-test-only"];
     if (![NSBundle.mainBundle.bundleIdentifier hasPrefix:@"local.unity-port.progress-test."] ||
         ![NSFileManager.defaultManager fileExistsAtPath:marker.path]) exit(2);
     return [directory URLByAppendingPathComponent:name];
@@ -124,7 +124,7 @@ static int Observe(pid_t child, CGWindowID hostWindow, BOOL orphan, BOOL checkOn
     if (!NSApp.active || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != getpid() ||
         (_fullscreen && !(_window.styleMask & NSWindowStyleMaskFullScreen))) exit(6);
 
-    if (!FOYBeginShaderPreparation(1702, 0, 0) || !writer || !task) exit(7);
+    if (!UnityPortBeginShaderPreparation(1702, 0, 0) || !writer || !task) exit(7);
     NSTask *helper = task;
     int channel = StartObserver(@[@"--observe", @(helper.processIdentifier).stringValue,
                                   @(_window.windowNumber).stringValue, _orphan ? @"parent-exit" : @"eof"], _orphan);
@@ -132,12 +132,12 @@ static int Observe(pid_t child, CGWindowID hostWindow, BOOL orphan, BOOL checkOn
     // Deliberately do not run the application event loop during this load.
     for (int i = 1; i <= 25; ++i) {
         usleep(100000);
-        FOYShaderPreparationProgress(i * 1702 / 25);
+        UnityPortShaderPreparationProgress(i * 1702 / 25);
     }
     if (!writer || submitted != 1702) exit(9);
     StopSampling(channel);
     if (_orphan) _exit(0);
-    FOYEndShaderPreparation(1);
+    UnityPortEndShaderPreparation(1);
     [helper waitUntilExit];
     if (!completed || writer || task || helper.terminationReason != NSTaskTerminationReasonExit ||
         helper.terminationStatus || !NSApp.active) exit(10);
@@ -182,10 +182,10 @@ int main(void) {
         if ([args containsObject:@"--check-observer"]) return Observe(getpid(), 1, NO, YES);
         if ([args containsObject:@"--check"]) {
             int channel = StartObserver(@[@"--check-observer"], NO);
-            if (!FOYBeginShaderPreparation(1702, 0, 1) || task || writer) return 15;
-            FOYShaderPreparationProgress(1702);
+            if (!UnityPortBeginShaderPreparation(1702, 0, 1) || task || writer) return 15;
+            UnityPortShaderPreparationProgress(1702);
             StopSampling(channel);
-            FOYEndShaderPreparation(1);
+            UnityPortEndShaderPreparation(1);
             return completed ? 0 : 16;
         }
         if (![args containsObject:@"--host"]) return 12;

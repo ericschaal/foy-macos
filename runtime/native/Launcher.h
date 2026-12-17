@@ -2,11 +2,11 @@
 #import <AppKit/AppKit.h>
 
 // Consumed by the native entry point, before forwarding arguments to Unity.
-#define FOY_DIRECT_ARG "--foy-play"
+#define UNITY_PORT_DIRECT_ARG "--unity-port-play"
 
-FOUNDATION_EXPORT int FOYRunLauncher(BOOL preview);
+FOUNDATION_EXPORT int UnityPortRunLauncher(BOOL preview);
 
-@interface FOYLauncher : NSObject <NSApplicationDelegate>
+@interface UnityPortLauncher : NSObject <NSApplicationDelegate>
 @property BOOL preview;
 - (NSWindow *)buildWindow;
 @end

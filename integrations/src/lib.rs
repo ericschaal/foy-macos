@@ -117,6 +117,7 @@ impl Packages {
         if self.is_empty() {
             return Ok(());
         }
+        let stage = std::path::absolute(stage)?;
         let resources = stage.join("Contents/Resources");
         let build = Build {
             recipes: root.join("integrations/packages"),
@@ -124,7 +125,7 @@ impl Packages {
             cache,
             runtime,
             data,
-            stage,
+            stage: &stage,
             offline,
             managed: resources.join("Data/Managed"),
             notices: resources.join("Notices"),

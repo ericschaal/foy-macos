@@ -121,7 +121,7 @@ enum Action {
     Test,
     /// Summarize a local hang report without exposing paths or addresses.
     Hangs {
-        /// Defaults to the latest report in ~/Library/Logs/FOY.
+        /// Defaults to the latest report for this player in ~/Library/Logs.
         report: Option<PathBuf>,
     },
 }

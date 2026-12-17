@@ -13,8 +13,8 @@ static BOOL Write(NSString *file, NSString *text) {
 static BOOL Manifest(BOOL diagnostic, id controls) {
     NSMutableDictionary *fixes = [@{@"version": @1, @"aa": @YES} mutableCopy];
     if (controls) fixes[@"controls"] = controls;
-    NSDictionary *manifest = @{@"game": FOY_NAME, @"arch": @"arm64", @"diagnostic": @(diagnostic),
-                               @"bundle_identifier": FOY_PLAYER_ID, @"fixes": fixes};
+    NSDictionary *manifest = @{@"game": UNITY_PORT_NAME, @"arch": @"arm64", @"diagnostic": @(diagnostic),
+                               @"bundle_identifier": UNITY_PORT_PLAYER_ID, @"fixes": fixes};
     NSData *data = [NSJSONSerialization dataWithJSONObject:manifest options:0 error:nil];
     return [data writeToFile:@"manifest.json" atomically:YES];
 }
@@ -22,9 +22,9 @@ static BOOL Manifest(BOOL diagnostic, id controls) {
 int main(void) {
     @autoreleasepool {
         NSFileManager *fm = NSFileManager.defaultManager;
-        CHECK([fm fileExistsAtPath:@".foy-test-only"]);
+        CHECK([fm fileExistsAtPath:@".unity-port-test-only"]);
         NSURL *directory = [NSURL fileURLWithPath:fm.currentDirectoryPath isDirectory:YES];
-        FOYSettings *store = [[FOYSettings alloc] initWithDirectory:directory];
+        UnityPortSettings *store = [[UnityPortSettings alloc] initWithDirectory:directory];
         if ([NSProcessInfo.processInfo.arguments containsObject:@"--locked"]) {
             CHECK([store load] != nil);
             return 0;
@@ -34,17 +34,17 @@ int main(void) {
         NSDictionary *reports = @{@"version": @1, @"aa": @"taa", @"hang_reports": @YES};
         NSDictionary *both = @{@"version": @1, @"aa": @"taa", @"prewarm": @YES, @"hang_reports": @YES};
         CHECK(![store load] && [store.values isEqual:both]);
-        CHECK([FOYDefaults() isEqual:@{@"version": @1, @"aa": @"game"}]);
+        CHECK([UnityPortDefaults() isEqual:@{@"version": @1, @"aa": @"game"}]);
         for (NSString *key in @[@"aa", @"version"]) {
             NSMutableDictionary *invalid = [custom mutableCopy];
             invalid[key] = @"bad";
-            CHECK(!FOYValidSettings(invalid) && [store save:invalid]);
+            CHECK(!UnityPortValidSettings(invalid) && [store save:invalid]);
             [invalid removeObjectForKey:key];
             invalid[@"other"] = @"game";
-            CHECK(!FOYValidSettings(invalid));
+            CHECK(!UnityPortValidSettings(invalid));
         }
 
-        NSString *file = @"foy-fixes.json";
+        NSString *file = @"unity-port-fixes.json";
         NSDictionary *off = @{@"version": @1, @"aa": @"taa", @"prewarm": @NO, @"hang_reports": @NO};
         CHECK(![store save:off] && [store.values isEqual:custom]);
         NSData *bytes = [NSData dataWithContentsOfFile:file];
@@ -55,25 +55,25 @@ int main(void) {
         CHECK(![store load] && [store.values isEqual:reports]);
         CHECK(Write(file, @"{\"hang_reports\":false,\"prewarm\":true,\"aa\":\"taa\",\"version\":1}"));
         CHECK(![store load] && [store.values isEqual:warm]);
-        CHECK(![store save:FOYDefaults()]);
-        CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
+        CHECK(![store save:UnityPortDefaults()]);
+        CHECK(![store load] && [store.values isEqual:UnityPortDefaults()]);
         CHECK(!unlink(file.fileSystemRepresentation));
-        CHECK(![store load] && [store.values isEqual:FOYDefaults()] && ![fm fileExistsAtPath:file]);
+        CHECK(![store load] && [store.values isEqual:UnityPortDefaults()] && ![fm fileExistsAtPath:file]);
         CHECK(![store save:custom]);
-        FOYSettings *stale = [[FOYSettings alloc] initWithDirectory:directory];
+        UnityPortSettings *stale = [[UnityPortSettings alloc] initWithDirectory:directory];
         CHECK(![stale load]);
-        CHECK(![store save:FOYDefaults()]);
-        CHECK([stale save:custom] && ![stale load] && [stale.values isEqual:FOYDefaults()]);
-        CHECK(Write(@".foy-transaction.json", @"{}"));
+        CHECK(![store save:UnityPortDefaults()]);
+        CHECK([stale save:custom] && ![stale load] && [stale.values isEqual:UnityPortDefaults()]);
+        CHECK(Write(@".unity-port-transaction.json", @"{}"));
         CHECK([store save:custom] && [stale load]);
-        CHECK(!unlink(".foy-transaction.json"));
+        CHECK(!unlink(".unity-port-transaction.json"));
 
         NSData *prior = [NSData dataWithContentsOfFile:file];
-        CHECK(!rename("foy-fixes.json", "prior"));
-        CHECK(!symlink("prior", "foy-fixes.json"));
+        CHECK(!rename("unity-port-fixes.json", "prior"));
+        CHECK(!symlink("prior", "unity-port-fixes.json"));
         CHECK([store save:custom] && [store load]);
-        CHECK(!unlink("foy-fixes.json") && !link("prior", "foy-fixes.json"));
-        CHECK([store load] && !unlink("foy-fixes.json"));
+        CHECK(!unlink("unity-port-fixes.json") && !link("prior", "unity-port-fixes.json"));
+        CHECK([store load] && !unlink("unity-port-fixes.json"));
         CHECK([prior isEqualToData:[NSData dataWithContentsOfFile:@"prior"]]);
 
         for (NSString *raw in @[@"{}", @"{\"version\":true,\"aa\":\"game\"}", @"{\"version\":1.0,\"aa\":\"game\"}",
@@ -104,7 +104,7 @@ int main(void) {
         NSString *max = [@"{\"version\":1,\"aa\":\"taa\"}" stringByPaddingToLength:4096 withString:@" " startingAtIndex:0];
         CHECK(Write(file, max) && ![store load] && [store.values isEqual:custom]);
         CHECK(Write(file, [max stringByAppendingString:@" "]) && [store load]);
-        CHECK(!unlink("foy-fixes.json") && ![store load]);
+        CHECK(!unlink("unity-port-fixes.json") && ![store load]);
 
         NSData *manifest = [NSData dataWithContentsOfFile:@"manifest.json"];
         NSDictionary *valid = [NSJSONSerialization JSONObjectWithData:manifest options:0 error:nil];
@@ -118,7 +118,7 @@ int main(void) {
         CHECK([manifest writeToFile:@"manifest.json" atomically:YES] && ![store load]);
         CHECK(Write(@"steam_appid.txt", @"wrong") && [[store save:custom] containsString:@"steam_appid.txt"]);
         CHECK(!unlink("steam_appid.txt") && [[store load] containsString:@"steam_appid.txt"]);
-        CHECK(Write(@"steam_appid.txt", FOY_STEAM_ID @"\n") && ![store load]);
+        CHECK(Write(@"steam_appid.txt", UNITY_PORT_STEAM_ID @"\n") && ![store load]);
         for (NSString *aa in @[@"game", @"taa", @"taa-shared", @"off", @"fxaa", @"smaa"]) {
             for (NSDictionary *choice in @[custom, warm, reports, both]) {
                 NSMutableDictionary *settings = [choice mutableCopy];

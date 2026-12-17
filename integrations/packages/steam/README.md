@@ -16,7 +16,7 @@ The wrapper uses the upstream exception logger, `UnityEngine.Debug.LogException`
 The compiler takes [Steam.cs](../../vendor/steamworks.net/Steam.cs) from our
 source fork and all other files from the pinned checkout. If client or
 interface initialization returns false, a private, argument-free call to
-`FOYSteamInitializationFailed` lets the native player explain the error
+`UnityPortSteamInitializationFailed` lets the native player explain the error
 before the game quits. The result, callback setup and shutdown remain
 under Steamworks.NET and the game's control. The original Unity entry
 used by some diagnostic builds has no such export. Those builds still

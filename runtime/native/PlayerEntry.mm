@@ -3,7 +3,7 @@
 #import "HangReports.h"
 #import "ManagedFrames.h"
 #import "SteamStartup.h"
-#ifdef FOY_EMBEDDED_LAUNCHER
+#ifdef UNITY_PORT_EMBEDDED_LAUNCHER
 #import "Launcher.h"
 #include <vector>
 #endif
@@ -21,27 +21,27 @@ int PlayerMain(int argc, const char *argv[]);
 static const char option[] = "-max-async-pso-job-count";
 
 static bool ProductionPlayer() {
-    return [NSBundle.mainBundle.bundleIdentifier isEqualToString:FOY_PLAYER_ID];
+    return [NSBundle.mainBundle.bundleIdentifier isEqualToString:UNITY_PORT_PLAYER_ID];
 }
 
 static bool HasAppID() {
     NSURL *folder = NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent;
-    int dir = FOYOpenDirectory(AT_FDCWD, folder.fileSystemRepresentation);
+    int dir = UnityPortOpenDirectory(AT_FDCWD, folder.fileSystemRepresentation);
     if (dir < 0) return false;
     BOOL missing = NO;
-    BOOL valid = FOYValidSteamID(dir, &missing);
+    BOOL valid = UnityPortValidSteamID(dir, &missing);
     close(dir);
     // A client launch can supply the ID itself. A local file takes precedence.
     // Steamworks still performs all account and ownership checks.
-    return valid || (missing && [NSProcessInfo.processInfo.environment[@"SteamAppId"] isEqual:FOY_STEAM_ID]);
+    return valid || (missing && [NSProcessInfo.processInfo.environment[@"SteamAppId"] isEqual:UNITY_PORT_STEAM_ID]);
 }
 
-static void ReportSteamProblem(FOYSteamProblem problem) {
-    if (problem == FOYSteamInvalidAppID)
-        fprintf(stderr, "%s: Restore steam_appid.txt from the conversion folder beside the game.\n", FOY_NAME.UTF8String);
+static void ReportSteamProblem(UnityPortSteamProblem problem) {
+    if (problem == UnityPortSteamInvalidAppID)
+        fprintf(stderr, "%s: Restore steam_appid.txt from the conversion folder beside the game.\n", UNITY_PORT_NAME.UTF8String);
     else
-        fprintf(stderr, "%s: %s Sign in to Steam for Mac and reopen the game.\n", FOY_NAME.UTF8String,
-                problem == FOYSteamInitFailed ? "Steam initialization failed." : "Steam is not running.");
+        fprintf(stderr, "%s: %s Sign in to Steam for Mac and reopen the game.\n", UNITY_PORT_NAME.UTF8String,
+                problem == UnityPortSteamInitFailed ? "Steam initialization failed." : "Steam is not running.");
     if (![NSThread isMainThread]) return;
     for (NSString *arg in NSProcessInfo.processInfo.arguments) {
         NSString *flag = arg.lowercaseString;
@@ -49,17 +49,17 @@ static void ReportSteamProblem(FOYSteamProblem problem) {
         if ([flag isEqual:@"-batchmode"] || [flag isEqual:@"-nographics"] ||
             [flag isEqual:@"-silent-crashes"]) return;
     }
-    FOYShowSteamProblem(problem);
+    UnityPortShowSteamProblem(problem);
 }
 
 // Steamworks.NET calls this on the failure path only. The game owns shutdown.
 extern "C" __attribute__((visibility("default")))
-void FOYSteamInitializationFailed(void) {
+void UnityPortSteamInitializationFailed(void) {
     static std::atomic_flag shown = ATOMIC_FLAG_INIT;
     @autoreleasepool {
         if (!ProductionPlayer() || shown.test_and_set()) return;
-        FOYStopHangReports();
-        ReportSteamProblem(FOYSteamInitFailed);
+        UnityPortStopHangReports();
+        ReportSteamProblem(UnityPortSteamInitFailed);
     }
 }
 
@@ -78,17 +78,17 @@ static bool LoadOptions() {
     @autoreleasepool {
         NSURL *app = NSBundle.mainBundle.bundleURL;
         if (![app.pathExtension.lowercaseString isEqualToString:@"app"]) return false;
-        int dir = FOYOpenDirectory(AT_FDCWD, app.URLByDeletingLastPathComponent.fileSystemRepresentation);
+        int dir = UnityPortOpenDirectory(AT_FDCWD, app.URLByDeletingLastPathComponent.fileSystemRepresentation);
         if (dir < 0) return false;
-        NSData *bytes = FOYReadFile(dir, FOYSettingsFile, FOYSettingsLimit, NULL);
+        NSData *bytes = UnityPortReadFile(dir, UnityPortSettingsFile, UnityPortSettingsLimit, NULL);
         close(dir);
-        NSDictionary *options = FOYDecodeSettings(bytes);
+        NSDictionary *options = UnityPortDecodeSettings(bytes);
         if (options[@"hang_reports"] == (__bridge id)kCFBooleanTrue &&
-            [NSBundle.mainBundle.executableURL.lastPathComponent isEqualToString:FOY_EXECUTABLE]) {
+            [NSBundle.mainBundle.executableURL.lastPathComponent isEqualToString:UNITY_PORT_EXECUTABLE]) {
             NSURL *runtime = [NSBundle.mainBundle.privateFrameworksURL
                 URLByAppendingPathComponent:@"libmonobdwgc-2.0.dylib"];
-            FOYObserveManagedCode(runtime.fileSystemRepresentation);
-            FOYStartHangReports(NSHomeDirectory().fileSystemRepresentation);
+            UnityPortObserveManagedCode(runtime.fileSystemRepresentation);
+            UnityPortStartHangReports(NSHomeDirectory().fileSystemRepresentation);
         }
         return options[@"prewarm"] == (__bridge id)kCFBooleanTrue;
     }
@@ -98,17 +98,17 @@ static int RunPlayer(int argc, const char *argv[]) {
     @autoreleasepool {
         if (ProductionPlayer()) {
             if (!HasAppID()) {
-                ReportSteamProblem(FOYSteamInvalidAppID);
+                ReportSteamProblem(UnityPortSteamInvalidAppID);
                 return EX_CONFIG;
             }
-            if (!FOYSteamRunning()) {
-                ReportSteamProblem(FOYSteamNeededByPlayer);
+            if (!UnityPortSteamRunning()) {
+                ReportSteamProblem(UnityPortSteamNeededByPlayer);
                 return EX_UNAVAILABLE;
             }
         }
     }
     bool prewarm = LoadOptions();
-    struct StopMonitor { ~StopMonitor() { FOYStopHangReports(); } } stop;
+    struct StopMonitor { ~StopMonitor() { UnityPortStopHangReports(); } } stop;
     if (!prewarm || argc < 1 || argc > INT_MAX - 2 || HasJobLimit(argc, argv))
         return PlayerMain(argc, argv);
 
@@ -124,8 +124,8 @@ static int RunPlayer(int argc, const char *argv[]) {
 }
 
 int main(int argc, const char *argv[]) {
-#ifdef FOY_EMBEDDED_LAUNCHER
-    if (argc > 1 && !strcmp(argv[1], FOY_DIRECT_ARG)) {
+#ifdef UNITY_PORT_EMBEDDED_LAUNCHER
+    if (argc > 1 && !strcmp(argv[1], UNITY_PORT_DIRECT_ARG)) {
         // Keep argv[0], the user's original arguments and the terminating
         // null intact. Never expose the private launch selector to Unity.
         std::vector<const char *> player(argv, argv + argc + 1);
@@ -135,9 +135,9 @@ int main(int argc, const char *argv[]) {
     // Finder launches without arguments (older systems may add a PSN).
     // Explicit Unity arguments, such as batch mode, always go to the player.
     if (argc == 1 || (argc == 2 && !strncmp(argv[1], "-psn_", 5)))
-        return FOYRunLauncher(NO);
-    if (argc == 2 && !strcmp(argv[1], "--foy-preview"))
-        return FOYRunLauncher(YES);
+        return UnityPortRunLauncher(NO);
+    if (argc == 2 && !strcmp(argv[1], "--unity-port-preview"))
+        return UnityPortRunLauncher(YES);
 #endif
     return RunPlayer(argc, argv);
 }

@@ -22,9 +22,9 @@ use unity_port_runtime::{
     options::{CONTROLS, Settings},
 };
 
-pub const PROGRESS: &str = "Helpers/FOYShaderProgress";
-pub const CATALOG: &str = "FOYWarmup.tsv";
-pub const PREFIX: &str = "foyshaderwarmup";
+pub const PROGRESS: &str = "Helpers/UnityPortShaderProgress";
+pub const CATALOG: &str = "UnityPortWarmup.tsv";
+pub const PREFIX: &str = "unityportshaderwarmup";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -214,9 +214,12 @@ impl Build<'_> {
             report["warmup"] = json!(plan);
             report["fixes"] = json!({"version":1,"aa":true,"controls":CONTROLS});
             report["embedded_launcher"] = json!(self.launcher);
-            extra.insert("FOYShaderWarmupKey".into(), warmup_key(&report)?.into());
             extra.insert(
-                "FOYShaderWarmupRows".into(),
+                "UnityPortShaderWarmupKey".into(),
+                warmup_key(&report)?.into(),
+            );
+            extra.insert(
+                "UnityPortShaderWarmupRows".into(),
                 u64::try_from(plan.rows)?.into(),
             );
             extra.insert(launcher::EMBEDDED_KEY.into(), self.launcher.into());

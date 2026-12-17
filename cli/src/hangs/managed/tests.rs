@@ -81,7 +81,7 @@ fn matched_rows_use_verified_metadata_and_little_endian_guid_fields() -> Result<
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?;
     let index = format!(
-        "FOY managed v1 4\nJ abcde0 16 {ID} 1\nJ 1000 2 {ID} 2\nJ 9800 2 {ID} 3\nFOY managed end 3\n"
+        "UnityPort managed v1 4\nJ abcde0 16 {ID} 1\nJ 1000 2 {ID} 2\nJ 9800 2 {ID} 3\nUnityPort managed end 3\n"
     );
     let pcs = BTreeSet::from([0xabcdef, 0xabcdf0, 0x1000, 0x9800]);
     let (info, names) = resolve_with(&index, &pcs, |wanted| {
@@ -125,14 +125,18 @@ fn duplicates_tampering_links_and_unsafe_names_are_not_attributed() -> Result<()
 #[test]
 fn invalidated_malformed_and_ambiguous_indices_never_trigger_lookup() -> Result<()> {
     let row = format!("J abcde0 16 {ID} 1\n");
-    let valid = format!("FOY managed v1 1\n{row}FOY managed end 1\n");
-    let overlap = format!("FOY managed v1 2\n{row}J abcde0 16 {ID} 2\nFOY managed end 2\n");
+    let valid = format!("UnityPort managed v1 1\n{row}UnityPort managed end 1\n");
+    let overlap =
+        format!("UnityPort managed v1 2\n{row}J abcde0 16 {ID} 2\nUnityPort managed end 2\n");
     for (index, status) in [
-        ("FOY managed invalidated\n".into(), "invalidated"),
+        ("UnityPort managed invalidated\n".into(), "invalidated"),
         (valid.replace("end 1", "end 2"), "malformed"),
         (valid.replace("abcde0", "ffffffffffffffff"), "malformed"),
         (valid.replace("16 ", "15 "), "captured"),
-        (valid.replace(" 1\nFOY", " 16777216\nFOY"), "malformed"),
+        (
+            valid.replace(" 1\nUnityPort", " 16777216\nUnityPort"),
+            "malformed",
+        ),
         (overlap, "captured"),
     ] {
         let (info, labels) = resolve_with(&index, &BTreeSet::from([0xabcdef]), |_| unreachable!())?;

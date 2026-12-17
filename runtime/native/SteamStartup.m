@@ -3,23 +3,23 @@
 
 static NSString *const ClientID = @"com.valvesoftware.steam";
 
-BOOL FOYSteamRunning(void) {
+BOOL UnityPortSteamRunning(void) {
     for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:ClientID])
         if (!app.terminated) return YES;
     return NO;
 }
 
-static NSAlert *SteamAlert(FOYSteamProblem problem, BOOL installed) {
+static NSAlert *SteamAlert(UnityPortSteamProblem problem, BOOL installed) {
     NSAlert *alert = [NSAlert new];
-    BOOL launcher = problem == FOYSteamNeededByLauncher;
-    if (problem == FOYSteamInvalidAppID) {
+    BOOL launcher = problem == UnityPortSteamNeededByLauncher;
+    if (problem == UnityPortSteamInvalidAppID) {
         alert.messageText = @"The game folder is incomplete";
         alert.informativeText = @"Restore steam_appid.txt from the original conversion folder. "
             @"Place it beside the Mac game, then open the game again.";
         [alert addButtonWithTitle:@"Quit"];
         return alert;
     }
-    if (problem == FOYSteamInitFailed) {
+    if (problem == UnityPortSteamInitFailed) {
         alert.messageText = @"The game couldn’t connect to Steam";
         alert.informativeText = @"Check that you’re signed in with an account that owns the game. "
             @"If Steam is already open, quit and reopen it. Once your Library loads, open the Mac game again.";
@@ -36,11 +36,11 @@ static NSAlert *SteamAlert(FOYSteamProblem problem, BOOL installed) {
     return alert;
 }
 
-static void Present(FOYSteamProblem problem) {
+static void Present(UnityPortSteamProblem problem) {
     // On a direct launch the player can enter here before creating NSApp.
     [NSApplication sharedApplication];
     NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
-    NSURL *client = problem == FOYSteamInvalidAppID ? nil : [workspace URLForApplicationWithBundleIdentifier:ClientID];
+    NSURL *client = problem == UnityPortSteamInvalidAppID ? nil : [workspace URLForApplicationWithBundleIdentifier:ClientID];
     BOOL installed = client.isFileURL;
     NSAlert *alert = SteamAlert(problem, installed);
     if ([alert runModal] != NSAlertFirstButtonReturn || !installed) return;
@@ -53,13 +53,13 @@ static void Present(FOYSteamProblem problem) {
     }
 }
 
-void FOYShowSteamProblem(FOYSteamProblem problem) {
+void UnityPortShowSteamProblem(UnityPortSteamProblem problem) {
     // The caller can be the managed Steam initialization failure handler.
     // UI failure must never interrupt the game's own shutdown sequence.
     @try {
         Present(problem);
     } @catch (NSException *exception) {
-        fputs(problem == FOYSteamInvalidAppID ? "Restore steam_appid.txt beside the game.\n"
+        fputs(problem == UnityPortSteamInvalidAppID ? "Restore steam_appid.txt beside the game.\n"
               : "Sign in to the Mac Steam client and reopen the game.\n", stderr);
     }
 }

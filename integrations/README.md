@@ -26,6 +26,7 @@ Different inputs need a separate recipe review.
 | [Post Processing](packages/postprocessing/) | Support optional anti-aliasing overrides and shader warmup through the native runtime. |
 | [Steamworks.NET](packages/steam/) | Rebuild the managed wrapper and include the matching signed ARM64 library. |
 
-The `FOY` symbol names, settings filename and warmup resource keys in the
-managed code are part of the existing runtime interface. Changing them would
-also require updating the native entry, shader tags and assembly checksums.
+The game and the [native runtime](../runtime/native/README.md) share the
+`UnityPort` entry points, `unity-port-fixes.json`, the shader capability
+tag and the warmup resource names. Changes to that interface require
+rebuilding the affected packages and checking their assembly digests.

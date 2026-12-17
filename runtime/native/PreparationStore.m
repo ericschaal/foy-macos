@@ -10,8 +10,8 @@
 // The signed key covers the shader content and plan. Include the local
 // environment without persisting a machine identifier or a device serial.
 static NSString *MarkerName(NSDictionary *info, int total, NSString *os, NSString *gpu) {
-    NSString *key = info[@"FOYShaderWarmupKey"];
-    NSNumber *rows = info[@"FOYShaderWarmupRows"];
+    NSString *key = info[@"UnityPortShaderWarmupKey"];
+    NSNumber *rows = info[@"UnityPortShaderWarmupRows"];
     NSCharacterSet *hex = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"];
     if (![key isKindOfClass:NSString.class] || key.length != 64 ||
         [key rangeOfCharacterFromSet:hex.invertedSet].location != NSNotFound ||
@@ -52,7 +52,7 @@ static int OpenStore(NSURL *cache, NSString *identifier) {
         if (next < 0) return -1;
         dir = next;
     }
-    for (NSString *part in @[identifier, @"FOYShaderPreparation"]) {
+    for (NSString *part in @[identifier, @"UnityPortShaderPreparation"]) {
         const char *name = part.fileSystemRepresentation;
         if (!Owned(dir) || (mkdirat(dir, name, 0700) && errno != EEXIST)) {
             close(dir);
@@ -96,7 +96,7 @@ static BOOL Publish(int dir, const char *name, int expected, char value) {
     return NO;
 }
 
-@implementation FOYPreparationStore {
+@implementation UnityPortPreparationStore {
     int _dir;
     NSString *_name;
     char _claim;

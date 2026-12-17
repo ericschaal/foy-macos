@@ -39,7 +39,7 @@ namespace UnityEngine.Rendering.PostProcessing
                 !read.IsCreated() || !write.IsCreated() ||
                 context.source == new RenderTargetIdentifier(read) ||
                 context.source == new RenderTargetIdentifier(write) ||
-                shader.FindSubshaderTagValue(0, new ShaderTagId("FOYIdenticalColorTargets")) !=
+                shader.FindSubshaderTagValue(0, new ShaderTagId("UnityPortIdenticalColorTargets")) !=
                     new ShaderTagId("float4-v1"))
                 return false;
 

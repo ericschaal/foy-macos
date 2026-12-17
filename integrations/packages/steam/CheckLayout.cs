@@ -41,7 +41,7 @@ public static class CheckLayout
         if (Marshal.SizeOf(typeof(UserAchievementStored_t)) != 148) return 8;
         if (Marshal.OffsetOf(typeof(UserAchievementStored_t), "m_nCurProgress").ToInt32() != 140) return 9;
         if (Marshal.SizeOf(typeof(RemoteStorageEnumerateUserSubscribedFilesResult_t)) != 612) return 10;
-        const string name = "FOYSteamInitializationFailed";
+        const string name = "UnityPortSteamInitializationFailed";
         var binding = typeof(SteamAPI).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static);
         if (binding == null || !binding.IsPrivate || binding.GetParameters().Length != 0 ||
             binding.ReturnType != typeof(void)) return 11;

@@ -25,11 +25,11 @@ namespace UnityEngine.Rendering.PostProcessing
 
 #if UNITY_STANDALONE_OSX
         [DllImport("__Internal")]
-        private static extern int FOYBeginShaderPreparation(int total, int force, int batch);
+        private static extern int UnityPortBeginShaderPreparation(int total, int force, int batch);
         [DllImport("__Internal")]
-        private static extern void FOYShaderPreparationProgress(int submitted);
+        private static extern void UnityPortShaderPreparationProgress(int submitted);
         [DllImport("__Internal")]
-        private static extern void FOYEndShaderPreparation(int success);
+        private static extern void UnityPortEndShaderPreparation(int success);
 #endif
 
         // Without positive parallel PSO jobs this player can run the actual
@@ -55,13 +55,13 @@ namespace UnityEngine.Rendering.PostProcessing
             try
             {
                 string[] args = Environment.GetCommandLineArgs();
-                bool force = Array.IndexOf(args, "-foy-prepare-shaders") > 0;
+                bool force = Array.IndexOf(args, "-unity-port-prepare-shaders") > 0;
                 if (!s_Prewarm && !force) return;
                 if (!HasParallelWarmup(args) || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal) return;
                 double start = Time.realtimeSinceStartupAsDouble;
                 var bundle = GameBundle(dataPath);
                 if (bundle == null) return;
-                var file = new FileInfo(Path.Combine(bundle.FullName, "Contents/Resources/FOYWarmup.tsv"));
+                var file = new FileInfo(Path.Combine(bundle.FullName, "Contents/Resources/UnityPortWarmup.tsv"));
                 if (!file.Exists || file.Length <= 0 || file.Length > 1024 * 1024 ||
                     (file.Attributes & FileAttributes.ReparsePoint) != 0) return;
                 string[] lines = File.ReadAllLines(file.FullName, new UTF8Encoding(false, true));
@@ -113,7 +113,7 @@ namespace UnityEngine.Rendering.PostProcessing
                 s_WarmIds = new HashSet<long>();
                 SceneManager.sceneLoaded += WarmScene;
                 bool native = false;
-                try { native = FOYBeginShaderPreparation(rows.Length, force ? 1 : 0, Application.isBatchMode ? 1 : 0) == 1; }
+                try { native = UnityPortBeginShaderPreparation(rows.Length, force ? 1 : 0, Application.isBatchMode ? 1 : 0) == 1; }
                 catch (Exception) { } // Older entries can still use the launch flag.
                 s_WarmAutomatic = native && !force;
                 s_WarmFull = force || native;
@@ -128,7 +128,7 @@ namespace UnityEngine.Rendering.PostProcessing
                 {
                     if (s_WarmFull)
                     {
-                        try { FOYEndShaderPreparation(complete ? 1 : 0); }
+                        try { UnityPortEndShaderPreparation(complete ? 1 : 0); }
                         catch (Exception) { } // Completion tracking must never prevent play.
                     }
                 }
@@ -264,7 +264,7 @@ namespace UnityEngine.Rendering.PostProcessing
                             ++s_WarmLimited;
                             return;
                         }
-                        try { shader = global::UnityEngine.Resources.Load<Shader>("foyshaderwarmup/" + asset); }
+                        try { shader = global::UnityEngine.Resources.Load<Shader>("unityportshaderwarmup/" + asset); }
                         catch (Exception) { shader = null; }
                         if (!shader || shader.name != first[2])
                         {
@@ -298,7 +298,7 @@ namespace UnityEngine.Rendering.PostProcessing
                         WarmBatch(shader, collection, pending, j, end);
                         if (progress && s_WarmVariants > before)
                         {
-                            try { FOYShaderPreparationProgress(s_WarmVariants); }
+                            try { UnityPortShaderPreparationProgress(s_WarmVariants); }
                             catch (Exception) { progress = false; ++s_WarmFailed; }
                         }
                         if (end < pending.Count && end < j + batchSize)

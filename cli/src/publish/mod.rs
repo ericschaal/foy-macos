@@ -29,7 +29,7 @@ use unity_port_runtime::options::FILE;
 const MANIFEST: &str = "manifest.json";
 const ID_FILE: &str = "steam_appid.txt";
 // Shared with the integrated settings panel, which blocks writes during recovery.
-const JOURNAL: &str = ".foy-transaction.json";
+const JOURNAL: &str = ".unity-port-transaction.json";
 const STAGE: &str = ".unity-port-stage-";
 const BACKUP: &str = ".unity-port-backup-";
 

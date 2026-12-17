@@ -91,7 +91,7 @@ fn embedded_panel_restarts_the_same_binary_and_reaches_player_main() -> Result<(
 fn progress_host_completes_in_batch_mode() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let folder = temp.path();
-    fs::write(folder.join(".foy-test-only"), [])?;
+    fs::write(folder.join(".unity-port-test-only"), [])?;
     let id = format!("local.unity-port.progress-test.{}", std::process::id());
     let mut host = app(
         folder,

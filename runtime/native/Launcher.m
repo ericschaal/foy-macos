@@ -8,8 +8,8 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     menu.lastItem.representedObject = value;
 }
 
-@implementation FOYLauncher {
-    FOYSettings *_store;
+@implementation UnityPortLauncher {
+    UnityPortSettings *_store;
     NSWindow *_window;
     NSPopUpButton *_aa;
     NSButton *_prewarm, *_reports, *_save, *_reset, *_play;
@@ -41,7 +41,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     _aa.enabled = _play.enabled = _prewarm.enabled = _reports.enabled = enabled;
     _save.title = _store && !_store.values ? @"Retry" : @"Save";
     _save.enabled = !_preview && (!_store.values || ![_store.values isEqual:self.selected]);
-    _reset.enabled = enabled && ![self.selected isEqual:FOYDefaults()];
+    _reset.enabled = enabled && ![self.selected isEqual:UnityPortDefaults()];
 }
 
 - (void)changed:(id)sender {
@@ -57,22 +57,22 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
         [self status:error ?: @"Sign in to Steam before playing." error:error != nil];
         return;
     }
-    if (sender == _reset) [self select:FOYDefaults()];
+    if (sender == _reset) [self select:UnityPortDefaults()];
     NSString *error = [_store save:self.selected];
     [self status:error ?: @"Saved. Changes apply the next time you play." error:error != nil];
 }
 
 - (void)play:(id)sender {
     if (_preview || !_store.values || !_play.enabled) return;
-    for (NSRunningApplication *other in [NSRunningApplication runningApplicationsWithBundleIdentifier:FOYPlayerID]) {
+    for (NSRunningApplication *other in [NSRunningApplication runningApplicationsWithBundleIdentifier:UnityPortPlayerID]) {
         if (other.processIdentifier != getpid() && !other.terminated) {
             [self status:@"Quit the running game before starting a new session." error:YES];
             return;
         }
     }
-    if (!FOYSteamRunning()) {
+    if (!UnityPortSteamRunning()) {
         [self status:@"Sign in to Steam, then return here and click Play." error:YES];
-        FOYShowSteamProblem(FOYSteamNeededByLauncher);
+        UnityPortShowSteamProblem(UnityPortSteamNeededByLauncher);
         return;
     }
     NSString *error = [_store save:self.selected];
@@ -84,7 +84,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     NSURL *executable = NSBundle.mainBundle.executableURL;
     const char *path = executable.fileSystemRepresentation;
     if (path) {
-        char *const arguments[] = {(char *)path, FOY_DIRECT_ARG, NULL};
+        char *const arguments[] = {(char *)path, UNITY_PORT_DIRECT_ARG, NULL};
         execv(path, arguments);
         perror("Restarting the player");
     }
@@ -96,9 +96,9 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     NSMenu *appMenu = [NSMenu new];
     [bar addItem:[NSMenuItem new]];
     [bar setSubmenu:appMenu forItem:bar.itemArray.firstObject];
-    [appMenu addItemWithTitle:@"Hide " FOY_NAME action:@selector(hide:) keyEquivalent:@"h"];
+    [appMenu addItemWithTitle:@"Hide " UNITY_PORT_NAME action:@selector(hide:) keyEquivalent:@"h"];
     [appMenu addItem:NSMenuItem.separatorItem];
-    [appMenu addItemWithTitle:@"Quit " FOY_NAME action:@selector(terminate:) keyEquivalent:@"q"];
+    [appMenu addItemWithTitle:@"Quit " UNITY_PORT_NAME action:@selector(terminate:) keyEquivalent:@"q"];
     NSApp.mainMenu = bar;
 
     NSWindow *window = [self buildWindow];
@@ -111,21 +111,21 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     NSString *error = nil;
     if (!_preview) {
         NSURL *directory = NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent;
-        _store = [[FOYSettings alloc] initWithDirectory:directory];
+        _store = [[UnityPortSettings alloc] initWithDirectory:directory];
         error = [_store load];
     }
-    NSDictionary *values = _store.values ?: FOYDefaults();
+    NSDictionary *values = _store.values ?: UnityPortDefaults();
     _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 440, 386)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
         backing:NSBackingStoreBuffered defer:NO];
-    _window.title = FOY_NAME @" Launcher";
+    _window.title = UNITY_PORT_NAME @" Launcher";
     _window.releasedWhenClosed = NO;
     NSImageView *icon = [NSImageView imageViewWithImage:_store.values ?
         [NSWorkspace.sharedWorkspace iconForFile:_store.player.path] :
         [NSImage imageWithSystemSymbolName:@"display" accessibilityDescription:nil]];
     icon.imageScaling = NSImageScaleProportionallyUpOrDown;
     [self add:icon frame:NSMakeRect(19, 317, 52, 52)];
-    NSTextField *title = [NSTextField labelWithString:FOY_NAME];
+    NSTextField *title = [NSTextField labelWithString:UNITY_PORT_NAME];
     title.font = [NSFont systemFontOfSize:19 weight:NSFontWeightSemibold];
     [self add:title frame:NSMakeRect(81, 343, 340, 24)];
     NSTextField *subtitle = [NSTextField labelWithString:@"The game controls graphics presets and resolution."];
@@ -139,7 +139,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     _aa = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     Option(_aa, @"Use game setting", @"game");
     Option(_aa, @"TAA", @"taa");
-    Option(_aa, @"TAA (shared color, preview)", FOYSharedTAA);
+    Option(_aa, @"TAA (shared color, preview)", UnityPortSharedTAA);
     Option(_aa, @"FXAA", @"fxaa");
     Option(_aa, @"SMAA", @"smaa");
     Option(_aa, @"Off", @"off");
@@ -162,7 +162,8 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     _reports = [NSButton checkboxWithTitle:@"Save local hang reports" target:self action:@selector(changed:)];
     [self add:_reports frame:NSMakeRect(24, 130, 390, 20)];
     NSTextField *reportHint = [NSTextField wrappingLabelWithString:
-        @"If the game stops responding, save its thread stacks\nin ~/Library/Logs/FOY. No reports are sent."];
+        @"If the game stops responding, save its thread stacks\nin ~/Library/Logs. Reports stay on this Mac."];
+    reportHint.toolTip = @"~/Library/Logs/" UNITY_PORT_LOG_DIR;
     reportHint.textColor = NSColor.secondaryLabelColor;
     [self add:reportHint frame:NSMakeRect(44, 87, 370, 38)];
     [self select:values];

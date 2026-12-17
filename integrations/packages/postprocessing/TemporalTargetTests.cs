@@ -35,7 +35,7 @@ namespace UnityEngine.Rendering.PostProcessing
         public int subshaderCount = 1;
         public string value = "float4-v1";
         public ShaderTagId FindSubshaderTagValue(int i, ShaderTagId tag) =>
-            new ShaderTagId(i == 0 && tag.name == "FOYIdenticalColorTargets" ? value : "");
+            new ShaderTagId(i == 0 && tag.name == "UnityPortIdenticalColorTargets" ? value : "");
     }
     readonly struct RenderTargetIdentifier
     {

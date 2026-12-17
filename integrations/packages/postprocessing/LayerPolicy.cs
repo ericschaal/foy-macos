@@ -95,7 +95,7 @@ namespace UnityEngine.Rendering.PostProcessing
                 var bundle = GameBundle(dataPath);
                 if (bundle == null || bundle.Parent == null)
                     return "game";
-                var file = new FileInfo(Path.Combine(bundle.Parent.FullName, "foy-fixes.json"));
+                var file = new FileInfo(Path.Combine(bundle.Parent.FullName, "unity-port-fixes.json"));
                 const int limit = 4096;
                 if (!file.Exists || file.Length == 0 || file.Length > limit ||
                     (file.Attributes & FileAttributes.ReparsePoint) != 0)

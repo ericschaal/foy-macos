@@ -191,7 +191,7 @@ struct Index {
 
 impl Index {
     fn parse(text: &str, pcs: &BTreeSet<u64>) -> Option<Self> {
-        let head = Regex::new(r"\AFOY managed v1 ([0-9]{1,20})\n")
+        let head = Regex::new(r"\AUnityPort managed v1 ([0-9]{1,20})\n")
             .ok()?
             .captures(text)?;
         let expected = head[1].parse().ok()?;
@@ -231,7 +231,7 @@ impl Index {
             count += 1;
             tail = &tail[c[0].len()..];
         }
-        let end = Regex::new(r"\AFOY managed end ([0-9]{1,5})\n")
+        let end = Regex::new(r"\AUnityPort managed end ([0-9]{1,5})\n")
             .ok()?
             .captures(tail)?;
         (end[1].parse::<usize>().ok()? == count).then_some(Self {
@@ -261,10 +261,10 @@ fn resolve_with(
             Labels::new(),
         ))
     };
-    if !text.starts_with("FOY managed ") {
+    if !text.starts_with("UnityPort managed ") {
         return empty("absent");
     }
-    if text.starts_with("FOY managed invalidated\n") {
+    if text.starts_with("UnityPort managed invalidated\n") {
         return empty("invalidated");
     }
     let Some(index) = Index::parse(text, pcs) else {

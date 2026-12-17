@@ -9,7 +9,7 @@ read the same settings.
 Build with `convert --launcher` for a profile that uses Steam and the
 post-processing integration. Sign in to Steam, then open the converted
 app in Finder or run `play --launcher`. Use `play` to skip the panel.
-The examples below use the `./foy` shortcut for one such profile.
+Set `UNITY_PORT_PROFILE` to the [profile](../../cli/README.md) you are testing.
 
 A fresh build omits the panel unless you request it. Use `--no-launcher`
 during conversion to build only the player. The CLI settings commands
@@ -37,18 +37,18 @@ If an option is unavailable, update the game with the converter.
 presets, resolution and window mode.
 
 ```sh
-./foy fixes --aa taa --prewarm
-./foy fixes --hang-reports
-./foy fixes --no-prewarm --no-hang-reports
-./foy fixes --reset
+./unity-port fixes --aa taa --prewarm
+./unity-port fixes --hang-reports
+./unity-port fixes --no-prewarm --no-hang-reports
+./unity-port fixes --reset
 ```
 
 Each command preserves any choice you leave out, except `--reset` which
 restores the defaults. The options also work during conversion.
 
-The panel and [CLI](../src/options.rs) share `foy-fixes.json` beside
-the game. Its name, the `FOY*` native entry points and the private
-`--foy-*` arguments are part of the version 1 protocol. The CLI and the
+The panel and [CLI](../src/options.rs) share `unity-port-fixes.json` beside
+the game. Its name, the `UnityPort*` native entry points and the private
+`--unity-port-*` arguments are part of the version 1 protocol. The CLI and the
 panel both require the complete control list in the build manifest before
 updating the file. Changes apply on
 the next launch, including from Finder. A missing file has the same effect as
@@ -88,7 +88,7 @@ Direct launches also check the app ID.
 
 The [native entry point](PlayerEntry.mm) selects the panel for launches
 without arguments, including a Finder process serial number. **Play** calls
-`execv` on the same executable with `--foy-play`. This replaces the AppKit
+`execv` on the same executable with `--unity-port-play`. This replaces the AppKit
 session, keeping the process ID and giving Unity a fresh application loop.
 It also avoids asking macOS to reopen an already running bundle.
 
@@ -116,7 +116,7 @@ It appears after 300 ms while the game is in front, never takes focus and
 exits when the game closes the pipe or exits. Batch mode skips the window.
 
 The [completion store](PreparationStore.m) uses the user's cache under
-`~/Library/Caches/<bundle-id>/FOYShaderPreparation`. A one-byte
+`~/Library/Caches/<bundle-id>/UnityPortShaderPreparation`. A one-byte
 record tracks the first or second attempt, then completion. Its key covers
 the [signed rendering inputs](../../cli/src/convert.rs), OS build and GPU
 model. It contains no account information, device serial, shader code or
@@ -127,7 +127,7 @@ Unity must accept each distinct row for the full pass to count as complete.
 A repeat launch still uses the [bounded startup and scene path](../../integrations/packages/postprocessing/README.md#shader-warmup).
 After two incomplete attempts the player uses that path until a manual
 retry or a change to the key. If the store is unavailable the player can
-still start. Run `./foy play --prepare-shaders` with the game closed to
+still start. Run `./unity-port play --prepare-shaders` with the game closed to
 force a full pass and open the game without changing the saved checkbox.
 Metal controls the actual compiler cache.
 
@@ -159,14 +159,14 @@ file. This observes the main queue, so long synchronous loads can qualify
 and a frozen simulation with a responsive main queue can be missed.
 The full shader preparation interval is excluded.
 
-Use **Go to Folder** in Finder and enter `~/Library/Logs/FOY`. The player
+Use **Go to Folder** in Finder and enter `~/Library/Logs/UnityPort-<bundle-id>`. The player
 writes owner-only `Hang-*.sample.txt` files, retains six and limits successful
 captures to three per launch with at least 30 seconds between them. Names use
 UTC. Reports can include file paths, thread names and loaded library details.
 They stay local. Review them before sharing. Disabling the checkbox leaves
 existing files intact. Delete unneeded reports in Finder.
 
-For a local summary run `./foy hangs`. Add `--json` to see longer call paths.
+For a local summary run `./unity-port hangs`. Add `--json` to see longer call paths.
 The [analyzer](../../cli/src/hangs/) reads the specified sample or the most
 recently modified report. It checks image identifiers before resolving native
 names with the Mac toolchain. The [C# resolver](../../cli/src/hangs/managed.rs)
@@ -196,10 +196,10 @@ limits of this evidence.
 ## Settings recovery
 
 If the launcher reports invalid settings, it leaves the file untouched.
-Correct `foy-fixes.json` or move it aside to use defaults, then click **Retry**.
+Correct `unity-port-fixes.json` or move it aside to use defaults, then click **Retry**.
 If another writer changed the file, reopen the launcher to load its latest
 contents. If an upgrade was interrupted, use the converter's recovery command
-(`./foy recover` with the same output directory) before saving or playing.
+(`./unity-port recover` with the same output directory) before saving or playing.
 
 ## Developer checks
 
@@ -216,7 +216,7 @@ and checks it when verifying the warmup plan.
 Run the launcher tests from the project root on Apple silicon with Xcode selected.
 
 ```sh
-./foy test
+./unity-port test
 ```
 
 The [fixture suite](../src/launcher/fixtures.rs) also
@@ -235,11 +235,11 @@ at a substitute Unity entry point. The progress host checks completion in
 batch mode.
 
 With the launcher enabled, run the signed executable inside the app
-with `--foy-preview` to show a disabled panel for four seconds without
+with `--unity-port-preview` to show a disabled panel for four seconds without
 reading your settings or starting the game.
 
 ```sh
-"out/<product>.app/Contents/MacOS/<executable>" --foy-preview
+"out/<product>.app/Contents/MacOS/<executable>" --unity-port-preview
 ```
 
 For manual tests of Steam sign-in, progress and settings persistence see the

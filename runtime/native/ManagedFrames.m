@@ -87,7 +87,7 @@ static void Released(Profiler *p, const unsigned char *chunk) {
     atomic_store(&invalidated, true);
 }
 
-void FOYObserveManagedCode(const char *runtime) {
+void UnityPortObserveManagedCode(const char *runtime) {
     // Mono requires profiler registration before managed execution. The
     // path comes from this app's private frameworks, never a sample.
     if (observing || !runtime || *runtime != '/') return;
@@ -119,13 +119,13 @@ void FOYObserveManagedCode(const char *runtime) {
     observing = true;
 }
 
-void FOYWriteManagedRanges(int fd) {
+void UnityPortWriteManagedRanges(int fd) {
     if (!observing) return;
     // A domain unload or a recycled code buffer makes old addresses
     // unreliable. Keep the native sample even if this index is unusable.
     uint64_t count = atomic_load(&reserved);
     if (atomic_load(&invalidated)) {
-        dprintf(fd, "FOY managed invalidated\n");
+        dprintf(fd, "UnityPort managed invalidated\n");
         return;
     }
     int copy = fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
@@ -133,7 +133,7 @@ void FOYWriteManagedRanges(int fd) {
     FILE *stream = fdopen(copy, "w");
     if (!stream) { close(copy); return; }
     unsigned written = 0;
-    fprintf(stream, "FOY managed v1 %llu\n", count);
+    fprintf(stream, "UnityPort managed v1 %llu\n", count);
     for (size_t i = 0; i < count && i < MaxMethods; ++i) {
         const CodeRange *r = ranges + i;
         uint32_t row = atomic_load_explicit(&r->row, memory_order_acquire);
@@ -143,12 +143,12 @@ void FOYWriteManagedRanges(int fd) {
         if (fprintf(stream, "J %lx %u %s %u\n", (unsigned long)r->start, r->size, id, row) < 0) break;
         ++written;
     }
-    fprintf(stream, "FOY managed end %u\n", atomic_load(&invalidated) ? 0 : written);
+    fprintf(stream, "UnityPort managed end %u\n", atomic_load(&invalidated) ? 0 : written);
     fclose(stream);
 }
 
-void FOYFinishManagedRanges(int fd) {
+void UnityPortFinishManagedRanges(int fd) {
     // Code may have been released while macOS was collecting stacks.
     // Leave the native sample intact and revoke the earlier snapshot.
-    if (observing && atomic_load(&invalidated)) dprintf(fd, "\nFOY managed invalidated\n");
+    if (observing && atomic_load(&invalidated)) dprintf(fd, "\nUnityPort managed invalidated\n");
 }

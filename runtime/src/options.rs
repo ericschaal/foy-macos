@@ -24,7 +24,7 @@ pub const CONTROLS: &[&str] = &[
     "hang-reports",
     "taa-shared",
 ];
-pub const FILE: &str = "foy-fixes.json";
+pub const FILE: &str = "unity-port-fixes.json";
 const MAX_SIZE: u64 = 4096;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize)]
@@ -139,7 +139,7 @@ impl Settings {
             bytes.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{'),
             "expected a JSON object in {FILE}"
         );
-        let value: Self = serde_json::from_slice(bytes).context("invalid foy-fixes.json")?;
+        let value: Self = serde_json::from_slice(bytes).context("invalid unity-port-fixes.json")?;
         ensure!(value.version == 1, "unsupported {FILE} version");
         Ok(value)
     }
@@ -162,7 +162,7 @@ impl Settings {
             return Ok(());
         }
         let mut staged = Builder::new()
-            .prefix(".foy-settings-")
+            .prefix(".unity-port-settings-")
             .tempfile_in(directory)?;
         serde_json::to_writer_pretty(&mut staged, self)?;
         staged.write_all(b"\n")?;
@@ -194,7 +194,7 @@ fn read(directory: &File) -> Result<Option<Vec<u8>>> {
     let file = match openat(directory, FILE, flags, Mode::empty()) {
         Ok(fd) => File::from(fd),
         Err(Errno::NOENT) => return Ok(None),
-        Err(err) => return Err(err).context("opening foy-fixes.json"),
+        Err(err) => return Err(err).context("opening unity-port-fixes.json"),
     };
     let info = file.metadata()?;
     ensure!(

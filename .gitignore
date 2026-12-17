@@ -23,7 +23,7 @@
 *.spv
 *.metallib
 *.air
-FOYWarmup.tsv
+UnityPortWarmup.tsv
 *.trace/
 *.sav
 *.sav.*
@@ -59,11 +59,12 @@ xcuserdata/
 *.key
 *.pem
 GraphicsSettings.json
-foy-fixes.json
-foy-checks.json
+unity-port-fixes.json
+*-checks.json
 manifest.json
-.foy-*/
-/.foy-*
+.unity-port-*/
+/.unity-port-*
+.unity-port-transaction.json
 steam_appid.txt
 
 # Keep existing development environments private across upgrades

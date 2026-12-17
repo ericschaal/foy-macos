@@ -109,13 +109,13 @@ fn history(rows: &[Reading]) -> Value {
 
 fn parse(sources: &SymbolSources<'_>, text: &str, limited: bool) -> Result<Value> {
     let header = Regex::new(concat!(
-        r"\AFOY local hang report v1\nUTC [0-9]{8}-[0-9]{6}, game PID ([1-9][0-9]{0,9}), ",
+        r"\AUnityPort local hang report v1\nUTC [0-9]{8}-[0-9]{6}, game PID ([1-9][0-9]{0,9}), ",
         r"threshold ([1-9][0-9]{0,9}) ms\n",
         r"Elapsed ms, main queue delay ms, cumulative process CPU ms, physical footprint MiB\n"
     ))?;
     let header = header
         .captures(text)
-        .context("Expected a FOY local hang report v1")?;
+        .context("Expected a UnityPort local hang report v1")?;
     let mut sample = &text[header[0].len()..];
     let row = Regex::new(r"\A([0-9]{1,20}), ([0-9]{1,20}), ([0-9]{1,20}), ([0-9]{1,20})\n")?;
     let mut readings = Vec::<Reading>::new();
@@ -139,7 +139,7 @@ fn parse(sources: &SymbolSources<'_>, text: &str, limited: bool) -> Result<Value
     }
     let mut report = history(&readings);
     report["threshold_ms"] = json!(header[2].parse::<u64>()?);
-    let status = Regex::new(r"(?m)^FOY sample exit status (-?[0-9]{1,10})\n?\z")?
+    let status = Regex::new(r"(?m)^UnityPort sample exit status (-?[0-9]{1,10})\n?\z")?
         .captures(sample)
         .and_then(|c| c[1].parse::<i64>().ok());
     let (intro, trace) = sample.split_once("\nCall graph:\n").unwrap_or((sample, ""));
@@ -151,8 +151,8 @@ fn parse(sources: &SymbolSources<'_>, text: &str, limited: bool) -> Result<Value
         .map_or(graph, |(g, _)| g);
     let wrong = Regex::new(r"(?m)^(?:Sampling process |Analysis of sampling [^\n]+ \(pid |Process: +[^\n]+ \[)([0-9]+)\b")?
         .captures_iter(intro).any(|m| m[1]!=header[1]);
-    let index = if sample.contains("\nFOY managed invalidated\n") {
-        "FOY managed invalidated\n"
+    let index = if sample.contains("\nUnityPort managed invalidated\n") {
+        "UnityPort managed invalidated\n"
     } else {
         intro
     };
@@ -192,9 +192,12 @@ pub fn summarize(
 ) -> Result<Value> {
     let path = match file {
         Some(file) => file.to_path_buf(),
-        None => std::env::home_dir()
-            .and_then(|home| latest(&home.join("Library/Logs/FOY")))
-            .context("No local FOY hang report found")?,
+        None => {
+            let folder = profile.player()?.log_directory();
+            std::env::home_dir()
+                .and_then(|home| latest(&home.join("Library/Logs").join(folder)))
+                .context("No local hang report found for this title")?
+        }
     };
     let mut bytes = Vec::new();
     regular(&path)

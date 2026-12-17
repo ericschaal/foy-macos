@@ -5,8 +5,8 @@
 
 static NSURL *Fixture(void) {
     NSURL *directory = NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent;
-    NSURL *marker = [directory URLByAppendingPathComponent:@".foy-test-only"];
-    if (![FOYPlayerID hasPrefix:@"local.unity-port.smoke."] ||
+    NSURL *marker = [directory URLByAppendingPathComponent:@".unity-port-test-only"];
+    if (![UnityPortPlayerID hasPrefix:@"local.unity-port.smoke."] ||
         ![NSFileManager.defaultManager fileExistsAtPath:marker.path]) abort();
     return directory;
 }
@@ -21,11 +21,11 @@ static BOOL clientRunning;
 static int prompts;
 
 static NSURL *SmokeMarker(void) {
-    return [Fixture() URLByAppendingPathComponent:@".foy-test-only"];
+    return [Fixture() URLByAppendingPathComponent:@".unity-port-test-only"];
 }
 
-BOOL FOYSteamRunning(void) {
-    if ([NSProcessInfo.processInfo.arguments containsObject:@FOY_DIRECT_ARG]) {
+BOOL UnityPortSteamRunning(void) {
+    if ([NSProcessInfo.processInfo.arguments containsObject:@UNITY_PORT_DIRECT_ARG]) {
         NSString *pid = [NSString stringWithContentsOfURL:SmokeMarker() encoding:NSUTF8StringEncoding error:nil];
         CHECK([pid isEqual:@(getpid()).stringValue]);
         return YES;
@@ -33,8 +33,8 @@ BOOL FOYSteamRunning(void) {
     return clientRunning;
 }
 
-void FOYShowSteamProblem(FOYSteamProblem problem) {
-    CHECK(problem == FOYSteamNeededByLauncher);
+void UnityPortShowSteamProblem(UnityPortSteamProblem problem) {
+    CHECK(problem == UnityPortSteamNeededByLauncher);
     ++prompts;
 }
 
@@ -46,11 +46,11 @@ static void Choose(NSPopUpButton *menu, NSString *value) {
 }
 
 static void Exercise(void) {
-    FOYSettings *store = [[FOYSettings alloc] initWithDirectory:Fixture()];
+    UnityPortSettings *store = [[UnityPortSettings alloc] initWithDirectory:Fixture()];
     CHECK(![store load]);
     NSView *view = nil;
     for (NSWindow *window in NSApp.windows)
-        if ([window.title isEqual:FOY_NAME @" Launcher"]) view = window.contentView;
+        if ([window.title isEqual:UNITY_PORT_NAME @" Launcher"]) view = window.contentView;
     CHECK(view);
     NSMutableDictionary<NSString *, NSButton *> *buttons = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString *, NSPopUpButton *> *menus = [NSMutableDictionary dictionary];
@@ -66,10 +66,10 @@ static void Exercise(void) {
     NSPopUpButton *aa = menus[@"Anti-aliasing"];
     CHECK([[aa.itemArray valueForKey:@"representedObject"] isEqual:@[@"game", @"taa", @"taa-shared", @"fxaa", @"smaa", @"off"]]);
     CHECK([aa.itemArray.firstObject.title isEqual:@"Use game setting"]);
-    CHECK([aa.selectedItem.representedObject isEqual:FOYSharedTAA]);
+    CHECK([aa.selectedItem.representedObject isEqual:UnityPortSharedTAA]);
     CHECK(!buttons[@"Save"].enabled && buttons[@"Play"].enabled && buttons[@"Restore Defaults"].enabled);
     [buttons[@"Restore Defaults"] performClick:nil];
-    CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
+    CHECK(![store load] && [store.values isEqual:UnityPortDefaults()]);
     CHECK([aa.selectedItem.representedObject isEqual:@"game"] && !buttons[@"Restore Defaults"].enabled);
     CHECK(prewarm.state == NSControlStateValueOff && reports.state == NSControlStateValueOff);
     [reports performClick:nil];
@@ -93,13 +93,13 @@ static void Exercise(void) {
     CHECK(![store load] && !store.values[@"hang_reports"] && [store.values[@"prewarm"] boolValue]);
     [prewarm performClick:nil];
     [buttons[@"Save"] performClick:nil];
-    CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
+    CHECK(![store load] && [store.values isEqual:UnityPortDefaults()]);
     Choose(aa, @"taa");
     [prewarm performClick:nil];
     [reports performClick:nil];
     [buttons[@"Play"] performClick:nil];
     CHECK(prompts == 1 && buttons[@"Play"].enabled && buttons[@"Save"].enabled);
-    CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
+    CHECK(![store load] && [store.values isEqual:UnityPortDefaults()]);
     CHECK([aa.selectedItem.representedObject isEqual:@"taa"] &&
           prewarm.state == NSControlStateValueOn && reports.state == NSControlStateValueOn);
     clientRunning = YES;
@@ -114,7 +114,7 @@ static void Exercise(void) {
         if ([child isKindOfClass:NSTextField.class] &&
             [((NSTextField *)child).stringValue containsString:@"steam_appid.txt"]) explained = YES;
     CHECK(explained && [original writeToURL:appID options:NSDataWritingWithoutOverwriting error:nil]);
-    CHECK(![store load] && [store.values isEqual:FOYDefaults()]);
+    CHECK(![store load] && [store.values isEqual:UnityPortDefaults()]);
     CHECK([@(getpid()).stringValue writeToURL:SmokeMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil]);
     [buttons[@"Play"] performClick:nil];
     CHECK(NO); // A successful exec replaces this process image.
@@ -122,14 +122,14 @@ static void Exercise(void) {
 
 // Only the application loop is replaced. The real panel's Play action
 // re-enters the signed executable and reaches the stand-in PlayerMain.
-int FOYRunLauncher(BOOL preview) {
+int UnityPortRunLauncher(BOOL preview) {
     @autoreleasepool {
         CHECK(!preview && [NSData dataWithContentsOfURL:SmokeMarker()].length == 0);
         [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        NSURL *options = [Fixture() URLByAppendingPathComponent:[NSString stringWithUTF8String:FOYSettingsFile]];
+        NSURL *options = [Fixture() URLByAppendingPathComponent:[NSString stringWithUTF8String:UnityPortSettingsFile]];
         NSData *original = [NSData dataWithContentsOfURL:options];
         CHECK(original && [@"{}" writeToURL:options atomically:YES encoding:NSUTF8StringEncoding error:nil]);
-        FOYLauncher *panel = [FOYLauncher new];
+        UnityPortLauncher *panel = [UnityPortLauncher new];
         NSWindow *window = [panel buildWindow];
         CHECK(!window.visible);
         NSButton *retry = nil;

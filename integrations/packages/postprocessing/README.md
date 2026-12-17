@@ -13,7 +13,7 @@ including changes made by presets during play.
 
 To override only anti-aliasing, use `fixes --aa taa` or select **TAA**
 in [the launcher](../../../runtime/native/README.md). Use `fixes --aa game` to
-follow the menu again. The layer reads `foy-fixes.json` beside the Mac app
+follow the menu again. The layer reads `unity-port-fixes.json` beside the Mac app
 once, when setting up the first render context. Restart the app after
 changing this file. The complete default file is
 
@@ -28,7 +28,7 @@ handles hang reporting independently.
 Use `fixes --prewarm` or `fixes --no-prewarm` to change it
 without changing AA. All keys can appear in any order, at most once.
 The file must be UTF-8 without a byte order mark and at most 4096 bytes.
-Unknown fields, including legacy display settings, invalidate the file.
+Unknown fields invalidate the file.
 If it is missing, unreadable or invalid, AA follows the game and persistent
 warmup stays off. An explicit `play --prepare-shaders` applies for one
 launch independently of this file.
@@ -82,7 +82,7 @@ byte for byte. No physical M1 was available for these tests.
 ## Shader warmup
 
 The [converter](../../../compiler/crates/unity/src/warmup/) writes a per-build list to
-`Contents/Resources/FOYWarmup.tsv` before signing. It describes the local
+`Contents/Resources/UnityPortWarmup.tsv` before signing. It describes the local
 game's passes, keywords, mesh layouts and scene membership. Keep it with
 the app. It is generated from local game data and does not belong in Git.
 
@@ -104,8 +104,7 @@ The [native entry point](../../../runtime/native/README.md) selects Unity's para
 pipeline creation path at launch. The package checks for a positive
 worker count before calling Unity. An absent, malformed, duplicate or
 nonpositive option prevents warmup and leaves the AA policy unchanged.
-See the [Metal validation results](../../../titles/foy/GRAPHICS.md#optional-startup-and-scene-warmup)
-for the reason.
+This avoids calling the parallel API while Unity has no workers available.
 
 Each submission groups up to eight variants at startup and
 two on scene changes. The shader and vertex layout must match. Only nearby
@@ -127,8 +126,7 @@ always lifts those two startup limits. Later scene callbacks use 250 ms or
 driver can finish work later. There is no per-frame warmup loop.
 
 The renderer keeps its deduplication set in memory for the current process.
-The [signed plan and Metal cache](../../../titles/foy/GRAPHICS.md#what-is-compiled-and-cached)
-serve different purposes. A row sent during an earlier session cannot
+Unity loads the signed plan independently of the Metal cache. A row sent during an earlier session cannot
 prove that a usable compiled pipeline still exists on this device.
 
 Unity's [Metal prewarming guidance](https://docs.unity3d.com/2022.3/Documentation/Manual/shader-loading.html)

@@ -144,7 +144,7 @@ pub(super) fn progress(binary: &Path) -> Result<()> {
 fn player_fixture(folder: &Path, profile: Player<'_>) -> Result<Settings> {
     let player = folder.join(format!("{}.app/Contents", profile.product));
     fs::create_dir_all(player.join("MacOS"))?;
-    fs::write(folder.join(".foy-test-only"), [])?;
+    fs::write(folder.join(".unity-port-test-only"), [])?;
     let executable = player.join("MacOS").join(profile.executable);
     fs::write(&executable, "fixture")?;
     fs::set_permissions(executable, fs::Permissions::from_mode(0o700))?;

@@ -6,7 +6,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-@interface FOYPreparationStore (TestInputs)
+@interface UnityPortPreparationStore (TestInputs)
 + (instancetype)openInCache:(NSURL *)cache info:(NSDictionary *)info total:(int)total
                          os:(NSString *)os gpu:(NSString *)gpu force:(BOOL)force;
 @end
@@ -14,8 +14,8 @@
 #define CHECK(...) do { if (!(__VA_ARGS__)) { fprintf(stderr, "Store check failed at line %d\n", __LINE__); \
     return 1; } } while (0)
 
-static FOYPreparationStore *Take(NSURL *cache, NSDictionary *info, BOOL force) {
-    return [FOYPreparationStore openInCache:cache info:info total:42 os:@"A1" gpu:@"GPU1" force:force];
+static UnityPortPreparationStore *Take(NSURL *cache, NSDictionary *info, BOOL force) {
+    return [UnityPortPreparationStore openInCache:cache info:info total:42 os:@"A1" gpu:@"GPU1" force:force];
 }
 
 int main(int argc, char **argv) {
@@ -31,26 +31,26 @@ int main(int argc, char **argv) {
         CHECK(!mkdir(root.fileSystemRepresentation, 0700));
         NSString *identifier = @"local.unity-port.store-test";
         NSString *key = [@"a" stringByPaddingToLength:64 withString:@"a" startingAtIndex:0];
-        NSDictionary *info = @{@"CFBundleIdentifier":identifier, @"FOYShaderWarmupKey":key,
-                               @"FOYShaderWarmupRows":@42};
+        NSDictionary *info = @{@"CFBundleIdentifier":identifier, @"UnityPortShaderWarmupKey":key,
+                               @"UnityPortShaderWarmupRows":@42};
         NSMutableDictionary *other = info.mutableCopy;
         for (id bad in @[@YES, @42.0, @"42", @41]) {
-            other[@"FOYShaderWarmupRows"] = bad;
+            other[@"UnityPortShaderWarmupRows"] = bad;
             CHECK(!Take(root, other, YES));
         }
-        other[@"FOYShaderWarmupRows"] = @42;
+        other[@"UnityPortShaderWarmupRows"] = @42;
         for (id bad in @[@1, @"", key.uppercaseString, [key substringFromIndex:1]]) {
-            other[@"FOYShaderWarmupKey"] = bad;
+            other[@"UnityPortShaderWarmupKey"] = bad;
             CHECK(!Take(root, other, NO));
         }
-        other[@"FOYShaderWarmupKey"] = key;
+        other[@"UnityPortShaderWarmupKey"] = key;
         other[@"CFBundleIdentifier"] = @"../elsewhere";
         CHECK(!Take(root, other, NO));
-        CHECK(![FOYPreparationStore openInCache:root info:info total:42 os:@"" gpu:@"GPU1" force:NO]);
-        CHECK(![FOYPreparationStore openInCache:root info:info total:42 os:@"A1" gpu:@"" force:NO]);
+        CHECK(![UnityPortPreparationStore openInCache:root info:info total:42 os:@"" gpu:@"GPU1" force:NO]);
+        CHECK(![UnityPortPreparationStore openInCache:root info:info total:42 os:@"A1" gpu:@"" force:NO]);
         CHECK([fm contentsOfDirectoryAtPath:root.path error:nil].count == 0);
 
-        FOYPreparationStore *store = Take(root, info, NO);
+        UnityPortPreparationStore *store = Take(root, info, NO);
         CHECK(store && !Take(root, info, NO) && !Take(root, info, YES));
         [store finish:NO];
         [store finish:YES]; // Already released. Cannot convert a failure to success.
@@ -68,9 +68,9 @@ int main(int argc, char **argv) {
 
         // A dropped preparation releases the lock but leaves an attempt.
         other[@"CFBundleIdentifier"] = identifier;
-        other[@"FOYShaderWarmupKey"] = [key stringByReplacingCharactersInRange:NSMakeRange(0, 1) withString:@"b"];
+        other[@"UnityPortShaderWarmupKey"] = [key stringByReplacingCharactersInRange:NSMakeRange(0, 1) withString:@"b"];
         for (int i = 0; i < 2; ++i) @autoreleasepool {
-            FOYPreparationStore *interrupted = Take(root, other, NO);
+            UnityPortPreparationStore *interrupted = Take(root, other, NO);
             CHECK(interrupted);
         }
         CHECK(!Take(root, other, NO));
@@ -79,10 +79,10 @@ int main(int argc, char **argv) {
         [store finish:YES];
         CHECK(!Take(root, other, NO) && !Take(root, info, NO));
         for (NSArray *pair in @[@[@"A2", @"GPU1"], @[@"A1", @"GPU2"]]) {
-            store = [FOYPreparationStore openInCache:root info:info total:42 os:pair[0] gpu:pair[1] force:NO];
+            store = [UnityPortPreparationStore openInCache:root info:info total:42 os:pair[0] gpu:pair[1] force:NO];
             CHECK(store);
             [store finish:YES];
-            CHECK(![FOYPreparationStore openInCache:root info:info total:42 os:pair[0] gpu:pair[1] force:NO]);
+            CHECK(![UnityPortPreparationStore openInCache:root info:info total:42 os:pair[0] gpu:pair[1] force:NO]);
         }
 
         // The same content in the lab gets independent state. Replacing the
@@ -92,7 +92,7 @@ int main(int argc, char **argv) {
         store = Take(root, other, NO);
         CHECK(store);
         NSString *lab = [root.path stringByAppendingPathComponent:other[@"CFBundleIdentifier"]];
-        NSString *folder = [lab stringByAppendingPathComponent:@"FOYShaderPreparation"];
+        NSString *folder = [lab stringByAppendingPathComponent:@"UnityPortShaderPreparation"];
         NSArray *children = [fm contentsOfDirectoryAtPath:folder error:nil];
         CHECK(children.count == 1);
         NSString *marker = [folder stringByAppendingPathComponent:children.firstObject];
@@ -109,18 +109,18 @@ int main(int argc, char **argv) {
         CHECK([@"bad" writeToFile:marker atomically:NO encoding:NSUTF8StringEncoding error:nil]);
         CHECK(!Take(root, other, YES));
         // Use a fresh key so an existing bad record cannot mask an unsafe path.
-        other[@"FOYShaderWarmupKey"] = [key stringByReplacingCharactersInRange:NSMakeRange(0, 1) withString:@"c"];
+        other[@"UnityPortShaderWarmupKey"] = [key stringByReplacingCharactersInRange:NSMakeRange(0, 1) withString:@"c"];
         CHECK(!chmod(lab.fileSystemRepresentation, 0500) && !Take(root, other, NO));
         CHECK(!chmod(lab.fileSystemRepresentation, 0700));
         NSString *alias = [root.path stringByAppendingPathComponent:@"alias"];
         CHECK(!symlink(lab.fileSystemRepresentation, alias.fileSystemRepresentation));
-        CHECK(!Take([root URLByAppendingPathComponent:@"alias/FOYShaderPreparation"], info, YES));
+        CHECK(!Take([root URLByAppendingPathComponent:@"alias/UnityPortShaderPreparation"], info, YES));
         other[@"CFBundleIdentifier"] = @"alias";
         CHECK(!Take(root, other, YES));
         other[@"CFBundleIdentifier"] = @"sibling";
         NSString *sibling = [root.path stringByAppendingPathComponent:@"sibling"];
         CHECK(!mkdir(sibling.fileSystemRepresentation, 0700));
-        NSString *linked = [sibling stringByAppendingPathComponent:@"FOYShaderPreparation"];
+        NSString *linked = [sibling stringByAppendingPathComponent:@"UnityPortShaderPreparation"];
         CHECK(!symlink(folder.fileSystemRepresentation, linked.fileSystemRepresentation));
         CHECK(!Take(root, other, YES));
         CHECK([fm contentsOfDirectoryAtPath:folder error:nil].count == 1);

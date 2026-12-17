@@ -23,7 +23,7 @@
 #include <unistd.h>
 
 enum { Delay = 8000, Arm = 3000, Cooldown = 30000, Keep = 6, History = 30 };
-static const char title[] = "FOY local hang report v1\n";
+static const char title[] = "UnityPort local hang report v1\n";
 static _Atomic uint64_t heartbeat;
 static dispatch_source_t mainTimer, watchdog;
 static char homePath[PATH_MAX];
@@ -84,7 +84,7 @@ static void Finished(Monitor *m, bool success) {
 static int ReportsDirectory(const char *home) {
     int flags = O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW;
     int dir = open(home, flags);
-    const char *names[] = {"Library", "Logs", "FOY"};
+    const char *names[] = {"Library", "Logs", UNITY_PORT_LOG_DIR};
     for (size_t i = 0; dir >= 0 && i < 3; ++i) {
         struct stat st;
         if (fstat(dir, &st) || st.st_uid != geteuid() || (st.st_mode & 0022) ||
@@ -189,7 +189,7 @@ static int BeginReport(int dir, const Monitor *m, time_t date) {
         const Reading *s = &m->samples[i % History];
         dprintf(fd, "%llu, %llu, %llu, %llu\n", s->time, s->delay, s->cpu, s->footprint);
     }
-    FOYWriteManagedRanges(fd);
+    UnityPortWriteManagedRanges(fd);
     fsync(fd);
     Rotate(dir, name);
     return fd;
@@ -209,7 +209,7 @@ static void Inspect(void *context) {
     task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &n);
     m->samples[m->count++ % History] = (Reading){now - m->started, last && now > last ? now-last : 0,
         Millis(usage.ru_utime) + Millis(usage.ru_stime), vm.phys_footprint >> 20};
-    if (!ShouldCapture(m, now, last, FOYShaderPreparationSequence())) return;
+    if (!ShouldCapture(m, now, last, UnityPortShaderPreparationSequence())) return;
     int dir = ReportsDirectory(homePath);
     int fd = dir < 0 ? -1 : BeginReport(dir, m, time(NULL));
     if (dir >= 0) close(dir);
@@ -220,8 +220,8 @@ static void Inspect(void *context) {
     }
     int result = SelfSample(fd);
     Finished(m, result == 0);
-    FOYFinishManagedRanges(fd);
-    dprintf(fd, "\nFOY sample exit status %d\n", result);
+    UnityPortFinishManagedRanges(fd);
+    dprintf(fd, "\nUnityPort sample exit status %d\n", result);
     fsync(fd);
     close(fd);
 }
@@ -231,7 +231,7 @@ static void Pulse(void *context) {
     atomic_store(&heartbeat, Now());
 }
 
-void FOYStartHangReports(const char *home) {
+void UnityPortStartHangReports(const char *home) {
     if (mainTimer || watchdog || !home || *home != '/' ||
         strlcpy(homePath, home, sizeof homePath) >= sizeof homePath) return;
     monitor.started = Now();
@@ -247,7 +247,7 @@ void FOYStartHangReports(const char *home) {
     dispatch_resume(watchdog);
 }
 
-void FOYStopHangReports(void) {
+void UnityPortStopHangReports(void) {
     if (mainTimer) dispatch_source_cancel(mainTimer);
     if (watchdog) dispatch_source_cancel(watchdog);
 }

@@ -8,7 +8,7 @@
 #include <stdatomic.h>
 #include <unistd.h>
 
-static FOYPreparationStore *store;
+static UnityPortPreparationStore *store;
 static NSFileHandle *writer;
 static NSTask *task;
 static int total, submitted;
@@ -16,7 +16,7 @@ static _Atomic unsigned preparationSequence;
 
 // Odd while the main thread is intentionally busy preparing the full catalog.
 // Reading the sequence never needs to take a Unity or Objective-C lock.
-unsigned FOYShaderPreparationSequence(void) {
+unsigned UnityPortShaderPreparationSequence(void) {
     return atomic_load(&preparationSequence);
 }
 
@@ -27,7 +27,7 @@ static void ClosePanel(void) {
 }
 
 static BOOL StartPanel(NSBundle *bundle, int count) {
-    NSURL *file = [bundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers/FOYShaderProgress"];
+    NSURL *file = [bundle.bundleURL URLByAppendingPathComponent:@"Contents/Helpers/UnityPortShaderProgress"];
     struct stat s;
     if (lstat(file.fileSystemRepresentation, &s) || !S_ISREG(s.st_mode) || !(s.st_mode & 0111))
         return NO;
@@ -53,12 +53,12 @@ static BOOL StartPanel(NSBundle *bundle, int count) {
 }
 
 __attribute__((visibility("default")))
-int FOYBeginShaderPreparation(int count, int force, int batch) {
+int UnityPortBeginShaderPreparation(int count, int force, int batch) {
     if (total || count < 1 || count > 8192) return 0;
     @autoreleasepool {
         @try {
             NSBundle *bundle = NSBundle.mainBundle;
-            store = [FOYPreparationStore openForBundle:bundle total:count force:force != 0];
+            store = [UnityPortPreparationStore openForBundle:bundle total:count force:force != 0];
             if (!store && !force) return 0;
             if (!batch && !StartPanel(bundle, count) && !force) {
                 [store finish:NO];
@@ -78,7 +78,7 @@ int FOYBeginShaderPreparation(int count, int force, int batch) {
 }
 
 __attribute__((visibility("default")))
-void FOYShaderPreparationProgress(int count) {
+void UnityPortShaderPreparationProgress(int count) {
     if (count <= submitted || count > total) return;
     submitted = count;
     if (!writer) return;
@@ -89,7 +89,7 @@ void FOYShaderPreparationProgress(int count) {
 }
 
 __attribute__((visibility("default")))
-void FOYEndShaderPreparation(int success) {
+void UnityPortEndShaderPreparation(int success) {
     if (!total) return;
     @autoreleasepool {
         ClosePanel();

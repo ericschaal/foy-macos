@@ -13,6 +13,10 @@ pub struct Player<'a> {
 }
 
 impl Player<'_> {
+    pub fn log_directory(&self) -> String {
+        format!("UnityPort-{}", self.identifier)
+    }
+
     pub fn validate(&self) -> Result<()> {
         for name in [self.product, self.executable] {
             ensure!(
@@ -24,6 +28,7 @@ impl Player<'_> {
         }
         ensure!(
             !self.identifier.is_empty()
+                && self.log_directory().len() <= 255
                 && !self.identifier.starts_with('.')
                 && self
                     .identifier

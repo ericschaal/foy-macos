@@ -1,8 +1,8 @@
 #import "Launcher.h"
 
-int FOYRunLauncher(BOOL preview) {
+int UnityPortRunLauncher(BOOL preview) {
     @autoreleasepool {
-        __attribute__((objc_precise_lifetime)) FOYLauncher *delegate = [FOYLauncher new];
+        __attribute__((objc_precise_lifetime)) UnityPortLauncher *delegate = [UnityPortLauncher new];
         delegate.preview = preview;
         NSApplication *app = NSApplication.sharedApplication;
         app.delegate = delegate;

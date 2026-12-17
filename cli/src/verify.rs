@@ -191,7 +191,9 @@ fn player_info(profile: &Profile, app: &Bundle, manifest: &Value) -> Result<()> 
     if profile.runtime {
         let key = convert::warmup_key(manifest)?;
         ensure!(
-            info.get("FOYShaderWarmupKey").and_then(|v| v.as_string()) == Some(&key),
+            info.get("UnityPortShaderWarmupKey")
+                .and_then(|v| v.as_string())
+                == Some(&key),
             "unexpected shader warmup key"
         );
         let rows = manifest["warmup"]["rows"]
@@ -200,7 +202,7 @@ fn player_info(profile: &Profile, app: &Bundle, manifest: &Value) -> Result<()> 
         ensure!(
             rows > 0
                 && info
-                    .get("FOYShaderWarmupRows")
+                    .get("UnityPortShaderWarmupRows")
                     .and_then(|v| v.as_unsigned_integer())
                     == Some(rows),
             "wrong shader preparation size"

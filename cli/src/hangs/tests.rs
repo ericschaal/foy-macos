@@ -4,7 +4,7 @@ use super::*;
 use crate::profile::test_profile;
 use std::{fs, os::unix::fs::symlink};
 
-const HEAD: &str = "FOY local hang report v1
+const HEAD: &str = "UnityPort local hang report v1
 UTC 20260512-112233, game PID 54321, threshold 8000 ms
 Elapsed ms, main queue delay ms, cumulative process CPU ms, physical footprint MiB
 ";
@@ -39,7 +39,7 @@ Binary Images:
    0x1000 - 0x11ff +UnityPlayer.dylib (0) <01234567-1111-2222-3333-444444444444> /Users/PrivateLabel/lib
    0x2000 - 0x21ff +libmonobdwgc-2.0.dylib (0) <99999999-AAAA-BBBB-CCCC-DDDDDDDDDDDD> /Users/PrivateLabel/lib
 ";
-const END: &str = "\nFOY sample exit status 0\n";
+const END: &str = "\nUnityPort sample exit status 0\n";
 
 fn sample(body: &str) -> Result<Value> {
     let dir = tempfile::tempdir()?;
@@ -132,7 +132,7 @@ fn partial_samples_keep_history_and_pid_mismatches_discard_all_stacks() -> Resul
     for (body, reason) in [
         (GRAPH.to_owned(), "missing_footer"),
         (
-            format!("{GRAPH}\nFOY sample exit status -1\n"),
+            format!("{GRAPH}\nUnityPort sample exit status -1\n"),
             "sampler_failed",
         ),
         (

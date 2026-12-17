@@ -3,10 +3,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-const char FOYSettingsFile[] = "foy-fixes.json";
-NSString *const FOYSharedTAA = @"taa-shared";
+const char UnityPortSettingsFile[] = "unity-port-fixes.json";
+NSString *const UnityPortSharedTAA = @"taa-shared";
 
-BOOL FOYValidSettings(NSDictionary *settings) {
+BOOL UnityPortValidSettings(NSDictionary *settings) {
     if (![settings isKindOfClass:NSDictionary.class]) return NO;
     NSUInteger fields = 2;
     for (NSString *key in @[@"prewarm", @"hang_reports"]) {
@@ -19,21 +19,21 @@ BOOL FOYValidSettings(NSDictionary *settings) {
     NSNumber *version = settings[@"version"];
     return [version isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)version) == CFNumberGetTypeID()
         && !CFNumberIsFloatType((__bridge CFNumberRef)version) && [version isEqual:@1]
-        && [@[@"game", @"taa", FOYSharedTAA, @"fxaa", @"smaa", @"off"] containsObject:settings[@"aa"]];
+        && [@[@"game", @"taa", UnityPortSharedTAA, @"fxaa", @"smaa", @"off"] containsObject:settings[@"aa"]];
 }
 
-NSDictionary *FOYCanonicalSettings(NSDictionary *settings) {
+NSDictionary *UnityPortCanonicalSettings(NSDictionary *settings) {
     NSMutableDictionary *result = [settings mutableCopy];
     for (NSString *key in @[@"prewarm", @"hang_reports"])
         if (settings[key] == (__bridge id)kCFBooleanFalse) [result removeObjectForKey:key];
     return [result copy];
 }
 
-int FOYOpenDirectory(int parent, const char *path) {
+int UnityPortOpenDirectory(int parent, const char *path) {
     return openat(parent, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
 }
 
-NSData *FOYReadFile(int dir, const char *name, off_t limit, BOOL *missing) {
+NSData *UnityPortReadFile(int dir, const char *name, off_t limit, BOOL *missing) {
     int fd = openat(dir, name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (missing) *missing = fd < 0 && errno == ENOENT;
     if (fd < 0) return nil;
@@ -47,27 +47,27 @@ NSData *FOYReadFile(int dir, const char *name, off_t limit, BOOL *missing) {
     return data.length == (NSUInteger)status.st_size ? data : nil;
 }
 
-BOOL FOYValidSteamID(int dir, BOOL *missing) {
-    NSData *file = FOYReadFile(dir, "steam_appid.txt", 64, missing);
+BOOL UnityPortValidSteamID(int dir, BOOL *missing) {
+    NSData *file = UnityPortReadFile(dir, "steam_appid.txt", 64, missing);
     NSString *value = file ? [[NSString alloc] initWithData:file encoding:NSASCIIStringEncoding] : nil;
     return [[value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
-            isEqualToString:FOY_STEAM_ID];
+            isEqualToString:UNITY_PORT_STEAM_ID];
 }
 
-NSDictionary *FOYJSON(NSData *data) {
+NSDictionary *UnityPortJSON(NSData *data) {
     id result = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     return [result isKindOfClass:NSDictionary.class] ? result : nil;
 }
 
-NSDictionary *FOYDecodeSettings(NSData *bytes) {
+NSDictionary *UnityPortDecodeSettings(NSData *bytes) {
     if (!bytes.length || memchr(bytes.bytes, 0, bytes.length)) return nil;
     NSString *text = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
-    NSDictionary *settings = FOYJSON(bytes);
-    if (!text || [text hasPrefix:@"\ufeff"] || !FOYValidSettings(settings)) return nil;
+    NSDictionary *settings = UnityPortJSON(bytes);
+    if (!text || [text hasPrefix:@"\ufeff"] || !UnityPortValidSettings(settings)) return nil;
     // Foundation collapses duplicate JSON keys and permits trailing commas.
     // No valid key or value in this flat schema contains either separator.
     if ([text componentsSeparatedByString:@":"].count != settings.count + 1 ||
         [text componentsSeparatedByString:@","].count != settings.count)
         return nil;
-    return FOYCanonicalSettings(settings);
+    return UnityPortCanonicalSettings(settings);
 }

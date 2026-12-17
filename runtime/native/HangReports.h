@@ -5,9 +5,9 @@
 extern "C" {
 #endif
 
-void FOYStartHangReports(const char *home);
-void FOYStopHangReports(void);
-unsigned FOYShaderPreparationSequence(void);
+void UnityPortStartHangReports(const char *home);
+void UnityPortStopHangReports(void);
+unsigned UnityPortShaderPreparationSequence(void);
 
 #ifdef __cplusplus
 }

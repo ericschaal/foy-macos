@@ -105,7 +105,7 @@ namespace UnityEngine.Rendering.PostProcessing
         static void Main(string[] args)
         {
             var directory = args[0];
-            var file = Path.Combine(directory, "foy-fixes.json");
+            var file = Path.Combine(directory, "unity-port-fixes.json");
             var app = Path.Combine(directory, "Test Player.app", "Contents");
             Application.dataPath = Path.Combine(app, "Resources", "Data");
             Directory.CreateDirectory(Application.dataPath);

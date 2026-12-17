@@ -4,16 +4,16 @@
 #include <assert.h>
 
 static unsigned sequence;
-unsigned FOYShaderPreparationSequence(void) { return sequence; }
+unsigned UnityPortShaderPreparationSequence(void) { return sequence; }
 
 static void CheckManagedRanges(void) {
     static const char id[] = "12345678-9abc-4def-8012-3456789abcde";
     FILE *fixture = tmpfile();
     assert(fixture);
     int fd = fileno(fixture);
-    FOYObserveManagedCode(NULL);
-    FOYObserveManagedCode("relative");
-    FOYWriteManagedRanges(fd);
+    UnityPortObserveManagedCode(NULL);
+    UnityPortObserveManagedCode("relative");
+    UnityPortWriteManagedRanges(fd);
     assert(!observing && lseek(fd, 0, SEEK_END) == 0);
     observing = true;
     Remember(0, 10, 0x06000001, id);
@@ -26,16 +26,16 @@ static void CheckManagedRanges(void) {
     Remember(0x1000, 8, 0x06000001, id);
     ++reserved; // A compiler thread stopped before publishing a row.
     Remember(0x2000, 12, 0x06000002, id);
-    FOYWriteManagedRanges(fd);
-    FOYFinishManagedRanges(fd);
+    UnityPortWriteManagedRanges(fd);
+    UnityPortFinishManagedRanges(fd);
     Unloading(NULL, NULL);
-    FOYFinishManagedRanges(fd);
+    UnityPortFinishManagedRanges(fd);
     char text[512] = {0};
     assert(pread(fd, text, sizeof text - 1, 0) > 0);
-    assert(!strcmp(text, "FOY managed v1 3\n"
+    assert(!strcmp(text, "UnityPort managed v1 3\n"
                    "J 1000 8 12345678-9abc-4def-8012-3456789abcde 1\n"
                    "J 2000 12 12345678-9abc-4def-8012-3456789abcde 2\n"
-                   "FOY managed end 2\n\nFOY managed invalidated\n"));
+                   "UnityPort managed end 2\n\nUnityPort managed invalidated\n"));
     fclose(fixture);
     invalidated = false;
     reserved = 0;
@@ -119,9 +119,9 @@ static void CheckFolder(const char *home) {
     assert(!chdir(home));
     assert(!mkdir("Library", 0700));
     assert(!mkdir("Library/Logs", 0700));
-    assert(!symlink("../..", "Library/Logs/FOY"));
+    assert(!symlink("../..", "Library/Logs/" UNITY_PORT_LOG_DIR));
     assert(ReportsDirectory(home) < 0);
-    assert(!unlink("Library/Logs/FOY"));
+    assert(!unlink("Library/Logs/" UNITY_PORT_LOG_DIR));
     int dir = ReportsDirectory(home);
     assert(dir >= 0);
     const char *other = "Hang-20000101-000000-00000000.sample.txt";
@@ -149,15 +149,15 @@ static void CheckFolder(const char *home) {
     assert(Reports(dir) == Keep);
     close(current);
     close(dir);
-    assert(!access("Library/Logs/FOY/Hang-20000101-000000-00000000.sample.txt", F_OK));
-    assert(!access("Library/Logs/FOY/Hang-20000101-000001-00000000.sample.txt", F_OK));
-    assert(!chmod("Library/Logs/FOY", 0755));
+    assert(!access("Library/Logs/" UNITY_PORT_LOG_DIR "/Hang-20000101-000000-00000000.sample.txt", F_OK));
+    assert(!access("Library/Logs/" UNITY_PORT_LOG_DIR "/Hang-20000101-000001-00000000.sample.txt", F_OK));
+    assert(!chmod("Library/Logs/" UNITY_PORT_LOG_DIR, 0755));
     assert(ReportsDirectory(home) < 0);
 }
 
 // Give the synthetic stall a unique native frame. A report that catches
 // only normal event processing after the pause is not a successful test.
-static __attribute__((noinline, disable_tail_calls)) void FOYIntentionalStall(void) {
+static __attribute__((noinline, disable_tail_calls)) void UnityPortIntentionalStall(void) {
     sleep(14);
 }
 
@@ -171,10 +171,10 @@ int main(int argc, char **argv) {
     }
     // Explicit live smoke only. The regular converter never starts the sampler.
     if (argc != 3 || strcmp(argv[2], "--stall")) return 2;
-    FOYStartHangReports(argv[1]);
+    UnityPortStartHangReports(argv[1]);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        FOYIntentionalStall();
-        FOYStopHangReports();
+        UnityPortIntentionalStall();
+        UnityPortStopHangReports();
         exit(0);
     });
     dispatch_main();

@@ -147,7 +147,11 @@ fn launch_arguments(embedded: bool, panel: bool, prepare: bool) -> Result<Vec<&'
         args.push(launcher::PLAY_ARGUMENT);
     }
     if prepare {
-        args.extend(["-foy-prepare-shaders", "-max-async-pso-job-count", "1"]);
+        args.extend([
+            "-unity-port-prepare-shaders",
+            "-max-async-pso-job-count",
+            "1",
+        ]);
     }
     Ok(args)
 }
@@ -184,9 +188,13 @@ mod tests {
         assert!(launch_arguments(false, false, false)?.is_empty());
         assert!(launch_arguments(false, true, false).is_err());
         assert!(launch_arguments(true, true, false)?.is_empty());
-        assert_eq!(launch_arguments(true, false, false)?, ["--foy-play"]);
+        assert_eq!(launch_arguments(true, false, false)?, ["--unity-port-play"]);
         assert!(launch_arguments(true, true, true).is_err());
-        let flags = ["-foy-prepare-shaders", "-max-async-pso-job-count", "1"];
+        let flags = [
+            "-unity-port-prepare-shaders",
+            "-max-async-pso-job-count",
+            "1",
+        ];
         assert_eq!(launch_arguments(false, false, true)?, flags);
         assert_eq!(launch_arguments(true, false, true)?[1..], flags);
         Ok(())
