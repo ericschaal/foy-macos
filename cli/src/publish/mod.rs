@@ -194,8 +194,7 @@ impl<'a> Transaction<'a> {
         // reacquiring the lock so the user can still adjust their settings.
         let profile = self.layout.profile;
         let candidate = snapshot(self.stage(), &self.layout)?;
-        let staged = installed(self.stage(), true, profile)?.context("missing staged app")?;
-        staged.settings.validate_for(&staged.controls)?;
+        installed(self.stage(), true, profile)?.context("missing staged app")?;
         let _lock = locked(&self.root)?;
         self.verify_snapshot()?;
         installed(&self.root, false, profile)?;

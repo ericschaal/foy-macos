@@ -16,6 +16,14 @@ use rustix::{
 use serde::{Deserialize, Deserializer, Serialize};
 use tempfile::Builder;
 
+pub const CONTROLS: &[&str] = &[
+    "aa",
+    "prewarm",
+    "prepare-shaders",
+    "automatic-prewarm",
+    "hang-reports",
+    "taa-shared",
+];
 pub const FILE: &str = "foy-fixes.json";
 const MAX_SIZE: u64 = 4096;
 
@@ -124,21 +132,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    pub fn validate_for(&self, controls: &[String]) -> Result<()> {
-        for (enabled, control) in [
-            (self.aa != Aa::Game, "aa"),
-            (self.aa == Aa::TaaShared, "taa-shared"),
-            (self.prewarm, "prewarm"),
-            (self.hang_reports, "hang-reports"),
-        ] {
-            ensure!(
-                !enabled || controls.iter().any(|name| name == control),
-                "the selected app lacks {control} support. Reconvert it before enabling this option"
-            );
-        }
-        Ok(())
-    }
-
     fn decode(bytes: &[u8]) -> Result<Self> {
         // Struct deserialization also accepts positional arrays. The contract
         // requires a JSON object with unique keys (including escaped names).
@@ -277,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_conflicts_and_requires_advertised_support() -> Result<()> {
+    fn rejects_conflicts_and_round_trips_all_aa_modes() -> Result<()> {
         for flags in [
             &["--aa", "auto"][..],
             &["--reset", "--aa", "taa"],
@@ -288,15 +281,6 @@ mod tests {
             assert!(args(flags).is_err());
         }
         let defaults = Settings::default();
-        defaults.validate_for(&[])?;
-        for (flag, control) in [("--prewarm", "prewarm"), ("--hang-reports", "hang-reports")] {
-            let option = args(&[flag])?.apply(defaults)?;
-            assert!(option.validate_for(&[]).is_err());
-            option.validate_for(&[control.into()])?;
-        }
-        let shared = args(&["--aa", "taa-shared"])?.apply(defaults)?;
-        assert!(shared.validate_for(&["aa".into()]).is_err());
-        shared.validate_for(&["aa".into(), "taa-shared".into()])?;
         for aa in ["game", "taa", "taa-shared", "smaa", "fxaa", "off"] {
             let option = args(&["--aa", aa])?.apply(defaults)?;
             let raw = serde_json::to_vec(&option)?;

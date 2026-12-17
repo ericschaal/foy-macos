@@ -17,16 +17,11 @@ use unity_packager::{Bundle, Compilation, Identity, Installation, Source, bundle
 use unity_serialized::{instancer, managed, mesh, settings, warmup};
 
 use crate::profile::{self, Profile};
-use unity_port_runtime::{launcher, options::Settings};
+use unity_port_runtime::{
+    launcher,
+    options::{CONTROLS, Settings},
+};
 
-pub const CONTROLS: &[&str] = &[
-    "aa",
-    "prewarm",
-    "prepare-shaders",
-    "automatic-prewarm",
-    "hang-reports",
-    "taa-shared",
-];
 pub const PROGRESS: &str = "Helpers/FOYShaderProgress";
 pub const CATALOG: &str = "FOYWarmup.tsv";
 pub const PREFIX: &str = "foyshaderwarmup";

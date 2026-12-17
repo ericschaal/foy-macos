@@ -21,8 +21,8 @@ anti-aliasing active through graphics preset changes. **FXAA**, **SMAA**
 and **Off** are also available. With an [override](../../integrations/packages/postprocessing/README.md)
 active, the menu can still show the game's saved value.
 
-The panel offers **TAA (shared color, preview)** when the converted
-player reports support. It keeps TAA across preset changes and can reuse
+The panel also offers **TAA (shared color, preview)**. It keeps TAA across
+preset changes and can reuse
 the [HDR history output](../../integrations/packages/postprocessing/README.md#shared-temporal-color).
 Select **TAA** for the original two-output path.
 
@@ -48,7 +48,9 @@ restores the defaults. The options also work during conversion.
 
 The panel and [CLI](../src/options.rs) share `foy-fixes.json` beside
 the game. Its name, the `FOY*` native entry points and the private
-`--foy-*` arguments are part of the version 1 protocol. Changes apply on
+`--foy-*` arguments are part of the version 1 protocol. The CLI and the
+panel both require the complete control list in the build manifest before
+updating the file. Changes apply on
 the next launch, including from Finder. A missing file has the same effect as
 `{"version":1,"aa":"game"}`. With shader warm-up enabled the file contains
 `{"version":1,"aa":"game","prewarm":true}` for the default AA choice.

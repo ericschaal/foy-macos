@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use crate::options::{Aa, Settings};
+use crate::options::{Aa, CONTROLS, Settings};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use wait_timeout::ChildExt;
@@ -156,7 +156,7 @@ fn player_fixture(folder: &Path, profile: Player<'_>) -> Result<Settings> {
     )?;
     let manifest = json!({
         "game": profile.product, "diagnostic": false, "bundle_identifier": profile.identifier, "arch": "arm64",
-        "fixes": {"version":1,"aa":true,"controls":["aa","prewarm","hang-reports","taa-shared"]}
+        "fixes": {"version":1,"aa":true,"controls":CONTROLS}
     });
     fs::write(folder.join("manifest.json"), manifest.to_string())?;
     fs::write(

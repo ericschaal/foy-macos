@@ -6,7 +6,10 @@ use rustix::fs::{Mode, OFlags, open};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use unity_packager::verify_signature;
-use unity_port_runtime::{launcher, options::Settings};
+use unity_port_runtime::{
+    launcher,
+    options::{CONTROLS, Settings},
+};
 
 use super::{FILE, ID_FILE, Inventory, JOURNAL, Layout, MANIFEST, directory_id, present};
 use crate::profile::Profile;
@@ -26,7 +29,6 @@ impl Launcher {
 #[derive(Debug)]
 pub struct Installed {
     pub launcher: Launcher,
-    pub controls: Vec<String>,
     pub memory: String,
     pub settings: Settings,
 }
@@ -164,18 +166,18 @@ pub(super) fn identify<'a>(
         embedded == report.embedded_launcher && embedded.is_some() == profile.runtime,
         "launcher flag differs from the profile or player"
     );
-    let (controls, settings) = if profile.runtime {
+    let settings = if profile.runtime {
         let fixes = report.fixes.context("missing runtime controls")?;
         ensure!(fixes.version == 1, "unsupported launcher options version");
         ensure!(
-            fixes.aa == fixes.controls.iter().any(|c| c == "aa"),
-            "inconsistent AA controls"
+            fixes.aa && fixes.controls == CONTROLS,
+            "incomplete or unsupported runtime controls"
         );
         member(FILE)?;
-        (fixes.controls, Settings::load(directory(FILE))?)
+        Settings::load(directory(FILE))?
     } else {
         ensure!(report.fixes.is_none(), "unexpected runtime controls");
-        (Vec::new(), Settings::default())
+        Settings::default()
     };
     Ok(Installed {
         launcher: if embedded == Some(true) {
@@ -183,7 +185,6 @@ pub(super) fn identify<'a>(
         } else {
             Launcher::None
         },
-        controls,
         memory: report.memory,
         settings,
     })

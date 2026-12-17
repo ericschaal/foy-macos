@@ -252,7 +252,6 @@ pub fn application(
 ) -> Result<Value> {
     ensure!(source.summary.hashes, "source verification required");
     let dir = dir.canonicalize()?;
-    current.settings.validate_for(&current.controls)?;
     let app = Bundle::at(&dir.join(profile.app()));
     eprintln!("Verifying signatures, arm64 deployment targets and protected data");
     verify_signature(&app.app)?;
@@ -275,8 +274,7 @@ pub fn application(
             && report["omitted_windows_plugins"] == json!(profile.windows_plugins)
             && report["photon_version"] == json!(profile.coop.as_ref().map(|c| &c.version))
             && report["diagnostic"] == false
-            && report["bundle_identifier"] == profile.identifier
-            && report["fixes"]["controls"] == json!(profile.runtime.then_some(convert::CONTROLS)),
+            && report["bundle_identifier"] == profile.identifier,
         "installed build report does not match the selected profile"
     );
     for entry in WalkDir::new(&app.app).follow_root_links(false) {

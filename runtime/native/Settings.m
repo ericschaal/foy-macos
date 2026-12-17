@@ -10,15 +10,15 @@ NSDictionary *FOYDefaults(void) {
     return @{@"version": @1, @"aa": @"game"};
 }
 
-static BOOL Playable(int dir, NSArray **controls) {
+static BOOL Playable(int dir) {
     NSDictionary *manifest = FOYJSON(FOYReadFile(dir, "manifest.json", 2 * 1024 * 1024, NULL));
     NSDictionary *fixes = manifest[@"fixes"];
     if (manifest[@"diagnostic"] != (__bridge id)kCFBooleanFalse || ![manifest[@"game"] isEqual:FOY_NAME]
         || ![fixes isKindOfClass:NSDictionary.class] || ![fixes[@"version"] isEqual:@1]
         || fixes[@"aa"] != (__bridge id)kCFBooleanTrue
-        || ![fixes[@"controls"] isKindOfClass:NSArray.class] || ![fixes[@"controls"] containsObject:@"aa"]
+        || ![fixes[@"controls"] isEqual:@[@"aa", @"prewarm", @"prepare-shaders",
+                                               @"automatic-prewarm", @"hang-reports", FOYSharedTAA]]
         || ![manifest[@"arch"] isEqual:@"arm64"] || ![manifest[@"bundle_identifier"] isEqual:FOYPlayerID]) return NO;
-    *controls = fixes[@"controls"];
     int app = FOYOpenDirectory(dir, (FOY_NAME @".app").fileSystemRepresentation);
     if (app < 0) return NO;
     int contents = FOYOpenDirectory(app, "Contents");
@@ -76,8 +76,7 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
         struct stat transaction;
         if (!fstatat(dir, ".foy-transaction.json", &transaction, AT_SYMLINK_NOFOLLOW) || errno != ENOENT)
             return @"Finish the interrupted upgrade with the converter, then reopen the launcher.";
-        NSArray *controls;
-        if (!Playable(dir, &controls)) return @"Keep the game beside its original manifest.json.";
+        if (!Playable(dir)) return @"Keep the game beside its original manifest.json.";
         if (!FOYValidSteamID(dir, NULL))
             return @"Restore steam_appid.txt from the conversion folder beside the game, then retry.";
         BOOL missing;
@@ -85,16 +84,7 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
         if (!bytes && !missing) return @"Cannot read foy-fixes.json. Check the file and its permissions.";
         NSDictionary *values = pending ?: (missing ? FOYDefaults() : FOYDecodeSettings(bytes));
         if (!FOYValidSettings(values)) return @"Invalid foy-fixes.json. Correct it or move it aside, then click Retry.";
-        if ([values[@"aa"] isEqual:FOYSharedTAA] && ![controls containsObject:FOYSharedTAA])
-            return @"Update the game to use shared TAA, or choose standard TAA with the converter.";
-        if (values[@"prewarm"] && ![controls containsObject:@"prewarm"])
-            return @"Update the game with the converter to use shader warm-up.";
-        if (values[@"hang_reports"] && ![controls containsObject:@"hang-reports"])
-            return @"Update the game with the converter to save local hang reports.";
         if (!pending) {
-            _supportsSharedTAA = [controls containsObject:FOYSharedTAA];
-            _supportsPrewarm = [controls containsObject:@"prewarm"];
-            _supportsHangReports = [controls containsObject:@"hang-reports"];
             _snapshot = bytes;
             _values = values;
         } else {
@@ -114,9 +104,6 @@ static BOOL Publish(int dir, NSData *data, NSData *before) {
 
 - (NSString *)load {
     _values = nil;
-    _supportsSharedTAA = NO;
-    _supportsPrewarm = NO;
-    _supportsHangReports = NO;
     return [self access:nil];
 }
 

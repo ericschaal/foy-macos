@@ -33,7 +33,7 @@ int main(void) {
         NSDictionary *warm = @{@"version": @1, @"aa": @"taa", @"prewarm": @YES};
         NSDictionary *reports = @{@"version": @1, @"aa": @"taa", @"hang_reports": @YES};
         NSDictionary *both = @{@"version": @1, @"aa": @"taa", @"prewarm": @YES, @"hang_reports": @YES};
-        CHECK(![store load] && store.supportsPrewarm && store.supportsHangReports && [store.values isEqual:both]);
+        CHECK(![store load] && [store.values isEqual:both]);
         CHECK([FOYDefaults() isEqual:@{@"version": @1, @"aa": @"game"}]);
         for (NSString *key in @[@"aa", @"version"]) {
             NSMutableDictionary *invalid = [custom mutableCopy];
@@ -107,27 +107,18 @@ int main(void) {
         CHECK(!unlink("foy-fixes.json") && ![store load]);
 
         NSData *manifest = [NSData dataWithContentsOfFile:@"manifest.json"];
-        CHECK(Manifest(YES, @[@"aa"]) && [store save:custom]);
+        NSDictionary *valid = [NSJSONSerialization JSONObjectWithData:manifest options:0 error:nil];
+        CHECK(Manifest(YES, valid[@"fixes"][@"controls"]) && [store save:custom]);
         CHECK(Manifest(NO, nil) && [store save:custom]);
         CHECK(Manifest(NO, @"aa") && [store save:custom]);
         CHECK(Manifest(NO, @[@"prewarm"]) && [store save:custom]);
         CHECK(Write(@"manifest.json", @"{}") && [store save:custom]);
-        CHECK(Manifest(NO, @[@"aa"]));
-        CHECK([store save:warm] && ![store load] && !store.supportsPrewarm && !store.supportsHangReports);
-        CHECK(!store.supportsSharedTAA && [store save:@{@"version": @1, @"aa": @"taa-shared"}]);
-        CHECK([store save:warm] && ![store save:custom] && ![store load] && [store.values isEqual:custom]);
-        CHECK(Manifest(NO, @[@"aa", @"prewarm"]));
-        CHECK(![store load] && store.supportsPrewarm && !store.supportsHangReports);
-        CHECK([store save:reports] && [store save:both] && ![store save:warm]);
-        CHECK(Write(file, @"{\"version\":1,\"aa\":\"taa\",\"hang_reports\":true}") && [store load]);
-        CHECK(Manifest(NO, @[@"aa", @"hang-reports"]));
-        CHECK(![store load] && !store.supportsPrewarm && store.supportsHangReports && [store.values isEqual:reports]);
-        CHECK([store save:both] && ![store save:reports]);
-        CHECK([manifest writeToFile:@"manifest.json" atomically:YES]);
+        CHECK(Manifest(NO, @[@"aa"]) && [store save:warm] && [store load]);
+        CHECK(Manifest(NO, @[@"aa", @"prewarm"]) && [store load]);
+        CHECK([manifest writeToFile:@"manifest.json" atomically:YES] && ![store load]);
         CHECK(Write(@"steam_appid.txt", @"wrong") && [[store save:custom] containsString:@"steam_appid.txt"]);
         CHECK(!unlink("steam_appid.txt") && [[store load] containsString:@"steam_appid.txt"]);
         CHECK(Write(@"steam_appid.txt", FOY_STEAM_ID @"\n") && ![store load]);
-        CHECK(store.supportsSharedTAA);
         for (NSString *aa in @[@"game", @"taa", @"taa-shared", @"off", @"fxaa", @"smaa"]) {
             for (NSDictionary *choice in @[custom, warm, reports, both]) {
                 NSMutableDictionary *settings = [choice mutableCopy];

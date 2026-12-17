@@ -7,7 +7,7 @@ use std::os::unix::fs::symlink;
 use crate::profile::test_profile;
 use unity_port_runtime::{
     launcher,
-    options::{Aa, Settings},
+    options::{Aa, CONTROLS, Settings},
 };
 
 pub(super) fn fixture(dir: &Path, label: &str, embedded: bool, profile: &Profile) -> Result<()> {
@@ -32,7 +32,7 @@ pub(super) fn fixture(dir: &Path, label: &str, embedded: bool, profile: &Profile
         "converter":profile.converter(),"schema":1,"memory":"compact","test":label
     });
     if profile.runtime {
-        report["fixes"] = json!({"version":1,"aa":true,"controls":["aa","prewarm"]});
+        report["fixes"] = json!({"version":1,"aa":true,"controls":CONTROLS});
         report["embedded_launcher"] = json!(embedded);
         let mut settings = Settings::default();
         settings.aa = if embedded { Aa::Taa } else { Aa::Game };
@@ -133,6 +133,10 @@ fn incomplete_manifests_are_never_adopted() -> Result<()> {
             "accepted {field}"
         );
     }
+    let mut partial = valid.clone();
+    partial["fixes"]["controls"] = json!(["aa", "prewarm"]);
+    write_manifest(root, &partial.to_string(), &profile)?;
+    assert!(installed(root, false, &profile).is_err());
     write_manifest(root, &valid.to_string(), &profile)?;
     fs::remove_file(root.join(FILE))?;
     assert!(Transaction::start(root, &profile).is_err());
@@ -182,7 +186,7 @@ fn stock_player_never_adopts_steam_or_runtime_sidecars() -> Result<()> {
     let root = temp.path();
     fixture(root, "first", false, &profile)?;
     let current = installed(root, false, &profile)?.context("missing stock installation")?;
-    assert!(current.controls.is_empty());
+    assert_eq!(current.settings, Settings::default());
     assert_eq!(current.launcher, Launcher::None);
     assert!(Transaction::start(root, &test_profile()).is_err());
     assert!(root.join("unrelated-checks.json").is_file());

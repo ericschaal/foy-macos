@@ -13,7 +13,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     NSWindow *_window;
     NSPopUpButton *_aa;
     NSButton *_prewarm, *_reports, *_save, *_reset, *_play;
-    NSTextField *_warmupHint, *_reportHint, *_status;
+    NSTextField *_status;
 }
 
 - (void)add:(NSView *)view frame:(NSRect)frame {
@@ -22,15 +22,6 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
 }
 
 - (void)select:(NSDictionary *)settings {
-    // Retry can be the first successful load of the supported controls.
-    [_aa removeAllItems];
-    Option(_aa, @"Use game setting", @"game");
-    Option(_aa, @"TAA", @"taa");
-    if (_store.supportsSharedTAA)
-        Option(_aa, @"TAA (shared color, preview)", FOYSharedTAA);
-    Option(_aa, @"FXAA", @"fxaa");
-    Option(_aa, @"SMAA", @"smaa");
-    Option(_aa, @"Off", @"off");
     [_aa selectItemAtIndex:[_aa indexOfItemWithRepresentedObject:settings[@"aa"]]];
     _prewarm.state = [settings[@"prewarm"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
     _reports.state = [settings[@"hang_reports"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -47,14 +38,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     _status.textColor = error ? NSColor.systemRedColor : NSColor.secondaryLabelColor;
     _status.stringValue = message;
     BOOL enabled = !_preview && _store.values != nil;
-    _aa.enabled = _play.enabled = enabled;
-    _prewarm.enabled = enabled && _store.supportsPrewarm;
-    _reports.enabled = enabled && _store.supportsHangReports;
-    NSString *update = @"Update the game with the converter to enable this option.";
-    _warmupHint.stringValue = enabled && !_store.supportsPrewarm ?
-        update : @"First launch shows progress and may take a few minutes.";
-    _reportHint.stringValue = enabled && !_store.supportsHangReports ? update :
-        @"If the game stops responding, save its thread stacks\nin ~/Library/Logs/FOY. No reports are sent.";
+    _aa.enabled = _play.enabled = _prewarm.enabled = _reports.enabled = enabled;
     _save.title = _store && !_store.values ? @"Retry" : @"Save";
     _save.enabled = !_preview && (!_store.values || ![_store.values isEqual:self.selected]);
     _reset.enabled = enabled && ![self.selected isEqual:FOYDefaults()];
@@ -153,6 +137,12 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
 
     [self add:[NSTextField labelWithString:@"Anti-aliasing"] frame:NSMakeRect(25, 266, 115, 18)];
     _aa = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    Option(_aa, @"Use game setting", @"game");
+    Option(_aa, @"TAA", @"taa");
+    Option(_aa, @"TAA (shared color, preview)", FOYSharedTAA);
+    Option(_aa, @"FXAA", @"fxaa");
+    Option(_aa, @"SMAA", @"smaa");
+    Option(_aa, @"Off", @"off");
     _aa.accessibilityLabel = @"Anti-aliasing";
     _aa.target = self;
     _aa.action = @selector(changed:);
@@ -165,14 +155,16 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     [self add:hint frame:NSMakeRect(25, 217, 390, 38)];
     _prewarm = [NSButton checkboxWithTitle:@"Warm up shaders" target:self action:@selector(changed:)];
     [self add:_prewarm frame:NSMakeRect(24, 186, 390, 20)];
-    _warmupHint = [NSTextField labelWithString:@""];
-    _warmupHint.textColor = NSColor.secondaryLabelColor;
-    [self add:_warmupHint frame:NSMakeRect(44, 163, 370, 18)];
+    NSTextField *warmupHint = [NSTextField labelWithString:
+        @"First launch shows progress and may take a few minutes."];
+    warmupHint.textColor = NSColor.secondaryLabelColor;
+    [self add:warmupHint frame:NSMakeRect(44, 163, 370, 18)];
     _reports = [NSButton checkboxWithTitle:@"Save local hang reports" target:self action:@selector(changed:)];
     [self add:_reports frame:NSMakeRect(24, 130, 390, 20)];
-    _reportHint = [NSTextField wrappingLabelWithString:@""];
-    _reportHint.textColor = NSColor.secondaryLabelColor;
-    [self add:_reportHint frame:NSMakeRect(44, 87, 370, 38)];
+    NSTextField *reportHint = [NSTextField wrappingLabelWithString:
+        @"If the game stops responding, save its thread stacks\nin ~/Library/Logs/FOY. No reports are sent."];
+    reportHint.textColor = NSColor.secondaryLabelColor;
+    [self add:reportHint frame:NSMakeRect(44, 87, 370, 38)];
     [self select:values];
     _status = [NSTextField wrappingLabelWithString:@""];
     _status.font = [NSFont systemFontOfSize:12];

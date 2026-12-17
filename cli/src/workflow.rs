@@ -126,7 +126,6 @@ pub fn fixes(output: &Path, profile: &Profile, overrides: Overrides) -> Result<V
     let _lock = publish::locked(output)?;
     let current = publish::installed(output, false, profile)?.context("no playable conversion")?;
     let settings = overrides.apply(current.settings)?;
-    settings.validate_for(&current.controls)?;
     let changed = overrides.requested() && settings != current.settings;
     if changed {
         settings.write(output)?;
@@ -158,13 +157,8 @@ pub fn play(output: &Path, profile: &Profile, launcher: bool, prepare: bool) -> 
         let _lock = publish::locked(output)?;
         let current =
             publish::installed(output, false, profile)?.context("no playable conversion")?;
-        current.settings.validate_for(&current.controls)?;
         ensure!(
-            !prepare
-                || current
-                    .controls
-                    .iter()
-                    .any(|option| option == "prepare-shaders"),
+            !prepare || profile.runtime,
             "this player does not support shader preparation"
         );
         let args = launch_arguments(current.launcher.enabled(), launcher, prepare)?;
