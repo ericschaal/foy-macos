@@ -1,16 +1,12 @@
 //! Independent readback of the signed game, its embedded shader evidence and
 //! the network-critical assets. Never starts the player or contacts Steam.
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::Path,
-};
+use std::{collections::BTreeSet, fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use unity_packager::{
-    Assembly, Bundle, Installation, Origin, SHADER_RECEIPT, audit_binaries, bundle,
-    expected_assemblies, gpu, sha256, verify, verify_signature,
+    Bundle, Installation, SHADER_RECEIPT, audit_binaries, bundle, gpu, sha256, verify,
+    verify_signature,
 };
 use unity_serialized::{instancer, settings, warmup};
 use walkdir::WalkDir;
@@ -79,36 +75,13 @@ fn required_digest<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
         .with_context(|| format!("missing hash for {name}"))
 }
 
-fn managed_files(profile: &Profile) -> Result<BTreeMap<String, Assembly>> {
-    let prefix = format!("{}_Data/Managed/", profile.product);
-    let originals = profile
-        .files
-        .iter()
-        .filter_map(|(name, (_, digest))| {
-            Some((name.strip_prefix(&prefix)?.to_owned(), digest.to_string()))
-        })
-        .collect();
-    expected_assemblies(
-        originals,
-        profile::RUNTIME.inventory,
-        profile.packages.assemblies(),
-    )
-}
-
 /// Check all files against their declared provenance. Only known categories
 /// of converted records can differ. This includes the original scene streams.
 fn assets(profile: &Profile, data: &Path, manifest: &Value) -> Result<usize> {
     let mut expected = BTreeSet::new();
-    let mut protected = BTreeSet::new();
     let prefix = format!("{}_Data/", profile.product);
-    let coop = profile
-        .coop
-        .as_ref()
-        .map(|c| c.assemblies.as_slice())
-        .unwrap_or_default();
-    let managed = managed_files(profile)?;
     ensure!(
-        json!(managed) == manifest["managed"],
+        json!(profile.managed) == manifest["managed"],
         "assembly inventory differs from the supported release"
     );
     for (name, (_, original)) in &profile.files {
@@ -120,17 +93,11 @@ fn assets(profile: &Profile, data: &Path, manifest: &Value) -> Result<usize> {
         }
         let stock = original.to_string();
         let digest = if let Some(assembly) = rel.strip_prefix("Managed/") {
-            let item = managed
+            &profile
+                .managed
                 .get(assembly)
-                .context("missing assembly provenance")?;
-            if coop.iter().any(|name| name == assembly) {
-                ensure!(
-                    item.source == Origin::Original,
-                    "changed co-op assembly {assembly}"
-                );
-                protected.insert(assembly.to_owned());
-            }
-            &item.sha256
+                .context("missing assembly provenance")?
+                .sha256
         } else if rel == "globalgamemanagers"
             || rel == "Resources/unity default resources"
             || rel == "Resources/unity_builtin_extra"
@@ -145,10 +112,6 @@ fn assets(profile: &Profile, data: &Path, manifest: &Value) -> Result<usize> {
         verify(&data.join(rel), digest).with_context(|| format!("checking {rel}"))?;
         expected.insert(rel.to_owned());
     }
-    ensure!(
-        protected.len() == coop.len(),
-        "missing network-critical assembly"
-    );
     let count = expected.len();
     for entry in WalkDir::new(data) {
         let entry = entry?;

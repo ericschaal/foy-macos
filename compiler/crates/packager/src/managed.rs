@@ -11,7 +11,7 @@ use walkdir::WalkDir;
 
 use crate::{Runtime, copy, runtime, sha256};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Origin {
     Original,

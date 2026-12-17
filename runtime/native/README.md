@@ -172,7 +172,8 @@ recently modified report. It checks image identifiers before resolving native
 names with the Mac toolchain. The [C# resolver](../../cli/src/hangs/managed.rs)
 uses method rows from the same process, then checks local assemblies against
 the release checksums and embedded module IDs. It searches the Windows
-input, cached Mono and Unity files, and the default installed app. Set
+input, cached Mono and Unity files, and the default installed app. Rebuilt
+packages use the Mac DLL digests from the selected profile. Set
 `UNITY_PORT_GAME_DIR` if you keep the original files elsewhere. All symbol
 lookup runs locally, without an internet connection.
 Unavailable or ambiguous frames stay anonymous. Both output modes exclude

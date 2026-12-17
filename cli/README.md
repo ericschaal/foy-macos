@@ -47,8 +47,11 @@ inventory_sha256 = "<64 lowercase hexadecimal digits>"
 The inventory contains `build` and `files`. Each key under `files` is a path
 relative to the Windows installation. Each value is the byte size and
 SHA-256 of that file. Include the executable and every file below `_Data/`.
-Exclude the rest of the Steam library. This abbreviated example shows
-the shape of the data.
+Keep the Mono DLLs directly in `_Data/Managed/`. The profile loader uses
+the player and package inventories to resolve the Mac assemblies in advance.
+It rejects missing or replaced network dependencies before downloading or
+building anything. Exclude the rest of the Steam library. This abbreviated
+example shows the shape of the data.
 
 ```json
 {

@@ -253,6 +253,43 @@ impl Build<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn origins(profile: &Profile) -> Value {
+        let mut counts = BTreeMap::new();
+        for dll in profile.managed.values() {
+            *counts.entry(dll.source).or_insert(0usize) += 1;
+        }
+        json!(counts)
+    }
+
+    #[test]
+    fn bundled_profiles_match_assembly_baselines_without_a_build_cache() -> Result<()> {
+        let titles = Path::new(env!("CARGO_MANIFEST_DIR")).join("../titles");
+        if !titles.try_exists()? {
+            return Ok(());
+        }
+        for entry in titles.read_dir()? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let folder = entry.path();
+            let path = folder.join("profile.toml");
+            if !path.try_exists()? {
+                continue;
+            }
+            let profile = Profile::load(&path)?;
+            let baseline = folder.join("expected.json");
+            if baseline.try_exists()? {
+                let expected: Value = serde_json::from_slice(&fs::read(baseline)?)?;
+                if let Some(value) = expected.get("/assembly_origins") {
+                    assert_eq!(&origins(&profile), value, "{}", path.display());
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn warmup_cache_follows_rendering_inputs() -> Result<()> {
         let mut report = json!({"graphics":{"files":{"a":{"sha256":"one"}}},
@@ -301,18 +338,8 @@ mod tests {
         assert_eq!(checked["launcher"], profile.runtime);
         assert!(checked["hardware"].is_null());
         let report: Value = serde_json::from_slice(&fs::read(stage.path().join("manifest.json"))?)?;
-        let mut origins = BTreeMap::new();
-        for entry in report["managed"]
-            .as_object()
-            .context("missing assemblies")?
-            .values()
-        {
-            let origin = entry["source"]
-                .as_str()
-                .context("missing assembly origin")?;
-            *origins.entry(origin).or_insert(0usize) += 1;
-        }
-        let results = json!({"manifest":report,"verification":checked,"assembly_origins":origins});
+        let results =
+            json!({"manifest":report,"verification":checked,"assembly_origins":origins(&profile)});
         let baseline = path.with_file_name("expected.json");
         if baseline.try_exists()? {
             let expected: BTreeMap<String, Value> = serde_json::from_slice(&fs::read(baseline)?)?;

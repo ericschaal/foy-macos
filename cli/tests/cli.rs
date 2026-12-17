@@ -13,7 +13,8 @@ fn kit(root: &Path) -> Result<()> {
     let hash = hex::encode(Sha256::digest(b"x"));
     let lock = json!({"build":"123","files":{
         "Example.exe":[1,hash],
-        "Example_Data/globalgamemanagers":[1,hash]
+        "Example_Data/globalgamemanagers":[1,hash],
+        "Example_Data/Managed/Example.dll":[1,hash]
     }})
     .to_string();
     fs::write(title.join("windows.json"), &lock)?;
@@ -62,12 +63,13 @@ fn stock_profile_needs_no_packages_or_steam() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     kit(root)?;
-    fs::create_dir_all(root.join("Windows/Example_Data"))?;
+    fs::create_dir_all(root.join("Windows/Example_Data/Managed"))?;
+    fs::write(root.join("Windows/Example_Data/Managed/Example.dll"), b"x")?;
     fs::write(root.join("Windows/Example.exe"), b"x")?;
     fs::write(root.join("Windows/Example_Data/globalgamemanagers"), b"x")?;
     let report = invoke(root, &["doctor", "Windows/Example.exe", "--full"], 0)?;
     assert_eq!(report["product"], "Example");
-    assert_eq!(report["windows"]["files"], 2);
+    assert_eq!(report["windows"]["files"], 3);
     assert_eq!(report["windows"]["hashes"], true);
     assert!(report.get("dotnet").is_none());
     assert!(report.get("steam_build").is_none());
@@ -80,6 +82,23 @@ fn stock_profile_needs_no_packages_or_steam() -> Result<()> {
         failed["error"]
             .as_str()
             .is_some_and(|m| m.contains("checksum"))
+    );
+    Ok(())
+}
+
+#[test]
+fn rejects_linked_inventory_even_with_matching_hash() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    kit(root)?;
+    let file = root.join("Sample Title/windows.json");
+    fs::rename(&file, root.join("elsewhere.json"))?;
+    symlink("../elsewhere.json", &file)?;
+    let reply = invoke(root, &["doctor"], 1)?;
+    assert!(
+        reply["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("unlinked"))
     );
     Ok(())
 }

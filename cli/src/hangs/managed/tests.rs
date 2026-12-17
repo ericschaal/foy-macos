@@ -55,6 +55,18 @@ fn candidates_follow_the_profile_and_selected_cache() -> Result<()> {
         file.clone(),
         serde_json::from_value(json!([12, "cd".repeat(32)]))?,
     );
+    for (name, source, digest) in [
+        ("Synthetic.dll", Origin::Original, "cd"),
+        ("Package.dll", Origin::Rebuilt, "ab"),
+    ] {
+        profile.managed.insert(
+            name.into(),
+            unity_packager::Assembly {
+                source,
+                sha256: digest.repeat(32),
+            },
+        );
+    }
     let images = candidates(&SymbolSources {
         root,
         profile: &profile,
@@ -64,6 +76,8 @@ fn candidates_follow_the_profile_and_selected_cache() -> Result<()> {
         .join("out")
         .join(profile.app())
         .join("Contents/Resources/Data/Managed/Synthetic.dll");
+    assert!(images.iter().any(|entry| entry.digest == "ab".repeat(32)
+        && entry.paths == [installed.with_file_name("Package.dll")]));
     assert!(images.iter().any(|entry| entry.size == Some(12)
         && entry.digest == "cd".repeat(32)
         && entry.paths[0].ends_with(&file)

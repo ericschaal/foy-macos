@@ -1,6 +1,6 @@
 //! Title decisions are data. Only vetted integrations and a pinned player can be selected.
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -10,7 +10,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use unity_integrations::Packages;
 pub use unity_packager::UNITY_2022_3_7F1 as RUNTIME;
-use unity_packager::{Installation, Inventory};
+use unity_packager::{Assembly, Installation, Inventory, Origin, expected_assemblies};
 use unity_port_runtime::Player;
 
 pub const COMPILER_TOOLS: &str = "compiler/target/release";
@@ -29,6 +29,8 @@ pub struct Profile {
     pub inventory_sha256: String,
     #[serde(skip)]
     pub files: Inventory,
+    #[serde(skip)]
+    pub managed: BTreeMap<String, Assembly>,
     #[serde(default)]
     pub packages: Packages,
     #[serde(default)]
@@ -196,12 +198,29 @@ impl Profile {
             plugins == self.windows_plugins,
             "review the Windows plug-ins omitted by this port: {plugins:?}"
         );
+        let prefix = format!("{data}Managed/");
+        let mut originals = BTreeMap::new();
+        for (path, (_, digest)) in &self.files {
+            if let Some(name) = path.strip_prefix(&prefix) {
+                ensure!(
+                    leaf(name) && name.ends_with(".dll"),
+                    "unexpected managed input {path}"
+                );
+                originals.insert(name.to_owned(), digest.to_string());
+            }
+        }
+        ensure!(
+            !originals.is_empty(),
+            "expected a Unity Mono assembly inventory"
+        );
+        self.managed =
+            expected_assemblies(originals, RUNTIME.inventory, self.packages.assemblies())?;
         if let Some(coop) = &self.coop {
-            let replaced = self.packages.assemblies();
             for name in &coop.assemblies {
                 ensure!(
-                    self.files.contains_key(&format!("{data}Managed/{name}"))
-                        && !replaced.contains_key(name),
+                    self.managed
+                        .get(name)
+                        .is_some_and(|a| a.source == Origin::Original),
                     "missing or replaced network-critical assembly {name}"
                 );
             }
@@ -298,6 +317,40 @@ mod tests {
         let manifest = "\"appid\"\t\"42\"\n\"buildid\"\t\"123\"";
         assert!(check_manifest(manifest, "42", "123").is_ok());
         assert!(check_manifest(&format!("{manifest}\n\"buildid\" \"0\""), "42", "123").is_err());
+    }
+
+    #[test]
+    fn protected_assemblies_must_survive_the_platform_switch() -> Result<()> {
+        let mut p = test_profile();
+        p.steam_id = None;
+        p.runtime = false;
+        p.packages = Packages::default();
+        p.files = serde_json::from_value(serde_json::json!({
+            "Example Island.exe":[1,"00".repeat(32)],
+            "Example Island_Data/globalgamemanagers":[1,"01".repeat(32)]
+        }))?;
+        assert!(p.validate_files().is_err());
+        for name in ["Network.dll", "UnityEngine.CoreModule.dll"] {
+            p.files.insert(
+                format!("Example Island_Data/Managed/{name}"),
+                serde_json::from_value(serde_json::json!([1, "ab".repeat(32)]))?,
+            );
+        }
+        let protect = |name: &str| {
+            Some(Coop {
+                resource: "version".into(),
+                version: "v1".into(),
+                assemblies: vec![name.into()],
+            })
+        };
+        p.coop = protect("Network.dll");
+        p.validate_files()?;
+        p.coop = protect("UnityEngine.CoreModule.dll");
+        assert!(
+            p.validate_files()
+                .is_err_and(|e| e.to_string().contains("network-critical"))
+        );
+        Ok(())
     }
 
     #[test]

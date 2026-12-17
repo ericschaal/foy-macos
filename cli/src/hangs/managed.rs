@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 
 use super::SymbolSources;
 use crate::profile::RUNTIME;
+use unity_packager::Origin;
 #[cfg(test)]
 mod tests;
 
@@ -69,24 +70,29 @@ fn candidates(sources: &SymbolSources<'_>) -> Result<Vec<Image>> {
         .join(profile.app())
         .join("Contents/Resources/Data/Managed");
     let mut images = Vec::new();
-    for (name, &(size, digest)) in &profile.files {
-        let path = Path::new(name);
-        if path.parent() == Some(&managed)
-            && name.ends_with(".dll")
-            && let Some(file) = path.file_name()
-        {
-            images.push(Image {
-                paths: vec![game.join(path), installed.join(file)],
-                size: Some(size),
-                digest: digest.to_string(),
-            });
-        }
+    for (name, assembly) in &profile.managed {
+        let path = managed.join(name);
+        let (paths, size) = match assembly.source {
+            Origin::Original => (
+                vec![game.join(&path), installed.join(name)],
+                path.to_str()
+                    .and_then(|p| profile.files.get(p))
+                    .map(|(size, _)| *size),
+            ),
+            Origin::Rebuilt => (vec![installed.join(name)], None),
+            Origin::Player | Origin::Mono => continue,
+        };
+        images.push(Image {
+            paths,
+            size,
+            digest: assembly.sha256.clone(),
+        });
     }
 
     // macOS engine and class libraries have independent MVIDs. Only exact
     // release-inventory bytes are eligible, even in an installed app.
     let cache = sources.cache;
-    let mut roots = vec![cache.join("runtime")];
+    let mut roots = Vec::new();
     if let Ok(dirs) = std::fs::read_dir(cache.join("unity-mac/runtime")) {
         roots.extend(
             dirs.flatten()
