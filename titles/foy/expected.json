@@ -1,0 +1,23 @@
+{
+  "/manifest/meshes/meshes": 5070,
+  "/manifest/meshes/changed": 7,
+  "/manifest/meshes/inline_bytes": 101376,
+  "/manifest/meshes/managed/meshes": 4,
+  "/manifest/meshes/managed/references": {
+    "XFurStudio.XFur_System.originalMesh via XFur_UpdateMeshData -> Mesh.GetTriangles": 15
+  },
+  "/manifest/warmup/rows": 1702,
+  "/manifest/warmup/sha256": "1b3a37b366681d7a3dfad9984b14a7cb6a5c1fae02d8901deb14d3a808f7409a",
+  "/manifest/graphics/summary/placements": 52083,
+  "/verification/launcher_mode": "embedded",
+  "/verification/crossplay/matching_assemblies": 6,
+  "/verification/crossplay/matching_scenes": 17,
+  "/verification/crossplay/matching_scene_streams": 5,
+  "/verification/data_files": 219,
+  "/assembly_origins": {
+    "mono": 22,
+    "original": 55,
+    "player": 67,
+    "rebuilt": 4
+  }
+}

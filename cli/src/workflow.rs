@@ -1,0 +1,200 @@
+//! User operations. Only the transaction owns existing output files. No
+//! conversion step writes preferences or game state outside that directory.
+use std::{
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use anyhow::{Context, Result, ensure};
+use clap::Args;
+use serde_json::{Value, json};
+use unity_packager::Installation;
+use unity_port_runtime::{launcher, options::Overrides};
+
+use crate::{
+    Input,
+    convert::{Build, Memory, write_report},
+    profile::Profile,
+    publish, verify,
+};
+
+#[derive(Args)]
+pub struct Conversion {
+    /// Embed the settings panel in the game executable and show it on Finder launch.
+    #[arg(long, conflicts_with = "no_launcher")]
+    launcher: bool,
+    /// Build just the game. The fixes command remains available.
+    #[arg(long)]
+    no_launcher: bool,
+    /// Use the original texture budgets or cap them for lower-memory Macs.
+    #[arg(long, value_enum)]
+    memory: Option<Memory>,
+    /// Maximum concurrent shader translators.
+    #[arg(short, long, default_value = "4")]
+    jobs: NonZeroUsize,
+    #[command(flatten)]
+    overrides: Overrides,
+}
+
+fn inputs(root: &Path, profile: &Profile, args: Input) -> Result<(Installation, PathBuf)> {
+    let path = args.game.unwrap_or_else(|| root.join("game"));
+    let out = args.dest.path(root);
+    ensure!(!out.is_symlink(), "linked output directory");
+    eprintln!(
+        "Checking all Windows inputs for {} build {}",
+        profile.product, profile.build
+    );
+    let source = profile.inspect(&path, true)?;
+    let dest = source.destination(&out)?;
+    ensure!(
+        !root.starts_with(&dest),
+        "output must be separate from the source kit root"
+    );
+    Ok((source, dest))
+}
+
+pub fn convert(
+    root: &Path,
+    profile: &Profile,
+    input: Input,
+    cache: &Path,
+    offline: bool,
+    opts: Conversion,
+) -> Result<Value> {
+    ensure!(
+        profile.runtime || (!opts.launcher && !opts.overrides.requested()),
+        "this profile uses the stock Unity entry and does not support a launcher or runtime overrides"
+    );
+    let (source, output) = inputs(root, profile, input)?;
+    let cache = source.destination(cache)?;
+    ensure!(
+        !cache.starts_with(&output) && !output.starts_with(&cache),
+        "choose separate cache and output directories"
+    );
+    let tx = publish::begin(&output, profile)?;
+    let previous = tx.current();
+    let launcher =
+        opts.launcher || (!opts.no_launcher && previous.is_some_and(|p| p.launcher.enabled()));
+    let memory = opts.memory.unwrap_or_else(|| {
+        if previous.is_some_and(|p| p.memory == "compact") {
+            Memory::Compact
+        } else {
+            Memory::Game
+        }
+    });
+    let settings = opts
+        .overrides
+        .apply(previous.map(|p| p.settings).unwrap_or_default())?;
+    unity_packager::cache_directory(&cache)?;
+    let build = Build {
+        root,
+        profile,
+        source: &source,
+        cache: &cache,
+        offline,
+        memory,
+        jobs: opts.jobs,
+        launcher,
+        settings,
+    };
+    build.assemble(tx.stage())?;
+    let current = publish::staged(tx.stage(), profile)?;
+    let checks = verify::application(tx.stage(), profile, &source, Some(root), &current)?;
+    write_report(&tx.stage().join(publish::receipt(profile)), &checks)?;
+    eprintln!("Installing the signed and verified game");
+    let backup = tx.commit()?;
+    Ok(json!({"app":output.join(profile.app()),
+        "launcher":launcher.then(|| output.join(profile.app())),
+        "launcher_mode":checks["launcher_mode"],
+        "memory":memory,"fixes":profile.runtime.then_some(settings),"backup":backup,
+        "verified":true,"shaders":checks["shaders"],"crossplay":checks["crossplay"]}))
+}
+
+pub fn verify(root: &Path, profile: &Profile, input: Input, gpu: bool) -> Result<Value> {
+    let (source, output) = inputs(root, profile, input)?;
+    let _lock = publish::locked(&output)?;
+    let current = publish::installed(&output, false, profile)?.context("no playable conversion")?;
+    verify::application(&output, profile, &source, gpu.then_some(root), &current)
+}
+
+pub fn fixes(output: &Path, profile: &Profile, overrides: Overrides) -> Result<Value> {
+    ensure!(
+        profile.runtime,
+        "this profile does not support runtime overrides"
+    );
+    let _lock = publish::locked(output)?;
+    let current = publish::installed(output, false, profile)?.context("no playable conversion")?;
+    let settings = overrides.apply(current.settings)?;
+    settings.validate_for(&current.controls)?;
+    let changed = overrides.requested() && settings != current.settings;
+    if changed {
+        settings.write(output)?;
+    }
+    Ok(json!({"fixes":settings,"changed":changed}))
+}
+
+fn launch_arguments(embedded: bool, panel: bool, prepare: bool) -> Result<Vec<&'static str>> {
+    ensure!(
+        !panel || embedded,
+        "use convert --launcher to include the launcher"
+    );
+    ensure!(
+        !panel || !prepare,
+        "choose either the launcher or one-time shader preparation"
+    );
+    let mut args = Vec::new();
+    if embedded && !panel {
+        args.push(launcher::PLAY_ARGUMENT);
+    }
+    if prepare {
+        args.extend(["-foy-prepare-shaders", "-max-async-pso-job-count", "1"]);
+    }
+    Ok(args)
+}
+
+pub fn play(output: &Path, profile: &Profile, launcher: bool, prepare: bool) -> Result<Value> {
+    let args = {
+        let _lock = publish::locked(output)?;
+        let current =
+            publish::installed(output, false, profile)?.context("no playable conversion")?;
+        current.settings.validate_for(&current.controls)?;
+        ensure!(
+            !prepare
+                || current
+                    .controls
+                    .iter()
+                    .any(|option| option == "prepare-shaders"),
+            "this player does not support shader preparation"
+        );
+        let args = launch_arguments(current.launcher.enabled(), launcher, prepare)?;
+        publish::ensure_idle(profile)?;
+        args
+    };
+    let target = output.join(profile.app());
+    let mut launch = Command::new("/usr/bin/open");
+    launch.arg(target.canonicalize()?);
+    if !args.is_empty() {
+        launch.arg("--args").args(args);
+    }
+    unity_packager::run(&mut launch)?;
+    Ok(json!({"opened":target,"prepare_shaders":prepare}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launcher_and_direct_play_are_distinct() -> Result<()> {
+        assert!(launch_arguments(false, false, false)?.is_empty());
+        assert!(launch_arguments(false, true, false).is_err());
+        assert!(launch_arguments(true, true, false)?.is_empty());
+        assert_eq!(launch_arguments(true, false, false)?, ["--foy-play"]);
+        assert!(launch_arguments(true, true, true).is_err());
+        let flags = ["-foy-prepare-shaders", "-max-async-pso-job-count", "1"];
+        assert_eq!(launch_arguments(false, false, true)?, flags);
+        assert_eq!(launch_arguments(true, false, true)?[1..], flags);
+        Ok(())
+    }
+}

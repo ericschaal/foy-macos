@@ -5,6 +5,7 @@
 /out-preview/
 /dist/
 /ports/
+/target/
 /titles/*/target/
 *.shaderpack/
 *.app/

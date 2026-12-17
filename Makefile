@@ -1,52 +1,53 @@
-# FOY consumes a standalone compiler and adds player, package and SDK checks.
+# The compiler is a separate, independently exportable workspace.
 export MACOSX_DEPLOYMENT_TARGET ?= 11.0
 export SDKROOT ?= $(shell xcrun --sdk macosx --show-sdk-path)
-TITLE := titles/foy
-export CARGO_TARGET_DIR := $(CURDIR)/$(TITLE)/target
+export CARGO_TARGET_DIR := $(CURDIR)/target
 JOBS ?= 4
 
-.PHONY: all adapter checks probes test test-ui test-gpu test-app source
-all: checks adapter
+.PHONY: all cli checks probes test test-ui test-gpu test-app source
+all: checks cli
 
-adapter:
-	cargo build --release --quiet --locked --manifest-path $(TITLE)/Cargo.toml --jobs $(JOBS)
+cli:
+	cargo build --release --quiet --locked -p unity-port --jobs $(JOBS)
 
 checks: probes
 	$(MAKE) -C compiler tools
 
 probes:
-	cmake -S $(TITLE) -B $(TITLE)/target/native -DCMAKE_BUILD_TYPE=Release \
+	cmake -S cli -B target/native -DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$(MACOSX_DEPLOYMENT_TARGET)" \
 		-DCMAKE_OSX_SYSROOT="$(SDKROOT)" -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$(CARGO_TARGET_DIR)/release"
-	cmake --build $(TITLE)/target/native --parallel $(JOBS)
+	cmake --build target/native --parallel $(JOBS)
 
 test:
 	$(MAKE) -C compiler test
-	cd $(TITLE) && cargo fmt --all --check
-	cd $(TITLE) && cargo test --locked --release
-	cd $(TITLE) && cargo clippy --locked --release --all-targets -- -D warnings
-	cd $(TITLE) && cargo test --locked --release --bin foy-mac native_startup_contract -- --ignored
+	cargo fmt --all --check
+	cargo test --locked --release --workspace
+	cargo clippy --locked --release --workspace --all-targets -- -D warnings
+	cargo test --locked --release -p unity-port-runtime native_startup_contract -- --ignored
 
 test-ui:
-	cd $(TITLE) && cargo test --locked --release --bin foy-mac -- --ignored \
-		launcher::fixtures::ui:: signed_update_and_rollback
+	cargo test --locked --release -p unity-port-runtime launcher::fixtures::ui:: -- --ignored
+	cargo test --locked --release -p unity-port signed_update_and_rollback -- --ignored
 
 test-gpu:
 	$(MAKE) -C compiler test-gpu
 
+test-app: export UNITY_PORT_PROFILE ?= titles/foy/profile.toml
 test-app: checks
-	cd $(TITLE) && cargo test --locked --release --bin foy-mac offline_ -- --ignored --nocapture
+	cargo test --locked --release -p unity-port offline_application -- --ignored --nocapture
 
 source:
 	$(MAKE) -C compiler source
-	sh compiler/export.sh foy-mac foy build.sh Makefile compiler/Cargo.lock \
-		compiler/graphics/translate.cpp compiler/vendor/hlslcc/license.txt \
+	sh compiler/export.sh foy-mac unity-port foy Makefile Cargo.toml Cargo.lock \
+		compiler/Cargo.lock compiler/graphics/translate.cpp compiler/vendor/hlslcc/license.txt \
 		compiler/notices/MetalPort-MIT.txt compiler/notices/shaderconv-LICENSE.txt \
-		$(TITLE)/Cargo.toml $(TITLE)/Cargo.lock $(TITLE)/CMakeLists.txt $(TITLE)/src/main.rs \
-		$(TITLE)/checksums/windows-26728037.json compiler/runtime/2022.3.7f1-mono.json \
-		$(TITLE)/profile.json $(TITLE)/compatibility/metal_audit.mm \
-		$(TITLE)/packages/steam/CheckLayout.cs $(TITLE)/packages/input/xbox-paths.patch \
-		$(TITLE)/packages/text/ActiveQuadIndices.cs $(TITLE)/packages/postprocessing/Warmup.cs \
-		$(TITLE)/launcher/Launcher.h $(TITLE)/launcher/LauncherApp.m \
-		$(TITLE)/launcher/Launcher.m $(TITLE)/launcher/PlayerEntry.mm \
-		$(TITLE)/vendor/steamworks.net/Steam.cs $(TITLE)/vendor/steamworks.net/LICENSE.md
+		compiler/runtime/2022.3.7f1-mono.json \
+		cli/Cargo.toml cli/CMakeLists.txt cli/src/main.rs cli/compatibility/metal_audit.mm \
+		titles/foy/profile.toml titles/foy/checksums/windows-26728037.json titles/foy/expected.json \
+		integrations/Cargo.toml integrations/packages/steam/CheckLayout.cs \
+		integrations/packages/input/xbox-paths.patch integrations/packages/text/ActiveQuadIndices.cs \
+		integrations/packages/postprocessing/Warmup.cs integrations/packages/postprocessing/profile.json \
+		runtime/Cargo.toml runtime/native/Launcher.h runtime/native/LauncherApp.m \
+		runtime/native/Launcher.m runtime/native/PlayerEntry.mm \
+		integrations/vendor/steamworks.net/Steam.cs integrations/vendor/steamworks.net/LICENSE.md

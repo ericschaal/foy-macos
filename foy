@@ -1,20 +1,8 @@
 #!/bin/sh
-# Bootstrap the Cargo binary from a source checkout. Keep user paths relative
-# to the invoking shell. All conversion and publication decisions are in Rust.
 set -eu
-FOY_ROOT=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
-export FOY_ROOT
-tools=false
-for arg in "$@"; do
-    case "$arg" in
-        --offline) export CARGO_NET_OFFLINE=true ;;
-        convert|--gpu) tools=true ;;
-        --help|-h|--version|-V) tools=false; break ;;
-    esac
-done
-case "${FOY_OFFLINE:-}" in 1|true|yes) export CARGO_NET_OFFLINE=true ;; esac
-if "$tools"; then
-    make -s -C "$FOY_ROOT" checks >&2
-fi
-make -s -C "$FOY_ROOT" adapter >&2
-exec "$FOY_ROOT/titles/foy/target/release/foy-mac" "$@"
+root=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
+export UNITY_PORT_PROFILE="$root/titles/foy/profile.toml"
+if [ -n "${FOY_GAME_DIR:-}" ]; then export UNITY_PORT_GAME_DIR="$FOY_GAME_DIR"; fi
+if [ -n "${FOY_CACHE:-}" ]; then export UNITY_PORT_CACHE="$FOY_CACHE"; fi
+if [ -n "${FOY_OFFLINE:-}" ]; then export UNITY_PORT_OFFLINE="$FOY_OFFLINE"; fi
+exec "$root/unity-port" "$@"

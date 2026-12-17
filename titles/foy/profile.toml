@@ -1,0 +1,33 @@
+id = "foy"
+product = "Survival Fountain of Youth"
+executable = "FountainOfYouth"
+identifier = "local.foy.prototype"
+unity = "2022.3.7f1"
+steam_id = "1967630"
+build = "26728037"
+inventory = "checksums/windows-26728037.json"
+inventory_sha256 = "6851cc80634b15d94bf30be4d86ed448909aef0640f134e1969a69e64dffbed9"
+
+# Opt into the native entry, persistent controls and middleware checks.
+runtime = true
+gpu_instancer = true
+crest = true
+windows_plugins = [
+    "EOSSDK-Win64-Shipping.dll", "Galaxy64.dll", "GalaxyCSharpGlue.dll",
+    "Steamworks.NET.txt", "abci.dll", "lib_burst_generated.dll",
+    "steam_api64.dll", "xaudio2_9redist.dll",
+]
+
+[packages]
+steamworks = "20.1.0"
+textmeshpro = "3.0.6"
+input_system = "1.6.3"
+postprocessing = "3.0.1"
+
+[coop]
+resource = "build_name"
+version = "Coop_1842"
+assemblies = [
+    "Assembly-CSharp.dll", "Assembly-CSharp-firstpass.dll",
+    "Photon.Realtime.dll", "PhotonClient.dll", "Photon.Chat.dll", "Newtonsoft.Json.dll",
+]

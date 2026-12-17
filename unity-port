@@ -1,0 +1,19 @@
+#!/bin/sh
+# Keep caller paths relative to their shell even when the kit lives elsewhere.
+set -eu
+UNITY_PORT_ROOT=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
+export UNITY_PORT_ROOT
+tools=false
+for arg in "$@"; do
+    case "$arg" in
+        --offline) export CARGO_NET_OFFLINE=true ;;
+        convert|--gpu) tools=true ;;
+        --help|-h|--version|-V) tools=false; break ;;
+    esac
+done
+case "${UNITY_PORT_OFFLINE:-}" in 1|true|yes) export CARGO_NET_OFFLINE=true ;; esac
+if "$tools"; then
+    make -s -C "$UNITY_PORT_ROOT" checks >&2
+fi
+make -s -C "$UNITY_PORT_ROOT" cli >&2
+exec "$UNITY_PORT_ROOT/target/release/unity-port" "$@"
