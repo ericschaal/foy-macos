@@ -1,5 +1,13 @@
 use super::*;
 
+#[test]
+fn empty_game_inventory_is_explicit() -> Result<()> {
+    let work = tempfile::tempdir()?;
+    assert!(manifest(work.path(), Vec::new())?.is_empty());
+    assert_eq!(fs::read(work.path().join("programs.json"))?, b"[]");
+    Ok(())
+}
+
 fn sample(group: [u16; 3]) -> ComputeShaderKernel {
     let mut code = [0xdeadcafeu32, 1, 20]
         .into_iter()

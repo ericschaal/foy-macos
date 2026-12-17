@@ -198,11 +198,6 @@ fn archive(
 }
 
 fn manifest(folder: &Path, rows: Vec<Record>) -> Result<Vec<Kernel>> {
-    ensure!(
-        !rows.is_empty(),
-        "no Metal kernels for {}",
-        folder.display()
-    );
     serde_json::to_writer(File::create_new(folder.join("programs.json"))?, &rows)?;
     Ok(rows.into_iter().map(|record| record.descriptor).collect())
 }
@@ -242,6 +237,7 @@ pub fn extract(data: &Path, destination: &Path) -> Result<Programs> {
     let mut rows = Vec::new();
     archive(&resources.join(DEFAULTS), &tpk, None, &engine, &mut rows)
         .context("Unity default resources")?;
+    ensure!(!rows.is_empty(), "missing Unity compute kernels");
     Ok(Programs {
         game,
         engine: manifest(&engine, rows)?,
