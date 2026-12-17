@@ -438,11 +438,13 @@ void ToGLSL::DeclareDynamicIndexWrapper(const char* psName, SHADER_VARIABLE_CLAS
 
     bcatcstr(glsl, "\n");
 
-    char name[256];
+    std::string name(psName);
     if ((eClass == SVC_MATRIX_COLUMNS || eClass == SVC_MATRIX_ROWS) && psContext->flags & HLSLCC_FLAG_TRANSLATE_MATRICES)
-        sprintf(name, HLSLCC_TRANSLATE_MATRIX_FORMAT_STRING "%s", ui32Rows, ui32Columns, psName);
-    else
-        memcpy(name, psName, strlen(psName) + 1);
+    {
+        char prefix[64];
+        snprintf(prefix, sizeof(prefix), HLSLCC_TRANSLATE_MATRIX_FORMAT_STRING, ui32Rows, ui32Columns);
+        name.insert(0, prefix);
+    }
 
     if (eClass == SVC_STRUCT)
     {
@@ -475,9 +477,9 @@ void ToGLSL::DeclareDynamicIndexWrapper(const char* psName, SHADER_VARIABLE_CLAS
     }
     bformata(glsl, "(int i){\n");
     bcatcstr(glsl, "#if UNITY_DYNAMIC_INDEX_ES2\n");
-    bformata(glsl, "    return %s[i];\n", name);
+    bformata(glsl, "    return %s[i];\n", name.c_str());
     bcatcstr(glsl, "#else\n");
-    bformata(glsl, "#define d_ar %s\n", name);
+    bformata(glsl, "#define d_ar %s\n", name.c_str());
     bformata(glsl, "    if (i <= 0) return d_ar[0];");
 
     // Let's draw a line somewhere with this workaround
@@ -1099,7 +1101,7 @@ void ToGLSL::TranslateVariableNameWithMask(bstring glsl, const Operand* psOperan
                         // We'll need to add the prefix only to the last section of the name
                         size_t commaPos = fullName.find_last_of('.');
                         char prefix[256];
-                        sprintf(prefix, HLSLCC_TRANSLATE_MATRIX_FORMAT_STRING, psVarType->Rows, psVarType->Columns);
+                        snprintf(prefix, sizeof(prefix), HLSLCC_TRANSLATE_MATRIX_FORMAT_STRING, psVarType->Rows, psVarType->Columns);
                         if (commaPos == std::string::npos)
                             fullName.insert(0, prefix);
                         else

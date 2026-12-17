@@ -82,8 +82,7 @@ bool ToMetal::TranslateSystemValue(const Operand *psOperand, const ShaderInfo::I
             case NAME_CLIP_DISTANCE:
             {
                 // this is temp variable, declaration and redirecting to actual output is handled in DeclareClipPlanes
-                char tmpName[128]; sprintf(tmpName, "phase%d_ClipDistance%d", psContext->currentPhase, sig->ui32SemanticIndex);
-                result = tmpName;
+                result = "phase" + std::to_string(psContext->currentPhase) + "_ClipDistance" + std::to_string(sig->ui32SemanticIndex);
                 if (outSkipPrefix != NULL) *outSkipPrefix = true;
                 if (iIgnoreRedirect != NULL) *iIgnoreRedirect = 1;
                 return true;
@@ -943,7 +942,7 @@ void ToMetal::DeclareStructVariable(const std::string &parentName, const ShaderV
         {
             // Translate matrices into vec4 arrays
             char prefix[256];
-            sprintf(prefix, HLSLCC_TRANSLATE_MATRIX_FORMAT_STRING, var.Rows, var.Columns);
+            snprintf(prefix, sizeof(prefix), HLSLCC_TRANSLATE_MATRIX_FORMAT_STRING, var.Rows, var.Columns);
             oss << HLSLcc::GetConstructorForType(psContext, var.Type, 4) << " " << prefix << var.name;
 
             uint32_t elemCount = (var.Class == SVC_MATRIX_COLUMNS ? var.Columns : var.Rows);

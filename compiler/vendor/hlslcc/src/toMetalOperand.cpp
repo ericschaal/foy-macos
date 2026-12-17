@@ -13,12 +13,6 @@
 
 using namespace HLSLcc;
 
-#ifdef _MSC_VER
-#if _MSC_VER < 1900
-#define snprintf _snprintf
-#endif
-#endif
-
 #ifndef fpcheck
 #ifdef _MSC_VER
 #define fpcheck(x) (_isnan(x) || !_finite(x))
@@ -753,7 +747,7 @@ std::string ToMetal::TranslateVariableName(const Operand* psOperand, uint32_t ui
                         // We'll need to add the prefix only to the last section of the name
                         size_t commaPos = fullName.find_last_of('.');
                         char prefix[256];
-                        sprintf(prefix, HLSLCC_TRANSLATE_MATRIX_FORMAT_STRING, psVarType->Rows, psVarType->Columns);
+                        snprintf(prefix, sizeof(prefix), HLSLCC_TRANSLATE_MATRIX_FORMAT_STRING, psVarType->Rows, psVarType->Columns);
                         if (commaPos == std::string::npos)
                             fullName.insert(0, prefix);
                         else
@@ -1115,8 +1109,7 @@ std::string ToMetal::TranslateVariableName(const Operand* psOperand, uint32_t ui
                     break;
                 case NAME_CLIP_DISTANCE:
                     // this is temp variable, declaration and redirecting to actual output is handled in DeclareClipPlanes
-                    char tmpName[128]; sprintf(tmpName, "phase%d_ClipDistance%d", psContext->currentPhase, psIn->ui32SemanticIndex);
-                    oss << tmpName;
+                    oss << "phase" << psContext->currentPhase << "_ClipDistance" << psIn->ui32SemanticIndex;
                     *pui32IgnoreSwizzle = 1;
                     break;
                 case NAME_VIEWPORT_ARRAY_INDEX:

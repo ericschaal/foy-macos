@@ -2538,8 +2538,8 @@ void ToGLSL::TranslateDeclaration(const Declaration* psDecl)
             // We don't have a original resource name, maybe generate one???
             if (!psCBuf)
             {
-                char name[24];
-                sprintf(name, "ConstantBuffer%d", ui32BindingPoint);
+                char name[32];
+                snprintf(name, sizeof(name), "ConstantBuffer%u", ui32BindingPoint);
 
                 GLSLCrossDependencyData::GLSLBufferBindPointInfo bindPointInfo = psContext->IsVulkan() ?
                     GLSLCrossDependencyData::GLSLBufferBindPointInfo{ ui32BindingPoint, true } : psContext->psDependencies->GetGLSLResourceBinding(name, GLSLCrossDependencyData::BufferType_Constant);
