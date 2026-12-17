@@ -102,7 +102,7 @@ no Python dependency. The existing HLSLcc backend and two Objective-C Metal
 checkers build directly from source. The [archive target](../../compiler/export.sh)
 selects only the required native source files, compiler workspace and notices.
 The [Rust packager](../../compiler/crates/packager/) now assembles apps
-with the [FOY adapter](../../titles/foy/) providing the title recipe.
+with the [FOY profile](../../titles/foy/) providing the title recipe.
 
 On the local Steam build, 395 shader objects in 13 files round-tripped
 byte-for-byte before conversion. The Rust planner produced 28,819 graphics

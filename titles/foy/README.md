@@ -1,20 +1,24 @@
-# Survival: Fountain of Youth adapter
+# Survival: Fountain of Youth profile
 
-Start at the [repository root](../../README.md#convert) with `./foy`.
-The [shared crates](../../compiler/crates/) handle Unity data, shader translation
-and macOS packaging. This directory owns the title's conversion decisions,
-runtime helpers and tests.
+Run `./foy` from the [converter kit](../../README.md#convert). The shortcut
+sets `UNITY_PORT_PROFILE` to [profile.toml](profile.toml). This directory
+contains data and documentation only.
 
-| Task | Where to look |
+| File | Purpose |
 | --- | --- |
-| Validate a Windows build | [Source checks](src/source.rs) and [input inventory](checksums/windows-26728037.json) |
-| Assemble a player | [Conversion order](src/convert.rs), [Unity runtime](../../compiler/crates/packager/src/runtime.rs) and [shader profile](profile.json) |
-| Rebuild managed packages | [Build recipes](src/packages/), [Steamworks](packages/steam/), [TextMesh Pro](packages/text/), [Input System](packages/input/) and [post-processing](packages/postprocessing/) |
-| Change startup or settings | [Native launcher and player entry](launcher/), [Rust builder](src/launcher/) and [preference format](src/options.rs) |
-| Check the resulting app | [Verification](src/verify.rs), [Metal probes](compatibility/) and [GPU results](src/gpu/) |
-| Upgrade and recover | [Commands](src/workflow.rs), [installation transactions](src/publish/) and [CLI tests](tests/) |
-| Investigate a freeze | [Local report reader](src/hangs/) and [diagnostic notes](../../diagnostics/ERRORS.md#host-freezes) |
+| [profile.toml](profile.toml) | Player identity, Unity and Steam releases, omitted Windows plug-ins, package versions, renderer checks and protected co-op data |
+| [Windows inventory](checksums/windows-26728037.json) | Sizes and SHA-256 digests of the executable and 227 data files for build `26728037` |
+| [expected.json](expected.json) | Regression checks for the offline build, including assembly origins, shader placements, meshes, warmup and co-op |
+| [Graphics notes](GRAPHICS.md) | Rendering behavior and measured results for this release |
+| [Sources](SOURCES.md) | Provenance, license notices and dependency pins |
 
-Use the [compiler tests](../../compiler/README.md#tests) when changing an adapter.
-The [release checklist](../../RELEASE.md) covers a fresh conversion,
-settings persistence, physical M1 hardware and Windows co-op.
+The profile keeps the bundle ID `local.foy.prototype`. The native player
+therefore uses the existing Mac save location. It also checks the
+`build_name` resource for `Coop_1842` and preserves six gameplay and
+networking assemblies byte for byte. Test a real session with the
+[Windows co-op checklist](../../diagnostics/CROSSPLAY.md) before release.
+
+Use `make test-app` with the original Windows installation and a populated
+cache to check this profile. See [developer checks](../../RELEASE.md#developer-checks)
+for the environment variables and [the profile guide](../../cli/README.md)
+for other games.

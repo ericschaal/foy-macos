@@ -36,12 +36,12 @@ evidence to skip preparation after a driver, hardware or content change.
 Enable **Warm up shaders** in the launcher or run `./foy fixes --prewarm`.
 Disable with `./foy fixes --no-prewarm`. The setting applies at next launch.
 On first use the game prepares the full list and shows progress. A
-[completion record](launcher/README.md#first-launch-preparation)
+[completion record](../../runtime/native/README.md#first-launch-preparation)
 selects shorter startup and scene budgets on repeat launches. A different
 plan, shader payload, renderer, OS build or GPU model needs a new full pass.
 Use `./foy play --prepare-shaders` with the game closed to force another one.
 It opens the game. Plan for a long initial wait on a new Mac or driver.
-The [source-built renderer](packages/postprocessing/README.md#shader-warmup)
+The [source-built renderer](../../integrations/packages/postprocessing/README.md#shader-warmup)
 uses Unity's [ShaderWarmup API](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Experimental.Rendering.ShaderWarmup.html).
 It includes vertex layouts, which the synthetic link checks cannot predict.
 Unity's [shader loading guide](https://docs.unity3d.com/2022.3/Documentation/Manual/shader-loading.html)
@@ -64,7 +64,7 @@ layout, keywords and four-digit resource index. The player uses that
 index to look up the shader and checks its name before submission.
 The mask allows the player to retry relevant rows when an island loads.
 
-The [installed app verifier](src/verify.rs) follows all resource keys in
+The [installed app verifier](../../cli/src/verify.rs) follows all resource keys in
 the converted player. It checks each requested pass and keyword set on
 that specific Metal shader. In this build, 192 rows use a shader name
 shared by multiple objects. For 107 of those rows another object with
@@ -143,8 +143,8 @@ make -C compiler test-gpu
 ```
 
 For shader work alone, use the [standalone compiler](../../compiler/README.md#commands).
-The FOY adapter supplies its explicit shader profile for the shared TAA
-preview. The release checks compile all distinct programs and link all
+The [post-processing integration](../../integrations/packages/postprocessing/profile.json)
+supplies the shader capability tag for the shared TAA preview. The release checks compile all distinct programs and link all
 matched pipeline requests using the local Metal device. Compiled libraries
 and pipeline states remain local to the check.
 
@@ -238,7 +238,7 @@ compares the alternatives before the compiler deduplicates programs.
 `./foy convert` runs the full link check before installing the game.
 `./foy verify --gpu` rechecks the signed player using the original input.
 The [link planner](../../compiler/crates/unity/src/pipelines.rs) includes
-the single-color layouts for [shared TAA](packages/postprocessing/README.md#shared-temporal-color).
+the single-color layouts for [shared TAA](../../integrations/packages/postprocessing/README.md#shared-temporal-color).
 
 The checker and linker [verify source bytes](../../compiler/graphics/metal_source.h) against the
 requested SHA-256 before compilation. The linker reuses recently compiled

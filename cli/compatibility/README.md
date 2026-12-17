@@ -1,23 +1,26 @@
 # M1 preflight
 
-Use the Rust converter with the original Windows files and a signed app.
+Use the converter with a title profile, the original Windows files and a
+signed app. Set `UNITY_PORT_PROFILE` to the [profile](../README.md) you are testing.
 
 ```sh
-./foy verify "/path/to/Windows install" --offline --json
-./foy verify "/path/to/Windows install" --offline --gpu --json
+./unity-port verify "/path/to/Windows install" --offline --json
+./unity-port verify "/path/to/Windows install" --offline --gpu --json
 ```
 
 The first command checks signatures, native load commands, arm64 deployment
 targets, managed files, co-op identity, shader records and SDK settings.
 The second also invokes the native Metal tools using temporary input from
 the installed player. Conversion runs the hardware checks before publication.
-The build machine’s results are recorded in `foy-checks.json`.
+The build machine’s results are recorded in `<id>-checks.json`. Every profile
+checks game and Unity compute pipelines. Set `gpu_instancer = true` to check
+dispatch and `crest = true` to run the displacement and FFT tests.
 
 | Evidence | Validation |
 | --- | --- |
 | `binaries` | Every native image needs an arm64 macOS deployment target no later than 11.0. |
 | `shaders` | Compiles each distinct staged Metal program and links every matched render pipeline requested by the compiler. |
-| `hardware.pipelines` and `hardware.engine` | [Metal audit](metal_audit.mm) checks 126 game and 36 Unity compute records and resource maxima for the supported release. |
+| `hardware.pipelines` and `hardware.engine` | [Metal audit](metal_audit.mm) checks every selected game and Unity compute record and its resource usage. |
 | `hardware.dispatchTests` | [Dispatch](dispatch.mm) checks the selected workgroup width on three input sizes, including incomplete groups. |
 | `hardware.crest` and `hardware.fft` | [Crest](crest.mm) and [FFT](fft.mm) read back 256 and 5,592,064 vectors respectively and compare with CPU expectations. |
 
@@ -27,7 +30,7 @@ A physical M1 run, a gameplay session and Windows co-op are separate checks.
 
 ## GPU Instancer
 
-The [GPU Instancer pass](../../../compiler/crates/unity/src/instancer/) reads resource paths, the Metal preset and the supported dispatch
+The [GPU Instancer pass](../../compiler/crates/unity/src/instancer/) reads resource paths, the Metal preset and the supported dispatch
 divisors from the shipped managed library without executing it. It follows
 Unity's resource map to the settings and compute shaders, then verifies each
 thread group against its Metal header. Linear workloads constrain the 1D
@@ -50,13 +53,13 @@ buffers, samplers and textures using the extracted slots.
 
 The read-only verifier reconstructs the SDK preset and checks it against
 the installed compute groups. It rejects a remaining mismatch without
-modifying the application. `./foy test` exercises the selection rules.
+modifying the application. `./unity-port test` exercises the selection rules.
 
 ## CPU mesh access
 
-The [mesh planner](../../../compiler/crates/unity/src/mesh/) follows Unity object references through
+The [mesh planner](../../compiler/crates/unity/src/mesh/) follows Unity object references through
 the serialized asset and scene files. It also examines [managed startup
-code](../../../compiler/crates/unity/src/managed/) for reads through serialized fields or local mesh
+code](../../compiler/crates/unity/src/managed/) for reads through serialized fields or local mesh
 providers. The strongest requirement across consumers determines storage.
 
 | Consumer | Storage policy |
@@ -79,6 +82,6 @@ fall outside static analysis.
 
 The conversion report's `meshes` section contains the recorded decisions,
 the bytes copied from streams and any remaining uncertainty. A previous
-[viewer tour](../../../diagnostics/VIEWER.md) also exercised 85 distinct CPU
+[viewer tour](../../diagnostics/VIEWER.md) also exercised 85 distinct CPU
 consumers in Unity, including 53 collider raycasts, 27 cloth cases, four
 script reads and one particle simulation.
