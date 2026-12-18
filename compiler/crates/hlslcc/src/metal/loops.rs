@@ -18,6 +18,7 @@ pub(super) struct Loop {
     lanes: BTreeMap<(usize, usize), Option<Carried>>,
     body_start: usize,
     guarded: bool,
+    pure_entry: bool,
 }
 
 impl Emitter {
@@ -111,7 +112,7 @@ impl Emitter {
         let mut needs_uniform_flow = false;
         // In a speculative fragment tail, retired lanes must still participate
         // in quad derivatives, but may never change their saved exit values.
-        let active = self.sampling_tail.then(|| format!("active{id}"));
+        let active = self.sampling_tail.map(|_| format!("active{id}"));
         ensure!(
             active.is_none() || (self.loops.is_empty() && self.derivatives_allowed()),
             "masked loop needs uniform entry"
@@ -160,6 +161,14 @@ impl Emitter {
             }
         }
         ensure!(!header, "loop needs an explicit break");
+        let pure_entry = active.is_some()
+            && self.branches.len() == 1
+            && self.body.pure_from(0)
+            && tail
+                .iter()
+                .skip_while(|i| i.opcode != Op::EndLoop)
+                .skip(1)
+                .all(|i| matches!(i.opcode, Op::Mov | Op::EndIf));
         let mut lanes = BTreeMap::new();
         for key @ (r, c) in writes {
             let old = self.temps[r][c];
@@ -223,6 +232,7 @@ impl Emitter {
             lanes,
             body_start,
             guarded: false,
+            pure_entry,
         });
         Ok(condition.is_some())
     }
@@ -312,6 +322,15 @@ impl Emitter {
         }
         if !end {
             if let (Some(name), Some(mask)) = (&scope.active, mask) {
+                // The first loop vote already excludes every inactive quad. No
+                // intervening sample or effect may run before that vote.
+                if scope.pure_entry
+                    && !scope.guarded
+                    && self.branches.len() == scope.depth
+                    && self.body.pure_from(scope.body_start)
+                {
+                    self.sampling_tail = Some(TailGuard::LoopEntry);
+                }
                 let retire = test.unwrap_or(mask);
                 self.line(format_args!("    {name} &= !({retire});"))?;
                 if self.branches.len() == scope.depth {

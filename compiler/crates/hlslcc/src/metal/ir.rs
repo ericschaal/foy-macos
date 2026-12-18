@@ -110,6 +110,15 @@ impl Block {
         self.0.len()
     }
 
+    pub(super) fn pure_from(&self, start: usize) -> bool {
+        self.0[start..].iter().all(|line| {
+            matches!(
+                line.statement,
+                Statement::Define { .. } | Statement::Snapshot(_)
+            )
+        })
+    }
+
     pub(super) fn reserve(&mut self, n: usize) {
         self.0.reserve(n);
     }

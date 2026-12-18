@@ -190,6 +190,12 @@ struct Branch {
     then_arm: Option<(Block, Changes)>,
 }
 
+#[derive(Clone, Copy)]
+enum TailGuard {
+    QuadVote,
+    LoopEntry,
+}
+
 #[derive(Default)]
 struct Emitter {
     buffers: BTreeMap<String, Buffer>,
@@ -207,7 +213,7 @@ struct Emitter {
     textures: BTreeMap<String, Texture>,
     temps: Vec<[Option<Lane>; 4]>,
     branches: Vec<Branch>,
-    sampling_tail: bool,
+    sampling_tail: Option<TailGuard>,
     divergent_return: bool,
     guarded: Option<(Lane, Changes)>,
     loops: Vec<loops::Loop>,
@@ -1018,7 +1024,7 @@ fn lower(
             _ => bail!("late declaration at {i}"),
         };
         result.with_context(|| format!("instruction {i} {:?}", inst.opcode))?;
-        if inst.opcode == Op::If && emitter.sampling_tail && !emitter.loops.is_empty() {
+        if inst.opcode == Op::If && emitter.sampling_tail.is_some() && !emitter.loops.is_empty() {
             emitter.mark_quad_exit(&body[i + 1..])?;
         }
         if plan.sampling_tail == Some(i)
@@ -1028,7 +1034,7 @@ fn lower(
             && !emitter.divergent_return
         {
             outer.uniform = true;
-            emitter.sampling_tail = true;
+            emitter.sampling_tail = Some(TailGuard::QuadVote);
         }
     }
     Ok(emitter)

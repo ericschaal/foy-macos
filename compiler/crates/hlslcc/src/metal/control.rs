@@ -122,7 +122,7 @@ impl Emitter {
             (Discard, [test]) if self.stage == Stage::Fragment => {
                 let cond = self.read(test, &[0], Uint)?;
                 let cmp = if inst.test_nonzero { "!=" } else { "==" };
-                let guard = if self.sampling_tail {
+                let guard = if self.sampling_tail.is_some() {
                     "takeTail && "
                 } else {
                     ""
@@ -222,7 +222,9 @@ impl Emitter {
             self.body.append(yes);
             return self.line("}");
         }
-        if self.sampling_tail && self.branches.is_empty() {
+        if let Some(guard) = self.sampling_tail
+            && self.branches.is_empty()
+        {
             ensure!(
                 first.is_some() && join.live.iter().all(|&m| m == 0),
                 "invalid sampling tail"
@@ -234,7 +236,10 @@ impl Emitter {
             if self.interface.has_outputs() {
                 self.line("const Output saved = out;")?;
             }
-            self.line("if (quad_any(takeTail)) {")?;
+            self.line(match guard {
+                TailGuard::QuadVote => "if (quad_any(takeTail)) {",
+                TailGuard::LoopEntry => "{",
+            })?;
             self.body.append(no);
             self.line("}")?;
             self.line("if (!takeTail) {")?;

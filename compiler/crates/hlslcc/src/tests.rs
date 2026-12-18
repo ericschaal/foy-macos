@@ -52,8 +52,7 @@ fn identity_swizzles_are_removed_only_at_the_declared_width() {
     assert_eq!(expression(&pair(2)[..1], Type::Uint), "as_type<uint>(v7.x)");
 }
 
-#[test]
-fn fragment_derivatives_require_uniform_control() -> Result<()> {
+fn pixel_shader(body: &[u32]) -> Vec<u8> {
     let field = |name: &'static str| SignatureElement {
         semantic_name: name.into(),
         semantic_index: 0,
@@ -65,6 +64,15 @@ fn fragment_derivatives_require_uniform_control() -> Result<()> {
         stream: None,
         min_precision: None,
     };
+    dxbc::build_dxbc(&[
+        write_signature(*b"ISGN", &[field("TEXCOORD")]),
+        write_signature(*b"OSGN", &[field("SV_Target")]),
+        instructions(0x50, body),
+    ])
+}
+
+#[test]
+fn fragment_derivatives_require_uniform_control() -> Result<()> {
     let pixel = |condition: [u32; 2]| {
         let body = [
             0x03001062,
@@ -96,11 +104,7 @@ fn fragment_derivatives_require_uniform_control() -> Result<()> {
             0x10000a,
             0, // mov o0, r0.x
         ];
-        dxbc::build_dxbc(&[
-            write_signature(*b"ISGN", &[field("TEXCOORD")]),
-            write_signature(*b"OSGN", &[field("SV_Target")]),
-            instructions(0x50, &body),
-        ])
+        pixel_shader(&body)
     };
     let result = translate(&pixel([0x4001, 1]))?;
     assert_eq!(result.stage, Stage::Fragment);
@@ -111,6 +115,41 @@ fn fragment_derivatives_require_uniform_control() -> Result<()> {
         .err()
         .context("accepted varying branch")?;
     assert!(format!("{error:#}").contains("derivative outside uniform fragment flow"));
+    Ok(())
+}
+
+#[test]
+fn first_loop_vote_must_dominate_every_implicit_sample() -> Result<()> {
+    let entry = [
+        0x0300005a, 0x106000, 0, // s0
+        0x04001858, 0x107000, 0, 0x5555, // t0
+        0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x02000068, 1, 0x0304001f, 0x10100a,
+        0, // if_nz v0.x
+        0x05000036, 0x1020f2, 0, 0x4001, 0, 0x01000012, // o0 = 0, else
+        0x05000036, 0x1000f2, 0, 0x4001, 0, // r0 = 0
+    ];
+    let sample = [
+        0x09000045, 0x1000f2, 0, 0x101046, 0, 0x107e46, 0, 0x106000, 0,
+    ];
+    let emit = |before: &[u32], header: &[u32]| {
+        let body = [
+            &entry[..],
+            before,
+            &[0x01000030],
+            header,
+            &[0x03000003, 0x10101a, 0], // breakc_z v0.y
+            &sample,
+            &[0x01000002, 0x01000016], // break, endloop
+            &[0x05000036, 0x1020f2, 0, 0x100e46, 0, 0x01000015],
+        ]
+        .concat();
+        translate(&pixel_shader(&body)).map(|s| s.msl)
+    };
+    let guarded = emit(&[], &[])?;
+    assert!(!guarded.contains("quad_any(takeTail)"));
+    assert!(guarded.contains("if (!quad_any(active"));
+    assert!(emit(&sample, &[])?.contains("quad_any(takeTail)"));
+    assert!(emit(&[], &sample)?.contains("quad_any(takeTail)"));
     Ok(())
 }
 
