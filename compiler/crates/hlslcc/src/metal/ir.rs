@@ -6,6 +6,7 @@ mod flow;
 pub(super) use flow::{Flow, Header, Mask, Predicate};
 mod optimize;
 pub(super) mod ranges;
+pub(super) mod texture;
 use super::*;
 
 #[derive(Clone)]
@@ -148,6 +149,7 @@ enum Statement {
     Effect(String),
     Flow(Box<Flow>),
     Buffer(Box<BufferOp>),
+    Texture(Box<texture::TextureOp>),
     Record(ranges::Record),
     Snapshot(u32),
     Define {
@@ -195,6 +197,10 @@ impl Block {
 
     pub(super) fn text(&mut self, text: impl std::fmt::Display) {
         self.0.push(Statement::Effect(text.to_string()));
+    }
+
+    pub(super) fn texture(&mut self, op: texture::TextureOp) {
+        self.0.push(Statement::Texture(Box::new(op)));
     }
 
     pub(super) fn buffer(&mut self, op: BufferOp) {
@@ -250,6 +256,7 @@ impl Block {
                 Statement::Effect(text) => out.push_str(text),
                 Statement::Flow(flow) => flow.render(out, indent)?,
                 Statement::Buffer(op) => op.render(out, indent)?,
+                Statement::Texture(op) => op.render(out, indent)?,
                 Statement::Record(record) => record.render(out)?,
                 Statement::Snapshot(id) => write!(out, "const uint h{id} = m{id};")?,
                 Statement::Define { id, ty, width, rhs } => {

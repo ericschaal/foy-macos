@@ -98,7 +98,8 @@ impl Block {
             Statement::Effect(_)
             | Statement::Record(_)
             | Statement::Flow(_)
-            | Statement::Buffer(_) => true,
+            | Statement::Buffer(_)
+            | Statement::Texture(_) => true,
             Statement::Snapshot(id) => live.heads.contains(id),
             Statement::Define { id, .. } => live.values[*id as usize],
         });

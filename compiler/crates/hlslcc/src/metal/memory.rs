@@ -2,6 +2,7 @@
 use super::*;
 mod sample;
 use ir::buffer::{Address, Atomic, Offset};
+use ir::texture::{Coordinates, Fetch, Subresource, TextureOp};
 
 #[derive(Clone, Copy)]
 struct TextureResult<'a> {
@@ -83,27 +84,29 @@ impl Emitter {
         op: &Operand,
         kind: Dimension,
         offset: Option<[i8; 3]>,
-    ) -> Result<String> {
-        if kind == Dimension::Buffer {
-            ensure!(offset.is_none(), "offset on typed buffer");
-            return self.read(op, &[0], Uint);
-        }
-        if kind == Dimension::D3 {
-            let xyz = self.read(op, &[0, 1, 2], Uint)?;
-            return Ok(match offset {
-                Some([x, y, z]) => format!("({xyz} + uint3(int3({x}, {y}, {z})))"),
-                None => xyz,
-            });
-        }
-        let mut xy = self.read(op, &[0, 1], Uint)?;
-        if let Some([x, y, z]) = offset {
-            ensure!(z == 0, "invalid 2D texture offset");
-            xy = format!("({xy} + uint2(int2({x}, {y})))");
-        }
+    ) -> Result<Coordinates> {
         match kind {
-            Dimension::D2 | Dimension::D2Ms => Ok(xy),
-            Dimension::D2Array | Dimension::D2MsArray => {
-                Ok(format!("{xy}, {}", self.read(op, &[2], Uint)?))
+            Dimension::Buffer => {
+                ensure!(offset.is_none(), "offset on typed buffer");
+                Ok(Coordinates::Buffer(self.uint(op, 0)?))
+            }
+            Dimension::D3 => Ok(Coordinates::D3 {
+                xyz: [self.uint(op, 0)?, self.uint(op, 1)?, self.uint(op, 2)?],
+                offset,
+            }),
+            Dimension::D2 | Dimension::D2Ms | Dimension::D2Array | Dimension::D2MsArray => {
+                let xy = [self.uint(op, 0)?, self.uint(op, 1)?];
+                let offset = match offset {
+                    None => None,
+                    Some([x, y, 0]) => Some([x, y]),
+                    _ => bail!("invalid 2D texture offset"),
+                };
+                let layer = if matches!(kind, Dimension::D2Array | Dimension::D2MsArray) {
+                    Some(self.uint(op, 2)?)
+                } else {
+                    None
+                };
+                Ok(Coordinates::D2 { xy, layer, offset })
             }
             _ => bail!("invalid texture coordinates"),
         }
@@ -133,33 +136,39 @@ impl Emitter {
 
     // Both destinations observe one texture operation. Residency is independent
     // of the returned color, including for a mapped black texel.
-    fn texture_access(
+    fn fetch(
         &mut self,
         result: TextureResult<'_>,
-        tex: View,
-        method: &str,
-        args: &str,
-    ) -> Result<String> {
+        view: View,
+        ty: Type,
+        fetch: Fetch,
+        hoist: bool,
+    ) -> Result<()> {
         let id = result.id;
-        let Some(flag) = result.status else {
-            return Ok(format!("{tex}.{method}({args})"));
+        if let Some(flag) = result.status {
+            let Select::Mask(mask @ (1 | 2 | 4 | 8)) = flag.components else {
+                bail!("expected a scalar texture status")
+            };
+            self.result(
+                flag,
+                channels(mask),
+                Base::Named(id, Symbol::Residency),
+                Uint,
+            )?;
+        }
+        let block = if hoist {
+            &mut self.branches.first_mut().context("missing branch")?.outer
+        } else {
+            self.destination(id)
         };
-        let Select::Mask(mask @ (1 | 2 | 4 | 8)) = flag.components else {
-            bail!("expected a scalar texture status")
-        };
-        self.line(format_args!(
-            "const auto access{id} = {tex}.sparse_{method}({args});"
-        ))?;
-        self.line(format_args!(
-            "const uint mapped{id} = 0u - uint(access{id}.resident());"
-        ))?;
-        self.result(
-            flag,
-            channels(mask),
-            Base::Named(id, Symbol::Residency),
-            Uint,
-        )?;
-        Ok(format!("access{id}.value()"))
+        block.texture(TextureOp::Read {
+            id,
+            view,
+            ty,
+            fetch,
+            sparse: result.status.is_some(),
+        });
+        Ok(())
     }
 
     pub(super) fn atomic(&mut self, id: u32, op: Op, target: usize, ops: &[Operand]) -> Result<()> {
@@ -291,9 +300,16 @@ impl Emitter {
                 ensure!(dst.components == Select::Mask(15), "partial texture store");
                 let name = View::Uav(index(dst, Reg::Uav)?);
                 let texture = *self.textures.get(&name).context("undeclared UAV")?;
-                let args = self.coordinates(coords, texture.kind, None)?;
-                let value = self.read(value, &[0, 1, 2, 3], texture.ty)?;
-                self.line(format_args!("{name}.write({value}, {args});"))
+                let coords = self.coordinates(coords, texture.kind, None)?;
+                let value = self.source(value, &[0, 1, 2, 3])?;
+                let _ = value.display(texture.ty)?;
+                self.body.texture(TextureOp::Write {
+                    view: name,
+                    ty: texture.ty,
+                    coords,
+                    value,
+                });
+                Ok(())
             }
             _ => bail!("invalid store operands"),
         }
@@ -360,7 +376,6 @@ impl Emitter {
             return self.sample(result, opcode, inst.tex_offsets, src);
         }
         let width = lanes.len();
-        let name = format!("v{id}");
         if let (BufInfo, [resource]) = (opcode, src) {
             let key = view(resource)?;
             let buffer = self.buffers.get(&key).copied();
@@ -473,12 +488,12 @@ impl Emitter {
         }
         if let (SampleInfo, [resource]) = (opcode, src) {
             plain(resource)?;
-            let prefix = if resource.reg_type == Reg::Rasterizer {
+            let view = if resource.reg_type == Reg::Rasterizer {
                 ensure!(
                     self.stage == Stage::Fragment && resource.indices.is_empty(),
                     "invalid rasterizer query"
                 );
-                String::new()
+                None
             } else {
                 let tex = View::Resource(index(resource, Reg::Resource)?);
                 ensure!(
@@ -487,52 +502,33 @@ impl Emitter {
                         .is_some_and(|t| t.kind.multisampled()),
                     "expected multisample resource"
                 );
-                format!("{tex}.")
+                Some(tex)
             };
             let ty = if inst.resinfo_return_type == Some(1) {
                 Uint
             } else {
                 Float
             };
-            let v = ty.vector(4);
-            self.line(format_args!(
-                "const {v} {name} = {v}({prefix}get_num_samples(), 0, 0, 0);"
-            ))?;
+            self.body.texture(TextureOp::SampleCount { id, view, ty });
             return self.texture_result(result, resource, ty);
         }
         if let (Resinfo, [level, resource]) = (opcode, src) {
             let tex = view(resource)?;
             let texture = *self.textures.get(&tex).context("undeclared texture")?;
             ensure!(texture.kind != Dimension::Buffer, "resinfo on buffer");
-            let level = self.read(level, &[0], Uint)?;
-            let (levels, mip) = if texture.kind.multisampled() || resource.reg_type == Reg::Uav {
-                ("1u".to_owned(), "")
-            } else {
-                (format!("{tex}.get_num_mip_levels()"), level.as_str())
-            };
-            let z = match texture.kind {
-                Dimension::D2Array | Dimension::CubeArray | Dimension::D2MsArray => {
-                    format!("{tex}.get_array_size()")
-                }
-                Dimension::D3 => format!("{tex}.get_depth({mip})"),
-                _ => "0u".to_owned(),
-            };
-            let xyz = format!(
-                "{level} < {levels} ? uint3({tex}.get_width({mip}), {tex}.get_height({mip}), {z}) : uint3(0u)"
-            );
+            let level = self.uint(level, 0)?;
             let ty = match inst.resinfo_return_type {
                 Some(0) => Float,
                 Some(2) => Uint,
                 _ => bail!("unsupported resinfo return mode"),
             };
-            let v = ty.vector(4);
-            let dimensions = format!("uint4({xyz}, {levels})");
-            let rhs = if ty == Float {
-                format!("float4({dimensions})")
-            } else {
-                dimensions
-            };
-            self.line(format_args!("const {v} {name} = {rhs};"))?;
+            self.body.texture(TextureOp::Dimensions {
+                id,
+                view: tex,
+                kind: texture.kind,
+                ty,
+                level,
+            });
             return self.texture_result(result, resource, ty);
         }
         if let (Ld | LdUavTyped | LdMs, [coords, resource, tail @ ..]) = (opcode, src) {
@@ -561,15 +557,15 @@ impl Emitter {
             );
             // D3D11.3 §§19.1.3.3, 22.4.6 and MSL §6.13 agree on bound textures.
             // Out-of-range loads zero present channels and preserve missing-channel defaults.
-            let mut args = self.coordinates(coords, texture.kind, inst.tex_offsets)?;
-            if let [sample] = tail {
-                write!(args, ", {}", self.read(sample, &[0], Uint)?)?;
+            let position = self.coordinates(coords, texture.kind, inst.tex_offsets)?;
+            let sub = if let [sample] = tail {
+                Subresource::Sample(self.uint(sample, 0)?)
             } else if !uav && texture.kind != Dimension::Buffer {
-                write!(args, ", {}", self.read(coords, &[3], Uint)?)?;
-            }
-            let read = self.texture_access(result, tex, "read", &args)?;
-            let ty = texture.ty.vector(4);
-            self.line(format_args!("const {ty} {name} = {read};"))?;
+                Subresource::Mip(self.uint(coords, 3)?)
+            } else {
+                Subresource::Base
+            };
+            self.fetch(result, tex, texture.ty, Fetch::Load(position, sub), false)?;
             return self.texture_result(result, resource, texture.ty);
         }
         bail!("invalid load operands")

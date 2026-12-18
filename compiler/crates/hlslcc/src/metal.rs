@@ -366,11 +366,6 @@ impl Emitter {
         }
     }
 
-    fn definition_line(&mut self, id: u32, line: std::fmt::Arguments<'_>) -> Result<()> {
-        self.destination(id).text(line);
-        Ok(())
-    }
-
     fn define(&mut self, id: u32, ty: Type, width: usize, rhs: Expression) {
         self.definitions.define(id, &rhs);
         self.destination(id).define(id, ty, width, rhs);

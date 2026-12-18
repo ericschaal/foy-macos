@@ -1,0 +1,277 @@
+//! Spatial coordinates, array slices and subresources are distinct operands.
+//! A sparse operation returns both the residency bit and the texel in one read.
+use super::*;
+use crate::values::{channel, operand};
+
+#[derive(Clone)]
+pub(in crate::metal) enum Coordinates {
+    Buffer(Lane),
+    D2 {
+        xy: [Lane; 2],
+        layer: Option<Lane>,
+        offset: Option<[i8; 2]>,
+    },
+    D3 {
+        xyz: [Lane; 3],
+        offset: Option<[i8; 3]>,
+    },
+}
+
+impl std::fmt::Display for Coordinates {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Buffer(i) => write!(out, "{}", operand(&[*i], Uint)),
+            Self::D2 { xy, layer, offset } => {
+                let position = operand(xy, Uint);
+                if let Some([x, y]) = offset {
+                    write!(out, "({position} + uint2(int2({x}, {y})))")?;
+                } else {
+                    write!(out, "{position}")?;
+                }
+                if let Some(index) = layer {
+                    write!(out, ", {}", operand(&[*index], Uint))?;
+                }
+                Ok(())
+            }
+            Self::D3 { xyz, offset } => {
+                let position = operand(xyz, Uint);
+                match offset {
+                    Some([x, y, z]) => write!(out, "({position} + uint3(int3({x}, {y}, {z})))"),
+                    None => write!(out, "{position}"),
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::metal) enum Subresource {
+    Base,
+    Mip(Lane),
+    Sample(Lane),
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::metal) enum Comparison {
+    Implicit,
+    LevelZero,
+    Gather,
+}
+
+#[derive(Clone)]
+pub(in crate::metal) enum Sampling {
+    Implicit,
+    Level(Source),
+    Bias(Source),
+    Gradients(Box<(Source, Source)>),
+    Hoisted,
+    Compare(Comparison, Source),
+    Gather(u8),
+}
+
+#[derive(Clone)]
+pub(in crate::metal) struct Sample {
+    pub slot: u32,
+    pub position: Source,
+    pub layer: Option<Source>,
+    pub sampling: Sampling,
+    pub clamp: Option<Source>,
+    pub offset: Option<[i8; 2]>,
+}
+
+impl Sample {
+    fn render(&self, out: &mut String, id: u32, tex: View) -> Result<()> {
+        let method = match self.sampling {
+            Sampling::Gather(_) => "gather",
+            Sampling::Compare(Comparison::Gather, _) => "gather_compare",
+            Sampling::Compare(..) => "sample_compare",
+            _ => "sample",
+        };
+        write!(
+            out,
+            "{method}(s{}, {}",
+            self.slot,
+            self.position.display(Float)?
+        )?;
+        if let Some(layer) = &self.layer {
+            write!(
+                out,
+                ", uint(clamp(rint({}), 0.0f, float({tex}.get_array_size() - 1u)))",
+                layer.display(Float)?
+            )?;
+        }
+        match &self.sampling {
+            Sampling::Implicit | Sampling::Gather(_) => (),
+            Sampling::Level(lod) => write!(out, ", level({})", lod.display(Float)?)?,
+            Sampling::Bias(bias) => write!(out, ", bias({})", bias.display(Float)?)?,
+            Sampling::Gradients(pair) => write!(
+                out,
+                ", gradient2d({}, {})",
+                pair.0.display(Float)?,
+                pair.1.display(Float)?
+            )?,
+            Sampling::Hoisted => write!(out, ", gradient{}d(dx{id}, dy{id})", self.position.size)?,
+            Sampling::Compare(kind, reference) => {
+                write!(out, ", {}", reference.display(Float)?)?;
+                if matches!(kind, Comparison::LevelZero) {
+                    out.push_str(", level(0.0f)");
+                }
+            }
+        }
+        if let Some(min) = &self.clamp {
+            write!(out, ", min_lod_clamp({})", min.display(Float)?)?;
+        }
+        if let Some([x, y]) = self.offset {
+            write!(out, ", int2({x}, {y})")?;
+        }
+        if let Sampling::Gather(i) = self.sampling {
+            write!(out, ", component::{}", channel(i))?;
+        }
+        out.push(')');
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub(in crate::metal) enum Fetch {
+    Load(Coordinates, Subresource),
+    Sample(Box<Sample>),
+}
+
+#[derive(Clone)]
+pub(in crate::metal) enum TextureOp {
+    Gradients {
+        id: u32,
+        position: Source,
+    },
+    Read {
+        id: u32,
+        view: View,
+        ty: Type,
+        fetch: Fetch,
+        sparse: bool,
+    },
+    Write {
+        view: View,
+        ty: Type,
+        coords: Coordinates,
+        value: Source,
+    },
+    SampleCount {
+        id: u32,
+        view: Option<View>,
+        ty: Type,
+    },
+    Dimensions {
+        id: u32,
+        view: View,
+        ty: Type,
+        kind: Dimension,
+        level: Lane,
+    },
+}
+
+impl TextureOp {
+    pub(super) fn render(&self, out: &mut String, indent: usize) -> Result<()> {
+        match *self {
+            Self::Gradients { id, ref position } => {
+                let uv = position.display(Float)?;
+                write!(
+                    out,
+                    "const float{} dx{id} = dfdx({uv}), dy{id} = dfdy({uv});",
+                    position.size
+                )?;
+            }
+            Self::Read {
+                id,
+                view,
+                ty,
+                ref fetch,
+                sparse,
+            } => {
+                let ty = ty.vector(4);
+                let compare = matches!(fetch, Fetch::Sample(sample) if matches!(sample.sampling, Sampling::Compare(..)));
+                if sparse {
+                    write!(out, "const auto access{id} = {view}.sparse_")?;
+                } else {
+                    write!(out, "const {ty} v{id} = ")?;
+                    if compare {
+                        out.push_str("float4(");
+                    }
+                    write!(out, "{view}.")?;
+                }
+                match fetch {
+                    Fetch::Load(coords, sub) => {
+                        write!(out, "read({coords}")?;
+                        if let Subresource::Mip(value) | Subresource::Sample(value) = sub {
+                            write!(out, ", {}", operand(&[*value], Uint))?;
+                        }
+                        out.push(')');
+                    }
+                    Fetch::Sample(sample) => sample.render(out, id, view)?,
+                }
+                if sparse {
+                    write!(
+                        out,
+                        ";\n{:indent$}const uint mapped{id} = 0u - uint(access{id}.resident());",
+                        ""
+                    )?;
+                    write!(out, "\n{:indent$}const {ty} v{id} = access{id}.value()", "")?;
+                } else if compare {
+                    out.push(')');
+                }
+                out.push(';');
+            }
+            Self::Write {
+                view,
+                ty,
+                ref coords,
+                ref value,
+            } => {
+                write!(out, "{view}.write({}, {coords});", value.display(ty)?)?;
+            }
+            Self::SampleCount { id, view, ty } => {
+                let v = ty.vector(4);
+                write!(out, "const {v} v{id} = {v}(")?;
+                if let Some(tex) = view {
+                    write!(out, "{tex}.")?;
+                }
+                out.push_str("get_num_samples(), 0, 0, 0);");
+            }
+            Self::Dimensions {
+                id,
+                view,
+                ty,
+                kind,
+                level,
+            } => {
+                let level = expression(&[level], Uint);
+                let (levels, mip) = if kind.multisampled() || !view.read_only() {
+                    ("1u".to_owned(), "")
+                } else {
+                    (format!("{view}.get_num_mip_levels()"), level.as_str())
+                };
+                let z = match kind {
+                    Dimension::D2Array | Dimension::CubeArray | Dimension::D2MsArray => {
+                        format!("{view}.get_array_size()")
+                    }
+                    Dimension::D3 => format!("{view}.get_depth({mip})"),
+                    _ => "0u".to_owned(),
+                };
+                write!(out, "const {} v{id} = ", ty.vector(4))?;
+                if ty == Float {
+                    out.push_str("float4(");
+                }
+                write!(
+                    out,
+                    "uint4({level} < {levels} ? uint3({view}.get_width({mip}), {view}.get_height({mip}), {z}) : uint3(0u), {levels})"
+                )?;
+                if ty == Float {
+                    out.push(')');
+                }
+                out.push(';');
+            }
+        }
+        Ok(())
+    }
+}

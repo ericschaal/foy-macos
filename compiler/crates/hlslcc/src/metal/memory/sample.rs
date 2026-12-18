@@ -1,20 +1,19 @@
 //! Sampling and gradient placement. A layer index selects a slice and never
 //! contributes to the derivatives of the spatial coordinates.
 use super::*;
-use crate::values::channel;
+use ir::texture::{Comparison, Sample as SampleOp, Sampling};
 
 impl Emitter {
     // Hoist the coordinates' immutable dependencies, including bounds-checked
     // SRV reads and explicit-LOD samples. Leave the actual sample in its branch.
-    fn gradients(&mut self, id: u32, inputs: &[Lane], uv: &mut String) -> Result<()> {
+    fn gradients(&mut self, id: u32, position: &Source) -> Result<()> {
         let depth = self
             .branches
             .iter()
             .position(|b| !b.uniform)
             .context("no uniform dominator")?;
         let start = self.branches[depth].start;
-        let dim = inputs.len();
-        let mut work = inputs.to_vec();
+        let mut work = position.values().to_vec();
         while let Some(lane) = work.pop() {
             let Lane::Value { base, .. } = lane else {
                 continue;
@@ -32,10 +31,10 @@ impl Emitter {
                 _ => bail!("gradient depends on unproven value"),
             }
         }
-        self.branches[depth].outer.text(format_args!(
-            "const float{dim} dx{id} = dfdx({uv}), dy{id} = dfdy({uv});"
-        ));
-        write!(uv, ", gradient{dim}d(dx{id}, dy{id})")?;
+        self.branches[depth].outer.texture(TextureOp::Gradients {
+            id,
+            position: position.clone(),
+        });
         Ok(())
     }
 
@@ -48,7 +47,6 @@ impl Emitter {
     ) -> Result<()> {
         use Op::*;
         let TextureResult { id, status, .. } = result;
-        let name = format!("v{id}");
         let [coords, resource, sampler, tail @ ..] = src else {
             bail!("missing sampling operand")
         };
@@ -94,17 +92,11 @@ impl Emitter {
         );
         let dims = if texture.kind.planar() { 2 } else { 3 };
         let position = self.source(coords, &[0, 1, 2][..dims])?;
-        let mut uv = position.render(Float)?;
-        let mut layer = None;
-        if matches!(texture.kind, Dimension::D2Array | Dimension::CubeArray) {
-            let index = self.source(coords, &[dims as u8])?;
-            write!(
-                uv,
-                ", uint(clamp(rint({}), 0.0f, float({tex}.get_array_size() - 1u)))",
-                index.render(Float)?
-            )?;
-            layer = Some(index.values()[0]);
-        }
+        let layer = if matches!(texture.kind, Dimension::D2Array | Dimension::CubeArray) {
+            Some(self.source(coords, &[dims as u8])?)
+        } else {
+            None
+        };
         // FXC can pad sparse samples with one unused zero-component word.
         let tail = match (opcode, tail) {
             (Sample | SampleB | SampleL | SampleD, [args @ .., pad])
@@ -121,93 +113,90 @@ impl Emitter {
         };
         let (tail, clamp) = if status.is_some() && matches!(opcode, Sample | SampleB | SampleD) {
             let (lod, rest) = tail.split_last().context("missing LOD clamp")?;
-            (rest, Some(self.read(lod, &[0], Float)?))
+            (rest, Some(self.source(lod, &[0])?))
         } else {
             (tail, None)
         };
-        match (opcode, tail) {
+        let sampling = match (opcode, tail) {
             (Sample, []) if divergent && !hoist => {
                 ensure!(
                     matches!(texture.kind, Dimension::D2 | Dimension::D3),
                     "unsupported texture for gradient motion"
                 );
-                self.gradients(id, position.values(), &mut uv)?;
+                self.gradients(id, &position)?;
+                Sampling::Hoisted
             }
-            (Sample | Gather4, []) => (),
+            (Sample, []) => Sampling::Implicit,
             (SampleL, [lod]) => {
                 let level = self.source(lod, &[0])?;
-                write!(uv, ", level({})", level.render(Float)?)?;
                 if status.is_none() && self.stage == Stage::Fragment && !self.derivatives_allowed()
                 {
                     let mut inputs = position.values().to_vec();
-                    inputs.extend(layer);
+                    if let Some(layer) = &layer {
+                        inputs.extend(layer.values());
+                    }
                     inputs.extend(level.values());
                     self.definitions.immutable_read(id, inputs);
                 }
+                Sampling::Level(level)
             }
-            (SampleB, [bias]) => write!(uv, ", bias({})", self.read(bias, &[0], Float)?)?,
+            (SampleB, [bias]) => Sampling::Bias(self.source(bias, &[0])?),
             (SampleD, [x, y]) => {
                 ensure!(texture.kind.planar(), "expected 2D gradients");
-                write!(
-                    uv,
-                    ", gradient2d({}, {})",
-                    self.read(x, &[0, 1], Float)?,
-                    self.read(y, &[0, 1], Float)?
-                )?;
+                Sampling::Gradients(Box::new((
+                    self.source(x, &[0, 1])?,
+                    self.source(y, &[0, 1])?,
+                )))
             }
             (SampleC | SampleCLz | Gather4C, [reference]) => {
-                let reference = self.read(reference, &[0], Float)?;
-                write!(uv, ", {reference}")?;
-                if opcode == SampleCLz {
-                    uv.push_str(", level(0.0f)");
-                }
-                if let Some([x, y, z]) = offset {
-                    ensure!(z == 0 && !texture.kind.cube(), "invalid compare offset");
-                    write!(uv, ", int2({x}, {y})")?;
-                }
-                let method = if opcode == Gather4C {
-                    ensure!(
-                        sampler.components == Select::Scalar(0),
-                        "expected depth gather"
-                    );
-                    "gather_compare"
-                } else {
-                    "sample_compare"
+                let reference = self.source(reference, &[0])?;
+                let kind = match opcode {
+                    Gather4C => {
+                        ensure!(
+                            sampler.components == Select::Scalar(0),
+                            "expected depth gather"
+                        );
+                        Comparison::Gather
+                    }
+                    SampleCLz => Comparison::LevelZero,
+                    _ => Comparison::Implicit,
                 };
-                self.line(format_args!(
-                    "const float4 {name} = float4({tex}.{method}(s{slot}, {uv}));"
-                ))?;
-                return self.texture_result(result, resource, Float);
+                Sampling::Compare(kind, reference)
+            }
+            (Gather4, []) => {
+                ensure!(texture.kind.planar(), "expected 2D gather");
+                let Select::Scalar(i) = sampler.components else {
+                    bail!("missing gather channel")
+                };
+                Sampling::Gather(i)
             }
             _ => bail!("invalid sampling operands"),
-        }
-        if opcode == Gather4 {
-            ensure!(texture.kind.planar(), "expected 2D gather");
-            let Select::Scalar(i) = sampler.components else {
-                bail!("missing gather channel")
-            };
-            let [x, y, z] = offset.unwrap_or_default();
-            ensure!(z == 0, "invalid gather offset");
-            let args = format!("s{slot}, {uv}, int2({x}, {y}), component::{}", channel(i));
-            let gather = self.texture_access(result, tex, "gather", &args)?;
-            self.line(format_args!("const float4 {name} = {gather};"))?;
-        } else {
-            if let Some(min) = clamp {
-                write!(uv, ", min_lod_clamp({min})")?;
+        };
+        let offset = match (opcode, offset) {
+            (Gather4, offset) => {
+                let [x, y, z] = offset.unwrap_or_default();
+                ensure!(z == 0, "invalid gather offset");
+                Some([x, y])
             }
-            if let Some([x, y, z]) = offset {
+            (_, None) => None,
+            (_, Some([x, y, z])) if compare => {
+                ensure!(z == 0 && !texture.kind.cube(), "invalid compare offset");
+                Some([x, y])
+            }
+            (_, Some([x, y, z])) => {
                 ensure!(z == 0 && texture.kind.planar(), "invalid sample offset");
-                write!(uv, ", int2({x}, {y})")?;
+                Some([x, y])
             }
-            let sample = self.texture_access(result, tex, "sample", &format!("s{slot}, {uv}"))?;
-            let line = format_args!("const float4 {name} = {sample};");
-            if hoist {
-                let outer = &mut self.branches.first_mut().context("missing branch")?.outer;
-                outer.text(line);
-            } else {
-                self.definition_line(id, line)?;
-            }
-        }
+        };
+        let fetch = Fetch::Sample(Box::new(SampleOp {
+            slot,
+            position,
+            layer,
+            sampling,
+            clamp,
+            offset,
+        }));
+        self.fetch(result, tex, Float, fetch, hoist)?;
         self.texture_result(result, resource, Float)
     }
 }

@@ -119,6 +119,23 @@ fn fragment_derivatives_require_uniform_control() -> Result<()> {
 }
 
 #[test]
+fn array_samples_keep_the_slice_out_of_explicit_gradients() -> Result<()> {
+    let mut body = [
+        0x0300005a, 0x106000, 0, // s0
+        0x04004058, 0x107000, 0, 0x5555, // t0 array
+        0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x0d000049, 0x1020f2, 0, 0x101e46, 0,
+        0x107e46, 0, 0x106000, 0, 0x101046, 0, 0x101016,
+        0, // sample_d o0, v0.xyz, t0, s0, v0.xy, v0.yx
+    ];
+    let code = translate(&pixel_shader(&body))?.msl;
+    assert!(code.contains(".sample(s0, in.v0.xy, uint(clamp(rint(in.v0.z)"));
+    assert!(code.contains("gradient2d(in.v0.xy, in.v0.yx)"));
+    body[3] = 0x04002858; // 2D gradients are invalid for a 3D texture
+    assert!(translate(&pixel_shader(&body)).is_err());
+    Ok(())
+}
+
+#[test]
 fn gradient_dependencies_survive_a_nested_join_but_cannot_cross_a_phi() -> Result<()> {
     let before = [
         0x0300005a, 0x106000, 0, // s0
