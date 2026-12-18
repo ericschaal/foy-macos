@@ -66,6 +66,38 @@ differences in device speed between runs.
 See the [compiler map](../crates/hlslcc/README.md) and [optimization
 experiments](RESEARCH.md) for proof conditions and rejected alternatives.
 
+## What the late pass contributes
+
+A separate experiment paired Rust with itself at `cd731d4`. In an isolated
+build, returning immediately from [`Block::optimize`](../crates/hlslcc/src/metal/ir/optimize.rs)
+disabled the late passes while keeping the same decoding, control-flow
+plan, gradient placement, loop versioning and dispatch layout. Enabling
+the passes again reproduced the recorded Metal hashes.
+
+The late passes alone saved **10.80%** across the 14 non-outline workloads.
+Excluding both foveation kernels as well reduced that saving to **0.93%**.
+Four workloads changed. The other ten had identical Metal and contribute a
+ratio of one. Each changed pair passed the CPU checks and ran nine rounds.
+
+| Workload | Late passes on vs off | Range across rounds |
+| --- | ---: | ---: |
+| Foveation, array | -53.06% | -53.07% to -53.06% |
+| Foveation, single texture | -51.86% | -52.02% to -51.84% |
+| 3D distance field | -3.83% | -4.25% to -3.66% |
+| 3D slices | -7.05% | -7.08% to -7.02% |
+
+Disabling just division refinement cost the two foveation kernels most
+of their speedup. With the other passes held constant, enabling refinement
+saved 46.00% and 40.71%. Enabling lookup folding separately saved 12.38%
+and 5.19%. These effects interact and cannot be added.
+
+Five rounds on the alternate inputs showed why the pass should be checked
+on more than the default scene. It saved 4.09% on immediate hits, 1.63% on
+mixed hits and 0.14% on a far surface. It cost 0.58% on long marches and
+3.28% on all misses. The slice shader with normal decoding enabled used
+1.17% less time. The Gerstner and 3D interpolation gains come from
+other phases of the compiler.
+
 ## GPU measurements
 
 Both backends matched the CPU expectations on all 15 timing fixtures
