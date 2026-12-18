@@ -3,10 +3,10 @@
 use super::*;
 use ranges::Range;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(in crate::metal) enum Predicate {
     Test(Lane, bool),
-    Case(Lane, Lane),
+    Case(Lane, Box<[u32]>),
     AnyHit(u32),
     InBounds(Range, Buffer),
 }
@@ -19,12 +19,16 @@ impl std::fmt::Display for Predicate {
                 let op = if nonzero { "!=" } else { "==" };
                 write!(out, "{} {op} 0u", operand(&[value], Uint))
             }
-            Self::Case(value, label) => write!(
-                out,
-                "{} == {}",
-                operand(&[value], Uint),
-                operand(&[label], Uint)
-            ),
+            Self::Case(value, ref labels) => {
+                let selector = operand(std::slice::from_ref(&value), Uint);
+                for (i, label) in labels.iter().enumerate() {
+                    if i != 0 {
+                        out.write_str(" || ")?;
+                    }
+                    write!(out, "{selector} == {label}u")?;
+                }
+                Ok(())
+            }
             Self::AnyHit(id) => write!(out, "quad_any(hit{id})"),
             Self::InBounds(range, buffer) => write!(
                 out,
@@ -36,7 +40,7 @@ impl std::fmt::Display for Predicate {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(in crate::metal) enum Mask {
     Active(u32),
     Hit(u32),
@@ -48,7 +52,7 @@ impl std::fmt::Display for Mask {
         match *self {
             Self::Active(id) => write!(out, "active{id}"),
             Self::Hit(id) => write!(out, "hit{id}"),
-            Self::When(id, test) => write!(out, "active{id} && ({test})"),
+            Self::When(id, ref test) => write!(out, "active{id} && ({test})"),
         }
     }
 }

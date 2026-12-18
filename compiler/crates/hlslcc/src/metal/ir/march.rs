@@ -100,7 +100,7 @@ impl March {
         let (guard, rest) = rest.split_first()?;
         let Flow::Retire {
             active: a,
-            mask: Mask::When(b, stop),
+            mask: Mask::When(b, ref stop),
             vote: true,
         } = *flow(guard)?
         else {
@@ -114,7 +114,7 @@ impl March {
         let Flow::Hit {
             id: hit,
             active: c,
-            test,
+            ref test,
         } = *flow(flag)?
         else {
             return None;
@@ -245,8 +245,8 @@ impl March {
         Some(Self {
             active,
             hit,
-            stop,
-            test,
+            stop: stop.clone(),
+            test: test.clone(),
             check: Block(head.to_vec()),
             step,
             shade,

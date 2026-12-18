@@ -52,7 +52,7 @@ impl Emitter {
                     b.outer.flow(Flow::Hit {
                         id: b.start,
                         active,
-                        test: b.condition,
+                        test: b.condition.clone(),
                     });
                     break;
                 }
@@ -296,8 +296,8 @@ impl Emitter {
             None
         };
         let mask = scope.active.map(|active| {
-            if let Some(test) = test {
-                Mask::When(active, test)
+            if let Some(test) = &test {
+                Mask::When(active, test.clone())
             } else if let Some(b) = self.branches.last().filter(|b| b.quad_exit) {
                 Mask::Hit(b.start)
             } else {
@@ -343,7 +343,7 @@ impl Emitter {
                         id,
                         ty: Uint,
                         value,
-                        mask,
+                        mask: mask.clone(),
                     });
                 }
                 outside = Some(Lane::Value {

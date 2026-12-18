@@ -49,7 +49,8 @@ fn lower_switches(code: &mut Vec<Instruction>) -> Result<()> {
     {
         return Ok(());
     }
-    let mut arms = BTreeSet::new();
+    let mut labels = BTreeSet::new();
+    let mut arms = 0;
     let mut selector = None;
     let mut ended = false;
     let mut fallback = false;
@@ -67,26 +68,16 @@ fn lower_switches(code: &mut Vec<Instruction>) -> Result<()> {
             (Switch, [test]) if selector.is_none() => {
                 plain(test)?;
                 selector = Some(test.clone());
-                arms.clear();
+                labels.clear();
+                arms = 0;
                 fallback = false;
                 ended = false;
             }
             (Case | Default, values) => {
                 let test = selector.as_ref().context("case outside switch")?;
-                ensure!(
-                    !fallback && (arms.is_empty() || ended),
-                    "unsupported switch fallthrough"
-                );
-                if !arms.is_empty() {
-                    let mut otherwise = inst.clone();
-                    otherwise.opcode = Else;
-                    otherwise.kind = Kind::Generic {
-                        operands: std::default::Default::default(),
-                    };
-                    code.push(otherwise);
-                }
+                ensure!(!fallback, "case after default");
                 if inst.opcode == Default {
-                    ensure!(values.is_empty() && !arms.is_empty(), "invalid default");
+                    ensure!(values.is_empty() && arms != 0 && ended, "invalid default");
                     fallback = true;
                 } else {
                     let [label] = values else {
@@ -97,26 +88,54 @@ fn lower_switches(code: &mut Vec<Instruction>) -> Result<()> {
                         bail!("nonliteral case")
                     };
                     ensure!(
-                        label.reg_type == Reg::Immediate32 && arms.insert(*n) && arms.len() <= 64,
+                        label.reg_type == Reg::Immediate32
+                            && label.indices.is_empty()
+                            && label.components == Select::OneComponent
+                            && labels.insert(*n)
+                            && labels.len() <= 64,
                         "invalid, repeated or excessive cases"
                     );
+                    if arms != 0 && !ended {
+                        // Consecutive labels share a body. Never duplicate its effects.
+                        let Some(Instruction {
+                            opcode: Case,
+                            kind: Kind::Generic { operands },
+                            ..
+                        }) = code.last_mut()
+                        else {
+                            bail!("unsupported switch fallthrough")
+                        };
+                        operands.push(label.clone());
+                        continue;
+                    }
                     inst.kind = Kind::Generic {
                         operands: [test.clone(), label.clone()].into_iter().collect(),
                     };
+                }
+                if arms != 0 {
+                    let mut otherwise = inst.clone();
+                    otherwise.opcode = Else;
+                    otherwise.kind = Kind::Generic {
+                        operands: std::default::Default::default(),
+                    };
+                    code.push(otherwise);
+                }
+                if !fallback {
                     code.push(inst);
+                    arms += 1;
                 }
                 ended = false;
             }
             (EndSwitch, []) if selector.take().is_some() => {
-                ensure!(ended && !arms.is_empty(), "unterminated switch arm");
+                ensure!(ended && arms != 0, "unterminated switch arm");
                 inst.opcode = EndIf;
-                code.extend(std::iter::repeat_n(inst, arms.len()));
+                code.extend(std::iter::repeat_n(inst, arms));
             }
             (Nop, []) => (),
             (Switch | EndSwitch, _) => bail!("invalid or nested switch"),
             _ if selector.is_some() => {
                 ensure!(
-                    !arms.is_empty()
+                    arms != 0
                         && !ended
                         && !matches!(inst.opcode, If | Else | EndIf | Loop | EndLoop | Breakc),
                     "unsupported switch control flow"

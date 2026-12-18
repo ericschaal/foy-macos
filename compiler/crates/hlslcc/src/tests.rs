@@ -1183,6 +1183,13 @@ fn switch_arms_read_the_original_selector_and_merge_their_results() -> Result<()
     let msl = emit(&body)?.msl;
     assert!(msl.contains("if (tid.x == 0u)") && msl.contains("if (tid.x == 2u)"));
     assert!(msl.contains(" = 4u;") && msl.contains("as_type<float>(m"));
+    // Three noncontiguous labels share one body, which overwrites the selector.
+    let labels = &[0x03000006, 0x4001, 7, 0x03000006, 0x4001, u32::MAX][..];
+    let grouped = emit(&[&body[..9], labels, &body[9..]].concat())?.msl;
+    assert!(grouped.contains("tid.x == 7u || tid.x == 4294967295u || tid.x == 2u"));
+    assert_eq!(grouped.matches(" = 3u;").count(), 1);
+    assert!(emit(&[labels, labels, &body].concat()).is_err());
+    assert!(emit(&[&body[..18], labels, &body[18..]].concat()).is_err()); // default
     assert!(emit(&body[..25]).is_err()); // missing endswitch
     body[11] = 0;
     assert!(emit(&body).is_err()); // duplicate label

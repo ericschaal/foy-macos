@@ -36,10 +36,9 @@ impl Statement {
 }
 
 impl Predicate {
-    fn visit_inputs(self, mut visit: impl FnMut(&[Lane])) {
+    fn visit_inputs(&self, mut visit: impl FnMut(&[Lane])) {
         match self {
-            Self::Test(value, _) => visit(&[value]),
-            Self::Case(value, label) => visit(&[value, label]),
+            Self::Test(value, _) | Self::Case(value, _) => visit(&[*value]),
             Self::InBounds(range, _) => visit(&[range.end]),
             Self::AnyHit(_) => (),
         }

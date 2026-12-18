@@ -40,7 +40,7 @@ impl Emitter {
                 });
                 Ok(())
             }
-            (If, [test]) | (Case, [test, _]) => {
+            (If, [test]) | (Case, [test, _, ..]) => {
                 ensure!(self.branches.len() < 64, "excessive nesting");
                 let cond = self.uint(test, 0)?;
                 if inst.opcode == If && self.group_index {
@@ -49,9 +49,13 @@ impl Emitter {
                         .scalar(cond)
                         .is_some_and(dispatch::tests_low_bit);
                 }
-                let condition = if let [_, label] = ops {
+                let condition = if inst.opcode == Case {
                     ensure!(self.guarded.is_empty(), "unproven switch initialization");
-                    Predicate::Case(cond, self.uint(label, 0)?)
+                    let labels = ops[1..]
+                        .iter()
+                        .map(|label| label.immediate_values[0])
+                        .collect();
+                    Predicate::Case(cond, labels)
                 } else {
                     Predicate::Test(cond, inst.test_nonzero)
                 };

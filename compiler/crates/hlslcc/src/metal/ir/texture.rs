@@ -381,7 +381,7 @@ impl Block {
         }
         // Budget for two inputs and a lerp, including separate multiply and add.
         if (1..=2).contains(&reads) && work.len() - reads <= 3 {
-            *coords = Coordinates::MaskedGrid(*test);
+            *coords = Coordinates::MaskedGrid(test.clone());
             let arm = std::mem::take(&mut body.0);
             self.0.pop();
             self.0.extend(arm);
