@@ -159,6 +159,8 @@ fn lower_switches(code: &mut Vec<Instruction>) -> Result<()> {
 fn fold_early_return(code: &mut Vec<Instruction>) {
     let mut depth = 0i32;
     let mut single_arm = false;
+    let mut exits = Vec::new();
+    let last_sample = code.iter().rposition(|op| op.opcode == Op::Sample);
     for (i, inst) in code.iter().enumerate() {
         match inst.opcode {
             Op::If | Op::Case => {
@@ -183,15 +185,21 @@ fn fold_early_return(code: &mut Vec<Instruction>) {
                     && inst.operands().is_empty()
                     && inst.precise_mask == 0
                     && !inst.saturate
-                    && code[i + 2..].iter().any(|op| op.opcode == Op::Sample) =>
+                    && last_sample.is_some_and(|last| last > i + 1) =>
             {
-                let end = code.remove(i + 1);
-                code[i].opcode = Op::Else;
-                code.insert(code.len() - 1, end);
-                return;
+                exits.push(i);
+                if exits.len() == 64 {
+                    break; // Liveness accepts at most 64 nested branches.
+                }
             }
             _ => (),
         }
+    }
+    // Work backwards so each suffix stays inside all preceding fallthroughs.
+    for i in exits.into_iter().rev() {
+        let end = code.remove(i + 1);
+        code[i].opcode = Op::Else;
+        code.insert(code.len() - 1, end);
     }
 }
 

@@ -479,7 +479,7 @@ impl Emitter {
                 };
                 let lanes = channels(mask);
                 let x = self.source(src, lanes)?;
-                self.body.pair(id, Pair::SinCos(x));
+                self.pair(id, Pair::SinCos(x));
                 self.result(sin, lanes, Base::Named(id, Symbol::Sin), Float)?;
                 return self.result(cos, lanes, Base::Named(id, Symbol::Cos), Float);
             }
@@ -526,7 +526,7 @@ impl Emitter {
                         },
                         _ => bail!("invalid operands"),
                     };
-                    let (base, ty) = self.body.pair(id, rhs);
+                    let (base, ty) = self.pair(id, rhs);
                     let values = (0..lanes.len())
                         .map(|i| Lane::Value {
                             base,

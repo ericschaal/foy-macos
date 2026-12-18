@@ -73,10 +73,16 @@ impl Pair {
     }
 }
 
-impl Block {
+impl Emitter {
     pub(in crate::metal) fn pair(&mut self, id: u32, op: Pair) -> (Base, Type) {
         let (symbol, ty, _) = op.result();
-        self.0.push(Statement::Pair(id, Box::new(op)));
+        let statement = Statement::Pair(id, Box::new(op));
+        if self.can_promote_gradient() {
+            let mut inputs = Vec::new();
+            statement.visit_inputs(|lanes| inputs.extend_from_slice(lanes));
+            self.definitions.immutable_read(id, inputs);
+        }
+        self.destination(id).0.push(statement);
         (Base::Named(id, symbol), ty)
     }
 }

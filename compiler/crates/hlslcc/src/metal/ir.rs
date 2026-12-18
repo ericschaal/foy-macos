@@ -99,7 +99,7 @@ impl Expression {
 #[derive(Clone)]
 enum Definition {
     Pure(Expression),
-    Read(Box<[Lane]>),
+    Read(Vec<Lane>),
 }
 
 #[derive(Default)]
@@ -115,7 +115,14 @@ impl Definitions {
     }
 
     pub(super) fn immutable_read(&mut self, id: u32, inputs: Vec<Lane>) {
-        self.0[id as usize] = Some(Definition::Read(inputs.into_boxed_slice()));
+        // A two-destination instruction can use disjoint lanes under a single ID.
+        let slot = &mut self.0[id as usize];
+        if let Some(Definition::Read(previous)) = slot {
+            previous.extend(inputs);
+        } else {
+            debug_assert!(slot.is_none());
+            *slot = Some(Definition::Read(inputs));
+        }
     }
 
     pub(super) fn arithmetic(&self, id: u32) -> Option<&ValueKey> {

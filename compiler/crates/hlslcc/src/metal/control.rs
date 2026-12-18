@@ -25,7 +25,16 @@ impl Emitter {
                 Base::Input(..) | Base::Constant(..) | Base::Builtin(_) => (),
                 Base::Merge(n) if n < self.branches[depth].first_merge => (),
                 Base::Head { id, .. } if id < self.branches[depth].first_merge => (),
-                Base::Result { id, .. } => {
+                Base::Result { id, .. }
+                | Base::Named(
+                    id,
+                    Symbol::Sin
+                    | Symbol::Cos
+                    | Symbol::Quotient
+                    | Symbol::Remainder
+                    | Symbol::Left
+                    | Symbol::Right,
+                ) => {
                     if id < start || self.promote.insert(id, depth).is_some() {
                         continue;
                     }

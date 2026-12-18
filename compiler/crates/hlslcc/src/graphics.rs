@@ -178,6 +178,15 @@ pub fn signatures(stage: Stage, signatures: [Option<(&str, &[u8])>; 2]) -> Resul
             }
             let (mask, kind) = interface.signature[i].entry(f.register).or_insert((0, ty));
             ensure!(*mask & f.mask == 0, "overlapping {tag} fields");
+            // FXC can keep a user varying in OSGN while omitting its declaration
+            // from a variant. Output masks mark lanes that are never written.
+            if stage == Stage::Vertex && i == 1 {
+                if f.system_value != 0 || f.rw_mask & f.mask != f.mask {
+                    interface.unwritten &= !(1 << f.register);
+                } else if *mask == 0 {
+                    interface.unwritten |= 1 << f.register;
+                }
+            }
             if *kind != ty {
                 // Flat varyings can share a register. Use a raw carrier on both
                 // sides of the link and reinterpret each lane at its use.
@@ -207,6 +216,7 @@ pub fn signatures(stage: Stage, signatures: [Option<(&str, &[u8])>; 2]) -> Resul
 pub struct Interface {
     inputs: BTreeMap<u32, u8>,
     outputs: BTreeMap<u32, u8>,
+    unwritten: u32,
     pub(crate) written: BTreeMap<u32, u8>,
     position: Option<u32>,
     layer: [Option<u32>; 2],
@@ -659,7 +669,10 @@ impl Interface {
                 self.clip.len()
             )?;
         }
-        for &slot in self.outputs.keys() {
+        for &slot in self.signature[1].keys() {
+            if !self.outputs.contains_key(&slot) && self.unwritten & (1 << slot) == 0 {
+                continue;
+            }
             if self.layer[1] == Some(slot) {
                 writeln!(code, "    uint o{slot} [[render_target_array_index]];")?;
                 continue;

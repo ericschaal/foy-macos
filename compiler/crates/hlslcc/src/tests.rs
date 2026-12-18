@@ -72,6 +72,39 @@ fn pixel_shader(body: &[u32]) -> Vec<u8> {
 }
 
 #[test]
+fn vertex_preserves_unwritten_user_varyings_without_relaxing_position() -> Result<()> {
+    let field = |name: &'static str, register, system_value, rw_mask| SignatureElement {
+        semantic_name: name.into(),
+        semantic_index: 0,
+        system_value,
+        component_type: 3,
+        register,
+        mask: 15,
+        rw_mask,
+        stream: None,
+        min_precision: None,
+    };
+    let emit = |mask, body: &[u32]| {
+        dxbc::build_dxbc(&[
+            write_signature(*b"ISGN", &[]),
+            write_signature(
+                *b"OSGN",
+                &[field("SV_Position", 0, 1, 0), field("TEXCOORD", 2, 0, mask)],
+            ),
+            instructions(0x10050, body),
+        ])
+    };
+    let code = [
+        0x04000067, 0x1020f2, 0, 1, 0x05000036, 0x1020f2, 0, 0x4001, 0,
+    ];
+    let msl = translate(&emit(15, &code))?.msl;
+    assert!(msl.contains("float4 o2 [[user(locn2)]];") && msl.contains("Output out = {};"));
+    assert!(!translate(&emit(14, &code))?.msl.contains("user(locn2)"));
+    assert!(translate(&emit(15, &code[..4])).is_err());
+    Ok(())
+}
+
+#[test]
 fn packed_front_face_keeps_the_flat_varying_in_its_own_lane() -> Result<()> {
     let field = |name: &'static str, system_value, component_type, mask| SignatureElement {
         semantic_name: name.into(),
@@ -287,6 +320,53 @@ fn gradient_dependencies_survive_a_nested_join_but_cannot_cross_a_phi() -> Resul
         let error = emit(&overwrite).err().context("hoisted a varying merge")?;
         assert!(format!("{error:#}").contains("gradient depends on unproven value"));
     }
+    // Both results share an instruction ID. A dependency on either lane
+    // prevents moving the pair, even though the derivative reads only x.
+    let split = [0x0700004d, 0x100012, 0, 0x100022, 0, 0x100046, 0];
+    let emit = |nested: &[u32]| {
+        translate(&pixel_shader(
+            &[&before[..], nested, &[0x01000015], &split, &dx, &after].concat(),
+        ))
+    };
+    let code = emit(&[])?.msl;
+    let (entry, _) = code.split_once("if (").context("missing varying branch")?;
+    assert!(entry.contains("sin(") && entry.contains("cos(") && entry.contains("quad_shuffle("));
+    let mut overwrite_y = overwrite;
+    overwrite_y[1] = 0x100022;
+    assert!(emit(&overwrite).is_err());
+    assert!(emit(&overwrite_y).is_err());
+    Ok(())
+}
+
+#[test]
+fn sample_gradients_precede_multiple_divergent_exits() -> Result<()> {
+    let exit = [
+        0x0304001f, 0x10100a, 0, 0x05000036, 0x1020f2, 0, 0x4001, 0, 0x0100003e, 0x01000015,
+    ];
+    let mut other = exit;
+    other[1] = 0x10101a;
+    other[7] = 1f32.to_bits();
+    let code = translate(&pixel_shader(
+        &[
+            &[
+                0x0300005a, 0x106000, 0, 0x04001858, 0x107000, 0, 0x5555, 0x03001062, 0x1010f2, 0,
+                0x03000065, 0x1020f2, 0, 0x02000068, 1,
+            ][..],
+            &exit,
+            &other,
+            &[
+                0x07000038, 0x100032, 0, 0x101046, 0, 0x101046, 0, 0x09000045, 0x1020f2, 0,
+                0x100046, 0, 0x107e46, 0, 0x106000, 0,
+            ],
+        ]
+        .concat(),
+    ))?
+    .msl;
+    let (entry, rest) = code
+        .split_once("if (as_type")
+        .context("missing varying branch")?;
+    assert!(entry.contains("dfdx(") && entry.contains("dfdy("));
+    assert!(rest.contains("gradient2d(") && rest.contains("float4(1.0f)"));
     Ok(())
 }
 
