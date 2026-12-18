@@ -3,7 +3,8 @@
 Measured on 18 December 2026 on macOS 27.2.1 using the macOS 26.5 SDK,
 Apple Clang 21 and Rust 1.100.1. Rust commit `cd8af92` and the bundled
 C++ worker received the same verified DXBC. These are standalone
-offscreen workloads. The Unity converter still uses C++.
+offscreen workloads. The Unity converter defaults to C++ and now offers
+an opt-in [hybrid build](#fountain-of-youth).
 
 **Rust used 18.79% less GPU time across 14 workloads without the selection
 outline.** The nine runs ranged from -18.99% to -18.66% relative to C++.
@@ -31,7 +32,7 @@ less. Foveation brought the saving to 14.31% at `250aa8b`. Subsequent
 optimizer work reached 16.89% at `cd731d4`. All five checkpoints used the
 same 14 workloads, DXBC and C++ shader hashes.
 
-The current compiler represents control flow and memory operations as
+The timed compiler represents control flow and memory operations as
 typed Rust data through the last rewrite. Of 3,078 distinct public
 bytecodes, 2,986 translated and 92 remained unsupported. The set of
 accepted inputs stayed the same. Across the accepted inputs 86 programs
@@ -304,12 +305,16 @@ and GPU execution. This measures the translation step only.
 
 The vkd3d source regressions translated 35 stages (34 distinct bytecodes)
 and passed 18 compute and 17 graphics readbacks. The independent vkd3d
-`d3d12.c` set compiled 48 of 50 SM4 inputs and 157 of 193 SM5 inputs through
+`d3d12.c` set compiled 48 of 50 SM4 inputs and 161 of 193 SM5 inputs through
 Rust. Its 27 selected GPU readbacks all passed.
 
-The shader suites passed 197 readbacks, including 77 FXC cases and
-58 checks in the Proton target. Four additional native GPU tests passed
-separately. The readbacks check a subset of the inputs that compile.
+At `5c13dc8` Rust accepted 2,990 of 3,078 public bytecodes, retaining
+every previous success. The public suites passed 219 readbacks on the
+M5 Pro. These comprised 80 FXC cases, 62 Proton checks, 35 source
+regressions, 38 bytecode checks and four texture atomic cases. The
+bytecode suite includes 11 synthetic cases alongside the 27 from
+`d3d12.c`. Four native GPU tests and 16 [local player
+readbacks](README.md#replay-local-player-programs) passed separately.
 
 The vkd3d non-array foveation input produced 7 instead of 11 for the
 first C++ output texel and was excluded from that separate timing run.
@@ -342,8 +347,8 @@ and, for compute, pipeline creation.
 | Independent inputs | Total | Rust before Proton | Rust now | Bundled C++ |
 | --- | ---: | ---: | ---: | ---: |
 | SM4.0 and SM4.1 vertex and fragment | 34 | 25 | 32 | 9 |
-| SM5.0 vertex, fragment and compute | 581 | 500 | 543 | 94 |
-| All eligible | 615 | 525 | 575 | 103 |
+| SM5.0 vertex, fragment and compute | 581 | 500 | 546 | 94 |
+| All eligible | 615 | 525 | 578 | 103 |
 
 Rust compiled all 103 C++ successes and 407 of the 433 additional inputs.
 The C++ worker emitted 130 programs, 27 of which failed Metal checks.
@@ -360,9 +365,10 @@ and derivatives after early exits. All three selected graphics pairs
 linked and 48 readbacks using pinned programs passed. These include
 all 16 active-pixel masks
 in a quad, 1,024 individual MSAA samples and 229,376 pixels across seven
-sparse tests with mapped black tiles and unmapped holes. Ten additional
+sparse tests with mapped black tiles and unmapped holes. Fourteen additional
 synthetic checks exercise mixed depth views, conservative depth outputs,
-shared switch labels and mip bias. The 40 remaining failures include
+shared switch labels, split-quad derivatives, packed face inputs and
+mip bias. The 37 remaining failures include
 unsupported declarations, special inputs and outputs,
 vertex UAVs and unsupported buffer layouts.
 
@@ -377,7 +383,7 @@ measures SPIR-V validity only. There was no Vulkan GPU timing comparison.
 ## Local Unity players
 
 The [read-only survey](README.md#survey-a-local-unity-player) scans loose
-serialized files and UnityFS bundles. Counts below describe the two
+serialized files and UnityFS bundles. Counts below describe the
 installations tested on 18 December 2026. No game code or assets are
 needed for the public regression tests.
 
@@ -391,23 +397,62 @@ already in the public test set.
 | Windows input | Distinct | Rust translated | Rejected |
 | --- | ---: | ---: | ---: |
 | Vertex | 961 | 909 | 52 |
-| Fragment | 3,585 | 3,397 | 188 |
-| Compute | 724 | 611 | 113 |
-| Total | 5,270 | 4,917 | 353 |
+| Fragment | 3,585 | 3,471 | 114 |
+| Compute | 724 | 673 | 51 |
+| Total | 5,270 | 5,053 | 217 |
 
-Rust rose from 4,482 to 4,917 accepted inputs (85.0% to 93.3%). In
-order, shared depth views added 182, grouped switch labels 50,
-conservative depth outputs 17, operand decoding 27 and uniform placement
-of biased samples 159. The M5 Pro compiled all 4,594 distinct generated
-Metal sources, including compute pipeline checks. Remaining diagnostics
-include 94 derivatives outside uniform flow and 68 centroid position
-inputs. [Metal's fragment input rules](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=148)
+Rust rose from 4,482 to 4,917 and then 5,053 accepted inputs (85.0%,
+93.3% and 95.9%). The M5 Pro compiled all 4,726 distinct generated Metal
+sources. Of 4,064 DXBC pairs matched by Unity pass, keywords and hardware
+tier, 3,840 translated in both stages. All 3,806 distinct resulting Metal
+pairs linked. The largest remaining groups are 68 centroid position
+inputs, 45 undefined temporary lanes and 26 conditional table writes.
+[Metal's fragment input rules](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=148)
 restrict the built-in position to pixel-center sampling.
 
 The macOS build of **Big Ambitions** (Unity 2022.3.62f2) provided 25,240
 Metal records with 7,877 distinct payloads and no DXBC. It is useful for
 studying which features ship in a Mac player. It contributes no translator
 inputs. Neither survey tests game rendering, frame rate or C++ parity.
+
+### Fountain of Youth
+
+The converter selected 28,943 distinct jobs for 52,083 placements in
+Windows build 27436499. Rust could translate all selected inputs with
+its standalone binding contract. The hybrid build used Rust for 3,731
+vertex, 24,364 fragment and 76 compute jobs (28,171 total, 97.3%).
+Unity does not supply the buffer lengths the standalone compiler needs,
+so C++ still handled 772 jobs using device buffers.
+
+The signed hybrid compiled 25,544 distinct Metal programs and linked all
+27,035 requested render pipelines on the M5 Pro. Both backends left the
+same three `Particles/Standard Surface` fragment variants unpaired. The
+installed hybrid passed 126 game and 36 engine compute pipeline checks,
+three GPU Instancer dispatches and the Crest displacement and FFT tests.
+
+#### Title-screen depth regression
+
+The chest received an earlier magenta draw on both backends. Under
+Metal fast math, the old Rust vertex transform rounded depth differently
+from Unity's built-in shader. The wood pass left 2,958 magenta pixels
+in a replay of the two draws. Using `fma` for Unity vertex `mad` removed
+all of them. The [synthetic regression](src/gpu/bytecode.rs) checks the
+depth attachment with fast math both on and off.
+
+Each build ran twice at 1152 × 720 with instancing enabled. We captured
+36 consecutive title frames per run. Palm columns give the mean absolute
+change per RGB channel between consecutive frames in the same regions
+on a 0–255 scale. Lower values mean less change, including natural wind.
+
+| Build | Magenta chest pixels per frame | Left palms, two runs | Right palms, two runs |
+| --- | ---: | ---: | ---: |
+| C++ | 0 | 0.49, 0.51 | 0.61, 0.73 |
+| Hybrid before the fix | 1,601–1,607 | 2.45, 2.46 | 2.27, 2.45 |
+| Hybrid with fused vertex MAD | 0 | 0.49, 0.49 | 0.57, 0.59 |
+
+These are local observations of the title scene. Each diagnostic player
+quit there without starting a game or loading a save. The measurements
+do not establish gameplay performance or parity in other scenes.
 
 ## Binary32 rounding
 

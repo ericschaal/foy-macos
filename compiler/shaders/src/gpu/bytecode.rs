@@ -640,7 +640,7 @@ fn conformance() -> Result<()> {
     let shaders = check(
         tempfile::tempdir()?.path(),
         vec![path],
-        [(48, 50), (157, 193)],
+        [(48, 50), (161, 193)],
     )?;
     let shader = |line: usize| &shaders[&format!("d3d12.c:{line}")];
 
@@ -797,7 +797,7 @@ fn proton() -> Result<()> {
         }
     }
     files.sort();
-    let shaders = check(temp.path(), files, [(32, 34), (543, 581)])?;
+    let shaders = check(temp.path(), files, [(32, 34), (546, 581)])?;
     // Test all sixteen masks and every byte alignment, including a zero source byte.
     let mut samples = Vec::new();
     let mut scores = Vec::new();

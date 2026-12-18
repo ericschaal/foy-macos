@@ -93,9 +93,11 @@ with the FXC tests.
 `make test-bytecode` separately reads the pinned vkd3d 1.19
 `tests/d3d12.c` from the local source tree below. It checks the file hash,
 extracts independent SM4 and SM5 bytecode, checks each accepted program
-on Metal and runs 27 GPU readbacks. Six synthetic checks exercise
-table loops, runtime field offsets, contended append and consume counters and
-32-bit wraparound. No HLSL frontend runs in this test.
+on Metal and runs 27 GPU readbacks. Eleven additional synthetic checks
+exercise table loops, runtime field offsets, contended append and consume
+counters, 32-bit wraparound, fixed and flexible Unity instance arrays, and
+vertex depth with Metal fast math both on and off. No HLSL frontend runs
+in this test.
 
 `make test-texture-atomics` runs four additional compute readbacks on
 [Apple family 6 or later](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf)
