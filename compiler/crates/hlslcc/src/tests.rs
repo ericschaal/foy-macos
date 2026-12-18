@@ -484,6 +484,33 @@ fn volume_tiling_requires_independent_dispatch_ids() -> Result<()> {
 }
 
 #[test]
+fn regroup_only_independent_texture_threads_with_a_divergent_mask() -> Result<()> {
+    let mut decl = DECL.to_vec();
+    decl[2] = 8;
+    decl.extend([0x0200005f, 0x24012, 0x04001858, 0x107001, 5, 0x5555]);
+    let compile = |mask, other: &[u32]| {
+        let body = [
+            0x06000001, 0x100012, 0, 0x2400a, 0x4001, mask, // and r0.x, gi, mask
+            0x0300001f, 0x10000a, 0, // if_z r0.x
+            0x0700002d, 0x1000f2, 0, 0x4001, 0, 0x107e46, 5, 0x060000a4, 0x11e0f2, 3, 0x20246,
+            0x100e46, 0, 0x01000015,
+        ];
+        translate(&shader(&[&decl[..], other, &body].concat())).map(|s| s.msl)
+    };
+    let packed = compile(9, &[])?;
+    assert!(packed.contains("threads_per_threadgroup") && packed.contains("gi ^= swapBits"));
+    assert!(packed.contains("tid.xy = (tid.xy & ~7u)"));
+    for mask in [0, 8, 33] {
+        assert!(!compile(mask, &[])?.contains("swapBits"));
+    }
+    let local = [0x0200005f, 0x22072];
+    let buffer = [0x040000a2, 0x107000, 0, 12];
+    assert!(!compile(9, &local)?.contains("swapBits"));
+    assert!(!compile(9, &buffer)?.contains("swapBits"));
+    Ok(())
+}
+
+#[test]
 fn texture_loads_preserve_native_format_defaults() -> Result<()> {
     let mut body = [
         0x04001858, 0x107001, 5, 0x5555, // dcl_resource_texture2d t5

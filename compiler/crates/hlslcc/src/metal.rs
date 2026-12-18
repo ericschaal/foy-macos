@@ -1,6 +1,7 @@
 //! Lower the decoded SM5 program into Metal, tracking every temporary component.
 mod control;
 mod declarations;
+mod dispatch;
 mod ir;
 mod lookup;
 mod loops;
@@ -201,6 +202,7 @@ struct Emitter {
     group: u8,
     local: u8,
     group_index: bool,
+    branches_on_low_bit: bool,
     constants: BTreeMap<u32, u32>,
     textures: BTreeMap<String, Texture>,
     temps: Vec<[Option<Lane>; 4]>,

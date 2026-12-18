@@ -55,7 +55,7 @@ impl Emitter {
         Ok(remaining)
     }
 
-    fn definition(&self, lane: Lane) -> Option<&ValueKey> {
+    pub(super) fn definition(&self, lane: Lane) -> Option<&ValueKey> {
         let Lane::Value {
             base: Base::Result { id, .. },
             component: None,
@@ -135,6 +135,11 @@ impl Emitter {
                 ensure!(self.branches.len() < 64, "excessive nesting");
                 let source = self.source(test, &[0])?;
                 let cond = source.render(Uint)?;
+                if inst.opcode == If && self.group_index {
+                    self.branches_on_low_bit |= self
+                        .definition(source.values()[0])
+                        .is_some_and(dispatch::tests_low_bit);
+                }
                 let condition = if let [_, label] = ops {
                     ensure!(self.guarded.is_none(), "unproven switch initialization");
                     format!("{cond} == {}", self.read(label, &[0], Uint)?)

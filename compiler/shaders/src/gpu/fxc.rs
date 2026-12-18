@@ -112,6 +112,13 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
         return tools.check();
     }
     if run == Run::Readback {
+        for channels in [1, 2] {
+            compare(
+                &format!("MultiScaleVODownsample2-{}", channels - 1),
+                &format!("downsample clipped input {channels} channels"),
+                downsample(channels, 80, [77, 79]),
+            )?;
+        }
         for channels in [1, 2, 4] {
             compare(
                 "Texture3DLerp-1",

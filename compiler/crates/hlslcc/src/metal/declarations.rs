@@ -292,24 +292,6 @@ impl Emitter {
         Ok(())
     }
 
-    // Swapping dispatch IDs across groups requires independent threads.
-    fn can_tile_volume(&self) -> bool {
-        self.threads == Some([4; 3])
-            && self.grid == 7
-            && self.group == 0
-            && self.local == 0
-            && !self.group_index
-            && self.buffers.is_empty()
-            && self
-                .textures
-                .values()
-                .any(|t| t.access == Some(Access::Read))
-            && self
-                .textures
-                .values()
-                .all(|t| t.kind == "texture3d" && matches!(t.access, None | Some(Access::Read)))
-    }
-
     pub(super) fn finish(mut self) -> Result<Shader> {
         ensure!(
             self.stage != Stage::Compute || self.threads.is_some(),
@@ -469,17 +451,7 @@ inline T refinedRatio(T x, T d) {
         let mut body = std::mem::take(&mut self.prologue);
         std::mem::take(&mut self.body).render(&mut body)?;
         if self.stage == Stage::Compute {
-            let tile = if self.can_tile_volume() {
-                // This permutation is its own inverse. Only X and Z can leave the grid.
-                params.push("uint3 grid [[threads_per_grid]]".into());
-                concat!(
-                    "    const uint swapBits = ((tid.x >> 2u) ^ tid.z) & 3u;\n",
-                    "    const uint3 tiled = tid ^ uint3(swapBits << 2u, 0u, swapBits);\n",
-                    "    if (all(tiled.xz < grid.xz)) tid = tiled;\n",
-                )
-            } else {
-                ""
-            };
+            let tile = self.dispatch_layout(&mut params);
             let args = params.join(",\n    ");
             write!(
                 msl,
