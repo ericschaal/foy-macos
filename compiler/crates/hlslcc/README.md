@@ -7,8 +7,13 @@ covers buffer lengths, texture slots and the stage interface.
 
 The compiler emits MSL directly. HLSL source compilation, shader selection,
 pipeline linking and Metal execution live in the [shader library](../../shaders/).
-The Unity converter still uses the C++ worker. The standalone Rust ABI would
-need an adapter and independent player validation before that could change.
+[`translate_unity_graphics`](src/lib.rs) uses a separate [Unity stage
+interface](src/graphics/unity.rs) over the same typed operations. It packs
+vertex attributes in declaration order, splits shared register lanes by
+semantic and applies constant relocations before swizzling. The player
+also needs inline samplers, color target remapping and the point-size bit.
+The [hybrid converter](../cli/src/translation.rs) uses the C++ worker for
+device buffers, since Unity does not bind the standalone view-length array.
 
 ## Follow a shader
 
@@ -24,6 +29,10 @@ The [decoder](src/decode.rs) checks the re-encoded bytes. It recognizes
 empty modifiers and declared minimum precision at direct operands only.
 Labels sharing a switch body become one condition in the plan. A label
 after executable code without a terminating break or return still fails.
+[Table promotion](src/metal/tables.rs) runs before liveness. It can expose
+literal addresses in a small counted loop when the counter starts at zero,
+advances by one and has no other writes. Only tables whose references all
+resolve to declared rows become ordinary registers.
 
 The [driver](src/metal.rs) repeats lowering when a sample or derivative needs
 to move ahead of a divergent branch. Both runs share the frozen plan so

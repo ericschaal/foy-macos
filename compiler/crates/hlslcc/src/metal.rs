@@ -211,9 +211,29 @@ impl Emitter {
                 match row {
                     Imm32(row) => {
                         ensure!(*row < size, "undeclared cbuffer row");
+                        if let Some(target) = self
+                            .interface
+                            .unity
+                            .as_ref()
+                            .and_then(|u| u.layout.moves.get(&(*slot, *row, c)))
+                        {
+                            return Ok(Lane::Value {
+                                ty,
+                                base: Base::Constant(*slot, *target),
+                                component: Some(0),
+                            });
+                        }
                         Base::Constant(*slot, *row)
                     }
                     Relative(address) | RelativePlusImm(_, address) => {
+                        if op.reg_type == Reg::ConstantBuffer
+                            && let Some(u) = &self.interface.unity
+                        {
+                            ensure!(
+                                !u.layout.moves.keys().any(|(s, _, _)| s == slot),
+                                "dynamic indexing of relocated constants"
+                            );
+                        }
                         plain(address)?;
                         ensure!(
                             matches!(

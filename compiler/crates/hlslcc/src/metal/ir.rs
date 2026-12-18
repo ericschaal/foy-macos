@@ -5,7 +5,7 @@ pub(super) mod buffer;
 mod flow;
 mod inputs;
 mod march;
-pub(super) use flow::{Flow, Header, Mask, Predicate};
+pub(super) use flow::{Flow, Header, Mask, Predicate, ReturnValue};
 mod optimize;
 mod pair;
 pub(super) use pair::Pair;

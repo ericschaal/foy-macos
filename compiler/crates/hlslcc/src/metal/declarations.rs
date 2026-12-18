@@ -319,6 +319,21 @@ impl Emitter {
         self.body.check_final_liveness(&self.definitions)?;
         let mut bindings = BTreeMap::new();
         let mut params = Vec::new();
+        let unity = self.interface.unity.as_ref();
+        let point_size = self.interface.point_size(self.stage);
+        if let Some(u) = unity {
+            for (&(slot, row, lane), &target) in &u.layout.moves {
+                let size = self
+                    .constants
+                    .get_mut(&slot)
+                    .context("undeclared relocated buffer")?;
+                ensure!(
+                    row < 4096 && lane < 4 && target < 4096 && target != row,
+                    "invalid constant relocation"
+                );
+                *size = (*size).max(target + 1);
+            }
+        }
         for slot in self.constants.keys() {
             bindings.insert(format!("b{slot}"), *slot);
             params.push(format!(
@@ -362,13 +377,25 @@ impl Emitter {
             params.push(format!("device atomic_uint* {name} [[buffer({slot})]]"));
             bindings.insert(name, slot);
         }
-        for s in self.samplers.keys() {
-            bindings.insert(format!("s{s}"), *s);
-            params.push(format!("sampler s{s} [[sampler({s})]]"));
+        let mut sampler_slot = 0;
+        let mut comparison_samplers = Vec::new();
+        for (&s, &compare) in &self.samplers {
+            if unity.is_some_and(|u| u.layout.samplers.contains_key(&s)) {
+                continue;
+            }
+            let slot = if unity.is_some() { sampler_slot } else { s };
+            sampler_slot += 1;
+            if compare {
+                comparison_samplers.push(slot);
+            }
+            bindings.insert(format!("s{s}"), slot);
+            params.push(format!("sampler s{s} [[sampler({slot})]]"));
         }
         let mut atomic_textures = BTreeMap::new();
         let mut textures: Vec<_> = self.textures.iter().collect();
-        textures.sort_by_cached_key(|(key, _)| (key.read_only(), key.to_string()));
+        if unity.is_none() {
+            textures.sort_by_cached_key(|(key, _)| (key.read_only(), key.to_string()));
+        }
         for (slot, (name, tex)) in textures.into_iter().enumerate() {
             let (kind, access) = tex.declaration(!name.read_only())?;
             ensure!(slot < 128, "texture limit exceeded");
@@ -401,6 +428,9 @@ impl Emitter {
         let (attributes, targets) = self.interface.slots(self.stage);
         let mut msl = String::with_capacity(self.body.len() * 48 + 512);
         msl.push_str("#include <metal_stdlib>\nusing namespace metal;\n\n");
+        if let Some(u) = unity {
+            u.inline_samplers(&self.samplers, &mut msl)?;
+        }
         if self.body.uses(Op::Msad) {
             msl.push_str(
                 "template<typename T>
@@ -483,6 +513,7 @@ inline T refinedRatio(T x, T d) {
         }
         Ok(Shader {
             stage: self.stage,
+            point_size,
             constants: self
                 .constants
                 .into_iter()
@@ -490,11 +521,7 @@ inline T refinedRatio(T x, T d) {
                 .collect(),
             attributes,
             targets,
-            comparison_samplers: self
-                .samplers
-                .into_iter()
-                .filter_map(|(slot, compare)| compare.then_some(slot))
-                .collect(),
+            comparison_samplers,
             atomic_textures,
             strides,
             threads: self.threads,

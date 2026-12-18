@@ -78,12 +78,19 @@ impl Emitter {
                 {
                     self.divergent_return = true;
                 }
+                use ir::ReturnValue;
                 let output = if self.stage == Stage::Compute {
                     self.divergent_return = true;
-                    false
+                    ReturnValue::Void
                 } else {
                     self.interface.check_writes()?;
-                    self.interface.has_outputs()
+                    if self.stage == Stage::Vertex && self.interface.unity.is_some() {
+                        ReturnValue::PackedVertex
+                    } else if self.interface.has_outputs() {
+                        ReturnValue::Output
+                    } else {
+                        ReturnValue::Void
+                    }
                 };
                 self.body.flow(Flow::Return { guard, output });
                 Ok(())

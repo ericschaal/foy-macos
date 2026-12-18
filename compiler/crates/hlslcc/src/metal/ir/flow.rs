@@ -73,6 +73,13 @@ pub(in crate::metal) enum Header {
 }
 
 #[derive(Clone)]
+pub(in crate::metal) enum ReturnValue {
+    Void,
+    Output,
+    PackedVertex,
+}
+
+#[derive(Clone)]
 pub(in crate::metal) enum Flow {
     If(Predicate, Block, Option<Block>),
     Blend {
@@ -108,7 +115,7 @@ pub(in crate::metal) enum Flow {
     Continue,
     Return {
         guard: Option<Predicate>,
-        output: bool,
+        output: ReturnValue,
     },
     Discard {
         test: Predicate,
@@ -262,7 +269,11 @@ impl Flow {
                 if let Some(test) = guard {
                     write!(out, "if ({test}) ")?;
                 }
-                out.push_str(if *output { "return out;" } else { "return;" });
+                out.push_str(match output {
+                    ReturnValue::Void => "return;",
+                    ReturnValue::Output => "return out;",
+                    ReturnValue::PackedVertex => "return packVertex(out);",
+                });
             }
             Self::Discard { test, tail } => {
                 let guard = if *tail { "takeTail && " } else { "" };

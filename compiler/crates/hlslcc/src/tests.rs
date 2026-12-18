@@ -72,6 +72,81 @@ fn pixel_shader(body: &[u32]) -> Vec<u8> {
 }
 
 #[test]
+fn unity_attributes_follow_declarations_and_outputs_keep_packed_semantics() -> Result<()> {
+    let field = |name: &'static str, register, mask, system_value| SignatureElement {
+        semantic_name: name.into(),
+        semantic_index: 0,
+        system_value,
+        component_type: 3,
+        register,
+        mask,
+        rw_mask: 0,
+        stream: None,
+        min_precision: None,
+    };
+    let inputs = [field("TEXCOORD", 2, 3, 0), field("POSITION", 6, 15, 0)];
+    let outputs = [
+        field("SV_Position", 0, 15, 1),
+        field("TEXCOORD", 1, 3, 0),
+        field("COLOR", 1, 12, 0),
+    ];
+    #[rustfmt::skip]
+    let body = [
+        0x0300005f,0x1010f2,6, 0x0300005f,0x101032,2,
+        0x04000067,0x1020f2,0,1, 0x03000065,0x1020f2,1,
+        0x05000036,0x1020f2,0,0x101e46,6,
+        0x05000036,0x1020f2,1,0x101446,2,
+        0x0304003f,0x10100a,2,
+    ];
+    let bytes = dxbc::build_dxbc(&[
+        write_signature(*b"ISGN", &inputs),
+        write_signature(*b"OSGN", &outputs),
+        instructions(0x10050, &body),
+    ]);
+    let result =
+        translate_unity_graphics(&bytes, UnityLayout::default())?.context("missing shader")?;
+    assert_eq!(result.attributes, [("float4", 0), ("float2", 1)]);
+    assert!(result.msl.contains("v6_15 [[ attribute(0) ]]"));
+    assert!(result.msl.contains("float2 v1_3 [[ user(TEXCOORD0) ]]"));
+    assert!(result.msl.contains("float2 v1_12 [[ user(COLOR0) ]]"));
+    assert!(result.msl.contains("value.o1.xy, value.o1.zw"));
+    assert_eq!(result.msl.matches("return packVertex(out);").count(), 2);
+    Ok(())
+}
+
+#[test]
+fn unity_relocates_before_swizzling_and_rejects_dynamic_aliases() -> Result<()> {
+    let layout = || UnityLayout {
+        moves: [((0, 0, 2), 3)].into(),
+        ..Default::default()
+    };
+    let emit = |src: &[u32]| {
+        translate_unity_graphics(
+            &pixel_shader(
+                &[
+                    &[
+                        0x04000859, 0x208e46, 0, 1, 0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2,
+                        0,
+                    ][..],
+                    src,
+                ]
+                .concat(),
+            ),
+            layout(),
+        )
+    };
+    let result = emit(&[0x06000036, 0x1020f2, 0, 0x20802a, 0, 0])?.context("missing shader")?;
+    assert_eq!(result.constants[&0], 64);
+    assert!(result.msl.contains("float4(b0[3].x)"));
+    assert!(result.msl.contains("color(xlt_remap_o[0])"));
+    let error = emit(&[0x07000036, 0x1020f2, 0, 0x420802a, 0, 0x10100a, 0])
+        .err()
+        .context("accepted dynamically indexed relocation")?;
+    assert!(format!("{error:#}").contains("dynamic indexing of relocated constants"));
+    Ok(())
+}
+
+#[test]
 fn vertex_preserves_unwritten_user_varyings_without_relaxing_position() -> Result<()> {
     let field = |name: &'static str, register, system_value, rw_mask| SignatureElement {
         semantic_name: name.into(),

@@ -23,9 +23,19 @@ pub enum Stage {
 /// Metal vector type and slot in the stage interface.
 pub type Slot = (&'static str, u32);
 
+/// Graphics binding changes made by the Unity asset packer. Keys are DXBC
+/// registers. A relocated scalar occupies the x lane of its new row.
+#[derive(Clone, Default)]
+pub struct UnityLayout {
+    pub moves: BTreeMap<(u32, u32, u8), u32>,
+    pub samplers: BTreeMap<u32, u32>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Shader {
     pub stage: Stage,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub point_size: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     /// Logical DXBC threadgroup size. Multiply by dispatch counts for the full grid.
     pub threads: Option<[u32; 3]>,
@@ -56,8 +66,28 @@ pub struct Shader {
 
 /// Translate one DXBC stage. Unsupported instructions fail the whole translation.
 pub fn translate(bytes: &[u8]) -> Result<Shader> {
-    let (stage, program, interface) = decode::decode(bytes)?;
+    let (stage, program, interface) = decode::decode(bytes, None)?;
     metal::emit(stage, program, interface)
+}
+
+/// Emit Unity's named stage interfaces and resource slots. Device buffers
+/// need a view length table the Unity player does not bind.
+pub fn translate_unity_graphics(bytes: &[u8], layout: UnityLayout) -> Result<Option<Shader>> {
+    use dxbc::shex::InstructionKind as Kind;
+    let (stage, program, interface) = decode::decode(bytes, Some(layout))?;
+    anyhow::ensure!(stage != Stage::Compute, "expected a graphics program");
+    if program.instructions.iter().any(|i| {
+        matches!(
+            i.kind,
+            Kind::DclUavRaw { .. }
+                | Kind::DclUavStructured { .. }
+                | Kind::DclResourceRaw { .. }
+                | Kind::DclResourceStructured { .. }
+        )
+    }) {
+        return Ok(None);
+    }
+    metal::emit(stage, program, interface).map(Some)
 }
 
 #[cfg(test)]
