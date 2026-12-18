@@ -167,6 +167,7 @@ inputs. They never start a game. Run them from the compiler workspace.
 ```sh
 make test-player PLAYER_DATA="/path/to/SonsOfTheForest_Data"
 make test-pack PLAYER_PACK="/path/to/Survival Fountain of Youth.app/Contents/Resources/Data"
+make bench-islands PLAYER_DATA="/path/to/Survival Fountain of Youth_Data"
 ```
 
 `test-player` pins four DXBC digests from Windows build 20228174. It
@@ -188,6 +189,20 @@ camera transforms. Fast-math depth tests run twice because Metal shader
 validation can hide a rounding difference. Both runs keep API validation
 enabled. Run once per backend. Each pass must match the CPU reference for
 every attachment.
+
+`bench-islands` takes the **Windows** data directory from build 27436499.
+It translates four [pinned fragment shaders](src/gpu/player/islands.rs)
+with both backends. It runs nine 320 × 320 cases covering cubemap blur,
+ambient occlusion with and without sky, three terrain layer patterns and
+three grass masks. Mask percentages describe the input before filtering.
+
+The test enables Metal fast math for the fragments. It checks every RGBA32F
+word with shader validation on and off, rejects constant or nonfinite
+images, then checks again before timing on the same allocations. Each
+`GPU_RESULT` contains 21 paired ABBA/BAAB blocks after warmup. A negative
+percentage means less GPU time for Rust. Run on an idle GPU. This measures
+individual passes with synthetic inputs. Both backends could share a bug,
+so keep the independent CPU checks and island scene tests.
 
 ## Survey and compare
 

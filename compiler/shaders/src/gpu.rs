@@ -333,6 +333,17 @@ fn pair(
     key: &str,
     code: &[u8],
 ) -> Result<()> {
+    pair_shader(tools, dir, data, key, code, hlslcc::translate(code)?)
+}
+
+fn pair_shader(
+    tools: &unity_mac::Toolchain,
+    dir: &Path,
+    data: &mut Value,
+    key: &str,
+    code: &[u8],
+    rust: hlslcc::Shader,
+) -> Result<()> {
     use unity_shader_plan::{ComputeBinding, Job, Reflection, Stage};
     let (stage, expected) = match key {
         "vertex" => (Stage::Vertex, hlslcc::Stage::Vertex),
@@ -347,7 +358,6 @@ fn pair(
         samplers: vec![],
         instances: vec![],
     };
-    let rust = hlslcc::translate(code)?;
     ensure!(rust.stage == expected, "wrong shader stage");
     let cpp = unity_mac::translate_dxbc(tools, dir, &job, code)?;
     data["inputs"][key] = json!({"dxbc":job.bytecode, "rust":Digest::of(rust.msl.as_bytes()), "cpp":Digest::of(cpp.msl.as_bytes())});
@@ -392,7 +402,7 @@ fn measure(id: &str, mut data: Value, batch: usize) -> Result<Option<f64>> {
         .env("MTL_SHADER_VALIDATION", "0")
         .output()?;
     let log = String::from_utf8_lossy(&result.stderr);
-    if result.status.code() == Some(3) {
+    if result.status.code() == Some(3) && data["compareColor"] != true {
         eprintln!("{id} Rust matched CPU, C++ mismatch excluded from timing\n{log}");
         return Ok(None);
     }

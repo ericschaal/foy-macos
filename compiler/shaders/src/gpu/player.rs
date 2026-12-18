@@ -3,6 +3,8 @@
 use super::*;
 use unity_serialized::corpus::{self, Payload};
 
+mod islands;
+
 fn image(side: usize, layers: usize) -> Vec<u32> {
     (0..side * side * layers)
         .flat_map(|i| {

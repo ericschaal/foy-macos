@@ -103,7 +103,8 @@ static BOOL mismatch(NSError **error) {
     return NO;
 }
 
-static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resources, Encode *encode, NSError **error) {
+static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resources,
+                 NSData *__strong *pairColor, Encode *encode, NSError **error) {
     id<MTLDevice> device = queue.device;
     NSUInteger slices = [test[@"slices"] unsignedIntegerValue];
     NSUInteger side = [test[@"side"] unsignedIntegerValue] ?: 8;
@@ -235,6 +236,8 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
         MTLSamplerDescriptor *s = [MTLSamplerDescriptor new];
         if ([test[@"comparison"] containsObject:@(i)]) s.compareFunction = MTLCompareFunctionLess;
         if ([test[@"mipSamplers"] containsObject:@(i)]) s.mipFilter = MTLSamplerMipFilterNearest;
+        if ([test[@"linearSamplers"] containsObject:@(i)]) s.minFilter = s.magFilter = MTLSamplerMinMagFilterLinear;
+        if ([test[@"repeatSamplers"] containsObject:@(i)]) s.sAddressMode = s.tAddressMode = MTLSamplerAddressModeRepeat;
         [samplers addObject:[device newSamplerStateWithDescriptor:s]];
     }
     BOOL quad = [test[@"quad"] boolValue];
@@ -286,7 +289,22 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     NSMutableData *readback = [NSMutableData dataWithLength:side*side*channels*4];
     [output getBytes:readback.mutableBytes bytesPerRow:side*channels*4 fromRegion:MTLRegionMake2D(0,0,side,side) mipmapLevel:0];
     const uint32_t *pixels = readback.bytes;
-    NSData *expected = words(test[@"expected"]);
+    // Local player comparisons require a finite, nonconstant image before timing.
+    if (pairColor) {
+        if (hasDepth || sameColor || format != MTLPixelFormatRGBA32Float) return NO;
+        if (!*pairColor) {
+            const float *rgba = readback.bytes;
+            BOOL varied = NO;
+            for (NSUInteger i = 0; i < side*side*4; ++i) {
+                if (!isfinite(rgba[i])) return NO;
+                if (rgba[i] != rgba[i % 4]) varied = YES;
+            }
+            if (!varied) return NO;
+            *pairColor = readback;
+            return YES;
+        }
+    }
+    NSData *expected = pairColor ? *pairColor : words(test[@"expected"]);
     if (expected.length != readback.length) return NO;
     if (sameColor) {
         NSMutableData *second = [NSMutableData dataWithLength:readback.length];
@@ -490,6 +508,9 @@ int main(int argc, const char **argv) {
         NSDictionary *test = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:&error] : nil;
         id<MTLCommandQueue> queue = [MTLCreateSystemDefaultDevice() newCommandQueue];
         if (!queue || !test) return 1;
+        BOOL compareColor = [test[@"compareColor"] boolValue];
+        if (compareColor && (!test[@"reference"] || test[@"expected"] || test[@"kernel"])) return 2;
+        NSData *pairColor = nil;
         Encode encode[2] = {nil, nil};
         Resources *resources = [NSMutableDictionary dictionary];
         NSMutableArray *shapes = [NSMutableArray array];
@@ -510,7 +531,8 @@ int main(int argc, const char **argv) {
                 }
             }
             Encode work = nil;
-            if (!(job[@"kernel"] ? dispatch(queue, job, resources, shapes, &work, &error) : draw(queue, job, resources, &work, &error))) {
+            if (!(job[@"kernel"] ? dispatch(queue, job, resources, shapes, &work, &error)
+                                 : draw(queue, job, resources, compareColor ? &pairColor : NULL, &work, &error))) {
                 if ([error.domain isEqual:@"ThreadgroupSize"]) return 4;
                 NSLog(@"%@ readback failed on %@: %@", i ? @"C++" : @"Rust", queue.device.name, error);
                 if (i && [error.domain isEqual:@"ReadbackMismatch"]) return 3;
