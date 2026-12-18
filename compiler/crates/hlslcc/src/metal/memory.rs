@@ -41,7 +41,6 @@ impl Emitter {
             .context("no uniform dominator")?;
         let start = self.branches[depth].start;
         let mut work = self.source(coords, &[0, 1, 2][..dim])?.values().to_vec();
-        let mut definitions = None;
         while let Some(lane) = work.pop() {
             let Lane::Value { base, .. } = lane else {
                 continue;
@@ -54,24 +53,7 @@ impl Emitter {
                     if id < start || self.promote.insert(id, depth).is_some() {
                         continue;
                     }
-                    if let Some(inputs) = self.movable_inputs.get(&id) {
-                        work.extend_from_slice(inputs);
-                        continue;
-                    }
-                    let by_id = definitions.get_or_insert_with(|| {
-                        self.pure
-                            .iter()
-                            .map(|(key, &(i, _))| (i, key))
-                            .collect::<HashMap<_, _>>()
-                    });
-                    let key = by_id
-                        .get(&id)
-                        .context("gradient depends on branch-local read")?;
-                    work.extend(
-                        key.args
-                            .iter()
-                            .flat_map(|source| source.values().iter().copied()),
-                    );
+                    self.definitions.extend_inputs(id, &mut work)?;
                 }
                 _ => bail!("gradient depends on unproven value"),
             }
@@ -511,7 +493,7 @@ impl Emitter {
                 && self.stage == Stage::Fragment
                 && !self.derivatives_allowed()
             {
-                self.movable_inputs.insert(id, input.values().to_vec());
+                self.definitions.immutable_read(id, input.values().to_vec());
             }
             let ty = Uint.vector(width);
             let mut fields = Vec::new();
@@ -650,7 +632,7 @@ impl Emitter {
                             .values()
                             .to_vec();
                         inputs.extend(level.values());
-                        self.movable_inputs.insert(id, inputs);
+                        self.definitions.immutable_read(id, inputs);
                     }
                 }
                 (SampleB, [bias]) => write!(uv, ", bias({})", self.read(bias, &[0], Float)?)?,

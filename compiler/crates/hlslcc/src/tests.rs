@@ -119,6 +119,33 @@ fn fragment_derivatives_require_uniform_control() -> Result<()> {
 }
 
 #[test]
+fn gradient_dependencies_survive_a_nested_join_but_cannot_cross_a_phi() -> Result<()> {
+    let before = [
+        0x0300005a, 0x106000, 0, // s0
+        0x04001858, 0x107000, 0, 0x5555, // t0
+        0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x02000068, 1, 0x0304001f, 0x10100a,
+        0, // if_nz v0.x
+        0x07000000, 0x100032, 0, 0x101046, 0, 0x101046, 0, // r0.xy = v0.xy + v0.xy
+        0x0304001f, 0x10101a, 0, // if_nz v0.y
+    ];
+    let after = [
+        0x01000015, 0x09000045, 0x1000f2, 0, 0x100046, 0, 0x107e46, 0, 0x106000,
+        0, // sample t0 at r0.xy
+        0x01000012, 0x05000036, 0x1000f2, 0, 0x4001, 0, 0x01000015, 0x05000036, 0x1020f2, 0,
+        0x100e46, 0,
+    ];
+    let emit = |nested: &[u32]| translate(&pixel_shader(&[&before[..], nested, &after].concat()));
+    let code = emit(&[])?.msl;
+    let (entry, branch) = code.split_once("if (").context("missing varying branch")?;
+    assert!(entry.contains(" + ") && entry.contains("dfdx(") && entry.contains("dfdy("));
+    assert!(branch.contains(".sample(") && branch.contains("gradient2d("));
+    let overwrite = [0x05000036, 0x100012, 0, 0x4001, 0];
+    let error = emit(&overwrite).err().context("hoisted a varying merge")?;
+    assert!(format!("{error:#}").contains("gradient depends on unproven value"));
+    Ok(())
+}
+
+#[test]
 fn uniform_choices_sink_only_exclusive_arithmetic() -> Result<()> {
     let mut body = [
         0x04000059, 0x208e46, 0, 1, // b0

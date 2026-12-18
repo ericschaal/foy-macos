@@ -3,17 +3,16 @@
 use super::*;
 
 impl Block {
-    pub(in crate::metal) fn optimize(&mut self, plan: &plan::Plan, live: &mut Live) {
-        match plan.stage {
+    pub(in crate::metal) fn optimize(&mut self, stage: Stage, defs: &Definitions, live: &mut Live) {
+        match stage {
             Stage::Compute => {
-                let defs = self.definitions(plan.body.len());
-                self.fold_lookups(&defs);
-                self.refine_division(Some(&defs));
+                self.fold_lookups(defs);
+                self.refine_division(Some(defs));
             }
             Stage::Fragment => self.refine_division(None),
             Stage::Vertex => (),
         }
-        if plan.stage == Stage::Fragment && self.uses(Op::Movc) {
+        if stage == Stage::Fragment && self.uses(Op::Movc) {
             self.eliminate_dead(&mut live.clone());
             self.sink_uniform_choices(live);
         } else {
@@ -22,22 +21,7 @@ impl Block {
     }
 
     // Both passes need only the original casts and roots. Neither rewrites those.
-    fn definitions(&self, len: usize) -> Vec<Option<Rc<ValueKey>>> {
-        let mut defs = vec![None; len];
-        for line in &self.0 {
-            if let Statement::Define {
-                id,
-                rhs: Expression::Arithmetic { key, .. },
-                ..
-            } = &line.statement
-            {
-                defs[*id as usize] = Some(key.clone());
-            }
-        }
-        defs
-    }
-
-    fn fold_lookups(&mut self, defs: &[Option<Rc<ValueKey>>]) {
+    fn fold_lookups(&mut self, defs: &Definitions) {
         let mut tables = lookup::Lookups::default();
         for line in &mut self.0 {
             let Statement::Define {
@@ -59,7 +43,7 @@ impl Block {
         }
     }
 
-    fn refine_division(&mut self, compute: Option<&[Option<Rc<ValueKey>>]>) {
+    fn refine_division(&mut self, compute: Option<&Definitions>) {
         for line in &mut self.0 {
             let Statement::Define { rhs, .. } = &mut line.statement else {
                 continue;
@@ -113,12 +97,12 @@ impl Block {
 
 // Integer casts bound every nonzero magnitude to [1, 2^32]. Only a broadcast
 // unsigned divisor guarantees a positive zero for the zero-scale case.
-fn integer_ratio(defs: &[Option<Rc<ValueKey>>], x: &Source, d: &Source) -> bool {
+fn integer_ratio(defs: &Definitions, x: &Source, d: &Source) -> bool {
     let cast = |lane: &Lane| match lane {
         Lane::Value {
             base: Base::Result { id, .. },
             ..
-        } => defs[*id as usize].as_ref().map(|k| Op::from_u32(k.opcode)),
+        } => defs.arithmetic(*id).map(|k| Op::from_u32(k.opcode)),
         _ => None,
     };
     let divisor = &d.values()[0];

@@ -55,23 +55,10 @@ impl Emitter {
         Ok(remaining)
     }
 
-    pub(super) fn definition(&self, lane: Lane) -> Option<&ValueKey> {
-        let Lane::Value {
-            base: Base::Result { id, .. },
-            component: None,
-            ..
-        } = lane
-        else {
-            return None;
-        };
-        self.pure
-            .iter()
-            .find_map(|(k, &(n, _))| (n == id).then_some(k.as_ref()))
-    }
-
     fn opposite(&self, a: Lane, b: Lane) -> bool {
         use Op::*;
-        let (Some(a_def), Some(b_def)) = (self.definition(a), self.definition(b)) else {
+        let (Some(a_def), Some(b_def)) = (self.definitions.scalar(a), self.definitions.scalar(b))
+        else {
             return false;
         };
         let (left, right) = (Op::from_u32(a_def.opcode), Op::from_u32(b_def.opcode));
@@ -137,7 +124,8 @@ impl Emitter {
                 let cond = source.render(Uint)?;
                 if inst.opcode == If && self.group_index {
                     self.branches_on_low_bit |= self
-                        .definition(source.values()[0])
+                        .definitions
+                        .scalar(source.values()[0])
                         .is_some_and(dispatch::tests_low_bit);
                 }
                 let condition = if let [_, label] = ops {
@@ -190,7 +178,7 @@ impl Emitter {
                     self.temps[r][c] = old;
                 }
                 branch.then_arm = Some((std::mem::take(&mut self.body), values));
-                self.pure.clear();
+                self.available.clear();
                 self.indexed.clear();
                 Ok(())
             }
@@ -201,7 +189,7 @@ impl Emitter {
 
     pub(super) fn merge(&mut self, join: &crate::liveness::Join) -> Result<()> {
         self.guarded = None;
-        self.pure.clear();
+        self.available.clear();
         self.indexed.clear();
         let branch = self.branches.pop().context("unexpected endif")?;
         self.interface.merge_writes(

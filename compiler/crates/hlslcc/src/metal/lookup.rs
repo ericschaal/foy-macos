@@ -27,7 +27,7 @@ fn root_threshold(scale: f32, cutoff: f32) -> Option<u32> {
     Some(hi)
 }
 
-fn scaled_root(defs: &[Option<Rc<ValueKey>>], index: Lane) -> Option<(Lane, f32)> {
+fn scaled_root(defs: &Definitions, index: Lane) -> Option<(Lane, f32)> {
     let operands = |lane, op: Op| {
         let Lane::Value {
             base: Base::Result { id, .. },
@@ -37,7 +37,7 @@ fn scaled_root(defs: &[Option<Rc<ValueKey>>], index: Lane) -> Option<(Lane, f32)
         else {
             return None;
         };
-        let key = defs[id as usize].as_ref()?;
+        let key = defs.arithmetic(id)?;
         (key.opcode == op.to_u32()
             && !key.saturate
             && key.args.iter().all(|arg| !arg.abs && !arg.negate))
@@ -116,13 +116,7 @@ impl Lookup {
 pub(super) struct Lookups(HashMap<(u32, usize), Lookup>);
 
 impl Lookups {
-    pub(super) fn seed(
-        &mut self,
-        id: u32,
-        src: &Source,
-        caps: &[Lane],
-        defs: &[Option<Rc<ValueKey>>],
-    ) {
+    pub(super) fn seed(&mut self, id: u32, src: &Source, caps: &[Lane], defs: &Definitions) {
         if src.abs || src.negate {
             return;
         }

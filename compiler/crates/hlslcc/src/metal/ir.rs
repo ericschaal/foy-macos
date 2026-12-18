@@ -86,6 +86,60 @@ impl Expression {
     }
 }
 
+// The original definition survives scope exits. Reusing an expression at a
+// new instruction is a separate, stricter question handled by value numbering.
+#[derive(Clone)]
+enum Definition {
+    Pure(Expression),
+    Read(Box<[Lane]>),
+}
+
+#[derive(Default)]
+pub(super) struct Definitions(Vec<Option<Definition>>);
+
+impl Definitions {
+    pub(super) fn new(count: usize) -> Self {
+        Self(vec![None; count])
+    }
+
+    pub(super) fn define(&mut self, id: u32, expr: &Expression) {
+        self.0[id as usize] = Some(Definition::Pure(expr.clone()));
+    }
+
+    pub(super) fn immutable_read(&mut self, id: u32, inputs: Vec<Lane>) {
+        self.0[id as usize] = Some(Definition::Read(inputs.into_boxed_slice()));
+    }
+
+    pub(super) fn arithmetic(&self, id: u32) -> Option<&ValueKey> {
+        match self.0[id as usize].as_ref()? {
+            Definition::Pure(Expression::Arithmetic { key, .. }) => Some(key),
+            _ => None,
+        }
+    }
+
+    pub(super) fn scalar(&self, lane: Lane) -> Option<&ValueKey> {
+        match lane {
+            Lane::Value {
+                base: Base::Result { id, .. },
+                component: None,
+                ..
+            } => self.arithmetic(id),
+            _ => None,
+        }
+    }
+
+    pub(super) fn extend_inputs(&self, id: u32, work: &mut Vec<Lane>) -> Result<()> {
+        match self.0[id as usize]
+            .as_ref()
+            .context("gradient depends on branch-local read")?
+        {
+            Definition::Read(inputs) => work.extend_from_slice(inputs),
+            Definition::Pure(rhs) => rhs.visit_inputs(|args| work.extend_from_slice(args)),
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 enum Statement {
     Effect(String),

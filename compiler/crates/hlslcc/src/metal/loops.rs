@@ -329,7 +329,8 @@ impl Emitter {
                     && let Some(range) = scope.range
                     && id == range.counter
                     && self
-                        .definition(value)
+                        .definitions
+                        .scalar(value)
                         .is_some_and(|key| range.increments_by_one(key))
                 {
                     version = Some(range);
@@ -392,7 +393,7 @@ impl Emitter {
         } else {
             // An earlier exit can bypass writes within the loop.
             self.interface.written = scope.written;
-            self.pure.clear();
+            self.available.clear();
             self.indexed.clear();
             if let Some(name) = &scope.active {
                 if scope.guarded && scope.needs_uniform_flow {

@@ -8,7 +8,7 @@ mod loops;
 mod memory;
 mod plan;
 
-use ir::{Block, Expression, Live};
+use ir::{Block, Definitions, Expression, Live};
 use std::rc::Rc;
 
 use crate::{
@@ -233,8 +233,8 @@ struct Emitter {
     prologue: String,
     body: Block,
     live: Live,
-    pure: BTreeMap<Rc<ValueKey>, (u32, Type)>,
-    movable_inputs: HashMap<u32, Vec<Lane>>,
+    available: BTreeMap<Rc<ValueKey>, (u32, Type)>,
+    definitions: Definitions,
     promote: BTreeMap<u32, usize>,
     tables: BTreeMap<u32, Table>,
     immediate: Vec<[u32; 4]>,
@@ -513,6 +513,7 @@ impl Emitter {
     }
 
     fn define(&mut self, id: u32, ty: Type, width: usize, rhs: Expression) {
+        self.definitions.define(id, &rhs);
         let (block, indent) = self.destination(id);
         block.define(indent, id, ty, width, rhs);
     }
@@ -555,9 +556,6 @@ impl Emitter {
         }
         let src = self.alu_source(src, lanes)?;
         let uniform = src.values().iter().all(Lane::uniform);
-        if self.stage == Stage::Fragment && !self.derivatives_allowed() {
-            self.movable_inputs.insert(id, src.values().to_vec());
-        }
         self.define(
             id,
             Uint,
@@ -875,7 +873,7 @@ impl Emitter {
             .args
             .iter()
             .all(|s| s.values().iter().all(Lane::uniform));
-        let (id, ty) = match self.pure.entry(Rc::new(key)) {
+        let (id, ty) = match self.available.entry(Rc::new(key)) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
                 let ty = arithmetic(opcode, &entry.key().args, width, None)?;
@@ -929,7 +927,9 @@ pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shad
     if !emitter.promote.is_empty() {
         emitter = lower(&plan, interface, emitter.promote)?;
     }
-    emitter.body.optimize(&plan, &mut emitter.live);
+    emitter
+        .body
+        .optimize(stage, &emitter.definitions, &mut emitter.live);
     emitter.finish()
 }
 
@@ -943,6 +943,7 @@ fn lower(
         stage: plan.stage,
         interface,
         promote,
+        definitions: Definitions::new(body.len()),
         live: Live::new(body.len()),
         ..Default::default()
     };
