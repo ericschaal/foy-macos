@@ -171,6 +171,17 @@ enum Statement {
 }
 
 impl Statement {
+    fn expression(&self) -> Option<&Expression> {
+        match self {
+            Self::Define { rhs, .. } => Some(rhs),
+            Self::Flow(flow) => match flow.as_ref() {
+                Flow::Set { rhs, .. } => Some(rhs),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn children_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Block> {
         let blocks = match self {
             Self::Flow(flow) => match flow.as_mut() {
@@ -234,31 +245,40 @@ impl Block {
         self.0.push(Statement::Define { id, ty, width, rhs });
     }
 
-    fn any(&self, test: &impl Fn(&Expression) -> bool) -> bool {
-        self.0.iter().any(|s| match s {
-            Statement::Define { rhs, .. } => test(rhs),
-            Statement::Flow(flow) => match flow.as_ref() {
+    fn any(&self, test: &impl Fn(&Statement) -> bool) -> bool {
+        self.0.iter().any(|s| {
+            if test(s) {
+                return true;
+            }
+            let Statement::Flow(flow) = s else {
+                return false;
+            };
+            match flow.as_ref() {
                 Flow::If(_, yes, no) => yes.any(test) || no.as_ref().is_some_and(|b| b.any(test)),
                 Flow::Tail {
                     sample, fallback, ..
                 } => sample.any(test) || fallback.any(test),
                 Flow::Loop(_, body) | Flow::Blend { body, .. } => body.any(test),
-                Flow::Set { rhs, .. } => test(rhs),
                 Flow::March(m) => m.check.any(test) || m.step.any(test) || m.shade.any(test),
                 _ => false,
-            },
-            _ => false,
+            }
         })
+    }
+
+    pub(super) fn has_barrier(&self) -> bool {
+        self.any(
+            &|s| matches!(s, Statement::Buffer(op) if matches!(op.as_ref(), BufferOp::Barrier(_))),
+        )
     }
 
     pub(super) fn uses(&self, opcode: Op) -> bool {
         self.any(
-            &|rhs| matches!(rhs, Expression::Arithmetic {key, ..} if key.opcode == opcode.to_u32()),
+            &|s| matches!(s.expression(), Some(Expression::Arithmetic {key, ..}) if key.opcode == opcode.to_u32()),
         )
     }
 
     pub(super) fn uses_ratio(&self) -> bool {
-        self.any(&|rhs| matches!(rhs, Expression::Ratio { .. }))
+        self.any(&|s| matches!(s.expression(), Some(Expression::Ratio { .. })))
     }
 
     pub(super) fn render(&self, out: &mut String) -> Result<()> {

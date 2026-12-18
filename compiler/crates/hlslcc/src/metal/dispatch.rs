@@ -40,6 +40,7 @@ impl Emitter {
                 .textures
                 .values()
                 .any(|t| !matches!(t.access, None | Some(Access::Read)))
+            || self.body.has_barrier()
         {
             return Layout::Linear;
         }

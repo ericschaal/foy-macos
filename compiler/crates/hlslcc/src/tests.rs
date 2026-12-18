@@ -895,7 +895,15 @@ fn pointwise_volume_layout_keeps_the_logical_dispatch_contract() -> Result<()> {
     for input in [0x21072, 0x22072, 0x24012] {
         assert_eq!(emit(&[0x0200005f, input], &body)?.metal_threads, None);
     }
-    assert_eq!(emit(&[0x010048be], &body)?.metal_threads, None);
+    for sync in [
+        &[0x010048be][..],
+        &[0x0304001f, 0x4001, 1, 0x010048be, 0x01000015], // if_nz 1, sync, endif
+    ] {
+        let synchronized = emit(sync, &body)?;
+        assert_eq!(synchronized.metal_threads, None);
+        assert!(synchronized.msl.contains("threadgroup_barrier"));
+        assert!(!synchronized.msl.contains("threads_per_grid"));
+    }
     for index in [3, 19] {
         let mut swizzled = body;
         swizzled[index] = 0x20216; // tid.yxz
@@ -928,6 +936,7 @@ fn regroup_only_independent_texture_threads_with_a_divergent_mask() -> Result<()
     let buffer = [0x040000a2, 0x107000, 0, 12];
     assert!(!compile(9, &local)?.contains("swapBits"));
     assert!(!compile(9, &buffer)?.contains("swapBits"));
+    assert!(!compile(9, &[0x010048be])?.contains("swapBits"));
     Ok(())
 }
 
