@@ -410,9 +410,72 @@ fn texture_atomics() -> Result<()> {
     Ok(())
 }
 
+fn structured_buffers() -> Result<()> {
+    let kernel = |ops: &[u32]| hlslcc::translate(&dxbc::build_dxbc(&[program(0x50050, ops)]));
+    // Load the same fields through a cached SRV record and a flat UAV.
+    // Row six exists in the allocation but is outside both views.
+    #[rustfmt::skip]
+    let load = kernel(&[
+        0x040000a2,0x107000,0,16, 0x040000a2,0x107000,1,4,
+        0x0400009e,0x11e000,0,16, 0x0400009e,0x11e000,2,16,
+        0x0200005f,0x20012, 0x02000068,2, 0x0400009b,7,1,1,
+        0x080000a7,0x100012,1,0x2000a,0x4001,0,0x107006,1,
+        0x080000a7,0x100032,0,0x2000a,0x10000a,1,0x107016,0,
+        0x080000a7,0x1000c2,0,0x2000a,0x10000a,1,0x11e406,0,
+        0x080000a8,0x11e0f2,2,0x2000a,0x4001,0,0x100e46,0,
+        0x0100003e,
+    ])?;
+    let mut expected = [0; 28];
+    expected[..12].copy_from_slice(&[2, 1, 101, 102, 7, 6, 106, 107, 12, 11, 111, 112]);
+    verify(
+        "Dynamic structured fields and view limits",
+        &json!({
+            "kernel":load, "groups":[1,1,1], "records":{
+                "t0":{"bytes":96,"data":(1..=28).collect::<Vec<_>>()},
+                "u0":{"bytes":96,"data":(101..=128).collect::<Vec<_>>()},
+                "t1":{"bytes":28,"data":[0,4,8,12,2,u32::MAX-3,0]},
+                "u2":{"bytes":112,"data":vec![SENTINEL;28],"expected":expected}
+            }
+        }),
+    )?;
+    // Thread order is unspecified. Writing the returned index to its own
+    // record makes duplicates, skipped records and off-by-one errors visible.
+    for (op, start, end, n) in [
+        (0x050000b2, 2, 10, 8),
+        (0x050000b3, 10, 2, 8),
+        (0x050000b2, u32::MAX, 0, 1),
+        (0x050000b3, 0, u32::MAX, 1),
+    ] {
+        #[rustfmt::skip]
+        let counter = kernel(&[
+            0x0400009e,0x11e000,1,4, 0x02000068,1, 0x0400009b,n,1,1,
+            op,0x100012,0,0x11e000,1,
+            0x090000a8,0x11e012,1,0x10000a,0,0x4001,0,0x10000a,0,
+            0x0100003e,
+        ])?;
+        let mut expected = [SENTINEL; 12];
+        if n == 8 {
+            for i in 2..10 {
+                expected[i as usize] = i;
+            }
+        }
+        verify(
+            &format!("UAV counter {start} to {end}"),
+            &json!({
+               "kernel":counter,"groups":[1,1,1],"records":{
+                  "u1":{"bytes":48,"data":vec![SENTINEL;12],"expected":expected},
+                  "u1_counter":{"bytes":4,"data":[start,SENTINEL],"expected":[end,SENTINEL]}
+               }
+            }),
+        )?;
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires the vkd3d 1.19 source tree and Metal"]
 fn conformance() -> Result<()> {
+    structured_buffers()?;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.build/vkd3d-1.19/tests/d3d12.c");
     // The pinned file lets us identify each embedded DWORD array by source line.
     ensure!(

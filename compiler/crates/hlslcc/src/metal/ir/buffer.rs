@@ -71,7 +71,7 @@ impl Offset {
         let limit = buffer
             .stride
             .checked_sub(4 * count)
-            .context("store crosses record")?
+            .context("access crosses record")?
             + 4;
         Ok(Self::Bytes { value, limit })
     }
@@ -117,6 +117,11 @@ pub(in crate::metal) enum BufferOp {
         atomic: bool,
     },
     Barrier(Fence),
+    Counter {
+        id: u32,
+        view: View,
+        consume: bool,
+    },
     Indexed {
         base: Base,
         array: Array,
@@ -132,9 +137,7 @@ pub(in crate::metal) enum BufferOp {
     },
     Load {
         id: u32,
-        view: View,
-        buffer: Buffer,
-        index: Lane,
+        address: Address,
         fields: Box<[u32]>,
         row: Option<Base>,
     },
@@ -161,6 +164,18 @@ impl BufferOp {
             } => {
                 let ty = if atomic { "atomic_uint" } else { "uint" };
                 write!(out, "threadgroup {ty} g{slot}[{words}];")?;
+            }
+            Self::Counter { id, view, consume } => {
+                // Allocate returns the old count. Consume returns the decremented count.
+                let (op, adjust) = if consume {
+                    ("sub", " - 1u")
+                } else {
+                    ("add", "")
+                };
+                write!(
+                    out,
+                    "const uint v{id} = atomic_fetch_{op}_explicit({view}_counter, 1u, memory_order_relaxed){adjust};"
+                )?;
             }
             Self::Barrier(fence) => {
                 let flags = match fence {
@@ -198,35 +213,44 @@ impl BufferOp {
             }
             Self::Load {
                 id,
-                view,
-                buffer,
-                index,
+                address,
                 ref fields,
                 row,
             } => {
-                let index = expression(&[index], Uint);
+                let Address {
+                    view,
+                    buffer,
+                    index,
+                    offset,
+                } = address;
                 let ty = Uint.vector(fields.len());
-                let stride = buffer.stride / 4;
-                let guarded = stride != 0 && row.is_none();
+                let guarded = !matches!(offset, Offset::Raw)
+                    && (row.is_none() || matches!(offset, Offset::Bytes { .. }));
+                let (guard, base) = address.guarded_word();
+                let start = if let Offset::Words(n) = offset { n } else { 0 };
                 write!(out, "const {ty} v{id} = ")?;
                 if guarded {
-                    write!(out, "{index} < {} ? ", buffer.element_count())?;
+                    write!(out, "{guard} ? ")?;
                 }
                 write!(out, "{ty}(")?;
                 for (i, field) in fields.iter().enumerate() {
                     if i != 0 {
                         out.push_str(", ");
                     }
+                    let field = start + field;
                     if let Some(row) = row {
-                        write!(out, "{row}[{field}u]")?;
-                    } else if stride == 0 {
+                        if let Offset::Bytes { value, .. } = offset {
+                            write!(out, "{row}[{} / 4u + {field}u]", expression(&[value], Uint))?;
+                        } else {
+                            write!(out, "{row}[{field}u]")?;
+                        }
+                    } else if matches!(offset, Offset::Raw) {
+                        let index = expression(&[index], Uint);
                         let word = format!("({index} / 4u + {field}u)");
                         let value = buffer.read(format!("{view}[{word}]"));
                         write!(out, "{word} < {} / 4u ? {value} : 0u", buffer.bytes())?;
                     } else {
-                        out.push_str(
-                            &buffer.read(format!("{view}[{index} * {stride}u + {field}u]")),
-                        );
+                        out.push_str(&buffer.read(format!("{view}[{base} + {field}u]")));
                     }
                 }
                 out.push(')');

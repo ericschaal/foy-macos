@@ -93,7 +93,9 @@ with the FXC tests.
 `make test-bytecode` separately reads the pinned vkd3d 1.19
 `tests/d3d12.c` from the local source tree below. It checks the file hash,
 extracts independent SM4 and SM5 bytecode, checks each accepted program
-on Metal and runs 27 GPU readbacks. No HLSL frontend runs in this test.
+on Metal and runs 27 GPU readbacks. Five synthetic checks exercise
+runtime field offsets, contended append and consume counters and
+32-bit wraparound. No HLSL frontend runs in this test.
 
 `make test-texture-atomics` runs four additional compute readbacks on
 [Apple family 6 or later](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf)
@@ -347,7 +349,10 @@ binding contract is independent of the Unity player ABI.
   Buffer slots 14 through 28 hold the views. When `sizes` appears in the
   binding map, bind 29 unsigned 32-bit view lengths at buffer 29. Index the
   array by Metal buffer slot. Lengths are bytes and must fit the backing
-  allocations. Slot 30 remains available for vertex data.
+  allocations. An append or consume view `uN` needs a separate four-byte
+  counter buffer at `bindings["uN_counter"]`. Initialize it to the desired
+  count and preserve it across dispatches. Slot 30 remains available for
+  vertex data.
 * Vertex attributes, varyings and color targets follow D3D register packing.
   Bind the reported types and slots in `attributes` and `targets`. The linker
   assumes matching varying registers across the two stages.

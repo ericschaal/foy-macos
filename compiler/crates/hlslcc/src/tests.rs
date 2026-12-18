@@ -1043,6 +1043,78 @@ fn corrected_quotients_near_binary32_midpoints() {
 }
 
 #[test]
+fn dynamic_load_checks_the_last_swizzled_field_in_both_buffer_layouts() -> Result<()> {
+    let emit = |decl, view, stride| {
+        translate(&shader(
+            &[
+                DECL,
+                &[
+                    decl,
+                    view,
+                    0,
+                    stride,
+                    0x070000a7,
+                    0x100012,
+                    0,
+                    0x2000a,
+                    0x2001a,
+                    view | 0x26,
+                    0,
+                ],
+            ]
+            .concat(),
+        ))
+    };
+    for (decl, view) in [(0x040000a2, 0x107000), (0x0400009e, 0x11e000)] {
+        let msl = emit(decl, view, 16)?.msl;
+        assert!(msl.contains("tid.y < 8u && (tid.y & 3u) == 0u"));
+        assert!(msl.contains("tid.y / 4u + 2u]"));
+        assert!(emit(decl, view, 8).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn structured_counters_get_distinct_bindings_and_require_a_scalar_result() -> Result<()> {
+    let emit = |decl, dst| {
+        translate(&shader(
+            &[
+                DECL,
+                &[
+                    decl, 0x11e000, 1, 16, 0x0400009e, 0x11e000, 4, 4, 0x050000b2, dst, 0,
+                    0x11e000, 1, 0x050000b3, 0x100022, 0, 0x11e000, 4,
+                ],
+            ]
+            .concat(),
+        ))
+    };
+    let result = emit(0x0480009e, 0x100012)?;
+    for (slot, key) in ["u1", "u4", "u1_counter", "u4_counter"]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(result.bindings[key], slot as u32 + 14);
+    }
+    assert!(
+        result
+            .msl
+            .contains("atomic_fetch_add_explicit(u1_counter, 1u, memory_order_relaxed);")
+    );
+    assert!(
+        result
+            .msl
+            .contains("atomic_fetch_sub_explicit(u4_counter, 1u, memory_order_relaxed) - 1u;")
+    );
+    assert!(emit(0x0400009e, 0x100032).is_err());
+    assert!(emit(0x040000a2, 0x100012).is_err());
+    let raw = [
+        0x0300009d, 0x11e000, 0, 0x050000b2, 0x100012, 0, 0x11e000, 0,
+    ];
+    assert!(translate(&shader(&[DECL, &raw].concat())).is_err());
+    Ok(())
+}
+
+#[test]
 fn structured_reads_share_a_checked_record_only_in_scope() -> Result<()> {
     let resource = [0x040000a2, 0x107000, 0, 12]; // structured t0, stride 12
     let load = |offset| {

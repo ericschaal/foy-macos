@@ -195,7 +195,10 @@ impl Emitter {
             | Kind::DclUavRaw { operands, flags: 0 }
             | Kind::DclResourceStructured { operands, .. }
             | Kind::DclUavStructured {
-                operands, flags: 0, ..
+                // dxbc decodes the order-preserving counter bit (23) at bit 7.
+                operands,
+                flags: 0 | 0x80,
+                ..
             } => {
                 let stride = match &inst.kind {
                     Kind::DclResourceStructured { stride, .. }
@@ -351,6 +354,13 @@ impl Emitter {
             params.push(format!("device {ty}* {key} [[buffer({slot})]]"));
             bindings.insert(key.to_string(), slot);
             strides.insert(key.to_string(), buf.stride);
+        }
+        for (i, view) in self.counters.iter().enumerate() {
+            let slot = 14 + (strides.len() + i) as u32;
+            ensure!(slot < 29, "no Metal buffer slot for {view} counter");
+            let name = format!("{view}_counter");
+            params.push(format!("device atomic_uint* {name} [[buffer({slot})]]"));
+            bindings.insert(name, slot);
         }
         for s in self.samplers.keys() {
             bindings.insert(format!("s{s}"), *s);

@@ -106,7 +106,8 @@ impl Address {
 impl BufferOp {
     fn visit_inputs(&self, mut visit: impl FnMut(&[Lane])) {
         match self {
-            Self::Load { index, .. } | Self::Indexed { lane: index, .. } => visit(&[*index]),
+            Self::Load { address, .. } => address.visit_inputs(visit),
+            Self::Indexed { lane, .. } => visit(&[*lane]),
             Self::Store { address, values } => {
                 address.visit_inputs(&mut visit);
                 visit(values);
@@ -120,7 +121,9 @@ impl BufferOp {
                     visit(&[*new]);
                 }
             }
-            Self::Shared { .. } | Self::Barrier(_) | Self::Length { .. } => (),
+            Self::Shared { .. } | Self::Counter { .. } | Self::Barrier(_) | Self::Length { .. } => {
+                ()
+            }
         }
     }
 }

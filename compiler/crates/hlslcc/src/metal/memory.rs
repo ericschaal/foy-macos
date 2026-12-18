@@ -34,8 +34,9 @@ pub(super) fn atomic_target(op: Op) -> Option<usize> {
     match op {
         AtomicAnd | AtomicOr | AtomicXor | AtomicCmpStore | AtomicIAdd | AtomicIMax
         | AtomicIMin | AtomicUMax | AtomicUMin => Some(0),
-        ImmAtomicAnd | ImmAtomicOr | ImmAtomicXor | ImmAtomicCmpExch | ImmAtomicExch
-        | ImmAtomicIAdd | ImmAtomicIMax | ImmAtomicIMin | ImmAtomicUMax | ImmAtomicUMin => Some(1),
+        ImmAtomicAlloc | ImmAtomicConsume | ImmAtomicAnd | ImmAtomicOr | ImmAtomicXor
+        | ImmAtomicCmpExch | ImmAtomicExch | ImmAtomicIAdd | ImmAtomicIMax | ImmAtomicIMin
+        | ImmAtomicUMax | ImmAtomicUMin => Some(1),
         _ => None,
     }
 }
@@ -179,6 +180,26 @@ impl Emitter {
         ops: &[Operand],
     ) -> Result<()> {
         use Op::*;
+        if matches!(inst.opcode, ImmAtomicAlloc | ImmAtomicConsume) {
+            let [dst, uav] = ops else {
+                bail!("invalid counter operands")
+            };
+            let view = writable(uav)?;
+            self.check_resource(inst, std::slice::from_ref(uav))?;
+            ensure!(
+                matches!(view, View::Uav(_))
+                    && self.buffers.get(&view).is_some_and(|b| b.stride > 0)
+                    && uav.components == Select::ZeroComponent
+                    && inst.tex_offsets.is_none(),
+                "expected a structured UAV counter"
+            );
+            self.body.buffer(BufferOp::Counter {
+                id,
+                view,
+                consume: inst.opcode == ImmAtomicConsume,
+            });
+            return self.atomic_result(id, dst);
+        }
         let Some([dst, address, value, tail @ ..]) = ops.get(target..) else {
             bail!("missing atomic operand")
         };
@@ -259,21 +280,41 @@ impl Emitter {
             });
         }
         if target == 1 {
-            let Select::Mask(mask @ (1 | 2 | 4 | 8)) = ops[0].components else {
-                bail!("invalid atomic result mask")
-            };
-            self.result(
-                &ops[0],
-                channels(mask),
-                Base::Result {
-                    id,
-                    uniform: false,
-                    width: 1,
-                },
-                Uint,
-            )?;
+            self.atomic_result(id, &ops[0])?;
         }
         Ok(())
+    }
+
+    fn atomic_result(&mut self, id: u32, dst: &Operand) -> Result<()> {
+        let Select::Mask(mask @ (1 | 2 | 4 | 8)) = dst.components else {
+            bail!("invalid atomic result mask")
+        };
+        self.result(
+            dst,
+            channels(mask),
+            Base::Result {
+                id,
+                uniform: false,
+                width: 1,
+            },
+            Uint,
+        )
+    }
+
+    fn structured_offset(
+        &mut self,
+        buffer: Buffer,
+        offset: &Operand,
+        count: u32,
+    ) -> Result<Offset> {
+        if offset.reg_type == Reg::Immediate32 {
+            let start = buffer.word_offset(offset)?;
+            ensure!(start + count <= buffer.stride / 4, "access crosses record");
+            Ok(Offset::Words(start))
+        } else {
+            plain(offset)?;
+            Offset::dynamic(buffer, self.uint(offset, 0)?, count)
+        }
     }
 
     pub(super) fn store(&mut self, opcode: Op, ops: &[Operand]) -> Result<()> {
@@ -308,15 +349,7 @@ impl Emitter {
                     bail!("noncontiguous structured store")
                 };
                 let index = self.uint(record, 0)?;
-                let count = mask.count_ones();
-                let offset = if offset.reg_type == Reg::Immediate32 {
-                    let start = buffer.word_offset(offset)?;
-                    ensure!(start + count <= buffer.stride / 4, "store crosses record");
-                    Offset::Words(start)
-                } else {
-                    plain(offset)?;
-                    Offset::dynamic(buffer, self.uint(offset, 0)?, count)?
-                };
+                let offset = self.structured_offset(buffer, offset, mask.count_ones())?;
                 let values = self.uints(value, channels(mask))?;
                 self.body.buffer(BufferOp::Store {
                     address: Address {
@@ -434,9 +467,12 @@ impl Emitter {
                 .collect::<Result<_>>()?;
             self.body.buffer(BufferOp::Load {
                 id,
-                view,
-                buffer,
-                index,
+                address: Address {
+                    view,
+                    buffer,
+                    index,
+                    offset: Offset::Raw,
+                },
                 fields,
                 row: None,
             });
@@ -457,10 +493,17 @@ impl Emitter {
                 .buffers
                 .get(&key)
                 .context("undeclared structured input")?;
-            let start = buf.word_offset(offset)?;
-            let words = buf.stride / 4;
+            let fields: Box<[u32]> = lanes
+                .iter()
+                .map(|&i| component(resource, i).map(u32::from))
+                .collect::<Result<_>>()?;
+            let count = fields.iter().max().context("missing load component")? + 1;
             let input = self.uint(record, 0)?;
-            let uniform = key.read_only() && input.uniform();
+            let offset = self.structured_offset(buf, offset, count)?;
+            let mut uniform = key.read_only() && input.uniform();
+            if let Offset::Bytes { value, .. } = offset {
+                uniform &= value.uniform();
+            }
             // Share the bounds check and the record across loads of its fields.
             let row = if self.reads_records(key, buf) {
                 let register = index(resource, Reg::Resource)?;
@@ -487,21 +530,20 @@ impl Emitter {
                 && self.stage == Stage::Fragment
                 && !self.derivatives_allowed()
             {
-                self.definitions.immutable_read(id, vec![input]);
+                let mut inputs = vec![input];
+                if let Offset::Bytes { value, .. } = offset {
+                    inputs.push(value);
+                }
+                self.definitions.immutable_read(id, inputs);
             }
-            let fields = lanes
-                .iter()
-                .map(|&i| {
-                    let word = start + u32::from(component(resource, i)?);
-                    ensure!(word < words, "load crosses record");
-                    Ok(word)
-                })
-                .collect::<Result<_>>()?;
             self.destination(id).buffer(BufferOp::Load {
                 id,
-                view: key,
-                buffer: buf,
-                index: input,
+                address: Address {
+                    view: key,
+                    buffer: buf,
+                    index: input,
+                    offset,
+                },
                 fields,
                 row,
             });
