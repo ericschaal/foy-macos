@@ -342,6 +342,19 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
         textures[key] = tex;
     }
     MTLSize groups = sizeOfGrid(test[@"groups"]), threads = sizeOfGrid(kernel[@"threads"]);
+    // Independent texels may use a physical shape different from DXBC. Keep
+    // every logical invocation, including the shader's own padding threads.
+    MTLSize grid = MTLSizeMake(groups.width * threads.width, groups.height * threads.height,
+                               groups.depth * threads.depth);
+    BOOL partial = NO;
+    if (kernel[@"metal_threads"] && [queue.device supportsFamily:MTLGPUFamilyApple4]) {
+        MTLSize shape = sizeOfGrid(kernel[@"metal_threads"]);
+        if (!shape.width || !shape.height || !shape.depth ||
+            shape.width > pipeline.maxTotalThreadsPerThreadgroup / shape.height / shape.depth) return NO;
+        threads = shape;
+        partial = grid.width % shape.width || grid.height % shape.height || grid.depth % shape.depth;
+        groups = MTLSizeMake(grid.width / shape.width, grid.height / shape.height, grid.depth / shape.depth);
+    }
     *encode = ^(id<MTLCommandBuffer> command, NSUInteger count) {
         id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
         [encoder setComputePipelineState:pipeline];
@@ -354,8 +367,10 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
             [encoder setBuffer:buffers[key] offset:0 atIndex:[slots[key] unsignedIntValue]];
         for (NSString *key in textures)
             [encoder setTexture:textures[key] atIndex:[slots[key] unsignedIntValue]];
-        for (NSUInteger k = 0; k < count; ++k)
-            [encoder dispatchThreadgroups:groups threadsPerThreadgroup:threads];
+        for (NSUInteger k = 0; k < count; ++k) {
+            if (partial) [encoder dispatchThreads:grid threadsPerThreadgroup:threads];
+            else [encoder dispatchThreadgroups:groups threadsPerThreadgroup:threads];
+        }
         [encoder endEncoding];
     };
     (*encode)(cmd, 1);

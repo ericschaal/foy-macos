@@ -37,8 +37,8 @@ depends on a branch-local merge it cannot move.
   before the branch can serve both arms and code after the join.
 * **Does anything still use it?** The optimizer walks the rewritten expressions
   backward from live values. Outputs, memory operations, control predicates
-  and merge assignments keep their inputs. Effects still stored as text
-  must register every input when lowered. A new arithmetic rewrite should
+  and merge assignments keep their inputs. Lowering registers those roots
+  through `source` and `Live::keep`. A new arithmetic rewrite should
   expose its operands through `Expression::visit_inputs`.
 
 Two other rules matter at control-flow boundaries. [Guarded moves](src/metal/moves.rs)
@@ -52,9 +52,13 @@ contribute to its neighbors' derivatives while its own exit result stays fixed.
 The [Khronos pass manager](https://github.com/KhronosGroup/SPIRV-Tools/blob/main/source/opt/pass_manager.cpp)
 and [definition tracking](https://github.com/KhronosGroup/SPIRV-Tools/blob/main/source/opt/def_use_manager.h)
 are useful references for pass order and analysis lifetime. This backend uses
-a small ordered Rust pipeline. Its intermediate representation covers typed
-arithmetic, snapshots and record reads. Much of the control flow and the
-remaining effects are opaque statements, so a pass cannot freely move them.
+a small ordered Rust pipeline. Every shader statement has a type. Each
+[branch and loop](src/metal/ir/flow.rs) owns its child blocks. A peeled
+loop renders its optimized body twice. The optimizer walks it once.
+[Buffer operations](src/metal/ir/buffer.rs) own their bounds and address
+units. [Texture operations](src/metal/ir/texture.rs) retain coordinates,
+array slices, gradients, mip operands and sparse residency. Formatting
+starts after the last rewrite.
 
 * Put rewrites that change instruction numbering in the plan before liveness.
 * Use lowering when a proof depends on the state at a particular edge.
@@ -65,6 +69,10 @@ remaining effects are opaque statements, so a pass cannot freely move them.
   changes these facts must rebuild them or consume the rewritten expressions.
   [Uniform branch sinking](src/metal/ir/branch.rs) runs after dead-code
   removal so it can test exclusive uses.
+* Keep barriers, atomics, mutable reads and implicit derivatives in their
+  original execution scopes unless the pass can prove the move safe.
+  The volume layout checks access modes, every coordinate and nested
+  control flow before it recommends a different physical group size.
 * Test both a positive case and a near miss through [`translate`](src/tests.rs).
   Then [replay the same bytecode](../../shaders/README.md#fxc-and-replay)
   and check reflection, stage linking and GPU readback. Shorter Metal alone

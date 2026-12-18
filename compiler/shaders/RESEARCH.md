@@ -86,12 +86,18 @@ The [dispatch pass](../crates/hlslcc/src/metal/dispatch.rs) changes the
 order of independent texture operations while preserving each logical ID.
 It excludes explicit local IDs, buffer accesses and read/write textures.
 
-* For a 4 × 4 × 4 volume group, swapping X bits 2–3 with Z bits 0–1
+* For pointwise 3D loads and stores at the unmodified grid ID, the compiler
+  now recommends physical 8 × 4 × 1 groups. Each group covers a rectangle in
+  one Z slice without shader-side ID arithmetic. The logical 4 × 4 × 4
+  dispatch grid survives in reflection. The shader works with either group
+  shape. See [Apple's grid sizing guidance](https://developer.apple.com/documentation/metal/calculating-threadgroup-and-grid-sizes)
+  and the [coordinate proof](../crates/hlslcc/src/metal/ir/texture.rs).
+* For other eligible 4 × 4 × 4 volume groups, swapping X bits 2–3 with Z bits 0–1
   forms a 16 × 4 slab. The operation is its own inverse. A thread stays
   put if its partner would fall outside the grid. Full-slab shortcuts,
   alternative bit permutations and coarsening failed to improve both
-  ordinary and irregular volumes consistently. The 16³ case still
-  favors C++.
+  ordinary and irregular volumes consistently. This shader-side permutation
+  was particularly costly at 16³.
 * For a full 8 × 8 group, Metal's local index is `x + 8*y`. Exchanging
   bit 0 with bit 5 can group lanes taking the same low-bit test. Both the
   grid ID and linear index must change together. Partial groups retain

@@ -343,6 +343,11 @@ fn pair(
     if let Reflection::Compute(bindings) = cpp.reflection {
         data[key] = serde_json::to_value(rust)?;
         let mut other = data[key].clone();
+        // The C++ worker uses the original DXBC dispatch geometry.
+        other
+            .as_object_mut()
+            .context("missing kernel")?
+            .remove("metal_threads");
         other["msl"] = Value::String(cpp.msl);
         let slots = other["bindings"].as_object_mut().context("missing slots")?;
         slots.remove("sizes");
@@ -389,6 +394,17 @@ fn measure(id: &str, mut data: Value, batch: usize) -> Result<Option<f64>> {
     ensure!(report["batch"] == batch, "wrong batch size");
     report["id"] = json!(id);
     report["inputs"] = data["inputs"].take();
+    if let Some(size) = data["kernel"].get("metal_threads") {
+        ensure!(
+            data["reference"]["kernel"].get("metal_threads").is_none(),
+            "unexpected C++ layout"
+        );
+        report["dispatch"] = json!({
+            "groups": data["groups"],
+            "threads": data["kernel"]["threads"],
+            "metal_threads": size,
+        });
+    }
     let mut samples: [Vec<f64>; 2] = serde_json::from_value(report["samples_us"].clone())?;
     ensure!(
         report["order"] == "ABBA/BAAB"

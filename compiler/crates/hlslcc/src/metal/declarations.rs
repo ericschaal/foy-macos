@@ -448,8 +448,9 @@ inline T refinedRatio(T x, T d) {
             writeln!(dst, "{indent}}};")?;
         }
         self.body.render(&mut body)?;
+        let layout = self.dispatch_layout();
         if self.stage == Stage::Compute {
-            let tile = self.dispatch_layout().render(&mut params);
+            let tile = layout.render(&mut params);
             let args = params.join(",\n    ");
             write!(
                 msl,
@@ -475,6 +476,7 @@ inline T refinedRatio(T x, T d) {
                 .collect(),
             strides,
             threads: self.threads,
+            metal_threads: layout.metal_threads(),
             bindings,
             msl,
         })

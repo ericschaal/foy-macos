@@ -777,6 +777,35 @@ fn volume_tiling_requires_independent_dispatch_ids() -> Result<()> {
 }
 
 #[test]
+fn pointwise_volume_layout_keeps_the_logical_dispatch_contract() -> Result<()> {
+    let mut decl = DECL.to_vec();
+    decl[1..4].fill(4);
+    decl[4] = 0x0400289c;
+    decl.extend([0x04002858, 0x107001, 5, 0x5555]);
+    let body = [
+        0x04000036, 0x100072, 0, 0x20246, // mov r0.xyz, tid
+        0x05000036, 0x100082, 0, 0x4001, 0, // mip 0
+        0x0700002d, 0x1000f2, 0, 0x100e46, 0, 0x107e46, 5, 0x060000a4, 0x11e0f2, 3, 0x20246,
+        0x100e46, 0,
+    ];
+    let emit = |extra: &[u32], body: &[u32]| translate(&shader(&[&decl[..], extra, body].concat()));
+    let output = emit(&[], &body)?;
+    assert_eq!(output.threads, Some([4; 3]));
+    assert_eq!(output.metal_threads, Some([8, 4, 1]));
+    assert!(!output.msl.contains("threads_per_grid"));
+    for input in [0x21072, 0x22072, 0x24012] {
+        assert_eq!(emit(&[0x0200005f, input], &body)?.metal_threads, None);
+    }
+    assert_eq!(emit(&[0x010048be], &body)?.metal_threads, None);
+    for index in [3, 19] {
+        let mut swizzled = body;
+        swizzled[index] = 0x20216; // tid.yxz
+        assert_eq!(emit(&[], &swizzled)?.metal_threads, None);
+    }
+    Ok(())
+}
+
+#[test]
 fn regroup_only_independent_texture_threads_with_a_divergent_mask() -> Result<()> {
     let mut decl = DECL.to_vec();
     decl[2] = 8;

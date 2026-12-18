@@ -270,8 +270,17 @@ instructions, undefined reads and malformed containers can produce errors.
 There is no fallback to C++. The experimental
 binding contract is independent of the Unity player ABI.
 
-* Use `computeMain` and the reported threadgroup size for compute, or
-  `xlatMtlMain` for graphics. The hardware checks target MSL 2.3.
+* Use `computeMain` for compute or `xlatMtlMain` for graphics. The hardware
+  checks target MSL 2.3. The `threads` field always gives the DXBC group
+  shape. Dispatching the original counts with that shape remains valid.
+* When `metal_threads` appears, the kernel also supports a different
+  physical group shape. Multiply the original group counts by `threads`
+  component by component to obtain the exact grid. Dispatch that grid
+  with `metal_threads`, including all original padding lanes. For example,
+  4 × 4 × 4 groups of 4 × 4 × 4 lanes become 2 × 4 × 16 groups of 8 × 4 × 1.
+  Use [nonuniform threadgroups](https://developer.apple.com/documentation/metal/calculating-threadgroup-and-grid-sizes)
+  for partial edges or keep the original layout. The [GPU probe](../graphics/tests/shader_readback.m)
+  implements both paths.
 * Bind `bN` at Metal buffer N using the original 16-byte DXBC register rows.
   `constants` reports minimum byte lengths. Use `bindings` for all resources.
   Texture, sampler and buffer indices are separate namespaces. Depth samplers

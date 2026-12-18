@@ -19,9 +19,11 @@ pub(super) fn tests_low_bit(key: &ValueKey) -> bool {
         if *v == index && mask & 0x21 == 1)
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Layout {
     Linear,
     Volume,
+    PointwiseVolume,
     Group,
 }
 
@@ -48,7 +50,11 @@ impl Emitter {
             && !self.group_index
             && self.textures.values().all(|t| t.kind == Dimension::D3)
         {
-            return Layout::Volume;
+            return if self.body.pointwise_volume() {
+                Layout::PointwiseVolume
+            } else {
+                Layout::Volume
+            };
         }
 
         if self.threads == Some([8, 8, 1])
@@ -63,9 +69,14 @@ impl Emitter {
 }
 
 impl Layout {
+    pub(super) fn metal_threads(self) -> Option<[u32; 3]> {
+        // A 32-thread group covers a compact 8x4 rectangle in a single Z slice.
+        matches!(self, Self::PointwiseVolume).then_some([8, 4, 1])
+    }
+
     pub(super) fn render(self, params: &mut Vec<String>) -> &'static str {
         match self {
-            Self::Linear => "",
+            Self::Linear | Self::PointwiseVolume => "",
             Self::Volume => {
                 // This permutation is its own inverse. Only X and Z can leave the grid.
                 params.push("uint3 grid [[threads_per_grid]]".into());

@@ -275,3 +275,38 @@ impl TextureOp {
         Ok(())
     }
 }
+
+impl Block {
+    // The host can regroup independent texels without remapping IDs in the
+    // kernel. Reject every group-sensitive operation, including barriers.
+    pub(in crate::metal) fn pointwise_volume(&self) -> bool {
+        let grid = std::array::from_fn(|i| Lane::Value {
+            base: Base::Thread(Symbol::GridId),
+            component: Some(i as u8),
+            ty: Uint,
+        });
+        self.0.iter().all(|statement| match statement {
+            Statement::Define { .. } | Statement::Pair(..) => true,
+            Statement::Flow(flow) => match flow.as_ref() {
+                Flow::If(_, yes, no) => {
+                    yes.pointwise_volume() && no.as_ref().is_none_or(Block::pointwise_volume)
+                }
+                Flow::Return { .. } => true,
+                _ => false,
+            },
+            Statement::Texture(op) => match op.as_ref() {
+                TextureOp::Read {
+                    fetch: Fetch::Load(Coordinates::D3 { xyz, offset: None }, Subresource::Mip(_)),
+                    sparse: false,
+                    ..
+                }
+                | TextureOp::Write {
+                    coords: Coordinates::D3 { xyz, offset: None },
+                    ..
+                } => *xyz == grid,
+                _ => false,
+            },
+            _ => false,
+        })
+    }
+}

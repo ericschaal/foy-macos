@@ -299,6 +299,9 @@ impl Job<'_> {
                 row["strides"] = json!(result.strides);
                 row["constants"] = json!(result.constants);
                 row["threads"] = json!(result.threads);
+                if let Some(size) = result.metal_threads {
+                    row["metal_threads"] = json!(size);
+                }
                 row["bindings"] = json!(result.bindings);
                 row["status"] = json!("translated");
             }

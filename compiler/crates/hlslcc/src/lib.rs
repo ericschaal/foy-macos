@@ -27,7 +27,11 @@ pub type Slot = (&'static str, u32);
 pub struct Shader {
     pub stage: Stage,
     #[serde(skip_serializing_if = "Option::is_none")]
+    /// Logical DXBC threadgroup size. Multiply by dispatch counts for the full grid.
     pub threads: Option<[u32; 3]>,
+    /// Optional physical Metal threadgroup size. Preserve the full logical grid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metal_threads: Option<[u32; 3]>,
     /// Minimum constant buffer length in bytes, indexed by b register.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub constants: BTreeMap<u32, u32>,
