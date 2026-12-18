@@ -170,6 +170,7 @@ impl Emitter {
             if let Some(old) = old {
                 let id = self.merges;
                 self.merges += 1;
+                self.live.keep(&[old]);
                 self.line(format_args!("uint m{id} = {};", expression(&[old], Uint)))?;
                 let uniform =
                     needs_uniform_flow && active.is_none() && guard.contains(&key) && old.uniform();
@@ -204,7 +205,8 @@ impl Emitter {
         let body_start = self.body.len();
         for (&(r, c), slot) in &lanes {
             if let Some(Carried { id, uniform, .. }) = *slot {
-                self.line(format_args!("    const uint h{id} = m{id};"))?;
+                self.body
+                    .snapshot(4 * (2 + self.branches.len() + self.loops.len()), id);
                 self.temps[r][c] = Some(Lane::Value {
                     base: Base::Head { id, uniform },
                     ty: Uint,
@@ -290,6 +292,7 @@ impl Emitter {
                 // Masked loops have one back edge. A lane restored to its entry
                 // value there only ever needs a write on the retiring edge.
                 if !unchanged && !(end && mask.is_some() && value == initial) {
+                    self.live.keep(&[value]);
                     let rhs = expression(&[value], Uint);
                     if let Some(mask) = &mask {
                         self.line(format_args!("    m{id} = {mask} ? {rhs} : m{id};"))?;

@@ -790,6 +790,8 @@ fn loop_test_reads_the_updated_counter_and_preserves_a_carried_predicate() -> Re
     let flag = [0x05000036, 0x100022, 0, 0x4001, 7];
     let msl = emit(&[&flag[..], &body, &body[18..24]].concat())?.msl;
     assert!(msl.contains("while (true)") && msl.contains("float4(as_type<float>(m1))"));
+    // The branch reads the new flag. Its old value never needs a snapshot.
+    assert!(msl.contains("const uint h0 = m0;") && !msl.contains("const uint h1 = m1;"));
     body[9] = 0x10000a; // break uses the counter, not the comparison
     assert!(emit(&body)?.msl.contains("while (true)"));
     Ok(())
@@ -802,8 +804,17 @@ fn reuses_pure_expressions_only_in_scope() -> Result<()> {
     let begin = [0x0304001f, 0x4001, 1]; // if_nz l(1)
     let end = [0x01000015];
     let code = shader(&[DECL, &mask, &mask, &begin, &mask, &end, &mask].concat());
+    assert!(!translate(&code)?.msl.contains("tid.x & 3u"));
+    let store = [0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 0];
+    let code = shader(
+        &[
+            DECL, &mask, &mask, &store, &begin, &mask, &store, &end, &mask, &store,
+        ]
+        .concat(),
+    );
     let result = translate(&code)?;
     assert_eq!(result.msl.matches("tid.x & 3u").count(), 2);
+    assert_eq!(result.msl.matches("u3.write(").count(), 3);
     Ok(())
 }
 

@@ -214,7 +214,7 @@ struct Emitter {
     merges: u32,
     prologue: String,
     body: Block,
-    live: Option<Live>,
+    live: Live,
     pure: BTreeMap<Rc<ValueKey>, (u32, Type)>,
     movable_inputs: HashMap<u32, Vec<Lane>>,
     promote: BTreeMap<u32, usize>,
@@ -383,9 +383,7 @@ impl Emitter {
 
     fn source(&mut self, op: &Operand, lanes: &[u8]) -> Result<Source> {
         let src = self.alu_source(op, lanes)?;
-        if let Some(live) = &mut self.live {
-            live.keep(src.values());
-        }
+        self.live.keep(src.values());
         Ok(src)
     }
 
@@ -442,9 +440,7 @@ impl Emitter {
             return Ok(());
         }
         if dst.reg_type == Reg::Output || scalar_output(dst.reg_type).is_some() {
-            if let Some(live) = &mut self.live {
-                live.keep(values);
-            }
+            self.live.keep(values);
             let line = self.interface.write(self.stage, dst, lanes, values)?;
             return self.line(line);
         }
@@ -911,29 +907,28 @@ impl Emitter {
 
 pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shader> {
     let plan = plan::Plan::new(stage, program)?;
-    let mut emitter = Emitter {
-        stage: plan.stage,
-        live: Live::new(&plan.body),
-        interface: interface.clone(),
-        ..Default::default()
-    };
-    lower(&mut emitter, &plan)?;
+    let mut emitter = lower(&plan, interface.clone(), BTreeMap::new())?;
     // Only re-emit if a divergent sample required moving earlier pure operations.
     if !emitter.promote.is_empty() {
-        emitter = Emitter {
-            stage: plan.stage,
-            interface,
-            promote: emitter.promote,
-            ..Default::default()
-        };
-        lower(&mut emitter, &plan)?;
+        emitter = lower(&plan, interface, emitter.promote)?;
     }
-    emitter.body.optimize(&plan, emitter.live.take());
+    emitter.body.optimize(&plan, &mut emitter.live);
     emitter.finish()
 }
 
-fn lower(emitter: &mut Emitter, plan: &plan::Plan) -> Result<()> {
+fn lower(
+    plan: &plan::Plan,
+    interface: Interface,
+    promote: BTreeMap<u32, usize>,
+) -> Result<Emitter> {
     let body = &plan.body;
+    let mut emitter = Emitter {
+        stage: plan.stage,
+        interface,
+        promote,
+        live: Live::new(body.len()),
+        ..Default::default()
+    };
     let mut started = false;
     emitter.body.reserve(body.len());
     for inst in body {
@@ -1036,5 +1031,5 @@ fn lower(emitter: &mut Emitter, plan: &plan::Plan) -> Result<()> {
             emitter.sampling_tail = true;
         }
     }
-    Ok(())
+    Ok(emitter)
 }

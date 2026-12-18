@@ -87,6 +87,7 @@ impl Expression {
 #[derive(Clone)]
 enum Statement {
     Effect(String),
+    Snapshot(u32),
     Define {
         id: u32,
         ty: Type,
@@ -117,6 +118,13 @@ impl Block {
         self.0.push(Line {
             indent,
             statement: Statement::Effect(text.to_string()),
+        });
+    }
+
+    pub(super) fn snapshot(&mut self, indent: usize, id: u32) {
+        self.0.push(Line {
+            indent,
+            statement: Statement::Snapshot(id),
         });
     }
 
@@ -169,6 +177,7 @@ impl Block {
             write!(out, "{:indent$}", "", indent = line.indent)?;
             match line.statement {
                 Statement::Effect(text) => out.push_str(&text),
+                Statement::Snapshot(id) => write!(out, "const uint h{id} = m{id};")?,
                 Statement::Define { id, ty, width, rhs } => {
                     write!(out, "const {} v{id} = ", ty.vector(width))?;
                     rhs.render(out)?;
@@ -181,27 +190,36 @@ impl Block {
     }
 }
 
-pub(super) struct Live(Vec<bool>);
+// Phi inputs are explicit assignments. Both arms and every loop exit keep the
+// assigned values live even if the corresponding computation is in another block.
+#[derive(Default)]
+pub(super) struct Live {
+    values: Vec<bool>,
+    heads: BTreeSet<u32>,
+}
 
 impl Live {
-    pub(super) fn new(body: &[Instruction]) -> Option<Self> {
-        if body
-            .iter()
-            .any(|i| matches!(i.opcode, Op::If | Op::Case | Op::Loop))
-        {
-            return None;
+    pub(super) fn new(count: usize) -> Self {
+        Self {
+            values: vec![false; count],
+            ..Default::default()
         }
-        Some(Self(vec![false; body.len()]))
     }
 
     pub(super) fn keep(&mut self, values: &[Lane]) {
         for v in values {
-            if let Lane::Value {
-                base: Base::Result { id, .. },
-                ..
-            } = v
-            {
-                self.0[*id as usize] = true;
+            match v {
+                Lane::Value {
+                    base: Base::Result { id, .. },
+                    ..
+                } => self.values[*id as usize] = true,
+                Lane::Value {
+                    base: Base::Head { id, .. },
+                    ..
+                } => {
+                    self.heads.insert(*id);
+                }
+                _ => (),
             }
         }
     }

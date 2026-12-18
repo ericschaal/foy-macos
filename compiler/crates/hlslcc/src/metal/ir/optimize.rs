@@ -3,7 +3,7 @@
 use super::*;
 
 impl Block {
-    pub(in crate::metal) fn optimize(&mut self, plan: &plan::Plan, live: Option<Live>) {
+    pub(in crate::metal) fn optimize(&mut self, plan: &plan::Plan, live: &mut Live) {
         match plan.stage {
             Stage::Compute => {
                 let defs = self.definitions(plan.body.len());
@@ -13,9 +13,7 @@ impl Block {
             Stage::Fragment => self.refine_division(None),
             Stage::Vertex => (),
         }
-        if let Some(live) = live {
-            self.eliminate_dead(live);
-        }
+        self.eliminate_dead(live);
     }
 
     // Both passes need only the original casts and roots. Neither rewrites those.
@@ -90,18 +88,20 @@ impl Block {
         }
     }
 
-    fn eliminate_dead(&mut self, mut live: Live) {
-        // Every operand refers to an earlier definition in straight-line code.
+    fn eliminate_dead(&mut self, live: &mut Live) {
+        // Phi assignments break cycles. All arithmetic inputs precede their uses.
+        // Copies of a peeled iteration share IDs and keep the union of their uses.
         for line in self.0.iter().rev() {
             if let Statement::Define { id, rhs, .. } = &line.statement
-                && live.0[*id as usize]
+                && live.values[*id as usize]
             {
                 rhs.visit_inputs(|args| live.keep(args));
             }
         }
         self.0.retain(|line| match &line.statement {
             Statement::Effect(_) => true,
-            Statement::Define { id, .. } => live.0[*id as usize],
+            Statement::Snapshot(id) => live.heads.contains(id),
+            Statement::Define { id, .. } => live.values[*id as usize],
         });
     }
 }
