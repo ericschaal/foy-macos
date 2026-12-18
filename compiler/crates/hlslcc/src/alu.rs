@@ -95,13 +95,21 @@ pub fn comparison(opcode: Opcode, a: &Source, b: &Source) -> Result<impl Display
     Ok(std::fmt::from_fn(move |f| write!(f, "{a} {op} {b}")))
 }
 
-pub fn arithmetic(opcode: Opcode, src: &[Source], width: usize, out: &mut String) -> Result<Type> {
+// Validation also runs on instructions that may later become dead.
+pub fn arithmetic(
+    opcode: Opcode,
+    src: &[Source],
+    width: usize,
+    mut out: Option<&mut String>,
+) -> Result<Type> {
     use Opcode::*;
     let read = Source::display;
     let uint = Uint.vector(width);
     let float = Float.vector(width);
     let mut emit = |ty, text: Arguments<'_>| -> Result<Type> {
-        out.write_fmt(text)?;
+        if let Some(out) = &mut out {
+            out.write_fmt(text)?;
+        }
         Ok(ty)
     };
     match (opcode, src) {

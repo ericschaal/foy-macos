@@ -66,7 +66,7 @@ impl Emitter {
         };
         self.pure
             .iter()
-            .find_map(|(k, &(n, _))| (n == id).then_some(k))
+            .find_map(|(k, &(n, _))| (n == id).then_some(k.as_ref()))
     }
 
     fn opposite(&self, a: Lane, b: Lane) -> bool {
@@ -206,7 +206,7 @@ impl Emitter {
         let body = std::mem::replace(&mut self.body, branch.outer);
         let (mut yes, mut no, first) = match branch.then_arm {
             Some((code, values)) => (code, body, Some(values)),
-            None => (body, String::new(), None),
+            None => (body, Block::default(), None),
         };
         if branch.quad_exit {
             // Only the non-exiting edge reaches the next instruction.
@@ -214,7 +214,7 @@ impl Emitter {
                 self.temps[slot][c] = old;
             }
             self.line(format_args!("if (quad_any(hit{})) {{", branch.start))?;
-            self.body.push_str(&yes);
+            self.body.append(yes);
             return self.line("}");
         }
         if self.sampling_tail && self.branches.is_empty() {
@@ -230,13 +230,13 @@ impl Emitter {
                 self.line("const Output saved = out;")?;
             }
             self.line("if (quad_any(takeTail)) {")?;
-            self.body.push_str(&no);
+            self.body.append(no);
             self.line("}")?;
             self.line("if (!takeTail) {")?;
             if self.interface.has_outputs() {
                 self.line("    out = saved;")?;
             }
-            self.body.push_str(&yes);
+            self.body.append(yes);
             return self.line("}");
         }
         // FXC implements mode selection with a chain of uniform tests and no
@@ -292,8 +292,8 @@ impl Emitter {
                         _ => Uint,
                     };
                     self.line(format_args!("{} {base};", ty.vector(1)))?;
-                    writeln!(yes, "{:indent$}{base} = {};", "", expression(&[a], ty))?;
-                    writeln!(no, "{:indent$}{base} = {};", "", expression(&[b], ty))?;
+                    yes.text(indent, format_args!("{base} = {};", expression(&[a], ty)));
+                    no.text(indent, format_args!("{base} = {};", expression(&[b], ty)));
                     Some(Lane::Value {
                         base,
                         ty,
@@ -304,10 +304,10 @@ impl Emitter {
             };
         }
         self.line(format_args!("if ({}) {{", branch.condition))?;
-        self.body.push_str(&yes);
-        if !no.is_empty() {
+        self.body.append(yes);
+        if no.len() != 0 {
             self.line("} else {")?;
-            self.body.push_str(&no);
+            self.body.append(no);
         }
         self.line("}")
     }

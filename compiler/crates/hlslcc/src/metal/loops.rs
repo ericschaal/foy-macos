@@ -39,14 +39,10 @@ impl Emitter {
                     let b = self.branches.last_mut().context("missing branch")?;
                     b.uniform = true;
                     b.quad_exit = true;
-                    writeln!(
-                        b.outer,
-                        "{:indent$}const bool hit{} = {active} && ({});",
-                        "",
-                        b.start,
-                        b.condition,
-                        indent = 4 * (scope.depth + 2)
-                    )?;
+                    b.outer.text(
+                        4 * (scope.depth + 2),
+                        format_args!("const bool hit{} = {active} && ({});", b.start, b.condition),
+                    );
                     break;
                 }
                 Op::If | Op::Case | Op::Else | Op::EndIf | Op::Break | Op::Breakc | Op::EndLoop => {
@@ -339,11 +335,9 @@ impl Emitter {
                 if scope.guarded && scope.needs_uniform_flow {
                     // Peel one step. Subsequent steps already vote at the
                     // unconditional exit test, so need no second loop vote.
-                    let step = self.body[scope.body_start..].to_owned();
+                    let step = scope.body_start..self.body.len();
                     self.line(format_args!("    if (quad_any({name})) while (true) {{"))?;
-                    for line in step.lines() {
-                        writeln!(self.body, "    {line}")?;
-                    }
+                    self.body.repeat(step);
                     self.line("    }")?;
                     return self.line("} while (false);");
                 }

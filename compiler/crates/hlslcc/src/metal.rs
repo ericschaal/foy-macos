@@ -1,6 +1,8 @@
 //! Lower the decoded SM5 program into Metal, tracking every temporary component.
 mod control;
-mod dce;
+mod ir;
+use ir::{Block, Expression, Live};
+use std::rc::Rc;
 mod declarations;
 mod lookup;
 mod loops;
@@ -182,13 +184,13 @@ struct Table {
 struct Branch {
     start: u32,
     first_merge: u32,
-    outer: String,
+    outer: Block,
     condition: String,
     uniform: bool,
     quad_exit: bool,
     before: Changes,
     written: BTreeMap<u32, u8>,
-    then_arm: Option<(String, Changes)>,
+    then_arm: Option<(Block, Changes)>,
 }
 
 #[derive(Default)]
@@ -213,10 +215,9 @@ struct Emitter {
     loops: Vec<loops::Loop>,
     merges: u32,
     prologue: String,
-    expression: String,
-    body: String,
-    dce: Option<dce::Dce>,
-    pure: BTreeMap<ValueKey, (u32, Type)>,
+    body: Block,
+    live: Option<Live>,
+    pure: BTreeMap<Rc<ValueKey>, (u32, Type)>,
     lookups: lookup::Lookups,
     integer_casts: HashMap<u32, IntegerCast>,
     uses_refined_ratio: bool,
@@ -230,7 +231,7 @@ struct Emitter {
 }
 
 impl Emitter {
-    fn refined_ratio(&self, args: &[Source]) -> Option<String> {
+    fn refined_ratio(&self, args: &[Source]) -> Option<bool> {
         let [x, d] = args else { return None };
         if x.abs || x.negate || d.abs || d.negate {
             return None;
@@ -254,14 +255,7 @@ impl Emitter {
         let bounded = matches!(cast(divisor), Some(IntegerCast::UniformUint))
             && d.values().iter().all(|&v| v == divisor)
             && x.values().iter().all(|&v| cast(v).is_some());
-        if !bounded && !vector {
-            return None;
-        }
-        Some(format!(
-            "refinedRatio<{bounded}>({}, {})",
-            expression(x.values(), Float),
-            expression(d.values(), Float)
-        ))
+        (bounded || vector).then_some(bounded)
     }
 
     // Keep multiword read-only records four-byte aligned, including odd strides.
@@ -422,8 +416,8 @@ impl Emitter {
 
     fn source(&mut self, op: &Operand, lanes: &[u8]) -> Result<Source> {
         let src = self.alu_source(op, lanes)?;
-        if let Some(dce) = &mut self.dce {
-            dce.keep(src.values());
+        if let Some(live) = &mut self.live {
+            live.keep(src.values());
         }
         Ok(src)
     }
@@ -481,8 +475,8 @@ impl Emitter {
             return Ok(());
         }
         if dst.reg_type == Reg::Output || scalar_output(dst.reg_type).is_some() {
-            if let Some(dce) = &mut self.dce {
-                dce.keep(values);
+            if let Some(live) = &mut self.live {
+                live.keep(values);
             }
             let line = self.interface.write(self.stage, dst, lanes, values)?;
             return self.line(line);
@@ -512,34 +506,35 @@ impl Emitter {
     }
 
     fn line(&mut self, text: impl std::fmt::Display) -> Result<()> {
-        for _ in 0..=self.branches.len() + self.loops.len() {
-            self.body.push_str("    ");
-        }
-        writeln!(self.body, "{text}")?;
+        self.body
+            .text(4 * (1 + self.branches.len() + self.loops.len()), text);
         Ok(())
+    }
+
+    fn destination(&mut self, id: u32) -> (&mut Block, usize) {
+        let depth = self
+            .promote
+            .get(&id)
+            .copied()
+            .unwrap_or(self.branches.len());
+        let indent = 4 * (1 + depth + self.loops.len());
+        let block = if depth < self.branches.len() {
+            &mut self.branches[depth].outer
+        } else {
+            &mut self.body
+        };
+        (block, indent)
     }
 
     fn definition_line(&mut self, id: u32, line: std::fmt::Arguments<'_>) -> Result<()> {
-        if let Some(&depth) = self.promote.get(&id) {
-            writeln!(
-                self.branches[depth].outer,
-                "{:indent$}{line}",
-                "",
-                indent = 4 * (1 + depth + self.loops.len())
-            )?;
-            Ok(())
-        } else {
-            self.line(line)
-        }
+        let (block, indent) = self.destination(id);
+        block.text(indent, line);
+        Ok(())
     }
 
-    fn pure_line(&mut self, id: u32, line: std::fmt::Arguments<'_>) -> Result<()> {
-        let start = self.body.len();
-        self.definition_line(id, line)?;
-        if let Some(dce) = &mut self.dce {
-            dce.define(id, start..self.body.len());
-        }
-        Ok(())
+    fn define(&mut self, id: u32, ty: Type, width: usize, rhs: Expression) {
+        let (block, indent) = self.destination(id);
+        block.define(indent, id, ty, width, rhs);
     }
 
     // min(ftou(x), k) can clamp before conversion for exactly representable
@@ -570,37 +565,33 @@ impl Emitter {
         {
             return Ok(false);
         }
-        let mut cap = self.source(limit, lanes)?.values().to_vec();
+        let mut cap = self.alu_source(limit, lanes)?;
         if !cap
+            .values()
             .iter()
             .all(|v| matches!(v, Lane::Literal(n) if *n <= 1 << 24))
         {
             return Ok(false);
         }
         let src = self.alu_source(src, lanes)?;
-        if let Some(dce) = &mut self.dce {
-            dce.operands(src.values().iter());
-        }
         if self.stage == Stage::Compute {
-            self.lookups.seed(id, &src, &cap, &self.pure);
+            self.lookups.seed(id, &src, cap.values(), &self.pure);
         }
-        for lane in &mut cap {
+        for lane in &mut cap.lanes[..lanes.len()] {
             if let Lane::Literal(n) = lane {
                 *n = (*n as f32).to_bits();
             }
         }
         let uniform = src.values().iter().all(Lane::uniform);
-        let ty = Uint.vector(lanes.len());
-        let rhs = format!(
-            "{ty}(fmin(fmax({}, {}(0.0f)), {}))",
-            src.render(Float)?,
-            Float.vector(lanes.len()),
-            expression(&cap, Float)
-        );
         if self.stage == Stage::Fragment && !self.derivatives_allowed() {
             self.movable_inputs.insert(id, src.values().to_vec());
         }
-        self.pure_line(id, format_args!("const {ty} v{id} = {rhs};"))?;
+        self.define(
+            id,
+            Uint,
+            lanes.len(),
+            Expression::Clamped(Rc::new((src, cap))),
+        );
         self.result(
             dst,
             lanes,
@@ -917,20 +908,12 @@ impl Emitter {
         } else {
             None
         };
-        let (id, ty) = match self.pure.entry(key) {
+        let (id, ty) = match self.pure.entry(Rc::new(key)) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
                 let args = &entry.key().args;
                 self.uses_msad |= opcode == Msad;
-                let mut rhs = std::mem::take(&mut self.expression);
-                rhs.clear();
-                let mut ty = if let Some(refined) = ratio {
-                    self.uses_refined_ratio = true;
-                    rhs = refined;
-                    Float
-                } else {
-                    arithmetic(opcode, args, width, &mut rhs)?
-                };
+                let mut ty = arithmetic(opcode, args, width, None)?;
                 if self.stage == Stage::Compute && matches!(opcode, Itof | Utof) {
                     let cast = if opcode == Utof && args[0].values().iter().all(Lane::uniform) {
                         IntegerCast::UniformUint
@@ -939,32 +922,31 @@ impl Emitter {
                     };
                     self.integer_casts.insert(id, cast);
                 }
-                let mut folded = None;
-                if inst.saturate {
-                    let t = Float.vector(width);
-                    if ty == Uint && opcode == Movc {
-                        rhs = format!("as_type<{t}>({rhs})");
-                        ty = Float;
+                let mut rhs = if let Some(bounded) = ratio {
+                    self.uses_refined_ratio = true;
+                    Expression::Ratio {
+                        key: entry.key().clone(),
+                        bounded,
                     }
-                    rhs = format!("fmin({t}(1.0f), fmax({t}(0.0f), {rhs}))");
-                } else if ty == Uint {
-                    folded = self.lookups.fold(id, opcode, args, &mut rhs);
-                }
-                if let Some(dce) = &mut self.dce {
-                    if let Some(inputs) = folded {
-                        dce.operands(inputs.iter());
-                    } else {
-                        dce.operands(args.iter().flat_map(Source::values));
-                    }
+                } else {
+                    Expression::Arithmetic(entry.key().clone())
+                };
+                if inst.saturate && ty == Uint && opcode == Movc {
+                    ty = Float;
+                } else if !inst.saturate
+                    && ty == Uint
+                    && let Some(select) = self.lookups.fold(id, opcode, args)
+                {
+                    rhs = Expression::Select(Rc::new(select));
                 }
                 entry.insert((id, ty));
-                let line = format_args!("const {} v{id} = {rhs};", ty.vector(width));
                 if early_derivative {
-                    writeln!(self.prologue, "    {line}")?;
+                    let mut line = Block::default();
+                    line.define(4, id, ty, width, rhs);
+                    line.render(&mut self.prologue)?;
                 } else {
-                    self.pure_line(id, line)?;
+                    self.define(id, ty, width, rhs);
                 }
-                self.expression = rhs;
                 (id, ty)
             }
         };
@@ -999,7 +981,7 @@ pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shad
     let plan = plan::Plan::new(stage, program)?;
     let mut emitter = Emitter {
         stage: plan.stage,
-        dce: dce::Dce::new(&plan.body),
+        live: Live::new(&plan.body),
         interface: interface.clone(),
         ..Default::default()
     };
@@ -1014,8 +996,8 @@ pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shad
         };
         lower(&mut emitter, &plan)?;
     }
-    if let Some(dce) = emitter.dce.take() {
-        dce.eliminate(&mut emitter.body);
+    if let Some(live) = emitter.live.take() {
+        emitter.body.eliminate_dead(live);
     }
     emitter.finish()
 }
@@ -1023,7 +1005,7 @@ pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shad
 fn lower(emitter: &mut Emitter, plan: &plan::Plan) -> Result<()> {
     let body = &plan.body;
     let mut started = false;
-    emitter.body.reserve(body.len() * 48);
+    emitter.body.reserve(body.len());
     for inst in body {
         if let Some(target) = memory::atomic_target(inst.opcode) {
             let dst = inst

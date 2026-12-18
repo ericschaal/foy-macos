@@ -27,7 +27,7 @@ fn root_threshold(scale: f32, cutoff: f32) -> Option<u32> {
     Some(hi)
 }
 
-fn scaled_root(pure: &BTreeMap<ValueKey, (u32, Type)>, index: Lane) -> Option<(Lane, f32)> {
+fn scaled_root(pure: &BTreeMap<Rc<ValueKey>, (u32, Type)>, index: Lane) -> Option<(Lane, f32)> {
     let operands = |lane, op: Op| {
         let Lane::Value {
             base: Base::Result { id, .. },
@@ -55,8 +55,33 @@ fn scaled_root(pure: &BTreeMap<ValueKey, (u32, Type)>, index: Lane) -> Option<(L
     Some((args[0].values()[c], scale))
 }
 
+pub(super) struct Selection {
+    entries: [Lane; 4],
+    pub tests: [Option<(Lane, Lane)>; 3],
+}
+
+impl Selection {
+    pub(super) fn render(&self, out: &mut String) -> Result<()> {
+        for (i, test) in self.tests.iter().enumerate() {
+            if test.is_some() {
+                write!(out, "select({}, ", expression(&self.entries[i..=i], Uint))?;
+            }
+        }
+        out.push_str(&expression(&self.entries[3..], Uint));
+        for &(x, cutoff) in self.tests.iter().rev().flatten() {
+            write!(
+                out,
+                ", {} >= {})",
+                expression(&[x], Float),
+                expression(&[cutoff], Float)
+            )?;
+        }
+        Ok(())
+    }
+}
+
 impl Lookup {
-    fn select(&self) -> Option<(String, [Lane; 3])> {
+    fn select(&self) -> Option<Selection> {
         if !self.entries.iter().all(|v| {
             matches!(
                 v,
@@ -69,23 +94,21 @@ impl Lookup {
             return None;
         }
         // Positive integer thresholds implement clamped truncation, including NaN -> 0.
-        let mut inputs = [Literal(0); 3];
-        let mut rhs = expression(&self.entries[3..], Uint);
-        for i in (1..4).rev() {
-            if self.entries[i - 1] != self.entries[i] {
-                let a = expression(&self.entries[i - 1..i], Uint);
-                let cutoff = i as f32;
-                let (x, bits) = self
-                    .root
-                    .and_then(|(v, k)| root_threshold(k, cutoff).map(|t| (v, t)))
-                    .unwrap_or((self.index, cutoff.to_bits()));
-                inputs[i - 1] = x;
-                let x = expression(&[x], Float);
-                let threshold = expression(&[Literal(bits)], Float);
-                rhs = format!("select({a}, {rhs}, {x} >= {threshold})");
+        let tests = std::array::from_fn(|i| {
+            if self.entries[i] == self.entries[i + 1] {
+                return None;
             }
-        }
-        Some((rhs, inputs))
+            let cutoff = (i + 1) as f32;
+            let (x, bits) = self
+                .root
+                .and_then(|(v, k)| root_threshold(k, cutoff).map(|t| (v, t)))
+                .unwrap_or((self.index, cutoff.to_bits()));
+            Some((x, Literal(bits)))
+        });
+        Some(Selection {
+            entries: self.entries,
+            tests,
+        })
     }
 }
 
@@ -98,7 +121,7 @@ impl Lookups {
         id: u32,
         src: &Source,
         caps: &[Lane],
-        pure: &BTreeMap<ValueKey, (u32, Type)>,
+        pure: &BTreeMap<Rc<ValueKey>, (u32, Type)>,
     ) {
         if src.abs || src.negate {
             return;
@@ -163,13 +186,7 @@ impl Lookups {
         })
     }
 
-    pub(super) fn fold(
-        &mut self,
-        id: u32,
-        op: Op,
-        args: &[Source],
-        rhs: &mut String,
-    ) -> Option<[Lane; 3]> {
+    pub(super) fn fold(&mut self, id: u32, op: Op, args: &[Source]) -> Option<Selection> {
         if self.0.is_empty()
             || !matches!(
                 op,
@@ -179,21 +196,17 @@ impl Lookups {
         {
             return None;
         }
-        let mut inputs = None;
+        let mut select = None;
         let width = args[0].values().len();
         for c in 0..width {
             let Some(lookup) = self.evaluate(op, args, c) else {
                 continue;
             };
-            if width == 1
-                && op == Op::Or
-                && let Some((select, values)) = lookup.select()
-            {
-                *rhs = select;
-                inputs = Some(values);
+            if width == 1 && op == Op::Or {
+                select = lookup.select();
             }
             self.0.insert((id, c), lookup);
         }
-        inputs
+        select
     }
 }

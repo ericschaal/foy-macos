@@ -398,7 +398,7 @@ impl Emitter {
             params.push("uint gi [[thread_index_in_threadgroup]]".into());
         }
         let (attributes, targets) = self.interface.slots(self.stage);
-        let mut msl = String::with_capacity(self.body.len() + 512);
+        let mut msl = String::with_capacity(self.body.len() * 48 + 512);
         msl.push_str("#include <metal_stdlib>\nusing namespace metal;\n\n");
         if self.uses_msad {
             msl.push_str(
@@ -466,9 +466,8 @@ inline T refinedRatio(T x, T d) {
             }
             writeln!(dst, "{indent}}};")?;
         }
-        if !self.prologue.is_empty() {
-            self.body.insert_str(0, &self.prologue);
-        }
+        let mut body = std::mem::take(&mut self.prologue);
+        std::mem::take(&mut self.body).render(&mut body)?;
         if self.stage == Stage::Compute {
             let tile = if self.can_tile_volume() {
                 // This permutation is its own inverse. Only X and Z can leave the grid.
@@ -485,11 +484,10 @@ inline T refinedRatio(T x, T d) {
             write!(
                 msl,
                 "kernel void computeMain(\n    {args}) {{\n{tile}{}}}\n",
-                self.body
+                body
             )?;
         } else {
-            self.interface
-                .finish(self.stage, params, &self.body, &mut msl)?;
+            self.interface.finish(self.stage, params, &body, &mut msl)?;
         }
         Ok(Shader {
             stage: self.stage,
