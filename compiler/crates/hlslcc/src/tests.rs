@@ -881,6 +881,56 @@ fn loop_test_reads_the_updated_counter_and_preserves_a_carried_predicate() -> Re
 }
 
 #[test]
+fn only_version_unit_stride_loops_indexed_by_a_stable_range() -> Result<()> {
+    let mut decl = DECL.to_vec();
+    decl[DECL.len() - 1] = 2; // dcl_temps 2
+    decl.extend([0x040000a2, 0x107000, 0, 12]); // structured t0
+    let init = [0x05000036, 0x100012, 0, 0x4001, 0]; // r0.x = 0
+    let mut head = [
+        0x01000030, 0x07000021, 0x100022, 0, 0x10000a, 0, 0x4001, 4, // ige
+        0x03040003, 0x10001a, 0, // breakc_nz r0.y
+    ];
+    let read = [
+        0x090000a7, 0x100012, 1, 0x10000a, 0, 0x4001, 0, 0x107006, 0, // t0[r0.x]
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 1, // store r1.x
+    ];
+    let mut step = [0x0700001e, 0x100012, 0, 0x10000a, 0, 0x4001, 1];
+    let emit = |code: &[u32]| translate(&shader(&[&decl[..], &init, code, &[0x01000016]].concat()));
+    let check = |code: &[&[u32]], versioned| -> Result<()> {
+        let msl = emit(&code.concat())?.msl;
+        assert_eq!(
+            msl.matches("while (").count(),
+            if versioned { 2 } else { 1 },
+            "{msl}"
+        );
+        assert_eq!(msl.matches(" ? t0[").count(), 1);
+        assert_eq!(msl.contains(" = t0[h0];"), versioned);
+        assert_eq!(
+            msl.contains("(m0 < 4u) & (4u <= sizes[14] / 12u)"),
+            versioned
+        );
+        Ok(())
+    };
+    check(&[&head, &read, &step], true)?;
+    check(&[&head, &step, &read], false)?;
+    check(&[&head, &read, &step, &[0x01000007]], false)?; // continue
+    for increment in [0, 2, u32::MAX] {
+        step[6] = increment;
+        check(&[&head, &read, &step], false)?;
+    }
+    step[6] = 1;
+    head[1] = 0x0700004f; // ult
+    check(&[&head, &read, &step], false)?; // reversed test
+    head[8] = 0x03000003; // breakc_z
+    check(&[&head, &read, &step], true)?;
+    head[6..8].copy_from_slice(&[0x10002a, 0]); // carried limit in r0.z
+    let limit = [0x05000036, 0x100042, 0, 0x4001, 4];
+    let update = [0x0700001e, 0x100042, 0, 0x10002a, 0, 0x4001, 1];
+    check(&[&limit, &head, &read, &step, &update], false)?;
+    Ok(())
+}
+
+#[test]
 fn reuses_pure_expressions_only_in_scope() -> Result<()> {
     // and r0.x, vThreadID.x, 3
     let mask = [0x06000001, 0x100012, 0, 0x20006, 0x4001, 3];

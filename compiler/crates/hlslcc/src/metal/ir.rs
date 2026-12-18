@@ -2,6 +2,7 @@
 //! arithmetic retains typed operands until the last optimization has run.
 mod branch;
 mod optimize;
+pub(super) mod ranges;
 use super::*;
 
 #[derive(Clone)]
@@ -88,6 +89,7 @@ impl Expression {
 #[derive(Clone)]
 enum Statement {
     Effect(String),
+    Record(ranges::Record),
     Snapshot(u32),
     Define {
         id: u32,
@@ -187,6 +189,7 @@ impl Block {
             write!(out, "{:indent$}", "", indent = line.indent)?;
             match line.statement {
                 Statement::Effect(text) => out.push_str(&text),
+                Statement::Record(record) => record.render(out)?,
                 Statement::Snapshot(id) => write!(out, "const uint h{id} = m{id};")?,
                 Statement::Define { id, ty, width, rhs } => {
                     write!(out, "const {} v{id} = ", ty.vector(width))?;

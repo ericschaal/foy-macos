@@ -321,8 +321,8 @@ impl Emitter {
             let Storage::Device(slot) = buf.storage else {
                 continue;
             };
-            let ty = if let Some(ty) = self.record_type(key, *buf) {
-                format!("const {ty}")
+            let ty = if self.reads_records(key, *buf) {
+                format!("const {}", buf.record_type())
             } else if key.starts_with('t') {
                 "const uint".into()
             } else if buf.atomic {

@@ -111,6 +111,10 @@ struct Buffer {
     atomic: bool,
 }
 impl Buffer {
+    fn record_type(self) -> String {
+        format!("array<uint, {}>", self.stride / 4)
+    }
+
     fn bytes(self) -> String {
         match self.storage {
             Storage::Device(slot) => format!("sizes[{slot}]"),
@@ -134,7 +138,15 @@ impl Buffer {
         }
     }
 
-    fn address(&self, offset: &Operand) -> Result<(String, u32)> {
+    fn element_count(self) -> String {
+        if self.stride == 0 {
+            self.bytes()
+        } else {
+            format!("{} / {}u", self.bytes(), self.stride)
+        }
+    }
+
+    fn word_offset(self, offset: &Operand) -> Result<u32> {
         plain(offset)?;
         let [bytes] = offset.immediate_values.as_slice() else {
             bail!("dynamic structured offset")
@@ -143,7 +155,7 @@ impl Buffer {
             offset.reg_type == Reg::Immediate32 && bytes % 4 == 0 && *bytes < self.stride,
             "invalid structured offset"
         );
-        Ok((format!("{} / {}u", self.bytes(), self.stride), bytes / 4))
+        Ok(bytes / 4)
     }
 
     fn dynamic_address(self, record: &str, offset: &str, count: u32) -> Result<(String, String)> {
@@ -155,8 +167,8 @@ impl Buffer {
         // Check before adding the offset so a wrap cannot address another record.
         Ok((
             format!(
-                "{record} < {} / {stride}u && {offset} < {limit}u && ({offset} & 3u) == 0u",
-                self.bytes()
+                "{record} < {} && {offset} < {limit}u && ({offset} & 3u) == 0u",
+                self.element_count()
             ),
             format!("{record} * {}u + {offset} / 4u", stride / 4),
         ))
@@ -232,9 +244,8 @@ struct Emitter {
 
 impl Emitter {
     // Keep multiword read-only records four-byte aligned, including odd strides.
-    fn record_type(&self, key: &str, buf: Buffer) -> Option<String> {
-        (self.stage == Stage::Compute && key.starts_with('t') && buf.stride > 4)
-            .then(|| format!("array<uint, {}>", buf.stride / 4))
+    fn reads_records(&self, key: &str, buf: Buffer) -> bool {
+        self.stage == Stage::Compute && key.starts_with('t') && buf.stride > 4
     }
 
     // Both layouts are four raw 32-bit lanes. Graphics constants are mostly

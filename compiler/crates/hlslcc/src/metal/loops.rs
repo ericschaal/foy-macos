@@ -1,12 +1,18 @@
 //! Snapshot loop-carried values at the head so a swap at any outgoing edge
 //! still reads both original values.
 use super::*;
+use ir::ranges::Range;
 
 #[derive(Clone, Copy)]
 struct Carried {
     id: u32,
     uniform: bool,
     initial: Lane,
+}
+
+struct Header {
+    condition: String,
+    range: Option<Range>,
 }
 
 pub(super) struct Loop {
@@ -17,6 +23,7 @@ pub(super) struct Loop {
     written: BTreeMap<u32, u8>,
     lanes: BTreeMap<(usize, usize), Option<Carried>>,
     body_start: usize,
+    range: Option<Range>,
     guarded: bool,
     pure_entry: bool,
 }
@@ -57,7 +64,7 @@ impl Emitter {
 
     // Test the live induction values before snapshotting the next iteration.
     // A carried predicate would also need a write on the zero-trip exit.
-    fn while_condition(&mut self, tail: &[Instruction]) -> Result<Option<String>> {
+    fn while_condition(&mut self, tail: &[Instruction]) -> Result<Option<Header>> {
         let [cmp, edge, ..] = tail else {
             return Ok(None);
         };
@@ -95,11 +102,13 @@ impl Emitter {
         let condition = crate::alu::comparison(cmp.opcode, &left, &right)?;
         let predicate = if edge.test_nonzero { 0 } else { u32::MAX };
         self.write(dst, &[c], &[Lane::Literal(predicate)])?;
-        Ok(Some(if edge.test_nonzero {
+        let condition = if edge.test_nonzero {
             format!("!({condition})")
         } else {
             condition.to_string()
-        }))
+        };
+        let range = Range::candidate(cmp.opcode, edge.test_nonzero, &left, &right);
+        Ok(Some(Header { condition, range }))
     }
 
     pub(super) fn enter_loop(&mut self, id: u32, tail: &[Instruction]) -> Result<bool> {
@@ -109,6 +118,7 @@ impl Emitter {
         let mut writes = BTreeSet::new();
         let mut guard = BTreeSet::new();
         let mut header = true;
+        let mut single_path = self.loops.is_empty();
         let mut needs_uniform_flow = false;
         // In a speculative fragment tail, retired lanes must still participate
         // in quad derivatives, but may never change their saved exit values.
@@ -117,7 +127,24 @@ impl Emitter {
             active.is_none() || (self.loops.is_empty() && self.derivatives_allowed()),
             "masked loop needs uniform entry"
         );
-        for inst in tail {
+        for (i, inst) in tail.iter().enumerate() {
+            if i >= 2
+                && matches!(
+                    inst.opcode,
+                    Op::If
+                        | Op::Case
+                        | Op::Loop
+                        | Op::Continue
+                        | Op::Continuec
+                        | Op::Break
+                        | Op::Breakc
+                        | Op::Ret
+                        | Op::Retc
+                        | Op::Discard
+                )
+            {
+                single_path = false;
+            }
             if active.is_some() {
                 ensure!(
                     !matches!(
@@ -208,7 +235,7 @@ impl Emitter {
         } else {
             self.line(format_args!(
                 "while ({}) {{",
-                condition.as_deref().unwrap_or("true")
+                condition.as_ref().map_or("true", |h| &h.condition)
             ))?;
         }
         let body_start = self.body.len();
@@ -231,6 +258,10 @@ impl Emitter {
             written: self.interface.written.clone(),
             lanes,
             body_start,
+            range: condition
+                .as_ref()
+                .and_then(|h| h.range)
+                .filter(|_| single_path),
             guarded: false,
             pure_entry,
         });
@@ -284,6 +315,7 @@ impl Emitter {
             }
             None
         };
+        let mut version = None;
         for (&(r, c), &slot) in &scope.lanes {
             let mut outside = None;
             if let Some(Carried {
@@ -293,6 +325,15 @@ impl Emitter {
             }) = slot
             {
                 let value = self.temps[r][c].context("missing loop-carried lane")?;
+                if end
+                    && let Some(range) = scope.range
+                    && id == range.counter
+                    && self
+                        .definition(value)
+                        .is_some_and(|key| range.increments_by_one(key))
+                {
+                    version = Some(range);
+                }
                 // A uniform induction variable must stay uniform on the back edge.
                 ensure!(
                     exit || !uniform || value.uniform(),
@@ -365,7 +406,11 @@ impl Emitter {
                 }
                 return self.line(format_args!("}} while (quad_any({name}));"));
             }
-            self.line("}")
+            self.line("}")?;
+            if let Some(range) = version {
+                self.body.version_loop(scope.body_start, range);
+            }
+            Ok(())
         }
     }
 }

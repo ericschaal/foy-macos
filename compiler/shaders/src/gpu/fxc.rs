@@ -88,6 +88,15 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
     };
     if run == Run::Controls {
         let mut matched = compare("Gerstner-0", "Gerstner-varying", varying_waves(128))?.is_some();
+        for n in [6, 32] {
+            let data = gerstner_ranges(
+                128,
+                [0, n, 2 * n, 3 * n],
+                &vec![1.; 3 * n as usize],
+                [6. * n as f32; 3],
+            );
+            matched &= compare("Gerstner-0", &format!("Gerstner-{n}-records"), data)?.is_some();
+        }
         matched &= compare(
             "Preview3DSliced-L27",
             "Preview3DSliced-Normal",
@@ -302,6 +311,20 @@ fn readback() -> Result<()> {
         data["kernel"] = serde_json::to_value(hlslcc::translate(&survey.input(id)?)?)?;
         verify(&format!("{id} partial volume"), &data)?;
     }
+    // Only the Rust backend handles signed ranges extending outside the bound view.
+    let waves = hlslcc::translate(&survey.input("Gerstner-0")?)?;
+    for (name, ranges, bytes, heights) in [
+        ("negative start", [u32::MAX, 0, 1, 1], 320, [0., 6., 0.]),
+        ("negative end", [0, u32::MAX, u32::MAX, 0], 320, [0.; 3]),
+        ("empty view", [0, 1, 1, 2], 0, [0.; 3]),
+        ("partial record", [0, 1, 2, 0], 319, [6., 0., 0.]),
+        ("short view", [0, 2, 1, 2], 160, [6., 0., 0.]),
+    ] {
+        let mut data = gerstner_ranges(8, ranges, &[1., 2.], heights);
+        data["records"]["t1"]["bytes"] = json!(bytes);
+        data["kernel"] = json!(waves);
+        verify(&format!("Gerstner {name}"), &data)?;
+    }
     // Sample sine and cosine at extrema so CPU and Metal agree bit for bit.
     // A second record in the allocation is outside the view and must read as zero.
     let expected = (0..64)
@@ -314,7 +337,7 @@ fn readback() -> Result<()> {
     verify(
         "Gerstner varying phase",
         &json!({
-            "kernel":hlslcc::translate(&survey.input("Gerstner-0")?)?,
+            "kernel":waves,
             "groups":[1,1,1], "buffers":[[8f32.to_bits(),0,0,0],vec![0u32;24]],
             "records":{"t0":{"bytes":16,"data":[0,0,2,0]},
                 "t1":{"bytes":160,"data":wave(16.).repeat(2)}},

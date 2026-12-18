@@ -71,22 +71,32 @@ fn foveated_rates(array: bool, side: usize, half: i32, rates: [u32; 3]) -> Value
 }
 
 fn gerstner(side: usize) -> Value {
-    // Zero phase makes each pair's vertical displacement the sum of its amplitudes.
     // Three slices accumulate zero, one and three records respectively.
-    let cascades = [0, 0.125f32.to_bits(), 0, 0.25f32.to_bits(), 1, 0, 4, 0];
-    let mut waves = vec![0u32; 4 * 40];
-    for (i, wave) in waves.as_chunks_mut::<40>().0.iter_mut().enumerate() {
-        wave[4..8].fill(((i + 1) as f32).to_bits());
+    gerstner_ranges(side, [0, 0, 1, 4], &[1., 2., 3., 4.], [0., 6., 42.])
+}
+
+fn gerstner_ranges(
+    side: usize,
+    [a, b, c, d]: [u32; 4],
+    amplitudes: &[f32],
+    heights: [f32; 3],
+) -> Value {
+    // At zero phase each record contributes six times its amplitude.
+    let cascades = [a, 0.125f32.to_bits(), b, 0.25f32.to_bits(), c, 0, d, 0];
+    let mut waves = vec![0u32; amplitudes.len() * 40];
+    for (amplitude, wave) in amplitudes.iter().zip(waves.as_chunks_mut::<40>().0) {
+        wave[4..8].fill(amplitude.to_bits());
         wave[28..32].fill(0.5f32.to_bits());
     }
-    let expected = [(0f32, 0f32), (6., 0.125), (42., 0.25)]
+    let expected = heights
         .into_iter()
+        .zip([0f32, 0.125, 0.25])
         .flat_map(|(height, variance)| {
             [0, height.to_bits(), 0, variance.to_bits()].repeat(side * side)
         })
         .collect();
     json!({"groups":[side/8,side/8,3],"buffers":[[(side as f32).to_bits(),0,0,0],vec![0u32;24]],
-        "records":{"t0":{"bytes":32,"data":cascades},"t1":{"bytes":640,"data":waves}},
+        "records":{"t0":{"bytes":32,"data":cascades},"t1":{"bytes":waves.len()*4,"data":waves}},
         "textures":{"u0":texture([side,side,3],4,expected)}
     })
 }

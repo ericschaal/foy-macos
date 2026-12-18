@@ -104,7 +104,7 @@ impl Block {
             }
         }
         self.0.retain(|line| match &line.statement {
-            Statement::Effect(_) => true,
+            Statement::Effect(_) | Statement::Record(_) => true,
             Statement::Snapshot(id) => live.heads.contains(id),
             Statement::Define { id, .. } => live.values[*id as usize],
         });

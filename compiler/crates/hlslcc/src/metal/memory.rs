@@ -342,11 +342,11 @@ impl Emitter {
                 let record = self.read(record, &[0], Uint)?;
                 let count = mask.count_ones();
                 let (guard, base, start) = if offset.reg_type == Reg::Immediate32 {
-                    let (length, start) = buf.address(offset)?;
+                    let start = buf.word_offset(offset)?;
                     let words = buf.stride / 4;
                     ensure!(start + count <= words, "store crosses record");
                     (
-                        format!("{record} < {length}"),
+                        format!("{record} < {}", buf.element_count()),
                         format!("{record} * {words}u"),
                         start,
                     )
@@ -428,12 +428,7 @@ impl Emitter {
         if let (BufInfo, [resource]) = (opcode, src) {
             let key = view(resource)?;
             let count = if let Some(buf) = self.buffers.get(&key) {
-                let size = buf.bytes();
-                if buf.stride == 0 {
-                    size
-                } else {
-                    format!("{size} / {}u", buf.stride)
-                }
+                buf.element_count()
             } else {
                 ensure!(
                     self.textures
@@ -483,21 +478,28 @@ impl Emitter {
                 .buffers
                 .get(&key)
                 .context("undeclared structured input")?;
-            let (length, start) = buf.address(offset)?;
+            let start = buf.word_offset(offset)?;
             let words = buf.stride / 4;
             let input = self.source(record, &[0])?;
             let record = input.render(Uint)?;
             let uniform = resource.reg_type == Reg::Resource && input.values()[0].uniform();
             // Share the bounds check and the record across loads of its fields.
-            let row = if let Some(ty) = self.record_type(&key, buf) {
-                let address = ('t', index(resource, Reg::Resource)?, 0, input.values()[0]);
+            let row = if self.reads_records(&key, buf) {
+                let register = index(resource, Reg::Resource)?;
+                let address = ('t', register, 0, input.values()[0]);
                 let row = if let Some(&known) = self.indexed.get(&address) {
                     known
                 } else {
                     let row = Base::Named(id, Symbol::Record);
-                    self.line(format_args!(
-                        "const auto {row} = {record} < {length} ? {key}[{record}] : {ty}{{}};"
-                    ))?;
+                    self.body.record(
+                        4 * (1 + self.branches.len() + self.loops.len()),
+                        ir::ranges::Record {
+                            row,
+                            register,
+                            index: input.values()[0],
+                            buffer: buf,
+                        },
+                    );
                     self.indexed.insert(address, row);
                     row
                 };
@@ -523,7 +525,7 @@ impl Emitter {
             }
             let mut rhs = format!("{ty}({})", fields.join(", "));
             if row.is_none() {
-                rhs = format!("{record} < {length} ? {rhs} : {ty}(0u)");
+                rhs = format!("{record} < {} ? {rhs} : {ty}(0u)", buf.element_count());
             }
             self.definition_line(id, format_args!("const {ty} {name} = {rhs};"))?;
             return self.result(
