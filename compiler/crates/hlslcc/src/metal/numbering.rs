@@ -2,7 +2,7 @@
 //! forget only definitions introduced since entering the branch or loop.
 use super::*;
 
-type Address = (char, u32, u32, Lane);
+type Address = (Array, u32, Lane);
 
 #[derive(Clone, Copy)]
 pub(super) struct Mark {

@@ -1,6 +1,7 @@
 //! Ordered Metal statements. Effects keep their position, while immutable
 //! arithmetic retains typed operands until the last optimization has run.
 mod branch;
+pub(super) mod buffer;
 mod flow;
 pub(super) use flow::{Flow, Header, Mask, Predicate};
 mod optimize;
@@ -146,6 +147,7 @@ impl Definitions {
 enum Statement {
     Effect(String),
     Flow(Box<Flow>),
+    Buffer(Box<BufferOp>),
     Record(ranges::Record),
     Snapshot(u32),
     Define {
@@ -193,6 +195,10 @@ impl Block {
 
     pub(super) fn text(&mut self, text: impl std::fmt::Display) {
         self.0.push(Statement::Effect(text.to_string()));
+    }
+
+    pub(super) fn buffer(&mut self, op: BufferOp) {
+        self.0.push(Statement::Buffer(Box::new(op)));
     }
 
     pub(super) fn flow(&mut self, flow: Flow) {
@@ -243,6 +249,7 @@ impl Block {
             match statement {
                 Statement::Effect(text) => out.push_str(text),
                 Statement::Flow(flow) => flow.render(out, indent)?,
+                Statement::Buffer(op) => op.render(out, indent)?,
                 Statement::Record(record) => record.render(out)?,
                 Statement::Snapshot(id) => write!(out, "const uint h{id} = m{id};")?,
                 Statement::Define { id, ty, width, rhs } => {

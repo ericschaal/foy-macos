@@ -999,6 +999,38 @@ fn scalar_atomic_indices_do_not_discard_explicit_offsets() -> Result<()> {
 }
 
 #[test]
+fn guarded_stores_and_atomic_retries_stay_inside_their_branch() -> Result<()> {
+    let code = [
+        0x0204001f, 0x2000a, // if_nz tid.x
+        0x060000a8, 0x11e032, 0, 0x2000a, 0x2001a,
+        0x20046, // store u0[tid.x].xy at tid.y bytes
+        0x060000af, 0x11e000, 0, 0x20246, 0x4001, 7, // atomic_imin
+        0x080000ac, 0x11e000, 0, 0x20246, 0x4001, 7, 0x4001, 13, // cmpstore
+        0x01000015,
+    ];
+    let emit = |stride| {
+        translate(&shader(
+            &[DECL, &[0x0400009e, 0x11e000, 0, stride], &code].concat(),
+        ))
+    };
+    let msl = emit(12)?.msl;
+    let (_, branch) = msl
+        .split_once("if (tid.x != 0u)")
+        .context("missing guard")?;
+    assert!(branch.contains("tid.y < 8u && (tid.y & 3u) == 0u"));
+    assert_eq!(branch.matches("atomic_store_explicit").count(), 2);
+    assert_eq!(
+        branch
+            .matches("atomic_compare_exchange_weak_explicit")
+            .count(),
+        2
+    );
+    assert!(branch.contains("> as_type<int>(7u)") && branch.contains(" == 7u &&"));
+    assert!(emit(4).is_err());
+    Ok(())
+}
+
+#[test]
 fn barriers_require_uniform_entry_exit_and_back_edges() -> Result<()> {
     let emit = |code: &[u32]| translate(&shader(&[DECL, code].concat()));
     let sync = 0x010048be; // sync_uglobal_t

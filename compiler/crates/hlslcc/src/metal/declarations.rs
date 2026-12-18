@@ -62,8 +62,12 @@ impl Emitter {
             self.buffers.insert(key, buf).is_none(),
             "repeated threadgroup register"
         );
-        let ty = if atomic { "atomic_uint" } else { "uint" };
-        self.line(format_args!("threadgroup {ty} g{n}[{}];", bytes / 4))
+        self.body.buffer(BufferOp::Shared {
+            slot: n,
+            words: bytes / 4,
+            atomic,
+        });
+        Ok(())
     }
 
     pub(super) fn declare(&mut self, inst: &Instruction) -> Result<()> {

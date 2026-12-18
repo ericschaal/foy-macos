@@ -201,25 +201,4 @@ impl Buffer {
         );
         Ok(bytes / 4)
     }
-
-    pub(super) fn dynamic_address(
-        self,
-        record: &str,
-        offset: &str,
-        count: u32,
-    ) -> Result<(String, String)> {
-        let stride = self.stride;
-        let limit = stride
-            .checked_sub(4 * count)
-            .context("store crosses record")?
-            + 4;
-        // Check before adding the offset so a wrap cannot address another record.
-        Ok((
-            format!(
-                "{record} < {} && {offset} < {limit}u && ({offset} & 3u) == 0u",
-                self.element_count()
-            ),
-            format!("{record} * {}u + {offset} / 4u", stride / 4),
-        ))
-    }
 }

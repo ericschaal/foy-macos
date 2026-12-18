@@ -1,6 +1,7 @@
 //! Guard texture reads and structured views before issuing memory operations.
 use super::*;
 mod sample;
+use ir::buffer::{Address, Atomic, Offset};
 
 #[derive(Clone, Copy)]
 struct TextureResult<'a> {
@@ -172,75 +173,48 @@ impl Emitter {
             .get(&name)
             .context("undeclared atomic buffer")?;
         ensure!(buf.atomic, "expected atomic storage");
-        let x = self.read(address, &[0], Uint)?;
-        let (guard, word) = if buf.stride == 0 {
-            let size = buf.bytes();
-            (format!("{x} / 4u < {size} / 4u"), format!("{x} / 4u"))
+        let index = self.uint(address, 0)?;
+        let offset = if buf.stride == 0 {
+            Offset::Raw
         } else {
-            let offset = self.source(address, &[1])?.lanes[0];
+            let offset = self.uint(address, 1)?;
             // vkd3d broadcasts a scalar index for single-word structures.
             let scalar = address.reg_type == Reg::Temp
                 && matches!(address.components, Select::Swizzle([a,b,c,d]) if a == b && a == c && a == d);
             if buf.stride == 4 && (scalar || offset == Lane::Literal(0)) {
-                (format!("{x} < {} / 4u", buf.bytes()), x)
+                Offset::Scalar
             } else {
-                buf.dynamic_address(&x, &expression(&[offset], Uint), 1)?
+                Offset::dynamic(buf, offset, 1)?
             }
         };
-        let value = self.read(value, &[0], Uint)?;
-        let ptr = format!("&{name}[{word}]");
-        let compare = matches!(op, AtomicCmpStore | ImmAtomicCmpExch);
-        let signed = matches!(op, AtomicIMax | ImmAtomicIMax | AtomicIMin | ImmAtomicIMin);
-        ensure!(
-            tail.len() == usize::from(compare),
-            "invalid atomic operands"
-        );
-        if target != 0 || compare || signed {
-            self.line(format_args!("uint v{id} = 0u;"))?;
-        }
-        if compare || signed {
-            // Retry spurious weak failures. A real compare mismatch returns the observed word.
-            let (initial, test, desired) = if compare {
-                (
-                    value.clone(),
-                    format!("v{id} == {value}"),
-                    self.read(&tail[0], &[0], Uint)?,
-                )
-            } else {
-                // A raw buffer can mix signed and unsigned min/max on the same word.
-                let cmp = if matches!(op, AtomicIMax | ImmAtomicIMax) {
-                    "<"
-                } else {
-                    ">"
-                };
-                (
-                    format!("atomic_load_explicit({ptr}, memory_order_relaxed)"),
-                    format!("as_type<int>(v{id}) {cmp} as_type<int>({value})"),
-                    value,
-                )
-            };
-            self.line(format_args!("if ({guard}) {{"))?;
-            self.line(format_args!("    v{id} = {initial};"))?;
-            self.line(format_args!("    while ({test} && !atomic_compare_exchange_weak_explicit({ptr}, &v{id}, {desired}, memory_order_relaxed, memory_order_relaxed)) {{}}"))?;
-            self.line("}")?;
-        } else {
-            let method = match op {
-                AtomicAnd | ImmAtomicAnd => "fetch_and",
-                AtomicOr | ImmAtomicOr => "fetch_or",
-                AtomicXor | ImmAtomicXor => "fetch_xor",
-                AtomicIAdd | ImmAtomicIAdd => "fetch_add",
-                AtomicUMin | ImmAtomicUMin => "fetch_min",
-                AtomicUMax | ImmAtomicUMax => "fetch_max",
-                ImmAtomicExch => "exchange",
-                _ => bail!("invalid atomic operation"),
-            };
-            let assign = if target == 0 {
-                String::new()
-            } else {
-                format!("v{id} = ")
-            };
-            self.line(format_args!("if ({guard}) {assign}atomic_{method}_explicit({ptr}, {value}, memory_order_relaxed);"))?;
-        }
+        let value = self.uint(value, 0)?;
+        let op = match (op, tail) {
+            (AtomicAnd | ImmAtomicAnd, []) => Atomic::And,
+            (AtomicOr | ImmAtomicOr, []) => Atomic::Or,
+            (AtomicXor | ImmAtomicXor, []) => Atomic::Xor,
+            (AtomicIAdd | ImmAtomicIAdd, []) => Atomic::Add,
+            (AtomicUMin | ImmAtomicUMin, []) => Atomic::UMin,
+            (AtomicUMax | ImmAtomicUMax, []) => Atomic::UMax,
+            (AtomicIMin | ImmAtomicIMin, []) => Atomic::IMin,
+            (AtomicIMax | ImmAtomicIMax, []) => Atomic::IMax,
+            (ImmAtomicExch, []) => Atomic::Exchange,
+            (AtomicCmpStore | ImmAtomicCmpExch, [new]) => {
+                Atomic::CompareExchange(self.uint(new, 0)?)
+            }
+            _ => bail!("invalid atomic operands"),
+        };
+        self.body.buffer(BufferOp::Atomic {
+            id,
+            address: Address {
+                view: name,
+                buffer: buf,
+                index,
+                offset,
+            },
+            value,
+            op,
+            returns: target == 1,
+        });
         if target == 1 {
             let Select::Mask(mask @ (1 | 2 | 4 | 8)) = ops[0].components else {
                 bail!("invalid atomic result mask")
@@ -263,56 +237,54 @@ impl Emitter {
         use Op::*;
         match (opcode, ops) {
             (StoreRaw, [dst, address, value]) => {
-                let name = writable(dst)?;
-                let buf = self.raw(&name)?;
-                let size = buf.bytes();
+                let view = writable(dst)?;
+                let buffer = self.raw(&view)?;
                 let Select::Mask(mask @ (1 | 3 | 7 | 15)) = dst.components else {
                     bail!("noncontiguous raw store")
                 };
-                let bytes = self.read(address, &[0], Uint)?;
-                for &i in channels(mask) {
-                    let bits = self.read(value, &[i], Uint)?;
-                    let word = format!("({bytes} / 4u + {i}u)");
-                    let store = buf.write(&format!("{name}[{word}]"), &bits);
-                    self.line(format_args!("if ({word} < {size} / 4u) {store}"))?;
-                }
+                let index = self.uint(address, 0)?;
+                let values = self.uints(value, channels(mask))?;
+                self.body.buffer(BufferOp::Store {
+                    address: Address {
+                        view,
+                        buffer,
+                        index,
+                        offset: Offset::Raw,
+                    },
+                    values,
+                });
                 Ok(())
             }
             (StoreStructured, [dst, record, offset, value]) => {
-                let name = writable(dst)?;
-                let buf = *self
+                let view = writable(dst)?;
+                let buffer = *self
                     .buffers
-                    .get(&name)
+                    .get(&view)
                     .context("undeclared structured buffer")?;
                 let Select::Mask(mask @ (1 | 3 | 7 | 15)) = dst.components else {
                     bail!("noncontiguous structured store")
                 };
-                let record = self.read(record, &[0], Uint)?;
+                let index = self.uint(record, 0)?;
                 let count = mask.count_ones();
-                let (guard, base, start) = if offset.reg_type == Reg::Immediate32 {
-                    let start = buf.word_offset(offset)?;
-                    let words = buf.stride / 4;
-                    ensure!(start + count <= words, "store crosses record");
-                    (
-                        format!("{record} < {}", buf.element_count()),
-                        format!("{record} * {words}u"),
-                        start,
-                    )
+                let offset = if offset.reg_type == Reg::Immediate32 {
+                    let start = buffer.word_offset(offset)?;
+                    ensure!(start + count <= buffer.stride / 4, "store crosses record");
+                    Offset::Words(start)
                 } else {
                     plain(offset)?;
-                    let offset = self.read(offset, &[0], Uint)?;
-                    let (guard, base) = buf.dynamic_address(&record, &offset, count)?;
-                    (guard, base, 0)
+                    Offset::dynamic(buffer, self.uint(offset, 0)?, count)?
                 };
-                let bits = (0..count)
-                    .map(|i| self.read(value, &[i as u8], Uint))
-                    .collect::<Result<Vec<_>>>()?;
-                self.line(format_args!("if ({guard}) {{"))?;
-                for (i, bits) in bits.into_iter().enumerate() {
-                    let addr = format!("{name}[{base} + {}u]", start + i as u32);
-                    self.line(format_args!("    {}", buf.write(&addr, &bits)))?;
-                }
-                self.line("}")
+                let values = self.uints(value, channels(mask))?;
+                self.body.buffer(BufferOp::Store {
+                    address: Address {
+                        view,
+                        buffer,
+                        index,
+                        offset,
+                    },
+                    values,
+                });
+                Ok(())
             }
             (StoreUavTyped, [dst, coords, value]) => {
                 plain(dst)?;
@@ -326,6 +298,10 @@ impl Emitter {
             _ => bail!("invalid store operands"),
         }
     }
+    fn uints(&mut self, value: &Operand, lanes: &[u8]) -> Result<Box<[Lane]>> {
+        lanes.iter().map(|&i| self.uint(value, i)).collect()
+    }
+
     fn raw(&self, key: &View) -> Result<Buffer> {
         let buf = self.buffers.get(key).context("undeclared raw view")?;
         ensure!(buf.stride == 0, "expected raw view");
@@ -387,46 +363,44 @@ impl Emitter {
         let name = format!("v{id}");
         if let (BufInfo, [resource]) = (opcode, src) {
             let key = view(resource)?;
-            let count = if let Some(buf) = self.buffers.get(&key) {
-                buf.element_count()
-            } else {
-                ensure!(
-                    self.textures
+            let buffer = self.buffers.get(&key).copied();
+            ensure!(
+                buffer.is_some()
+                    || self
+                        .textures
                         .get(&key)
                         .is_some_and(|tex| tex.kind == Dimension::Buffer),
-                    "expected a buffer"
-                );
-                format!("{key}.get_width()")
-            };
-            self.line(format_args!(
-                "const uint4 {name} = uint4({count}, 0u, 0u, 0u);"
-            ))?;
+                "expected a buffer"
+            );
+            self.body.buffer(BufferOp::Length {
+                id,
+                view: key,
+                buffer,
+            });
             return self.texture_result(result, resource, Uint);
         }
         if let (LdRaw, [address, resource]) = (opcode, src) {
-            let key = view(resource)?;
-            let buf = self.raw(&key)?;
-            let size = buf.bytes();
-            let input = self.source(address, &[0])?;
-            let bytes = input.render(Uint)?;
-            let mut fields = Vec::new();
-            for &i in lanes {
-                let c = component(resource, i)?;
-                let word = format!("({bytes} / 4u + {c}u)");
-                let val = buf.read(format!("{key}[{word}]"));
-                fields.push(format!("{word} < {size} / 4u ? {val} : 0u"));
-            }
-            let ty = Uint.vector(width);
-            self.line(format_args!(
-                "const {ty} {name} = {ty}({});",
-                fields.join(", ")
-            ))?;
+            let view = view(resource)?;
+            let buffer = self.raw(&view)?;
+            let index = self.uint(address, 0)?;
+            let fields = lanes
+                .iter()
+                .map(|&i| component(resource, i).map(u32::from))
+                .collect::<Result<_>>()?;
+            self.body.buffer(BufferOp::Load {
+                id,
+                view,
+                buffer,
+                index,
+                fields,
+                row: None,
+            });
             return self.result(
                 dst,
                 lanes,
                 Base::Result {
                     id,
-                    uniform: resource.reg_type == Reg::Resource && input.values()[0].uniform(),
+                    uniform: view.read_only() && index.uniform(),
                     width: width as u8,
                 },
                 Uint,
@@ -440,13 +414,12 @@ impl Emitter {
                 .context("undeclared structured input")?;
             let start = buf.word_offset(offset)?;
             let words = buf.stride / 4;
-            let input = self.source(record, &[0])?;
-            let record = input.render(Uint)?;
-            let uniform = resource.reg_type == Reg::Resource && input.values()[0].uniform();
+            let input = self.uint(record, 0)?;
+            let uniform = key.read_only() && input.uniform();
             // Share the bounds check and the record across loads of its fields.
             let row = if self.reads_records(key, buf) {
                 let register = index(resource, Reg::Resource)?;
-                let address = ('t', register, 0, input.values()[0]);
+                let address = (Array::Record(register), 0, input);
                 let row = if let Some(&known) = self.available.row(&address) {
                     known
                 } else {
@@ -455,7 +428,7 @@ impl Emitter {
                         checked: true,
                         row,
                         register,
-                        index: input.values()[0],
+                        index: input,
                         buffer: buf,
                     });
                     self.available.remember(address, row);
@@ -469,23 +442,24 @@ impl Emitter {
                 && self.stage == Stage::Fragment
                 && !self.derivatives_allowed()
             {
-                self.definitions.immutable_read(id, input.values().to_vec());
+                self.definitions.immutable_read(id, vec![input]);
             }
-            let ty = Uint.vector(width);
-            let mut fields = Vec::new();
-            for &i in lanes {
-                let word = start + u32::from(component(resource, i)?);
-                ensure!(word < words, "load crosses record");
-                fields.push(match row {
-                    Some(row) => format!("{row}[{word}u]"),
-                    None => buf.read(format!("{key}[{record} * {words}u + {word}u]")),
-                });
-            }
-            let mut rhs = format!("{ty}({})", fields.join(", "));
-            if row.is_none() {
-                rhs = format!("{record} < {} ? {rhs} : {ty}(0u)", buf.element_count());
-            }
-            self.definition_line(id, format_args!("const {ty} {name} = {rhs};"))?;
+            let fields = lanes
+                .iter()
+                .map(|&i| {
+                    let word = start + u32::from(component(resource, i)?);
+                    ensure!(word < words, "load crosses record");
+                    Ok(word)
+                })
+                .collect::<Result<_>>()?;
+            self.destination(id).buffer(BufferOp::Load {
+                id,
+                view: key,
+                buffer: buf,
+                index: input,
+                fields,
+                row,
+            });
             return self.result(
                 dst,
                 lanes,

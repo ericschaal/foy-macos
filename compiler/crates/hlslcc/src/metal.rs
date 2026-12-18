@@ -11,6 +11,7 @@ mod numbering;
 mod plan;
 mod resources;
 
+use ir::buffer::{Array, BufferOp, Fence};
 use ir::{Block, Definitions, Expression, Flow, Header, Live, Mask, Predicate};
 use numbering::{Available, Mark};
 use resources::{Access, Buffer, Dimension, Storage, Texture, View};
@@ -168,7 +169,7 @@ impl Emitter {
                     (Reg::ConstantBuffer | Reg::IndexableTemp, [Imm32(slot), row]) => (slot, row),
                     _ => bail!("invalid indexed reference"),
                 };
-                let (prefix, size) = if op.reg_type == Reg::ImmConstBuffer {
+                let (array, size) = if op.reg_type == Reg::ImmConstBuffer {
                     ensure!(!self.immediate.is_empty(), "undeclared immediate buffer");
                     if let Imm32(i) = row {
                         return Ok(Lane::Literal(
@@ -177,7 +178,7 @@ impl Emitter {
                                 .context("invalid immediate row")?[c as usize],
                         ));
                     }
-                    ('i', self.immediate.len() as u32)
+                    (Array::Immediate, self.immediate.len() as u32)
                 } else if op.reg_type == Reg::IndexableTemp {
                     let table = self.tables.get(slot).context("undeclared table")?;
                     if let Imm32(i) = row {
@@ -191,10 +192,10 @@ impl Emitter {
                         table.rows.iter().all(|r| r[c as usize].is_some()),
                         "incomplete table column"
                     );
-                    ('x', table.rows.len() as u32)
+                    (Array::Table(*slot), table.rows.len() as u32)
                 } else {
                     (
-                        'b',
+                        Array::Constant(*slot),
                         *self.constants.get(slot).context("undeclared cbuffer")?,
                     )
                 };
@@ -223,18 +224,20 @@ impl Emitter {
                             0
                         };
                         let lane = self.source(address, &[0])?.lanes[0];
-                        let key = (prefix, *slot, offset, lane);
+                        let key = (array, offset, lane);
                         if let Some(&known) = self.available.row(&key) {
                             known
                         } else {
                             let base = Base::Named(self.loads, Symbol::BufferRow);
                             self.loads += 1;
-                            let mut index = expression(&[lane], Uint);
-                            if offset != 0 {
-                                write!(index, " + {offset}u")?;
-                            }
-                            let vector = ty.vector(4);
-                            self.line(format_args!("const {vector} {base} = {index} < {size}u ? {prefix}{slot}[{index}] : {vector}(0);"))?;
+                            self.body.buffer(BufferOp::Indexed {
+                                base,
+                                array,
+                                lane,
+                                offset,
+                                size,
+                                ty,
+                            });
                             self.available.remember(key, base);
                             base
                         }
@@ -483,16 +486,15 @@ impl Emitter {
                 );
                 // Only non-globally-coherent UAVs are accepted. Both UAV fence
                 // scopes therefore order accesses within this threadgroup.
-                let flags = match inst.sync_flags {
-                    1 => "mem_flags::mem_none",
-                    3 => "mem_flags::mem_threadgroup",
-                    5 | 9 => "mem_flags::mem_device | mem_flags::mem_texture",
-                    7 | 11 => {
-                        "mem_flags::mem_device | mem_flags::mem_texture | mem_flags::mem_threadgroup"
-                    }
+                let fence = match inst.sync_flags {
+                    1 => Fence::Execution,
+                    3 => Fence::Shared,
+                    5 | 9 => Fence::Device,
+                    7 | 11 => Fence::Both,
                     _ => bail!("expected a threadgroup execution barrier"),
                 };
-                return self.line(format_args!("threadgroup_barrier({flags});"));
+                self.body.buffer(BufferOp::Barrier(fence));
+                return Ok(());
             }
             (Sincos, [sin, cos, src])
                 if sin.reg_type != Reg::Null
