@@ -12,7 +12,7 @@ mod plan;
 mod resources;
 mod tables;
 
-use ir::buffer::{Array, BufferOp, Fence};
+use ir::buffer::{Array, BufferOp, Fence, Row};
 use ir::{Block, Definitions, Expression, Flow, Header, Mask, Pair, Predicate};
 use numbering::{Available, Mark};
 use resources::{Access, Buffer, Dimension, Storage, Texture, View};
@@ -112,7 +112,7 @@ struct Emitter {
     promote: BTreeMap<Producer, usize>,
     tables: BTreeMap<u32, Table>,
     immediate: Vec<[u32; 4]>,
-    row_indices: Vec<Lane>,
+    row_indices: Vec<Row>,
 }
 
 impl Emitter {
@@ -260,19 +260,21 @@ impl Emitter {
                             0
                         };
                         let lane = self.source(address, &[0])?.lanes[0];
-                        let key = (array, offset, lane);
+                        let key = Row {
+                            array,
+                            offset,
+                            lane,
+                        };
                         if let Some(&known) = self.available.row(&key) {
                             known
                         } else {
                             let id = self.row_indices.len() as u32;
                             let base = Base::Named(id, Symbol::BufferRow);
-                            self.row_indices.push(lane);
+                            self.row_indices.push(key);
                             self.destination(Producer::Indexed(id))
                                 .buffer(BufferOp::Indexed {
                                     base,
-                                    array,
-                                    lane,
-                                    offset,
+                                    row: key,
                                     size,
                                     ty,
                                 });
@@ -765,7 +767,14 @@ pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shad
     {
         emitter.body.resolve_depth_reads(&emitter.textures)?;
     }
-    emitter.body.optimize(stage, &emitter.definitions);
+    let normals = emitter
+        .interface
+        .unity
+        .as_ref()
+        .map_or(0, |u| u.normal_inputs);
+    emitter
+        .body
+        .optimize(stage, &emitter.definitions, normals, &emitter.row_indices);
     emitter.finish()
 }
 

@@ -22,6 +22,13 @@ impl std::fmt::Display for Array {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(in crate::metal) struct Row {
+    pub array: Array,
+    pub lane: Lane,
+    pub offset: u32,
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::metal) enum Fence {
     Execution,
@@ -125,9 +132,7 @@ pub(in crate::metal) enum BufferOp {
     },
     Indexed {
         base: Base,
-        array: Array,
-        lane: Lane,
-        offset: u32,
+        row: Row,
         size: u32,
         ty: Type,
     },
@@ -191,9 +196,12 @@ impl BufferOp {
             }
             Self::Indexed {
                 base,
-                array,
-                lane,
-                offset,
+                row:
+                    Row {
+                        array,
+                        lane,
+                        offset,
+                    },
                 size,
                 ty,
             } => {

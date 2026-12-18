@@ -224,6 +224,39 @@ fn title_depth(name: &str, vertex: &str, wind: bool) -> Result<()> {
     verify(&format!("Packed {name} depth"), &job)
 }
 
+// A cancelled normal must contribute zero probe lighting. A tiny nonzero
+// normal must still be normalized, so clamping all small lengths fails.
+fn normal_lighting(vertex: &str) -> Result<()> {
+    let fragment = r#"#include <metal_stdlib>
+using namespace metal;
+struct Input { float3 light [[user(TEXCOORD4)]]; };
+fragment float4 xlatMtlMain(Input input [[stage_in]]) { return float4(input.light,1); }"#;
+    let (mut object, camera) = transforms();
+    object[39] = 1f32.to_bits();
+    let mut lighting = vec![0; 46 * 4];
+    for (i, value) in [0.25f32, 0.5, 0.75].into_iter().enumerate() {
+        lighting[(42 + i) * 4 + 2] = value.to_bits();
+    }
+    for z in [0f32, 2f32.powi(-50), 1.] {
+        let expected = if z == 0. {
+            [0., 0., 0., 1.]
+        } else {
+            [0.25, 0.5, 0.75, 1.]
+        };
+        verify(
+            &format!("Packed normal lighting z={z}"),
+            &json!({
+                "vertex":vertex, "fragment":fragment, "fastVertexMath":true,
+                "buffers":[vec![0;84],lighting,object,camera],
+                "attributes":[([1.,0.,0.,1.].map(f32::to_bits).repeat(3)),
+                    ([0.,0.,z,0.].map(f32::to_bits).repeat(3)),vec![0;12]],
+                "expected":expected.map(f32::to_bits).repeat(64)
+            }),
+        )?;
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires a local Fountain of Youth shader pack and Metal"]
 fn packed_player() -> Result<()> {
@@ -265,6 +298,8 @@ fn packed_player() -> Result<()> {
     let palms = table("resources.assets", 8696, 900)?;
     title_depth("StandardDoubleSided", &programs[&wood[97]], false)?;
     title_depth("Islander/Vegetation V2", &programs[&palms[37]], true)?;
+    let mountains = table("resources.assets", 8709, 100)?;
+    normal_lighting(&programs[&mountains[1]])?;
     let trees = table("resources.assets", 8624, 1992)?;
     let grass = table("sharedassets6.assets", 1163, 600)?;
     let mut shadows = BTreeMap::from([

@@ -5,6 +5,7 @@ pub(super) mod buffer;
 mod flow;
 mod inputs;
 mod march;
+mod normal;
 pub(super) use flow::{Flow, Header, Mask, Predicate, ReturnValue};
 mod optimize;
 mod pair;
@@ -17,6 +18,7 @@ use super::*;
 pub(super) enum Expression {
     Arithmetic { key: Rc<ValueKey>, in_loop: bool },
     Ratio { key: Rc<ValueKey>, bounded: bool },
+    NormalScale(Lane),
     Clamped(Rc<(Source, Source)>),
     Select(Rc<lookup::Selection>),
 }
@@ -29,6 +31,7 @@ impl Expression {
                     visit(arg.values());
                 }
             }
+            Self::NormalScale(length) => visit(std::slice::from_ref(length)),
             Self::Clamped(cast) => visit(cast.0.values()),
             Self::Select(select) => {
                 for &(x, _) in select.tests.iter().flatten() {
@@ -69,6 +72,10 @@ impl Expression {
                 if key.saturate {
                     out.push_str("))");
                 }
+            }
+            Self::NormalScale(length) => {
+                let d = expression(&[*length], Float);
+                write!(out, "rsqrt({d} == 0.0f ? 1.0f : {d})")?;
             }
             Self::Clamped(cast) => {
                 let (src, cap) = cast.as_ref();
@@ -178,6 +185,20 @@ enum Statement {
 }
 
 impl Statement {
+    fn arithmetic(&self) -> Option<(u32, Type, usize, &ValueKey)> {
+        let Statement::Define { id, ty, width, rhs } = self else {
+            return None;
+        };
+        let Expression::Arithmetic {
+            key,
+            in_loop: false,
+        } = rhs
+        else {
+            return None;
+        };
+        Some((*id, *ty, *width, key))
+    }
+
     fn expression(&self) -> Option<&Expression> {
         match self {
             Self::Define { rhs, .. } => Some(rhs),

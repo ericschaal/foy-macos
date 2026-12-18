@@ -2,8 +2,6 @@
 //! forget only definitions introduced since entering the branch or loop.
 use super::*;
 
-type Address = (Array, u32, Lane);
-
 #[derive(Clone, Copy)]
 pub(super) struct Mark {
     expressions: usize,
@@ -13,9 +11,9 @@ pub(super) struct Mark {
 #[derive(Default)]
 pub(super) struct Available {
     values: BTreeMap<Rc<ValueKey>, (u32, Type)>,
-    rows: HashMap<Address, Base>,
+    rows: HashMap<Row, Base>,
     expressions: Vec<Rc<ValueKey>>,
-    reads: Vec<Address>,
+    reads: Vec<Row>,
 }
 
 impl Available {
@@ -35,11 +33,11 @@ impl Available {
         }
     }
 
-    pub(super) fn row(&self, address: &Address) -> Option<&Base> {
+    pub(super) fn row(&self, address: &Row) -> Option<&Base> {
         self.rows.get(address)
     }
 
-    pub(super) fn remember(&mut self, address: Address, base: Base) {
+    pub(super) fn remember(&mut self, address: Row, base: Base) {
         let old = self.rows.insert(address, base);
         debug_assert!(old.is_none());
         self.reads.push(address);

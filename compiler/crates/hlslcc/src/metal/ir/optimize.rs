@@ -16,7 +16,13 @@ impl Block {
         Ok(())
     }
 
-    pub(in crate::metal) fn optimize(&mut self, stage: Stage, defs: &Definitions) {
+    pub(in crate::metal) fn optimize(
+        &mut self,
+        stage: Stage,
+        defs: &Definitions,
+        normals: u32,
+        rows: &[Row],
+    ) {
         match stage {
             Stage::Compute => {
                 self.fold_lookups(defs, &mut lookup::Lookups::default());
@@ -26,6 +32,9 @@ impl Block {
             Stage::Vertex => (),
         }
         self.eliminate_dead(&mut Live::new(defs.0.len()));
+        if stage == Stage::Vertex && normals != 0 && self.uses(Op::Rsq) {
+            self.guard_normals(normals, rows, &mut Live::new(defs.0.len()));
+        }
         if stage == Stage::Fragment && (self.uses(Op::Movc) || self.uses(Op::Mad)) {
             self.sink_branches(defs, &mut Live::new(defs.0.len()));
         }

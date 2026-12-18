@@ -507,7 +507,11 @@ impl Emitter {
             // Share the bounds check and the record across loads of its fields.
             let row = if self.reads_records(key, buf) {
                 let register = index(resource, Reg::Resource)?;
-                let address = (Array::Record(register), 0, input);
+                let address = Row {
+                    array: Array::Record(register),
+                    offset: 0,
+                    lane: input,
+                };
                 let row = if let Some(&known) = self.available.row(&address) {
                     known
                 } else {

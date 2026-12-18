@@ -34,6 +34,7 @@ impl Field {
 #[derive(Clone)]
 pub(crate) struct Unity {
     pub layout: UnityLayout,
+    pub normal_inputs: u32,
     pub(super) attributes: Vec<u32>,
     fields: [Vec<Field>; 2],
 }
@@ -81,6 +82,7 @@ impl Unity {
     pub(super) fn new(layout: UnityLayout) -> Self {
         Self {
             layout,
+            normal_inputs: 0,
             attributes: Vec::new(),
             fields: Default::default(),
         }
@@ -89,6 +91,13 @@ impl Unity {
     pub(super) fn field(&mut self, i: usize, f: &SignatureElement<'_>, ty: Type) -> Result<()> {
         if f.system_value != 0 {
             return Ok(());
+        }
+        if i == 0
+            && ty == Type::Float
+            && f.semantic_name.eq_ignore_ascii_case("NORMAL")
+            && matches!(f.min_precision, None | Some(MinPrecision::Default))
+        {
+            self.normal_inputs |= 1 << f.register;
         }
         let name = format!("{}{}", f.semantic_name, f.semantic_index);
         ensure!(

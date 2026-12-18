@@ -12,20 +12,6 @@ struct Choice<'a> {
 }
 
 impl Statement {
-    fn arithmetic(&self) -> Option<(u32, Type, usize, &ValueKey)> {
-        let Statement::Define { id, ty, width, rhs } = self else {
-            return None;
-        };
-        let Expression::Arithmetic {
-            key,
-            in_loop: false,
-        } = rhs
-        else {
-            return None;
-        };
-        Some((*id, *ty, *width, key))
-    }
-
     fn choice(&self) -> Option<Choice<'_>> {
         let (id, ty, width, key) = self.arithmetic()?;
         if key.opcode != Op::Movc.to_u32() || key.args.iter().any(|a| a.abs || a.negate) {

@@ -166,6 +166,154 @@ fn unity_graphics_mad() -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Normal {
+    Direct,
+    Constant([u32; 3]),
+    Instance([u32; 3]),
+}
+
+fn normal_vertex(
+    name: &'static str,
+    transform: Normal,
+    shared: bool,
+) -> (Vec<u8>, hlslcc::UnityLayout) {
+    let position = SignatureElement {
+        rw_mask: 15,
+        ..field("POSITION")
+    };
+    let normal = SignatureElement {
+        register: 1,
+        mask: 7,
+        rw_mask: 7,
+        ..field(name)
+    };
+    let clip = SignatureElement {
+        system_value: 1,
+        ..field("SV_Position")
+    };
+    let varying = SignatureElement {
+        register: 1,
+        ..field("TEXCOORD")
+    };
+    let mut inputs = vec![position, normal];
+    let mut layout = hlslcc::UnityLayout::default();
+    let mut ops = vec![
+        0x04000059, 0x208e46, 0, 3, 0x0300005f, 0x1010f2, 0, 0x0300005f, 0x101072, 1,
+    ];
+    if matches!(transform, Normal::Instance(_)) {
+        layout.instances.insert(1, (0, 3));
+        inputs.push(SignatureElement {
+            register: 2,
+            system_value: 8,
+            component_type: 1,
+            mask: 1,
+            rw_mask: 1,
+            ..field("SV_InstanceID")
+        });
+        ops.extend([0x04000859, 0x208e46, 1, 6, 0x04000060, 0x101012, 2, 8]);
+    }
+    #[rustfmt::skip]
+    ops.extend([
+        0x04000067, 0x1020f2, 0, 1, 0x03000065, 0x1020f2, 1, 0x02000068, 6,
+        0x05000036, 0x1020f2, 0, 0x101e46, 0, // mov o0, v0
+    ]);
+    if let Normal::Constant(rows) | Normal::Instance(rows) = transform {
+        // Load all rows before the three DP3s, as in Unity's vegetation shaders.
+        for (i, row) in rows.into_iter().enumerate() {
+            let dst = 3 + i as u32;
+            if matches!(transform, Normal::Instance(_)) {
+                ops.extend([0x08000036, 0x100072, dst, 0x6208e46, 1, row, 0x10100a, 2]);
+            } else {
+                ops.extend([0x06000036, 0x100072, dst, 0x208e46, 0, row]);
+            }
+        }
+        for i in 0..3 {
+            let dst = 0x100002 | (0x10 << i);
+            ops.extend([0x07000010, dst, 0, 0x101e46, 1, 0x100e46, 3 + i]);
+        }
+    } else {
+        ops.extend([0x05000036, 0x100072, 0, 0x101e46, 1]); // mov r0.xyz, v1.xyz
+    }
+    #[rustfmt::skip]
+    ops.extend([
+        0x07000010, 0x100012, 1, 0x100e46, 0, 0x100e46, 0, // dp3 r1.x, r0, r0
+        0x05000044, 0x100012, 1, 0x10000a, 1, // rsq r1.x, r1.x
+        0x07000038, 0x1000f2, 2, 0x100006, 1, 0x100a46, 0, // mul r2, r1.xxxx, r0.xyzz
+    ]);
+    if shared {
+        ops.extend([0x07000000, 0x1020f2, 1, 0x100e46, 2, 0x100006, 1]);
+    } else {
+        ops.extend([0x05000036, 0x1020f2, 1, 0x100e46, 2]);
+    }
+    ops.push(0x0100003e);
+    let bytes = dxbc::build_dxbc(&[
+        write_signature(*b"ISGN", &inputs),
+        write_signature(*b"OSGN", &[clip, varying]),
+        program(0x10050, &ops),
+    ]);
+    (bytes, layout)
+}
+
+#[test]
+fn unity_only_guards_normalization_of_the_measured_normal() -> Result<()> {
+    let matrix = Normal::Constant([0, 1, 2]);
+    for (name, rows, shared, guard) in [
+        ("TANGENT", matrix, false, false),
+        ("NORMAL", Normal::Constant([0, 2, 1]), false, false),
+        ("NORMAL", Normal::Instance([1, 0, 2]), false, false),
+        ("NORMAL", Normal::Instance([1, 2, 3]), false, false),
+        ("NORMAL", matrix, true, false),
+        ("NORMAL", Normal::Direct, false, true),
+        ("NORMAL", matrix, false, true),
+        ("NORMAL", Normal::Instance([0, 1, 2]), false, true),
+    ] {
+        let (code, layout) = normal_vertex(name, rows, shared);
+        let unity = hlslcc::translate_unity_graphics(&code, layout)?.context("vertex")?;
+        assert!(unity.msl.contains("rsqrt("));
+        assert_eq!(
+            unity.msl.contains("== 0.0f ? 1.0f"),
+            guard,
+            "{name} {rows:?} {shared}"
+        );
+        assert!(!hlslcc::translate(&code)?.msl.contains("== 0.0f ? 1.0f"));
+    }
+    Ok(())
+}
+
+fn unity_normals() -> Result<()> {
+    let fragment = r#"#include <metal_stdlib>
+using namespace metal;
+struct Input { float4 normal [[user(TEXCOORD0)]]; };
+fragment float4 xlatMtlMain(Input i [[stage_in]]) { return i.normal; }"#;
+    let (matrix, _) = transforms();
+    for rows in [
+        Normal::Direct,
+        Normal::Constant([0, 1, 2]),
+        Normal::Instance([0, 1, 2]),
+    ] {
+        let (code, layout) = normal_vertex("NORMAL", rows, false);
+        let vertex = hlslcc::translate_unity_graphics(&code, layout)?.context("missing vertex")?;
+        let buffers = if matches!(rows, Normal::Instance(_)) {
+            json!([vec![0; 12], matrix])
+        } else {
+            json!([matrix])
+        };
+        for z in [0f32, 2f32.powi(-50)] {
+            let unit = if z == 0. { 0 } else { 1f32.to_bits() };
+            verify(
+                &format!("Unity normal {rows:?} z={z}"),
+                &json!({
+                    "vertex":vertex.msl, "fragment":fragment, "fastVertexMath":true,
+                    "buffers":buffers, "attributes":[([0,0,z.to_bits(),0].repeat(3))],
+                    "expected":([0,0,unit,unit].repeat(64))
+                }),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 // The same two-row declaration can describe a fixed or a flexible Unity array.
 fn instance_bounds() -> Result<()> {
     let instance = SignatureElement {
@@ -658,6 +806,7 @@ fn structured_buffers() -> Result<()> {
 #[ignore = "requires the vkd3d 1.19 source tree and Metal"]
 fn conformance() -> Result<()> {
     unity_graphics_mad()?;
+    unity_normals()?;
     instance_bounds()?;
     structured_buffers()?;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.build/vkd3d-1.19/tests/d3d12.c");

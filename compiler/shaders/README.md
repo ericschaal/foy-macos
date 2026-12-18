@@ -93,11 +93,14 @@ with the FXC tests.
 `make test-bytecode` separately reads the pinned vkd3d 1.19
 `tests/d3d12.c` from the local source tree below. It checks the file hash,
 extracts independent SM4 and SM5 bytecode, checks each accepted program
-on Metal and runs 27 GPU readbacks. Twelve additional synthetic readbacks
+on Metal and runs 27 GPU readbacks. Seventeen additional synthetic cases
 exercise table loops, runtime field offsets, contended append and consume
-counters, 32-bit wraparound, fixed and flexible Unity instance arrays, and
-vertex depth with Metal fast math both on and off. No HLSL frontend runs
-in this test.
+counters, 32-bit wraparound, fixed and flexible Unity instance arrays,
+and Unity vertex and fragment arithmetic. The MAD cases check both depth
+and color. Six normal cases cover zero and small nonzero vectors supplied
+directly, transformed by a constant matrix or transformed by an instance
+matrix. Fast-math cases run with shader validation both on and off. No
+HLSL frontend runs in this test.
 
 `make test-texture-atomics` runs four additional compute readbacks on
 [Apple family 6 or later](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf)
@@ -183,9 +186,13 @@ and Leafy Grass instances with different transforms and LOD fades. A second
 draw combines a nonzero Metal base instance with a Unity draw offset. The
 grass vertices sample a wind map and a 3D interaction volume.
 
+The packed lighting check feeds a vertex shader a zero normal, a normal
+of length 2⁻⁵⁰ and a unit normal. The first must contribute zero probe
+lighting. The other two must return the same known RGB values.
+
 The title-scene check isolates the packed StandardDoubleSided and
 Vegetation V2 vertex shaders. A known slope must survive the object and
-camera transforms. Fast-math depth tests run twice because Metal shader
+camera transforms. Fast-math tests run twice because Metal shader
 validation can hide a rounding difference. Both runs keep API validation
 enabled. Run once per backend. Each pass must match the CPU reference for
 every attachment.

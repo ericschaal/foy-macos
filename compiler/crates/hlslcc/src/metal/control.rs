@@ -29,7 +29,7 @@ impl Emitter {
                     if row >= self.branches[depth].first_row
                         && self.promote.insert(Producer::Indexed(row), depth).is_none()
                     {
-                        work.push(self.row_indices[row as usize]);
+                        work.push(self.row_indices[row as usize].lane);
                     }
                 }
                 Base::Result { id, .. }
