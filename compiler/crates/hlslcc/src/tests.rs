@@ -704,6 +704,22 @@ fn structured_reads_share_a_checked_record_only_in_scope() -> Result<()> {
 }
 
 #[test]
+fn typed_views_preserve_metal_slots_and_reject_overlaps() -> Result<()> {
+    let textures = [
+        0x04002858, 0x107001, 2, 0x5555, 0x04002858, 0x107001, 10, 0x5555, 0x04002858, 0x107001, 3,
+        0x5555,
+    ];
+    let shader_for = |extra: &[u32]| translate(&shader(&[DECL, &textures, extra].concat()));
+    let output = shader_for(&[])?;
+    for (name, slot) in [("u3", 0), ("t10", 1), ("t2", 2), ("t3", 3)] {
+        assert_eq!(output.bindings[name], slot);
+        assert!(output.msl.contains(&format!(" {name} [[texture({slot})]]")));
+    }
+    assert!(shader_for(&[0x040000a2, 0x107000, 10, 12]).is_err());
+    Ok(())
+}
+
+#[test]
 fn volume_tiling_requires_independent_dispatch_ids() -> Result<()> {
     let mut decl = DECL.to_vec();
     decl[1..4].fill(4);

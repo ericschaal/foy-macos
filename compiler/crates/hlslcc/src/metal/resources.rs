@@ -1,6 +1,29 @@
 //! Keep DXBC resource dimensions and access rules typed until Metal declarations.
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum View {
+    Resource(u32),
+    Uav(u32),
+    Shared(u32),
+}
+
+impl std::fmt::Display for View {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Resource(slot) => write!(out, "t{slot}"),
+            Self::Uav(slot) => write!(out, "u{slot}"),
+            Self::Shared(slot) => write!(out, "g{slot}"),
+        }
+    }
+}
+
+impl View {
+    pub(super) fn read_only(self) -> bool {
+        matches!(self, Self::Resource(_))
+    }
+}
+
 // Values are the resource dimension tokens in extended DXBC instructions.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Dimension {

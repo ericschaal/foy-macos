@@ -70,7 +70,7 @@ impl Emitter {
         plain(resource)?;
         plain(sampler)?;
         let slot = index(sampler, Reg::Sampler)?;
-        let tex = format!("t{}", index(resource, Reg::Resource)?);
+        let tex = View::Resource(index(resource, Reg::Resource)?);
         let compare = matches!(opcode, SampleC | SampleCLz | Gather4C);
         let access = if compare {
             Access::Compare
@@ -189,7 +189,7 @@ impl Emitter {
             let [x, y, z] = offset.unwrap_or_default();
             ensure!(z == 0, "invalid gather offset");
             let args = format!("s{slot}, {uv}, int2({x}, {y}), component::{}", channel(i));
-            let gather = self.texture_access(result, &tex, "gather", &args)?;
+            let gather = self.texture_access(result, tex, "gather", &args)?;
             self.line(format_args!("const float4 {name} = {gather};"))?;
         } else {
             if let Some(min) = clamp {
@@ -199,7 +199,7 @@ impl Emitter {
                 ensure!(z == 0 && texture.kind.planar(), "invalid sample offset");
                 write!(uv, ", int2({x}, {y})")?;
             }
-            let sample = self.texture_access(result, &tex, "sample", &format!("s{slot}, {uv}"))?;
+            let sample = self.texture_access(result, tex, "sample", &format!("s{slot}, {uv}"))?;
             let line = format_args!("const float4 {name} = {sample};");
             if hoist {
                 let outer = &mut self.branches.first_mut().context("missing branch")?.outer;

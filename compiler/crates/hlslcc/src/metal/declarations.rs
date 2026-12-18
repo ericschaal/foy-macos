@@ -39,7 +39,7 @@ impl Emitter {
             _ => bail!("invalid threadgroup declaration"),
         };
         let n = index(reg, Reg::ThreadGroupSharedMemory)?;
-        let key = format!("g{n}");
+        let key = View::Shared(n);
         let allocated: u32 = self
             .buffers
             .values()
@@ -204,15 +204,19 @@ impl Emitter {
                     }
                     _ => 0,
                 };
-                let (reg, prefix, limit) =
+                let (reg, limit) =
                     if matches!(inst.opcode, Op::DclResourceStructured | Op::DclResourceRaw) {
-                        (Reg::Resource, 't', 128)
+                        (Reg::Resource, 128)
                     } else {
                         ensure!(self.stage != Stage::Vertex, "vertex UAV unsupported");
-                        (Reg::Uav, 'u', 8)
+                        (Reg::Uav, 8)
                     };
                 let n = index(single(operands, reg)?, reg)?;
-                let key = format!("{prefix}{n}");
+                let key = if reg == Reg::Resource {
+                    View::Resource(n)
+                } else {
+                    View::Uav(n)
+                };
                 let slot = 14
                     + self
                         .buffers
@@ -249,14 +253,18 @@ impl Emitter {
                 operands,
                 flags: 0,
             } => {
-                let (reg, prefix, limit) = if inst.opcode == Op::DclResource {
-                    (Reg::Resource, 't', 128)
+                let (reg, limit) = if inst.opcode == Op::DclResource {
+                    (Reg::Resource, 128)
                 } else {
                     ensure!(self.stage != Stage::Vertex, "vertex UAV unsupported");
-                    (Reg::Uav, 'u', 8)
+                    (Reg::Uav, 8)
                 };
                 let slot = index(single(operands, reg)?, reg)?;
-                let key = format!("{prefix}{slot}");
+                let key = if reg == Reg::Resource {
+                    View::Resource(slot)
+                } else {
+                    View::Uav(slot)
+                };
                 let texture = Texture::new(dimension, return_type)?;
                 if let Kind::DclResource { sample_count, .. } = &inst.kind {
                     ensure!(
@@ -274,7 +282,7 @@ impl Emitter {
                     slot < limit
                         && !self.buffers.contains_key(&key)
                         && self.textures.insert(key, texture).is_none(),
-                    "invalid texture {prefix}{slot}"
+                    "invalid texture {key}"
                 );
             }
             Kind::DclGlobalFlags { flags }
@@ -317,13 +325,16 @@ impl Emitter {
             params.push("constant uint* sizes [[buffer(29)]]".into());
             bindings.insert("sizes".into(), 29);
         }
-        for (key, buf) in &self.buffers {
+        // Preserve the published lexical slot order (t10 before t2).
+        let mut buffers: Vec<_> = self.buffers.iter().collect();
+        buffers.sort_by_cached_key(|(key, _)| key.to_string());
+        for (&key, buf) in buffers {
             let Storage::Device(slot) = buf.storage else {
                 continue;
             };
             let ty = if self.reads_records(key, *buf) {
                 format!("const {}", buf.record_type())
-            } else if key.starts_with('t') {
+            } else if key.read_only() {
                 "const uint".into()
             } else if buf.atomic {
                 "atomic_uint".into()
@@ -331,25 +342,23 @@ impl Emitter {
                 "uint".into()
             };
             params.push(format!("device {ty}* {key} [[buffer({slot})]]"));
-            bindings.insert(key.clone(), slot);
-            strides.insert(key.clone(), buf.stride);
+            bindings.insert(key.to_string(), slot);
+            strides.insert(key.to_string(), buf.stride);
         }
         for s in self.samplers.keys() {
             bindings.insert(format!("s{s}"), *s);
             params.push(format!("sampler s{s} [[sampler({s})]]"));
         }
-        let mut slot = 0;
-        for prefix in ['u', 't'] {
-            for (name, tex) in self.textures.iter().filter(|(k, _)| k.starts_with(prefix)) {
-                let (kind, access) = tex.declaration(prefix == 'u')?;
-                ensure!(slot < 128, "texture limit exceeded");
-                bindings.insert(name.clone(), slot);
-                params.push(format!(
-                    "{kind}<{}, access::{access}> {name} [[texture({slot})]]",
-                    tex.ty.vector(1)
-                ));
-                slot += 1;
-            }
+        let mut textures: Vec<_> = self.textures.iter().collect();
+        textures.sort_by_cached_key(|(key, _)| (key.read_only(), key.to_string()));
+        for (slot, (name, tex)) in textures.into_iter().enumerate() {
+            let (kind, access) = tex.declaration(!name.read_only())?;
+            ensure!(slot < 128, "texture limit exceeded");
+            bindings.insert(name.to_string(), slot as u32);
+            params.push(format!(
+                "{kind}<{}, access::{access}> {name} [[texture({slot})]]",
+                tex.ty.vector(1)
+            ));
         }
         if self.grid != 0 {
             params.push("uint3 tid [[thread_position_in_grid]]".into());

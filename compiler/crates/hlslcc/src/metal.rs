@@ -13,7 +13,7 @@ mod resources;
 
 use ir::{Block, Definitions, Expression, Flow, Header, Live, Mask, Predicate};
 use numbering::{Available, Mark};
-use resources::{Access, Buffer, Dimension, Storage, Texture};
+use resources::{Access, Buffer, Dimension, Storage, Texture, View};
 use std::rc::Rc;
 
 use crate::{
@@ -73,8 +73,8 @@ enum TailGuard {
 
 #[derive(Default)]
 struct Emitter {
-    buffers: BTreeMap<String, Buffer>,
-    atomic_buffers: BTreeSet<String>,
+    buffers: BTreeMap<View, Buffer>,
+    atomic_buffers: BTreeSet<View>,
     stage: Stage,
     interface: Interface,
     samplers: BTreeMap<u32, bool>,
@@ -85,7 +85,7 @@ struct Emitter {
     group_index: bool,
     branches_on_low_bit: bool,
     constants: BTreeMap<u32, u32>,
-    textures: BTreeMap<String, Texture>,
+    textures: BTreeMap<View, Texture>,
     temps: Vec<[Option<Lane>; 4]>,
     branches: Vec<Branch>,
     sampling_tail: Option<TailGuard>,
@@ -106,8 +106,8 @@ struct Emitter {
 
 impl Emitter {
     // Keep multiword read-only records four-byte aligned, including odd strides.
-    fn reads_records(&self, key: &str, buf: Buffer) -> bool {
-        self.stage == Stage::Compute && key.starts_with('t') && buf.stride > 4
+    fn reads_records(&self, key: View, buf: Buffer) -> bool {
+        self.stage == Stage::Compute && key.read_only() && buf.stride > 4
     }
 
     // Both layouts are four raw 32-bit lanes. Graphics constants are mostly

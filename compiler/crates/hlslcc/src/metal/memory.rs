@@ -10,18 +10,18 @@ struct TextureResult<'a> {
     status: Option<&'a Operand>,
 }
 
-fn view(resource: &Operand) -> Result<String> {
+fn view(resource: &Operand) -> Result<View> {
     plain(resource)?;
-    let prefix = match resource.reg_type {
-        Reg::Resource => 't',
-        Reg::Uav => 'u',
-        Reg::ThreadGroupSharedMemory => 'g',
+    let make = match resource.reg_type {
+        Reg::Resource => View::Resource,
+        Reg::Uav => View::Uav,
+        Reg::ThreadGroupSharedMemory => View::Shared,
         _ => bail!("expected a resource or UAV"),
     };
-    Ok(format!("{prefix}{}", index(resource, resource.reg_type)?))
+    Ok(make(index(resource, resource.reg_type)?))
 }
 
-pub(super) fn writable(op: &Operand) -> Result<String> {
+pub(super) fn writable(op: &Operand) -> Result<View> {
     ensure!(op.reg_type != Reg::Resource, "read-only buffer");
     view(op)
 }
@@ -135,7 +135,7 @@ impl Emitter {
     fn texture_access(
         &mut self,
         result: TextureResult<'_>,
-        tex: &str,
+        tex: View,
         method: &str,
         args: &str,
     ) -> Result<String> {
@@ -317,7 +317,7 @@ impl Emitter {
             (StoreUavTyped, [dst, coords, value]) => {
                 plain(dst)?;
                 ensure!(dst.components == Select::Mask(15), "partial texture store");
-                let name = format!("u{}", index(dst, Reg::Uav)?);
+                let name = View::Uav(index(dst, Reg::Uav)?);
                 let texture = *self.textures.get(&name).context("undeclared UAV")?;
                 let args = self.coordinates(coords, texture.kind, None)?;
                 let value = self.read(value, &[0, 1, 2, 3], texture.ty)?;
@@ -326,7 +326,7 @@ impl Emitter {
             _ => bail!("invalid store operands"),
         }
     }
-    fn raw(&self, key: &str) -> Result<Buffer> {
+    fn raw(&self, key: &View) -> Result<Buffer> {
         let buf = self.buffers.get(key).context("undeclared raw view")?;
         ensure!(buf.stride == 0, "expected raw view");
         Ok(*buf)
@@ -444,7 +444,7 @@ impl Emitter {
             let record = input.render(Uint)?;
             let uniform = resource.reg_type == Reg::Resource && input.values()[0].uniform();
             // Share the bounds check and the record across loads of its fields.
-            let row = if self.reads_records(&key, buf) {
+            let row = if self.reads_records(key, buf) {
                 let register = index(resource, Reg::Resource)?;
                 let address = ('t', register, 0, input.values()[0]);
                 let row = if let Some(&known) = self.available.row(&address) {
@@ -506,7 +506,7 @@ impl Emitter {
                 );
                 String::new()
             } else {
-                let tex = format!("t{}", index(resource, Reg::Resource)?);
+                let tex = View::Resource(index(resource, Reg::Resource)?);
                 ensure!(
                     self.textures
                         .get(&tex)
@@ -564,12 +564,11 @@ impl Emitter {
         if let (Ld | LdUavTyped | LdMs, [coords, resource, tail @ ..]) = (opcode, src) {
             plain(resource)?;
             let uav = opcode == LdUavTyped;
-            let (prefix, reg) = if uav {
-                ("u", Reg::Uav)
+            let tex = if uav {
+                View::Uav(index(resource, Reg::Uav)?)
             } else {
-                ("t", Reg::Resource)
+                View::Resource(index(resource, Reg::Resource)?)
             };
-            let tex = format!("{prefix}{}", index(resource, reg)?);
             let access = if uav { Access::ReadWrite } else { Access::Read };
             let texture = self
                 .textures
@@ -594,7 +593,7 @@ impl Emitter {
             } else if !uav && texture.kind != Dimension::Buffer {
                 write!(args, ", {}", self.read(coords, &[3], Uint)?)?;
             }
-            let read = self.texture_access(result, &tex, "read", &args)?;
+            let read = self.texture_access(result, tex, "read", &args)?;
             let ty = texture.ty.vector(4);
             self.line(format_args!("const {ty} {name} = {read};"))?;
             return self.texture_result(result, resource, texture.ty);
