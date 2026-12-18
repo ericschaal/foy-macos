@@ -1150,6 +1150,33 @@ fn depth_and_coverage_require_independent_writes_on_each_exit() -> Result<()> {
         );
     }
     assert!(translate(&pixel(&[&declare[2..], coverage, depth].concat())).is_err());
+    for (name, reg, attr) in [
+        ("SV_DepthGreaterEqual", 0x26001, "greater"),
+        ("SV_DepthLessEqual", 0x27001, "less"),
+    ] {
+        let render = |declaration, write, duplicate| {
+            let mut fields = vec![output(name, 3)];
+            if duplicate {
+                fields.push(output("SV_Depth", 3));
+            }
+            translate(&dxbc::build_dxbc(&[
+                write_signature(*b"ISGN", &[]),
+                write_signature(*b"OSGN", &fields),
+                instructions(
+                    0x50,
+                    &[0x02000065, declaration, 0x04000036, write, 0x4001, 0],
+                ),
+            ]))
+        };
+        assert!(
+            render(reg, reg, false)?
+                .msl
+                .contains(&format!("[[depth({attr})]]"))
+        );
+        assert!(render(0xc001, reg, false).is_err());
+        assert!(render(reg, reg ^ 0x1000, false).is_err());
+        assert!(render(reg, reg, true).is_err());
+    }
     Ok(())
 }
 

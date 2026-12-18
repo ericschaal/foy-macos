@@ -16,10 +16,15 @@ use std::{collections::BTreeMap, fmt::Write};
 const DEPTH: u8 = 1;
 const COVERAGE: u8 = 2;
 const STENCIL: u8 = 4;
+const DEPTH_GE: u8 = 8;
+const DEPTH_LE: u8 = 16;
+const DEPTH_MODES: u8 = DEPTH | DEPTH_GE | DEPTH_LE;
 
 #[derive(Clone, Copy)]
 pub enum Scalar {
     Depth,
+    DepthGreaterEqual,
+    DepthLessEqual,
     Coverage,
     Stencil,
 }
@@ -28,6 +33,8 @@ impl Scalar {
     fn info(self) -> (u8, &'static str, Type) {
         match self {
             Self::Depth => (DEPTH, "depth", Type::Float),
+            Self::DepthGreaterEqual => (DEPTH_GE, "depth", Type::Float),
+            Self::DepthLessEqual => (DEPTH_LE, "depth", Type::Float),
             Self::Coverage => (COVERAGE, "coverage", Type::Uint),
             Self::Stencil => (STENCIL, "stencil", Type::Uint),
         }
@@ -37,6 +44,8 @@ impl Scalar {
 pub fn scalar_output(reg: RegisterType) -> Option<Scalar> {
     match reg {
         RegisterType::OutputDepth => Some(Scalar::Depth),
+        RegisterType::OutputDepthGE => Some(Scalar::DepthGreaterEqual),
+        RegisterType::OutputDepthLE => Some(Scalar::DepthLessEqual),
         RegisterType::OutputCoverageMask => Some(Scalar::Coverage),
         RegisterType::Unknown(41) => Some(Scalar::Stencil),
         _ => None,
@@ -118,12 +127,17 @@ pub fn signatures(stage: Stage, signatures: [Option<(&str, &[u8])>; 2]) -> Resul
                     f.component_type,
                 ) {
                     ("depth" | "sv_depth", 3) => DEPTH,
+                    ("sv_depthgreaterequal", 3) => DEPTH_GE,
+                    ("sv_depthlessequal", 3) => DEPTH_LE,
                     ("sv_coverage", 1) => COVERAGE,
                     ("sv_stencilref", 1) => STENCIL,
                     _ => bail!("unsupported scalar fragment output"),
                 };
                 ensure!(
-                    interface.scalars & bit == 0 && f.mask == 1 && f.semantic_index == 0,
+                    interface.scalars & bit == 0
+                        && ((interface.scalars | bit) & DEPTH_MODES).count_ones() <= 1
+                        && f.mask == 1
+                        && f.semantic_index == 0,
                     "invalid scalar output signature"
                 );
                 interface.scalars |= bit;
@@ -629,8 +643,13 @@ impl Interface {
             let ty = self.output_type(stage, slot);
             writeln!(code, "    {ty} o{slot} [[{attr}]];")?;
         }
-        if self.scalars & DEPTH != 0 {
-            writeln!(code, "    float depth [[depth(any)]];")?;
+        if self.scalars & DEPTH_MODES != 0 {
+            let mode = match self.scalars & DEPTH_MODES {
+                DEPTH_GE => "greater",
+                DEPTH_LE => "less",
+                _ => "any",
+            };
+            writeln!(code, "    float depth [[depth({mode})]];")?;
         }
         if self.scalars & COVERAGE != 0 {
             writeln!(code, "    uint coverage [[sample_mask]];")?;

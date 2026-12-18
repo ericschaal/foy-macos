@@ -2,15 +2,13 @@
 use super::*;
 use std::collections::BTreeSet;
 
-// Exercise all four return shapes in one binding. The last access determines
-// that the earlier ordinary loads and samples came from a depth view.
-fn mixed_depth(vertex: &str) -> Result<()> {
+fn pixel(ops: &[u32], depth: Option<&'static str>) -> Result<hlslcc::Shader> {
     use dxbc::chunks::{
         WritableChunk,
         signature::{SignatureElement, write_signature},
     };
-    let target = SignatureElement {
-        semantic_name: "SV_Target".into(),
+    let output = |name: &'static str| SignatureElement {
+        semantic_name: name.into(),
         semantic_index: 0,
         system_value: 0,
         component_type: 3,
@@ -20,6 +18,65 @@ fn mixed_depth(vertex: &str) -> Result<()> {
         stream: None,
         min_precision: None,
     };
+    let mut outputs = vec![output("SV_Target")];
+    if let Some(name) = depth {
+        outputs.push(SignatureElement {
+            register: u32::MAX,
+            mask: 1,
+            rw_mask: 14,
+            ..output(name)
+        });
+    }
+    let data = [0x50, ops.len() as u32 + 2]
+        .into_iter()
+        .chain(ops.iter().copied())
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    hlslcc::translate(&dxbc::build_dxbc(&[
+        write_signature(*b"ISGN", &[]),
+        write_signature(*b"OSGN", &outputs),
+        WritableChunk {
+            fourcc: *b"SHEX",
+            data,
+        },
+    ]))
+}
+
+// The probe rasterizes at z = 0.5. Exercise equality and both labels of
+// each shared arm, then read the color and the depth attachment independently.
+fn conservative_depth(vertex: &str) -> Result<()> {
+    for (name, register, z) in [
+        ("SV_DepthGreaterEqual", 0x26001, 0.75f32),
+        ("SV_DepthLessEqual", 0x27001, 0.25f32),
+    ] {
+        #[rustfmt::skip]
+        let ops = [
+            0x04000059, 0x208e46, 0, 1, 0x03000065, 0x1020f2, 0, 0x02000065, register, 0x02000068, 1,
+            0x0400004c, 0x20800a, 0, 0, // switch b0[0].x
+            0x03000006, 0x4001, 1, 0x03000006, 0x4001, 3,
+            0x05000036, 0x100012, 0, 0x4001, z.to_bits(), 0x01000002,
+            0x0100000a, 0x05000036, 0x100012, 0, 0x4001, 0.5f32.to_bits(), 0x01000002,
+            0x01000017, 0x05000036, 0x1020f2, 0, 0x100006, 0,
+            0x04000036, register, 0x10000a, 0, 0x0100003e,
+        ];
+        let fragment = pixel(&ops, Some(name))?;
+        for selector in [1, 2, 3] {
+            let value = if selector == 2 { 0.5 } else { z }.to_bits();
+            verify(
+                &format!("{name} switch {selector}"),
+                &json!({
+                    "vertex":vertex, "fragment":fragment.msl, "color":[selector,0,0,0],
+                    "expected":vec![value;64*4], "depth":vec![value;64]
+                }),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+// Exercise all four return shapes in one binding. The last access determines
+// that the earlier ordinary loads and samples came from a depth view.
+fn mixed_depth(vertex: &str) -> Result<()> {
     let half = 0.5f32.to_bits();
     let ops = [
         0x0300005a, 0x106000, 0, 0x0300085a, 0x106000, 1, // s0, s1 comparison
@@ -32,19 +89,7 @@ fn mixed_depth(vertex: &str) -> Result<()> {
         0x107e46, 0, 0x106000, 1, 0x4001, half, // sample_c_lz
         0x07000000, 0x1020f2, 0, 0x100e46, 0, 0x100e46, 1, 0x0100003e,
     ];
-    let data = [0x50, ops.len() as u32 + 2]
-        .into_iter()
-        .chain(ops)
-        .flat_map(u32::to_le_bytes)
-        .collect();
-    let fragment = hlslcc::translate(&dxbc::build_dxbc(&[
-        write_signature(*b"ISGN", &[]),
-        write_signature(*b"OSGN", &[target]),
-        WritableChunk {
-            fourcc: *b"SHEX",
-            data,
-        },
-    ]))?;
+    let fragment = pixel(&ops, None)?;
     for d in [0.25f32, 0.75] {
         let c = if d > 0.5 { 1. } else { 0. };
         let expected = [3. * d + c, d + c, d + c, 2. + d + c];
@@ -561,6 +606,7 @@ fn proton() -> Result<()> {
     }
     let vertex = &shaders["vs_mismatch_min16float.h:3"].msl;
     mixed_depth(vertex)?;
+    conservative_depth(vertex)?;
     let half = 0.5f32.to_bits();
     let one = 1f32.to_bits();
     let depths = [0, half, one, one, half, 0];
