@@ -19,6 +19,8 @@ static id<MTLFunction> compile(id<MTLDevice> device, NSString *source, NSString 
                                BOOL textureAtomics, NSError **error) {
     MTLCompileOptions *options = [MTLCompileOptions new];
     options.languageVersion = MTLLanguageVersion2_3;
+    if ([source hasPrefix:@"#define xlatMtlMain v"])
+        options.preprocessorMacros = @{@"UNITY_SUPPORT_INDIRECT_BUFFERS": @1};
     if (textureAtomics) {
         if (@available(macOS 14.0, *)) options.languageVersion = MTLLanguageVersion3_1;
         else return nil;
@@ -217,6 +219,13 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
         if (!t) return NO;
         textures[@(key.integerValue)] = t;
     }
+    NSMutableArray *vertexTextures = [NSMutableArray array];
+    for (NSDictionary *image in test[@"vertexTextures"]) {
+        NSString *key = [NSString stringWithFormat:@"vertex%lu", vertexTextures.count];
+        id<MTLTexture> tex = upload(resources, key, device, image, nil);
+        if (!tex) return NO;
+        [vertexTextures addObject:tex];
+    }
     NSMutableArray *samplers = [NSMutableArray array];
     NSUInteger nSamplers = [test[@"samplers"] unsignedIntValue] ?: (test[@"input"] ? 1 : 0);
     if (nSamplers > 16) return NO;
@@ -227,6 +236,9 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
         [samplers addObject:[device newSamplerStateWithDescriptor:s]];
     }
     BOOL quad = [test[@"quad"] boolValue];
+    NSUInteger instances = [test[@"instances"] unsignedIntegerValue] ?: 1;
+    NSUInteger base = [test[@"baseInstance"] unsignedIntegerValue];
+    if (instances > 1024 || base > UINT32_MAX - instances) return NO;
     *encode = ^(id<MTLCommandBuffer> command, NSUInteger count) {
         // A fresh pass per draw prevents hidden-surface removal of earlier draws.
         for (NSUInteger n = 0; n < count; ++n) {
@@ -250,10 +262,15 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
                 [encoder setFragmentBytes:fragment[i].bytes length:fragment[i].length atIndex:i.unsignedIntegerValue];
             for (NSNumber *i in textures)
                 [encoder setFragmentTexture:textures[i] atIndex:i.unsignedIntegerValue];
+            for (NSUInteger i = 0; i < vertexTextures.count; ++i)
+                [encoder setVertexTexture:vertexTextures[i] atIndex:i];
+            if (vertexTextures.count)
+                for (NSUInteger i = 0; i < samplers.count; ++i)
+                    [encoder setVertexSamplerState:samplers[i] atIndex:i];
             for (NSUInteger i = 0; i < samplers.count; ++i)
                 [encoder setFragmentSamplerState:samplers[i] atIndex:i];
             [encoder drawPrimitives:quad ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle
-                       vertexStart:0 vertexCount:quad ? 4 : 3];
+                       vertexStart:0 vertexCount:quad ? 4 : 3 instanceCount:instances baseInstance:base];
             [encoder endEncoding];
         }
     };

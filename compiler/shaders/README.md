@@ -175,8 +175,11 @@ The two slices use opposite vertical orientations.
 `test-pack` reads Metal back from a converted app or a shader pack built
 with the post-processing profile. It checks Crest depth, color and depth
 blitting, both copy variants, temporal anti-aliasing with one and two
-targets, and unlit color. Run once per backend. Each pass must match the
-CPU reference including every requested attachment.
+targets, and unlit color. For build 27436499 it also draws eight SpeedTree8
+and Leafy Grass instances with different transforms and LOD fades. A second
+draw combines a nonzero Metal base instance with a Unity draw offset. The
+grass vertices sample a wind map and a 3D interaction volume. Run once per
+backend. Each pass must match the CPU reference for every attachment.
 
 ## Survey and compare
 

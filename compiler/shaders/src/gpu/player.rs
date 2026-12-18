@@ -110,6 +110,84 @@ fn windows_player() -> Result<()> {
     Ok(())
 }
 
+// Each instance covers one column of the shadow target.
+// The vertex shader reads its transform, the fragment shader reads its LOD fade.
+fn vegetation(name: &str, vertex: &str, fragment: &str, base: u32, start: u32) -> Result<()> {
+    let grass = name == "Islander/Vegetation Leafy Grass";
+    let one = 1f32.to_bits();
+    let mut camera = vec![0; 21 * 4];
+    for i in 0..4 {
+        camera[17 * 4 + i * 5] = one;
+    }
+    let stride = if grass { 36 } else { 20 };
+    let mut records = vec![0; start as usize * stride];
+    let mut pixels = Vec::new();
+    let mut depths = Vec::new();
+    for i in 0..8 {
+        let visible = i % 3 != 1;
+        let z = (i + 1) as f32 / 16.;
+        let mut record = [0f32; 36];
+        record[0] = 1. / 16.;
+        record[5] = 1.;
+        record[10] = 1.;
+        record[12] = i as f32 / 4. - 15. / 16.;
+        record[14] = z - 0.5;
+        record[15] = 1.;
+        if grass {
+            // Leafy Grass also transforms the displaced vertex back to object space.
+            record[16] = 16.;
+            record[21] = 1.;
+            record[26] = 1.;
+            record[28] = -16. * record[12];
+            record[30] = -record[14];
+            record[31] = 1.;
+        }
+        record[stride - 4] = if visible { 1. } else { -1. };
+        records.extend(record[..stride].iter().map(|v| v.to_bits()));
+        pixels.extend(if visible { [0; 4] } else { [0, one, one, one] });
+        let displaced = if grass { z + 0.125 } else { z };
+        depths.push(if visible { displaced.to_bits() } else { one });
+    }
+    let draw = [start, 0, 0, 0];
+    let mut color = [0; 32];
+    color[31] = one;
+    let mut job = json!({
+            "vertex":vertex, "fragment":fragment,
+            "instances":8,"baseInstance":base, "quad":true,
+            "attributes":[([0;16]),([0;16]),([one;16])],
+            "buffers":[vec![0;40],vec![0;4],vec![0;24],camera,draw,records],
+            "fragmentBuffers":{"0":color, "1":draw, "2":records}, "samplers":2,
+            "textures":{"0":{"size":[1,1,1],"channels":4,"data":[one,one,one,one]},
+                        "1":{"size":[1,1,1],"channels":4,"data":[0,0,0,0.5f32.to_bits()]}},
+            "expected":pixels.repeat(8), "depth":depths.repeat(8)
+    });
+    if grass {
+        // The 2D wind map and 3D interaction volume each add 1/16 to depth.
+        let mut params = vec![0; 22 * 4];
+        for i in [37, 59, 68, 69] {
+            params[i] = one;
+        }
+        params[38] = 0.25f32.to_bits();
+        params[41] = 2.5f32.to_bits();
+        job["buffers"][0] = json!(params);
+        job["attributes"] = json!([
+            ([0; 16]),
+            ([0; 16]),
+            ([0; 16]),
+            ([0, one, 0, one].repeat(4))
+        ]);
+        let wind = json!({"size":[1,1,1],"channels":4,"data":[0,0.25f32.to_bits(),0,0]});
+        let mut volume = wind.clone();
+        volume["volume"] = json!(true);
+        job["vertexTextures"] = json!([wind, volume]);
+        job["fragmentBuffers"] = json!({"0":draw,"1":records});
+    }
+    verify(
+        &format!("Packed {name} shadows (Metal base {base}, Unity start {start})"),
+        &job,
+    )
+}
+
 #[test]
 #[ignore = "requires a local Fountain of Youth shader pack and Metal"]
 fn packed_player() -> Result<()> {
@@ -138,7 +216,31 @@ fn packed_player() -> Result<()> {
     let mut post = vec![0; 33 * 4];
     post[26 * 4] = one;
     let mut counts = BTreeMap::new();
+    // The compiled digests differ by backend. Pin the source placements in 27436499.
+    let trees = snapshot
+        .programs
+        .get("resources.assets")
+        .and_then(|o| o.get(&8624))
+        .filter(|v| v.len() == 1992)
+        .context("missing SpeedTree8 shader table")?;
+    let grass = snapshot
+        .programs
+        .get("sharedassets6.assets")
+        .and_then(|o| o.get(&1163))
+        .filter(|v| v.len() == 600)
+        .context("missing grass shader table")?;
+    let mut shadows = BTreeMap::from([
+        ("Nature/SpeedTree8", (trees[1697], trees[1824])),
+        ("Islander/Vegetation Leafy Grass", (grass[570], grass[594])),
+    ]);
     for req in snapshot.pipelines.requests()? {
+        if shadows.get(req.0) == Some(&req.programs()) {
+            let (vs, fs) = req.programs();
+            for (base, start) in [(0, 0), (5, 3)] {
+                vegetation(req.0, &programs[&vs], &programs[&fs], base, start)?;
+            }
+            shadows.remove(req.0);
+        }
         let mut job = match req.0 {
             "Unlit/Color" => {
                 let mut color = [0; 12];
@@ -187,7 +289,8 @@ fn packed_player() -> Result<()> {
         verify(&format!("Packed {} {n}", req.0), &job)?;
     }
     ensure!(
-        counts.len() == 5
+        shadows.is_empty()
+            && counts.len() == 5
             && counts["Hidden/PostProcessing/TemporalAntialiasing"] == 4
             && counts["Hidden/PostProcessing/Copy"] == 2,
         "unexpected packed variants {counts:?}"
