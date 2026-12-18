@@ -37,9 +37,10 @@ depends on a branch-local merge it cannot move.
   before the branch can serve both arms and code after the join.
 * **Does anything still use it?** The optimizer walks the rewritten expressions
   backward from live values. Outputs, memory operations, control predicates
-  and merge assignments keep their inputs. Lowering registers those roots
-  through `source` and `Live::keep`. A new arithmetic rewrite should
-  expose its operands through `Expression::visit_inputs`.
+  and merge assignments keep their inputs. The [input visitor](src/metal/ir/inputs.rs)
+  supplies direct uses for each statement, including addresses and branch
+  tests. Child blocks are walked separately. Arithmetic rewrites expose
+  operands through `Expression::visit_inputs`.
 
 Two other rules matter at control-flow boundaries. [Guarded moves](src/metal/moves.rs)
 carry the condition under which each component is defined, including through

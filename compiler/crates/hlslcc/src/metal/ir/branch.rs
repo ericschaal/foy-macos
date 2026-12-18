@@ -77,9 +77,7 @@ impl Block {
                 }
             }
             for line in &self.0[first..end] {
-                if let Statement::Define { rhs, .. } = line {
-                    rhs.visit_inputs(|args| live.keep(args));
-                }
+                line.visit_inputs(|args| live.keep(args));
             }
             if let Some(group) = replacement {
                 // Consume each suffix once, even with many groups.

@@ -2,6 +2,7 @@
 mod branch;
 pub(super) mod buffer;
 mod flow;
+mod inputs;
 pub(super) use flow::{Flow, Header, Mask, Predicate};
 mod optimize;
 mod pair;
@@ -293,8 +294,8 @@ impl Block {
 
 // Phi inputs are explicit assignments. Both arms and every loop exit keep the
 // assigned values live even if the corresponding computation is in another block.
-#[derive(Clone, Default)]
-pub(super) struct Live {
+#[derive(Default)]
+struct Live {
     values: Vec<bool>,
     heads: BTreeSet<u32>,
 }
@@ -307,7 +308,7 @@ impl Live {
         }
     }
 
-    pub(super) fn keep(&mut self, values: &[Lane]) {
+    fn keep(&mut self, values: &[Lane]) {
         for v in values {
             match v {
                 Lane::Value {

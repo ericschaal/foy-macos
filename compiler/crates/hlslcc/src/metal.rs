@@ -12,7 +12,7 @@ mod plan;
 mod resources;
 
 use ir::buffer::{Array, BufferOp, Fence};
-use ir::{Block, Definitions, Expression, Flow, Header, Live, Mask, Pair, Predicate};
+use ir::{Block, Definitions, Expression, Flow, Header, Mask, Pair, Predicate};
 use numbering::{Available, Mark};
 use resources::{Access, Buffer, Dimension, Storage, Texture, View};
 use std::rc::Rc;
@@ -96,7 +96,6 @@ struct Emitter {
     merges: u32,
     prologue: Block,
     body: Block,
-    live: Live,
     available: Available,
     definitions: Definitions,
     promote: BTreeMap<u32, usize>,
@@ -264,12 +263,6 @@ impl Emitter {
     }
 
     fn source(&mut self, op: &Operand, lanes: &[u8]) -> Result<Source> {
-        let src = self.alu_source(op, lanes)?;
-        self.live.keep(src.values());
-        Ok(src)
-    }
-
-    fn alu_source(&mut self, op: &Operand, lanes: &[u8]) -> Result<Source> {
         let mut values = [Lane::Literal(0); 4];
         for (dst, &i) in values.iter_mut().zip(lanes) {
             *dst = self.lane(op, i)?;
@@ -328,7 +321,6 @@ impl Emitter {
             return Ok(());
         }
         if dst.reg_type == Reg::Output || scalar_output(dst.reg_type).is_some() {
-            self.live.keep(values);
             self.body
                 .output(self.interface.write(self.stage, dst, lanes, values)?);
             return Ok(());
@@ -395,7 +387,7 @@ impl Emitter {
         {
             return Ok(false);
         }
-        let cap = self.alu_source(limit, lanes)?;
+        let cap = self.source(limit, lanes)?;
         if !cap
             .values()
             .iter()
@@ -403,7 +395,7 @@ impl Emitter {
         {
             return Ok(false);
         }
-        let src = self.alu_source(src, lanes)?;
+        let src = self.source(src, lanes)?;
         let uniform = src.values().iter().all(Lane::uniform);
         self.define(
             id,
@@ -680,7 +672,7 @@ impl Emitter {
         };
         let mut args = Vec::with_capacity(src.len());
         for op in src {
-            args.push(self.alu_source(op, read_lanes)?);
+            args.push(self.source(op, read_lanes)?);
         }
         self.number(
             id,
@@ -714,9 +706,7 @@ pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shad
     if !emitter.promote.is_empty() {
         emitter = lower(&plan, interface, emitter.promote)?;
     }
-    emitter
-        .body
-        .optimize(stage, &emitter.definitions, &mut emitter.live);
+    emitter.body.optimize(stage, &emitter.definitions);
     emitter.finish()
 }
 
@@ -731,7 +721,6 @@ fn lower(
         interface,
         promote,
         definitions: Definitions::new(body.len()),
-        live: Live::new(body.len()),
         ..Default::default()
     };
     let mut started = false;

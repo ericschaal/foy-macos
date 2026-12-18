@@ -608,6 +608,16 @@ fn dead_arithmetic_keeps_indirect_addresses_and_side_effects() -> Result<()> {
     assert!(msl.contains("v5 = tid.x + 1u") && msl.contains("b0[v5]"));
     assert!(!msl.contains("17u") && msl.contains("threadgroup_barrier("));
     assert!(msl.contains("u3.write("));
+    // Neither definition reaches an arithmetic consumer. Only the test
+    // and the array slice of the conditional store keep them live.
+    let slice = [
+        0x0600001e, 0x100042, 0, 0x2002a, 0x4001, 3, 0x0600001e, 0x100082, 0, 0x2000a, 0x4001, 5,
+        0x0304001f, 0x10003a, 0, 0x05000036, 0x100032, 0, 0x4001, 0, 0x070000a4, 0x11e0f2, 3,
+        0x100e46, 0, 0x4001, 0, 0x01000015,
+    ];
+    let msl = translate(&shader(&[DECL, &slice].concat()))?.msl;
+    assert!(msl.contains("tid.z + 3u") && msl.contains("tid.x + 5u"));
+    assert!(msl.contains("if (v5 != 0u)") && msl.contains("uint2(0u), v4"));
     Ok(())
 }
 

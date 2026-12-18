@@ -181,7 +181,6 @@ impl Emitter {
             self.temps[slot][c] = match (a, b) {
                 (Some(a), Some(b)) if a == b => Some(a),
                 (Some(a), Some(b)) => {
-                    self.live.keep(&[a, b]);
                     let id = self.merges;
                     let base = Base::Merge(id);
                     self.merges += 1;

@@ -3,7 +3,7 @@
 use super::*;
 
 impl Block {
-    pub(in crate::metal) fn optimize(&mut self, stage: Stage, defs: &Definitions, live: &mut Live) {
+    pub(in crate::metal) fn optimize(&mut self, stage: Stage, defs: &Definitions) {
         match stage {
             Stage::Compute => {
                 self.fold_lookups(defs, &mut lookup::Lookups::default());
@@ -12,11 +12,9 @@ impl Block {
             Stage::Fragment => self.refine_division(None),
             Stage::Vertex => (),
         }
+        self.eliminate_dead(&mut Live::new(defs.0.len()));
         if stage == Stage::Fragment && self.uses(Op::Movc) {
-            self.eliminate_dead(&mut live.clone());
-            self.sink_uniform_choices(live);
-        } else {
-            self.eliminate_dead(live);
+            self.sink_uniform_choices(&mut Live::new(defs.0.len()));
         }
     }
 
@@ -88,11 +86,10 @@ impl Block {
             for block in statement.children_mut().rev() {
                 block.eliminate_dead(live);
             }
-            if let Statement::Define { id, rhs, .. } = statement
-                && live.values[*id as usize]
-            {
-                rhs.visit_inputs(|args| live.keep(args));
+            if matches!(statement, Statement::Define { id, .. } if !live.values[*id as usize]) {
+                continue;
             }
+            statement.visit_inputs(|args| live.keep(args));
         }
         self.0.retain(|statement| match statement {
             Statement::Output(_)

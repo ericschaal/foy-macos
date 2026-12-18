@@ -209,7 +209,6 @@ impl Emitter {
             if let Some(old) = old {
                 let id = self.merges;
                 self.merges += 1;
-                self.live.keep(&[old]);
                 self.body.flow(Flow::Init { id, value: old });
                 let uniform =
                     needs_uniform_flow && active.is_none() && guard.contains(&key) && old.uniform();
@@ -340,7 +339,6 @@ impl Emitter {
                 // Masked loops have one back edge. A lane restored to its entry
                 // value there only ever needs a write on the retiring edge.
                 if !unchanged && !(end && mask.is_some() && value == initial) {
-                    self.live.keep(&[value]);
                     edge.flow(Flow::Assign {
                         id,
                         ty: Uint,
