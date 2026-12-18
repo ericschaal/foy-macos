@@ -10,11 +10,12 @@ use anyhow::{Context, Result, ensure};
 use rabex::files::bundlefile::{BundleFileReader, ExtractionConfig};
 use serde::Serialize;
 use std::{
+    collections::BTreeSet,
     fs::File,
     io::{BufReader, Cursor, Read, Seek},
     path::{Path, PathBuf},
 };
-use unity_shader_plan::Stage;
+use unity_shader_plan::{Digest, Stage};
 
 #[derive(Default, Serialize)]
 pub struct Inventory {
@@ -23,6 +24,9 @@ pub struct Inventory {
     pub graphics: usize,
     pub compute: usize,
     pub empty_kernels: usize,
+    /// Distinct original vertex/fragment digests paired by Unity pass, tier and keywords.
+    #[serde(skip)]
+    pub pairs: BTreeSet<(Digest, Digest)>,
 }
 
 pub enum Payload<'a> {
@@ -47,7 +51,9 @@ impl Inventory {
                         if !matches!(backend, blob::D3D11 | blob::METAL) {
                             continue;
                         }
-                        for raw in Table::read(&shader, backend)?.records {
+                        let table = Table::read(&shader, backend)?;
+                        let mut programs = vec![None; table.records.len()];
+                        for (slot, raw) in programs.iter_mut().zip(table.records) {
                             let Some(kind @ 15..=24) = blob::kind(&raw) else {
                                 continue; // parameter table
                             };
@@ -61,11 +67,24 @@ impl Inventory {
                                         17 | 18 => Some(Stage::Fragment),
                                         _ => None,
                                     };
-                                    visit(Payload::Dxbc(stage, Container::parse(&raw)?.bytes))?;
+                                    let bytes = Container::parse(&raw)?.bytes;
+                                    *slot = Some((kind, Digest::of(bytes)));
+                                    visit(Payload::Dxbc(stage, bytes))?;
                                 }
                                 _ => anyhow::bail!(
                                     "program {kind} disagrees with renderer {backend}"
                                 ),
+                            }
+                        }
+                        if backend == blob::D3D11 {
+                            for sub in &shader.parsed_form.sub_shaders {
+                                for pass in &sub.passes {
+                                    crate::pipelines::source_pairs(
+                                        pass,
+                                        &programs,
+                                        &mut self.pairs,
+                                    )?;
+                                }
                             }
                         }
                     }

@@ -142,8 +142,12 @@ the exact containers, translates each distinct D3D11 vertex, fragment or
 compute program once, and counts other stages and empty kernel slots
 separately. Translation rejections stay in the report. With `--check-metal`,
 the checker compiles the new Metal in a temporary directory, including
-compute pipeline creation. Any compilation failure fails the command.
-Graphics linking, draw results and GPU timing require separate fixtures.
+compute pipeline creation. It also links distinct translated vertex and
+fragment pairs from the same graphics pass, tier and shared keywords.
+`graphics_pairs` reports candidate DXBC pairs, how many have both stages
+translated, distinct Metal pairs and successful links. A failed compilation
+or link fails the command. Linking uses synthetic render descriptors.
+Draw results and GPU timing require separate fixtures.
 
 Use local player data with the matching Unity 2022 shader layouts. The
 survey can handle IL2CPP games because it reads serialized shader objects

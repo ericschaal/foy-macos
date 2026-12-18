@@ -52,7 +52,7 @@ struct Args {
     /// Survey an installed Unity Data folder offline, including UnityFS .bundle files.
     #[arg(long, conflicts_with_all = ["compile", "survey", "bench"])]
     player: Option<PathBuf>,
-    /// Check every distinct Rust output from --player on the Metal device.
+    /// Compile distinct Rust outputs and link translated pass pairs on the Metal device.
     #[arg(long, requires = "player")]
     check_metal: bool,
 }

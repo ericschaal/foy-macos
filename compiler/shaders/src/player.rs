@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use unity_serialized::corpus::{self, Payload};
 use unity_shader_plan::Stage;
 
-fn files(data: &Path) -> Result<Vec<PathBuf>> {
+pub(super) fn files(data: &Path) -> Result<Vec<PathBuf>> {
     let data = data.canonicalize()?;
     ensure!(
         data.join("globalgamemanagers").is_file(),
@@ -54,6 +54,7 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
     let mut dxbc = BTreeSet::new();
     let mut metal = BTreeSet::new();
     let mut sources = BTreeMap::new();
+    let mut graphics = BTreeMap::new();
     let mut rejected = BTreeMap::new();
     let mut stages = BTreeMap::<_, Coverage>::new();
     let (mut dxbc_count, mut metal_count, mut other) = (0, 0, 0);
@@ -67,7 +68,8 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
             Payload::Dxbc(stage, bytes) => (stage, bytes),
         };
         dxbc_count += 1;
-        if !dxbc.insert(Digest::of(bytes)) {
+        let input = Digest::of(bytes);
+        if !dxbc.insert(input) {
             return Ok(());
         }
         let Some(stage) = stage else {
@@ -89,6 +91,15 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
                 );
                 coverage.translated += 1;
                 let key = Digest::of(shader.msl.as_bytes());
+                match stage {
+                    Stage::Vertex => {
+                        graphics.insert(input, (key, shader.attributes));
+                    }
+                    Stage::Fragment => {
+                        graphics.insert(input, (key, shader.targets));
+                    }
+                    Stage::Compute => {}
+                }
                 let target = compare::target(stage, !shader.atomic_textures.is_empty());
                 if sources.insert(key, target).is_none()
                     && let Some(dir) = &msl
@@ -108,7 +119,16 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
         !dxbc.is_empty() || !metal.is_empty(),
         "no D3D11 or Metal programs found"
     );
+    let mut translated_pairs = 0;
+    let mut pipelines = BTreeMap::new();
+    for (v, f) in &inventory.pairs {
+        if let (Some((vs, attributes)), Some((fs, targets))) = (graphics.get(v), graphics.get(f)) {
+            translated_pairs += 1;
+            pipelines.entry((*vs, *fs)).or_insert((attributes, targets));
+        }
+    }
     let mut checked = None;
+    let mut linked = None;
     if let Some(dir) = &temp
         && !sources.is_empty()
     {
@@ -118,18 +138,36 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
         )?;
         let checker = std::env::current_exe()?.with_file_name("check");
         checked = Some(compare::check(dir.path(), &checker)?.len());
+        let requests: Vec<_> = pipelines
+            .iter()
+            .enumerate()
+            .map(|(i, ((vs, fs), (attributes, targets)))| {
+                (i.to_string(), vs, fs, attributes, targets, false)
+            })
+            .collect();
+        fs::write(
+            dir.path().join("link-requests.json"),
+            serde_json::to_vec(&requests)?,
+        )?;
+        linked = Some(compare::link(dir.path(), &checker.with_file_name("check-links"))?.len());
     }
     let report = serde_json::json!({
         "version":1, "inventory":inventory,
         "player_metal":{"records":metal_count,"distinct":metal.len(),"digest":Digest::of_record(&metal)?},
         "dxbc":{"records":dxbc_count,"distinct":dxbc.len(),"other_stages":other,"digest":Digest::of_record(&dxbc)?},
         "rust":{"stages":stages,"rejected":rejected,"distinct_metal":sources.len(),
+            "graphics_pairs":{"dxbc":inventory.pairs.len(),"translated":translated_pairs,
+                "distinct_metal":pipelines.len(),"linked":linked},
             "compiled_metal":checked,"digest":Digest::of_record(&sources)?}
     });
     println!("{}", serde_json::to_string_pretty(&report)?);
     ensure!(
         checked.is_none_or(|n| n == sources.len()),
         "Metal rejected translated programs"
+    );
+    ensure!(
+        linked.is_none_or(|n| n == pipelines.len()),
+        "Metal rejected translated pipelines"
     );
     Ok(())
 }

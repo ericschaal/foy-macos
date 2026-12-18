@@ -17,21 +17,85 @@ use crate::{
 type Keywords = BTreeSet<u16>;
 type Pair = (Digest, Digest);
 
-struct Variant<'a> {
+struct Variant<T> {
     tier: usize,
     keywords: Keywords,
-    source: &'a Interface,
+    source: T,
 }
 
-impl Variant<'_> {
+impl<T> Variant<T> {
     fn key(&self, shared: &Keywords) -> (usize, Keywords) {
         (self.tier, &self.keywords & shared)
     }
 }
 
-struct Stage<'a> {
-    variants: Vec<Variant<'a>>,
+struct Stage<T> {
+    variants: Vec<Variant<T>>,
     keywords: Keywords,
+}
+
+impl<T: Copy> Stage<T> {
+    fn match_fragments<K: Ord>(
+        self,
+        fragment: Self,
+        identity: impl Fn(T) -> K,
+        mut visit: impl FnMut(T, Option<&BTreeMap<K, T>>) -> Result<()>,
+    ) -> Result<()> {
+        let shared = &self.keywords & &fragment.keywords;
+        let mut grouped = BTreeMap::new();
+        for row in self.variants {
+            grouped
+                .entry(row.key(&shared))
+                .or_insert_with(BTreeMap::new)
+                .insert(identity(row.source), row.source);
+        }
+        for row in fragment.variants {
+            visit(row.source, grouped.get(&row.key(&shared)))?;
+        }
+        Ok(())
+    }
+}
+
+// Survey original DXBC pairs without requiring a converted Metal player.
+// Tier and shared keywords are scoped to one pass, never the entire shader.
+pub(crate) fn source_pairs(
+    pass: &crate::schema::SerializedPass,
+    programs: &[Option<(u32, Digest)>],
+    pairs: &mut BTreeSet<Pair>,
+) -> Result<()> {
+    if pass.program_mask != passes::GRAPHICS {
+        return Ok(());
+    }
+    let stage = |program: &SerializedProgram, kinds: std::ops::RangeInclusive<u32>| -> Result<_> {
+        let mut keywords = Keywords::new();
+        let mut variants = Vec::new();
+        for entry in passes::entries(program)? {
+            let &(kind, source) = programs
+                .get(entry.program)
+                .and_then(Option::as_ref)
+                .context("missing D3D stage in pass")?;
+            ensure!(kinds.contains(&kind), "D3D stage mismatch in pass");
+            keywords.extend(&entry.keywords);
+            variants.push(Variant {
+                tier: entry.tier,
+                keywords: entry.keywords.into_iter().collect(),
+                source,
+            });
+        }
+        Ok(Stage { variants, keywords })
+    };
+    let vs = stage(&pass.prog_vertex, 15..=16)?;
+    let fs = stage(&pass.prog_fragment, 17..=18)?;
+    vs.match_fragments(
+        fs,
+        |digest| digest,
+        |fragment, candidates| {
+            if let Some(matches) = candidates {
+                pairs.extend(matches.keys().map(|&vertex| (vertex, fragment)));
+            }
+            Ok(())
+        },
+    )
 }
 
 struct Descriptor {
@@ -81,7 +145,7 @@ impl<'a> Tables<'a> {
         kind: u32,
         omitted: bool,
         catalog: &mut Pipelines,
-    ) -> Result<Stage<'a>> {
+    ) -> Result<Stage<&'a Interface>> {
         let mut variants = Vec::new();
         let mut keywords = Keywords::new();
         let common = Parameters::common(names, &program.common_parameters)?;
@@ -197,46 +261,40 @@ impl Pipelines {
     fn pair(
         &mut self,
         name: &str,
-        vertex: Stage<'_>,
-        fragment: Stage<'_>,
+        vertex: Stage<&Interface>,
+        fragment: Stage<&Interface>,
         identical: bool,
     ) -> Result<()> {
-        let shared = &vertex.keywords & &fragment.keywords;
-        let mut grouped = BTreeMap::new();
-        for row in vertex.variants {
-            let vs = row.source;
-            // Keep one representative per output interface, including point topology.
-            grouped
-                .entry(row.key(&shared))
-                .or_insert_with(BTreeMap::new)
-                .insert((&vs.varyings, vs.point), vs);
-        }
-        for row in fragment.variants {
-            let fs = row.source;
-            let Some(candidates) = grouped.get(&row.key(&shared)) else {
-                ensure!(!identical, "shared output has no matching vertex interface");
-                *self.unmatched.entry(name.to_owned()).or_default() += 1;
-                continue;
-            };
-            if identical {
-                self.identical.insert(fs.digest);
-            }
-            let pairs = self.pairs.entry(name.to_owned()).or_default();
-            for vs in candidates.values() {
-                ensure!(
-                    fs.varyings.is_subset(&vs.varyings),
-                    "incompatible varyings in {name}"
-                );
-                pairs
-                    .entry((vs.digest, fs.digest))
-                    .or_insert_with(|| Descriptor {
-                        attributes: vs.attributes.clone(),
-                        colors: fs.colors.clone(),
-                        point: vs.point,
-                    });
-            }
-        }
-        Ok(())
+        // A single representative per output interface suffices for the ABI audit.
+        vertex.match_fragments(
+            fragment,
+            |vs| (&vs.varyings, vs.point),
+            |fs, candidates| {
+                let Some(candidates) = candidates else {
+                    ensure!(!identical, "shared output has no matching vertex interface");
+                    *self.unmatched.entry(name.to_owned()).or_default() += 1;
+                    return Ok(());
+                };
+                if identical {
+                    self.identical.insert(fs.digest);
+                }
+                let pairs = self.pairs.entry(name.to_owned()).or_default();
+                for vs in candidates.values() {
+                    ensure!(
+                        fs.varyings.is_subset(&vs.varyings),
+                        "incompatible varyings in {name}"
+                    );
+                    pairs
+                        .entry((vs.digest, fs.digest))
+                        .or_insert_with(|| Descriptor {
+                            attributes: vs.attributes.clone(),
+                            colors: fs.colors.clone(),
+                            point: vs.point,
+                        });
+                }
+                Ok(())
+            },
+        )
     }
 
     pub fn requests(&self) -> Result<Vec<Request<'_>>> {
