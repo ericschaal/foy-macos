@@ -1,60 +1,70 @@
 # Rust and C++ HLSLcc on Apple M5 Pro
 
-Measured on 17 December 2026 using macOS 27.2.1, the macOS 26.5 SDK,
-Apple Clang 21 and Rust 1.100.1. Both standalone backends received the
-same verified DXBC bytes. The shipping Unity conversion path still uses
-the bundled C++ worker.
+Measured on 18 December 2026 on macOS 27.2.1 using the macOS 26.5 SDK,
+Apple Clang 21 and Rust 1.100.1. Rust commit `cd731d4` and the bundled
+C++ worker received the same verified DXBC. These are standalone
+offscreen workloads. The Unity converter still uses C++.
 
-**Rust used 14.31% less GPU time than C++ across 14 workloads without the
-selection outline.** The previous Rust compiler used 1.58% more. All nine
-runs favored the new compiler, with savings from 14.26% to 14.39%. Each
-workload has equal weight in the geometric mean of paired time ratios.
+**Rust used 16.89% less GPU time across 14 workloads without the selection
+outline.** The nine runs ranged from 16.80% to 16.96% less. Excluding both
+foveation kernels as well leaves an 8.90% saving across 12 workloads.
+Each workload has equal weight in the geometric mean of paired time ratios.
 
-The four ray marching, volume interpolation and wave workloads moved from
-4.76% more time to **16.69% less time**. Dropping both foveation kernels
-as well as the outline still left a 5.79% advantage across 12 workloads.
-Compute accounted for most of the difference. Eight dispatches used 23.53%
-less time and six draws without the outline used 0.26% less. Including
-the outline gives a 15.91% saving overall. Eight workloads were within
-2% of C++. [Other inputs](#sensitivity-to-the-inputs) sometimes favored C++.
+| Group | Workloads | Rust GPU time vs C++ |
+| --- | ---: | ---: |
+| Distance field, both 3D interpolations and Gerstner | 4 | -18.97% |
+| Compute | 8 | -26.78% |
+| Draws without the outline | 6 | -1.61% |
+| All draws | 7 | -7.35% |
+| All workloads including the outline | 15 | -18.28% |
+
+All 15 matched the CPU expectations in every round. Five were within 2%
+of C++. The [alternate inputs](#sensitivity-to-the-inputs) include cases
+where C++ wins, especially 16³ volumes and mixed ray hits.
 
 ## What changed
 
-Both comparisons against C++ used the same DXBC, native probe, C++ output,
-resources and CPU expectations. The fixture digests matched after replacing
-only the six changed Rust stages and their source hashes. A separate set
-of nine runs paired the new Rust output directly with the old Rust output.
-All three comparisons used the same batch sizes and CPU checks.
+The initial baseline used 1.58% more GPU time than C++ without the
+outline. At Rust commit `250aa8b` this had become 14.31% less. The latest
+work brought that to 16.89% less. On the four requested workloads the
+three results were +4.76%, -16.66% and -18.97%.
 
-| Workload | Prior Rust vs C++ | New Rust vs C++ | New vs prior Rust, paired directly |
+Nine workloads changed since `250aa8b`. A separate set of nine rounds
+paired the two Rust outputs directly, rotating the order of the workloads.
+Fixture digests matched after replacing only the Rust source and its
+hash. This comparison checks the effect of the compiler changes despite
+differences in device speed between runs.
+
+| Workload | `250aa8b` vs C++ | `cd731d4` vs C++ | New vs prior Rust, paired directly |
 | --- | ---: | ---: | ---: |
-| Interpolate two volumes | +4.03% | -25.50% | -28.52% |
-| Interpolate volume to color | +5.14% | -14.72% | -19.09% |
-| Gerstner waves | +2.93% | -21.90% | -24.19% |
-| 3D distance field | +6.98% | -2.93% | -9.19% |
-| Foveation, array | +0.57% | -52.72% | -52.70% |
-| Foveation, single texture | +1.52% | -50.16% | -50.73% |
+| Foveation, array | -52.72% | -52.86% | -0.48% |
+| Foveation, single texture | -50.14% | -51.32% | -2.30% |
+| Interpolate two volumes | -25.45% | -26.46% | -1.39% |
+| Interpolate volume to color | -14.69% | -15.31% | -0.73% |
+| Downsample, R | -0.02% | -13.86% | -13.83% |
+| Downsample, RG | +0.06% | -6.50% | -6.50% |
+| Gerstner waves | -21.88% | -28.23% | -7.82% |
+| 3D distance field | -2.89% | -3.57% | -0.48% |
+| 3D slices | +1.42% | -5.96% | -7.02% |
 
-* [Volume interpolation](../crates/hlslcc/src/metal/declarations.rs)
-  rearranges independent 4 × 4 × 4 groups into 16 × 4 slabs for adjacent
-  reads. Swapping two bits between X and Z pairs up coordinates. If the
-  partner lies outside the grid, the original thread stays in place. The
-  compiler keeps the alpha correction for out-of-bounds loads.
-* [Gerstner waves](../crates/hlslcc/src/metal.rs) use a combined `sincos`
-  for matching components, share a bounds-checked
-  [record read](../crates/hlslcc/src/metal/memory.rs) across fields and
-  test the loop counter directly at the top of the loop.
-* [Ray marching](../crates/hlslcc/src/metal/loops.rs) handles the first
-  step separately. Later iterations finish at the existing exit test,
-  saving a quad vote. Each pixel retains its own exit result while its
-  neighbors continue sampling with valid derivatives. The fragment
-  source grew from 8,199 to 13,500 bytes.
-* [Foveation](../crates/hlslcc/src/metal/lookup.rs) replaces a chain of
-  integer masks with selects when a clamped index provably chooses from
-  a small table of constants. The tests include arbitrary rate words,
-  fractional ratios, ring boundaries and zero scale.
-* [Division](#binary32-rounding) reuses a reciprocal with a rounding
-  correction in bounded integer ratios and selected fragment loops.
+* [Volume interpolation and downsampling](../crates/hlslcc/src/metal/dispatch.rs)
+  rearrange independent threads for neighboring reads or to reduce divergent
+  branches. The volume pass checks only the two axes that can leave the grid.
+* [Gerstner waves](../crates/hlslcc/src/metal/ir/ranges.rs) check a
+  unit-stride record range once at loop entry. Negative or out-of-view
+  ranges use the original checked loop.
+* [Ray marching](../crates/hlslcc/src/metal/loops.rs) removes a redundant
+  quad vote when the loop's first vote already guards all samples.
+* [Slice decoding](../crates/hlslcc/src/metal/ir/branch.rs) moves expensive
+  arithmetic behind a shared uniform condition. Values needed by both
+  paths remain available.
+* [Foveation](../crates/hlslcc/src/metal/lookup.rs) replaces rounded square
+  root and multiply tests with equivalent binary32 thresholds. The
+  [optimizer](../crates/hlslcc/src/metal/ir/optimize.rs) removes the unused
+  computations after rewriting.
+
+See the [compiler map](../crates/hlslcc/README.md) and [optimization
+experiments](RESEARCH.md) for proof conditions and rejected alternatives.
 
 ## GPU measurements
 
@@ -67,49 +77,56 @@ can move differently as GPU speed varies.
 
 | Workload | Unit | Rust µs | C++ µs | Paired delta | Run range |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Foveation, array | dispatch | 5.202 | 11.006 | -52.72% | -52.75% to -52.63% |
-| Foveation, single texture | dispatch | 4.134 | 8.293 | -50.16% | -50.55% to -49.97% |
-| Interpolate two volumes | dispatch | 5.741 | 7.700 | -25.50% | -25.81% to -25.42% |
-| Interpolate volume to color | dispatch | 4.845 | 5.681 | -14.72% | -15.02% to -14.67% |
-| Downsample, R | dispatch | 5.276 | 5.276 | +0.00% | -0.07% to +0.08% |
-| Downsample, RG | dispatch | 6.250 | 6.245 | +0.04% | -0.02% to +0.19% |
-| Clear texture array | dispatch | 4.003 | 4.004 | -0.02% | -0.04% to +0.01% |
-| Gerstner waves | dispatch | 5.586 | 7.148 | -21.90% | -21.95% to -21.87% |
-| Unlit color | pass | 8.321 | 8.129 | -0.02% | -0.61% to +0.30% |
-| Copy | pass | 7.844 | 7.827 | +0.03% | -0.86% to +0.55% |
-| Copy with NaN handling | pass | 9.023 | 8.989 | -0.06% | -0.13% to +0.55% |
-| Selection outline | pass | 13.212 | 20.463 | -35.44% | -35.51% to -35.38% |
-| Whirlpool | pass | 7.890 | 7.921 | +0.04% | -0.48% to +0.17% |
-| 3D distance field | pass | 10.594 | 10.922 | -2.93% | -3.16% to -2.77% |
-| 3D slices | pass | 15.199 | 14.983 | +1.43% | +1.36% to +1.52% |
+| Foveation, array | dispatch | 5.195 | 11.013 | -52.86% | -52.94% to -52.81% |
+| Foveation, single texture | dispatch | 4.038 | 8.290 | -51.32% | -51.34% to -51.27% |
+| Interpolate two volumes | dispatch | 5.666 | 7.699 | -26.46% | -26.61% to -26.36% |
+| Interpolate volume to color | dispatch | 4.810 | 5.679 | -15.31% | -15.90% to -15.24% |
+| Downsample, R | dispatch | 4.547 | 5.276 | -13.86% | -14.09% to -13.80% |
+| Downsample, RG | dispatch | 5.844 | 6.245 | -6.50% | -6.61% to -6.36% |
+| Clear texture array | dispatch | 4.003 | 4.003 | 0.00% | -0.03% to +0.02% |
+| Gerstner waves | dispatch | 5.164 | 7.194 | -28.23% | -28.25% to -28.19% |
+| Unlit color | pass | 8.598 | 8.599 | +0.05% | -1.39% to +0.60% |
+| Copy | pass | 9.054 | 9.041 | -0.22% | -1.76% to +0.13% |
+| Copy with NaN handling | pass | 8.979 | 9.028 | +0.23% | -0.49% to +2.01% |
+| Selection outline | pass | 13.219 | 20.471 | -35.42% | -35.50% to -35.38% |
+| Whirlpool | pass | 8.460 | 8.649 | +0.01% | -0.66% to +2.17% |
+| 3D distance field | pass | 10.593 | 10.960 | -3.57% | -3.71% to -3.40% |
+| 3D slices | pass | 14.089 | 14.984 | -5.96% | -6.01% to -5.91% |
 
 ### Sensitivity to the inputs
 
-Three extra runs per input used the same paired probe and CPU checks.
-These results are separate from the main averages. Changing just the
-volume dimensions changed the winner, particularly at small sizes.
+Each of the 17 controls used three extra runs with the same paired
+probe and CPU checks. These inputs are excluded from the main averages.
 
 | Input volume | Two volumes vs C++ | Volume to color vs C++ |
 | --- | ---: | ---: |
-| 16³ | +15.24% | +13.09% |
-| 25 × 33 × 23 | -5.14% | +4.10% |
-| 32³ | -15.41% | +1.99% |
-| 64³ | +1.74% | -20.99% |
+| 16³ | +9.68% | +10.98% |
+| 25 × 33 × 23 | -8.11% | -0.58% |
+| 32³ | -18.45% | -1.25% |
+| 64³ | +1.29% | -20.76% |
 
-Alternating crests and troughs in the 128 × 128 × 3 Gerstner dispatch used
-28.23% less time. The distance-field shader used 3.06% less time when
-every ray hit immediately. It took **11.82% more** with a mix of immediate
-hits, later hits and misses. A surface on the left half of the third layer
-cost 2.91% more, and a full surface on the last layer cost 1.67% more.
-All-miss fields were noisy, ranging from parity to 12.36% more time with
-a median of 11.75% more.
+| Alternate input | Rust GPU time vs C++ |
+| --- | ---: |
+| Gerstner, alternating crests and troughs | -32.91% |
+| Gerstner, 6 records per slice | -36.61% |
+| Gerstner, 32 records per slice | -39.56% |
+| 3D slices with normal decoding | 0.00% |
+| Ray march, immediate hits | -3.71% |
+| Ray march, mixed early hits, later hits and misses | +11.28% |
+| Ray march, surface on the left half of the third layer | +2.93% |
+| Ray march, full surface on the last layer | +1.60% |
+| Ray march, all misses | +3.80% |
+
+All-miss fields were especially noisy, ranging from +2.76% to +8.22%.
+The [stepped mip fixture](RESEARCH.md#quad-derivatives-and-ray-marching)
+separately checks how Rust handles divergent gradients. C++ differed at
+four pixels there. This is outside the paired workloads.
 
 ### Why the outline matters
 
 The selection shader returns early for a zero object ID. Rust can evaluate
 the texture reads across a four-pixel quad and preserve the early result
-for background pixels. To isolate the effect of this branch, a separate
-test changed only the object IDs in the 512 × 512 input. Both backends
+for background pixels. A separate test on 17 December changed only the object IDs in the 512 × 512 input. Both backends
 passed bitwise CPU checks on each input. Five rounds rotated the order of
 the images. These controls are excluded from the 15-workload mean.
 
@@ -190,28 +207,26 @@ for a two-component destination in all 14 Crest FFT kernels. Rust's results
 matched a direct CPU Fourier transform at every tested size and direction.
 Metal shader instrumentation raised the two 512-point kernels' threadgroup
 allocation from 24 to 48 KiB, above the 32 KiB device limit. Both passed
-with Metal API validation and the same bitwise checks. The other 55 FXC
+with Metal API validation and the same bitwise checks. The other 70 FXC
 cases also used shader validation. See [Apple's shader validation guide](https://developer.apple.com/documentation/xcode/validating-your-apps-metal-shader-usage).
 
-On the 1,276 shared successes the Rust backend emitted 4,000,063 bytes of
-Metal source versus 6,239,212 for C++, a 35.89% reduction. This counts
+On the 1,276 shared successes the Rust backend emitted 3,984,473 bytes of
+Metal source versus 6,239,212 for C++, a 36.14% reduction. This counts
 each distinct DXBC once. Source length alone says nothing about GPU time.
 
 ## CPU translation speed
 
-On the 1,276 common FXC successes, Rust translated **8.29 times as many
-stages per second** as the bundled C++ library in memory. An ordered
-table for common expressions avoids hashing full operand vectors. Writing
-operands directly into the destination string and allocating space for
-the known number of operands reduced temporary allocations. Together
-these changes reduced Rust translation time by 34.15% with unchanged
-Metal source, bindings and stage metadata.
+On the 1,276 common FXC successes, the current Rust build translated
+**8.93 times as many stages per second** as bundled C++. It spent
+4.311 ms more per sweep than the previous Rust build (13.89%).
+This is a cost of the new compiler pipeline. GPU performance is the
+optimization target.
 
 | Translator | Median per sweep | Range of medians | Stages/s |
 | --- | ---: | ---: | ---: |
-| Rust before CPU changes | 57.898 ms | 57.011–58.762 ms | 22,039 |
-| Rust after CPU changes | 38.128 ms | 37.930–38.448 ms | 33,466 |
-| Bundled C++ | 315.925 ms | 313.937–321.120 ms | 4,039 |
+| Rust 250aa8b | 31.030 ms | 30.640–31.305 ms | 41,121 |
+| Rust cd731d4 | 35.341 ms | 35.128–35.631 ms | 36,105 |
+| Bundled C++ | 315.553 ms | 314.339–326.890 ms | 4,044 |
 
 Each of nine rounds rotated the backend order. Each invocation warmed
 up once, verified emitted source against the saved survey and timed
@@ -227,23 +242,27 @@ and GPU execution. This measures the translation step only.
 
 | Frontend | Stage jobs | Frontend errors | Distinct DXBC | Rust compiled | C++ compiled | Rust linked | C++ linked |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| vkd3d 1.19 base | 1,151 | 118 | 659 | 638 | 434 | 486 | 269 |
-| vkd3d 1.19 with variants | 2,617 | 332 | 1,107 | 1,073 | 633 | 1,090 | 480 |
+| vkd3d 1.19 base | 1,151 | 118 | 659 | 641 | 434 | 489 | 269 |
+| vkd3d 1.19 with variants | 2,617 | 332 | 1,107 | 1,079 | 633 | 1,100 | 480 |
 
-The independent vkd3d `d3d12.c` bytecode set compiled 41 of 50 SM4 inputs
-and 146 of 193 SM5 inputs through Rust. All 27 selected GPU readbacks
-passed, along with the 26 source regression cases. These counts show why
-the FXC result cannot be generalized to all DXBC.
+The vkd3d source regressions translated 35 stages (34 distinct bytecodes)
+and passed 18 compute and 17 graphics readbacks. The independent vkd3d
+`d3d12.c` set compiled 48 of 50 SM4 inputs and 157 of 193 SM5 inputs through
+Rust. Its 27 selected GPU readbacks all passed.
+
+Including FXC and Proton, 182 shader readbacks passed. Four additional
+native GPU tests passed separately. The readbacks check a subset of the
+inputs that compile.
 
 The vkd3d non-array foveation input produced 7 instead of 11 for the
 first C++ output texel and was excluded from that separate timing run.
 Both FXC foveation workloads passed. No vkd3d timing enters the FXC table.
 
-See the [reproduction commands](README.md#fxc-and-replay). The timing
-table used nine invocations of `make bench-fxc` on the same saved survey.
-After the Proton changes, a replay verified identical Metal, bytecode,
-fixture and probe hashes for all timed workloads. An extra run measured
-14.25% less time without the outline. It is separate from the nine above.
+Follow the [reproduction commands](README.md#fxc-and-replay). The main
+table used nine invocations of `make bench-fxc` on one saved survey.
+The alternate table used three invocations of `make bench-fxc-controls`.
+Each run retranslated its bytecode and emitted individual `GPU_RESULT`
+records. The comparison checked the shader, fixture and DXBC digests.
 
 ## Valve Proton and vkd3d-proton
 
@@ -265,11 +284,11 @@ and, for compute, pipeline creation.
 
 | Independent inputs | Total | Rust before Proton | Rust now | Bundled C++ |
 | --- | ---: | ---: | ---: | ---: |
-| SM4.0 and SM4.1 vertex and fragment | 34 | 25 | 27 | 9 |
-| SM5.0 vertex, fragment and compute | 581 | 500 | 523 | 94 |
-| All eligible | 615 | 525 | 550 | 103 |
+| SM4.0 and SM4.1 vertex and fragment | 34 | 25 | 32 | 9 |
+| SM5.0 vertex, fragment and compute | 581 | 500 | 543 | 94 |
+| All eligible | 615 | 525 | 575 | 103 |
 
-Rust retained every previous success and compiled all 103 C++ successes.
+Rust compiled all 103 C++ successes and 407 of the 433 additional inputs.
 The C++ worker emitted 130 programs, 27 of which failed Metal checks.
 Eight workers returned errors and 477 terminated with SIGSEGV. All 477
 were among the 610 inputs without an RDEF reflection chunk. This is a
@@ -281,11 +300,11 @@ The Rust changes cover simple switches, packed flat varyings, selected
 stage inputs and outputs, sample and primitive IDs, 2D
 [texture residency](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/checkaccessfullymapped)
 and derivatives after early exits. All three selected graphics pairs
-linked and 16 readbacks passed. They include all 16 active-pixel masks
+linked and 48 readbacks passed. They include all 16 active-pixel masks
 in a quad, 1,024 individual MSAA samples and 229,376 pixels across seven
-sparse tests with mapped black tiles and unmapped holes. The 65 remaining
-failures include sparse buffer feedback, complex control flow, atomics,
-special outputs and unsupported stages or features.
+sparse tests with mapped black tiles and unmapped holes. The 40 remaining
+failures include unsupported declarations, special inputs and outputs,
+vertex UAVs and unsupported buffer layouts.
 
 Separately, the DXVK revision of `dxbc-compiler --spv` emitted SPIR-V for
 all 1,290 FXC inputs and all 615 eligible test inputs. Both

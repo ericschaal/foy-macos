@@ -10,7 +10,8 @@ Use the same inputs to measure four things independently.
 * **GPU time** compares the generated shaders on matching, verified draw and dispatch workloads.
 
 The [M5 Pro results](RESULTS.md) give the coverage, per-workload timings and
-limitations of the reference run.
+limitations of the reference run. The [compiler map](../crates/hlslcc/README.md)
+shows where the Rust passes run and what each one can assume.
 
 ### Where Apple's converter fits
 
@@ -77,15 +78,17 @@ make test-shaders
 make test-bytecode
 ```
 
-`--compile` requires all 29 regression stages to translate. Each output
+`--compile` requires all 35 regression stages to translate. Each output
 directory must be new. A successful run saves the preprocessed HLSL, the
 DXBC, the generated Metal and a `cases.json` manifest with digests, bindings
 and stage information. `make test-shaders` uses the default offline cache,
-builds the Metal adapter and runs 18 compute dispatches and eight draws with
+builds the Metal adapter and runs 18 compute dispatches and 17 draws with
 Metal API and shader validation enabled. It checks every output word, including
 untouched storage, depth and array slices. The [CPU expectations](src/gpu.rs)
 include zero-phase Gerstner waves and binary32 division with signed inputs,
 a zero divisor, and cases where a reciprocal multiply loses a bit.
+The two 3D previews share [color, depth and mip fixtures](src/gpu/preview.rs)
+with the FXC tests.
 
 `make test-bytecode` separately reads the pinned vkd3d 1.19
 `tests/d3d12.c` from the local source tree below. It checks the file hash,
@@ -101,10 +104,11 @@ to `.build/proton/` and checks its SHA-256. The
 [test](src/gpu/bytecode.rs) extracts the tests directory to temporary
 storage and deduplicates precompiled SM4.0, SM4.1 and SM5.0 vertex and
 pixel shaders and SM5.0 compute shaders. It checks all accepted shaders
-with Metal, links three stage pairs and runs 16 GPU readbacks. These
+with Metal, links three stage pairs and runs 48 GPU readbacks. These
 include partial sparse mappings, individual samples, early returns,
-short buffer views, switches and mixed-type varyings. This target needs
-neither a Unity installation nor Wine, FXC, Vulkan or Proton at runtime.
+short buffer views, switches, mixed-type varyings, atomics, memory barriers,
+coverage masks and clip distances. This target runs without a Unity
+installation, Wine, FXC, Vulkan or Proton.
 It uses the Rust translator alone. See the [independent comparison](RESULTS.md#valve-proton-and-vkd3d-proton)
 for the separate C++ and SPIR-V experiments.
 
@@ -197,6 +201,7 @@ target/release/shader-library --offline --variants \
 target/release/shader-library --bench .build/new-run
 make test-fxc FXC_SURVEY=.build/new-run
 make bench-fxc FXC_SURVEY=.build/new-run
+make bench-fxc-controls FXC_SURVEY=.build/new-run
 ```
 
 `FXC_SURVEY` defaults to `.build/shader-library/fxc`. The FXC readbacks
@@ -206,14 +211,16 @@ not reuse the saved Metal text.
 
 ## Run on a GPU
 
-`make test-fxc` checks 57 cases on the device. Alongside the 15 timing
+`make test-fxc` checks 72 cases on the device. Alongside the 15 timing
 workloads it covers preview, shadow and underwater paths, both FFT directions
 from 8 to 512 points, histogram and waveform atomics. It also checks partial
-volumes with untouched padding, a single-channel volume boundary, varying
-wave phases with an out-of-view record, foveation ring boundaries and
-zero scale, and neighboring rays that return different colors after
-different numbers of steps. Every output word
-must match the CPU expectation.
+volumes with untouched padding, R32, RG32 and RGBA32 volume boundaries,
+clipped downsampling, varying wave phases, signed wave indices, empty and
+truncated buffer views, foveation ring boundaries and zero scale.
+The distance-field tests check
+fully culled quads, adjacent hits at different steps and two mip levels.
+The [stepped mip test](RESEARCH.md) checks Rust's quad policy independently.
+Every output word must match the CPU expectation.
 The probe enables Metal API and shader validation. If instrumentation
 exceeds the hardware threadgroup limit, it reports the capacity failure and
 retries with API validation alone. A readback mismatch always fails the test.
@@ -221,7 +228,14 @@ retries with API validation alone. A readback mismatch always fails the test.
 `make bench-fxc` runs eight compute workloads and seven graphics passes.
 It prints the geometric mean of the paired Rust/C++ time ratios for the
 14 workloads excluding the selection outline when all 14 match. The
-outline still gets its own timing and correctness check.
+outline still gets its own timing and correctness check. The report also
+shows the 12 workloads left after excluding both foveation kernels, and
+the four ray marching, volume interpolation and wave workloads.
+
+`make bench-fxc-controls` checks 17 additional inputs separately. It varies
+volume dimensions, slice decoding, wave phase, the number of records per
+slice and the positions of hits and misses. Set
+`FXC_SURVEY` to the same directory for the main and control runs.
 `make bench-shaders` runs the two vkd3d foveation kernels separately.
 A Rust mismatch fails the run. A C++ mismatch is reported and excluded from
 timing. Every timed shader must match the CPU result on its full workload.
@@ -280,10 +294,10 @@ binding contract is independent of the Unity player ABI.
   A read-only terminal branch can instead run across a quad. In a masked
   loop each lane retains its own exit state. Unsupported control flow still
   returns a diagnostic.
-* Metal supplies one for an absent alpha channel on an out-of-bounds
-  read. DXBC loads require zero there. The compiler corrects alpha when
-  the load consumes it, while RGB can use the native Metal behavior.
-  See the [Metal Shading Language Specification, section 6.13](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=239).
+* For a bound color texture, an out-of-bounds load zeros the stored
+  channels and supplies one for a missing alpha channel. Native Metal reads
+  preserve both cases. See [DXBC `ld`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/ld--sm4---asm-)
+  and [Metal §6.13](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=240).
 * Supported 2D texture feedback instructions use Metal sparse reads,
   samples or gathers. Bind a sparse texture with the intended tile
   mappings. The status consumed by `CheckAccessFullyMapped` comes from
@@ -291,6 +305,8 @@ binding contract is independent of the Unity player ABI.
 * Keep fast math disabled as in the readback tests. The
   [division checks](RESULTS.md#binary32-rounding) assume round-to-nearest,
   ties-to-even and correctly rounded reciprocal and fused multiply-add.
+  The optimized square-root thresholds also assume correctly rounded
+  binary32 square root and multiplication.
 
 ## Local frontend build
 

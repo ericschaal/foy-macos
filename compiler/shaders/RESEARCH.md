@@ -1,0 +1,125 @@
+# Which Metal optimizations helped?
+
+[The M5 Pro measurements](RESULTS.md) compare GPU time for paired shaders.
+The useful second pass runs over [typed Metal statements](../crates/hlslcc/src/metal/ir.rs)
+while the compiler still knows what a value means, which code can observe
+it and when it is safe to move. The [compiler map](../crates/hlslcc/README.md)
+explains where each analysis belongs.
+
+## Loop versioning for structured reads
+
+[LLVM's range-check elimination](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Transforms/Scalar/InductiveRangeCheckElimination.cpp)
+and [loop versioning](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Transforms/Utils/LoopVersioning.cpp)
+suggest separating the proof of safe access from the repeated load. Our
+[versioning pass](../crates/hlslcc/src/metal/ir/ranges.rs) recognizes a
+single-path compute loop with a stable exclusive limit, a counter that
+increments by exactly one and a record indexed by its current value.
+
+The guard uses unsigned comparisons on the original bits. It requires
+`start < end` and `end <= bytes / stride`. A multiword record has stride
+at least eight. A 32-bit view length therefore puts every index below
+`INT_MAX`, where both signed and unsigned comparisons agree. This also
+rules out a wrap. The fast copy reads the record directly. The original
+signedness, partial record handling and zero fill remain in the fallback.
+
+This increases source size for the affected loop. Across the 3,078 inputs
+only Crest's Gerstner kernel qualified. The [FXC fixtures](src/gpu/fxc.rs)
+exercise negative starts and ends, empty and short views, partial records,
+mixed phases and two longer wave lists.
+
+## Moving work across branches
+
+[LLVM SelectOptimize](https://github.com/llvm/llvm-project/blob/main/llvm/lib/CodeGen/SelectOptimize.cpp)
+groups selects with the same predicate. The [Metal pass](../crates/hlslcc/src/metal/ir/branch.rs)
+only moves a contiguous chain of arithmetic used by one arm, with a uniform
+predicate and at least two expensive operations. It keeps shared values,
+derivatives and memory operations in place. The ordinary 3D slice draw
+benefits from skipping normal decoding. The normal-enabled control is near
+parity with C++.
+
+The [Khronos optimizer](https://github.com/KhronosGroup/SPIRV-Tools/blob/main/source/opt/optimizer.cpp)
+uses a deliberate order of transformations and cleanup. The Rust backend
+eliminates dead definitions after lookup and division rewrites. For
+fragment selects it walks surviving uses backward before sinking any work.
+The original definition and its availability are separate. A nested branch
+must never erase the history needed for gradient placement or expose a
+sibling's local value.
+
+## Quad derivatives and ray marching
+
+[D3D11.3 §16.8](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm)
+restricts implicit sampling with computed coordinates under varying control.
+[Metal's derivative rules](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=235)
+also leave nonuniform derivatives undefined. For the accepted Unity preview,
+Rust evaluates texture coordinates for the same march step across a quad.
+A lane saves its own result on exit. Its neighbors can keep sampling.
+
+[DXBC-SPIRV's derivative pass](https://github.com/doitsujin/dxbc-spirv/blob/2221a8497235fd6a75e105272f5f408dbc1cc436/ir/passes/ir_pass_derivative.cpp)
+and [LLVM's whole-quad analysis](https://llvm.org/doxygen/SIWholeQuadMode_8cpp_source.html)
+are useful precedents for tracing coordinate dependencies. Moving all
+gradients to loop entry would lose the changing ray position. The
+[loop lowerer](../crates/hlslcc/src/metal/loops.rs) removes an outer vote
+only when the first loop vote already dominates every sample and effect.
+
+Following the data-dependent testing approach in [ShaDiv, PLDI 2025](https://daoyuan14.github.io/papers/PLDI25_ShaDiv.pdf),
+the [mip ramp](src/gpu/preview.rs) uses two constant colors with nearest
+mip filtering. At the near plane of an 8 × 8 image, the middle four quads
+span less than one texel. The other quads span over 1.68 texels. Moving
+the surface in column 3 forces a later hit next to a retired neighbor.
+
+Rust matched the expected colors and depth with bytecode from both frontends.
+In a separate FXC probe C++ agreed on the uniform surface but differed at
+four pixels on the stepped surface. That case checks a deliberate Rust
+policy for divergent sampling. It does not establish a universal D3D
+answer and does not enter the timing average. Forcing a fixed mip level
+failed on both surfaces.
+
+Deferring normal, color or depth calculations until after the march helped
+some distant surfaces but generally hurt first hits. Those variants stayed
+out of the compiler. See [Apple's M5 profiling guide](https://developer.apple.com/videos/play/tech-talks/111431/)
+for the counters needed to distinguish register pressure from memory stalls.
+Elapsed GPU time alone cannot make that distinction.
+
+## Locality and divergence
+
+The [dispatch pass](../crates/hlslcc/src/metal/dispatch.rs) changes the
+order of independent texture operations while preserving each logical ID.
+It excludes explicit local IDs, buffer accesses and read/write textures.
+
+* For a 4 × 4 × 4 volume group, swapping X bits 2–3 with Z bits 0–1
+  forms a 16 × 4 slab. The operation is its own inverse. A thread stays
+  put if its partner would fall outside the grid. Full-slab shortcuts,
+  alternative bit permutations and coarsening failed to improve both
+  ordinary and irregular volumes consistently. The 16³ case still
+  favors C++.
+* For a full 8 × 8 group, Metal's local index is `x + 8*y`. Exchanging
+  bit 0 with bit 5 can group lanes taking the same low-bit test. Both the
+  grid ID and linear index must change together. Partial groups retain
+  their original IDs. See the [Metal specification](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=154).
+
+[DXBC texture loads](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/ld--sm4---asm-)
+and [Metal texture reads](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=240)
+supply default values for missing channels on bound color textures. A
+read past the edge of R32Float returns alpha one. The same read on
+RGBA32Float returns alpha zero. The boundary tests cover both and RG32Float.
+
+## Integer and floating-point rewrites
+
+[DXBC bit-field inserts](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/bfi---sm5---asm-)
+and [extracts](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/ubfe--sm5---asm-)
+use five-bit counts. Constant, shared ranges become Metal intrinsics after
+clipping to the remaining bits. Zero-width fields have explicit results.
+The dynamic path retains per-component masks. An M5 Pro stress test
+compared 2,097,152 inputs with a CPU oracle and found no differences.
+The two downsampling kernels each lost 264 bytes of Metal source. Their
+0.08% timing changes were too small to treat as a meaningful gain.
+
+The [lookup pass](../crates/hlslcc/src/metal/lookup.rs) finds the first
+binary32 input where a rounded square root followed by a rounded multiply
+reaches each cutoff. Squaring the inverse scale can move this boundary.
+For scale 7 and cutoff 1 the first accepted input has bits `0x3ca72f06`.
+The pass retains the original comparison when the transition cannot be
+bounded in the normal range. A separate GPU check around thresholds 1,
+2 and 3 covered 9,600,000 values without a mismatch. See the
+[rounding assumptions](RESULTS.md#binary32-rounding) before enabling
+these optimizations on another target.

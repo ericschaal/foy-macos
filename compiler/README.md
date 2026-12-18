@@ -28,6 +28,8 @@ SM5 compute DXBC to Metal. Run `make shaders` to build it and fetch the pinned
 Unity built-ins, Post Processing and Crest sources. The [shader library guide](shaders/)
 covers FXC and vkd3d surveys, replay, GPU readback and paired Metal timings
 against the C++ worker. See the [M5 Pro results](shaders/RESULTS.md).
+The [compiler map](crates/hlslcc/README.md) explains the pass order,
+value tracking and correctness checks.
 These commands are independent of project conversion.
 `unity-mac` continues to use the bundled `unity-hlslcc` worker.
 

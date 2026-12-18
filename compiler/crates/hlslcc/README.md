@@ -1,0 +1,71 @@
+# Rust HLSLcc
+
+[`translate(bytes)`](src/lib.rs) accepts one SM4/5 DXBC stage and returns a
+`Shader` containing Metal source and the layout needed to use it. It also
+accepts stripped bytecode. The [binding contract](../../shaders/README.md#calling-the-rust-compiler)
+covers buffer lengths, texture slots and the stage interface.
+
+The compiler emits MSL directly. HLSL source compilation, shader selection,
+pipeline linking and Metal execution live in the [shader library](../../shaders/).
+The Unity converter still uses the C++ worker. The standalone Rust ABI would
+need an adapter and independent player validation before that could change.
+
+## Follow a shader
+
+| Phase | Responsibility | Read first |
+| --- | --- | --- |
+| Decode | Check chunk bounds, normalize supported token forms and validate signatures. | [decode](src/decode.rs), [graphics](src/graphics.rs) |
+| Plan | Rewrite switches, early returns and terminal sampling paths. Assign instruction IDs by position, then compute which register components reach each join. | [plan](src/metal/plan.rs), [liveness](src/liveness.rs) |
+| Lower | Resolve register components to immutable values. Check resource access, track branches and loop exits, and place gradients. | [lower](src/metal.rs), [values](src/values.rs), [resources](src/metal/resources.rs) |
+| Optimize | Rewrite typed expressions and remove dead definitions while preserving observable operations. | [statements](src/metal/ir.rs), [pass order](src/metal/ir/optimize.rs) |
+| Emit | Choose bindings, dispatch layout and stage signatures. Render the remaining statements and return reflection with the source. | [declarations](src/metal/declarations.rs), [dispatch](src/metal/dispatch.rs), [arithmetic](src/alu.rs) |
+
+The [driver](src/metal.rs) repeats lowering only if a divergent sample needs
+earlier coordinate calculations. Both runs share the frozen plan so instruction
+IDs still name the same values. The [sampler](src/metal/memory/sample.rs)
+can move a chain of proven immutable inputs. It rejects a coordinate that
+depends on a branch-local merge it cannot move.
+
+## Three questions about a value
+
+* **Where was it defined?** `Definitions` records the original expression
+  or dependencies of an eligible read by instruction ID. This information
+  survives a control-flow join.
+* **Can this instruction reuse it?** [Value numbering](src/metal/numbering.rs)
+  records the available expressions and immutable rows on entry to a branch
+  or loop. Restoring that position discards local results. A calculation
+  before the branch can serve both arms and code after the join.
+* **Does anything still use it?** The optimizer walks the rewritten expressions
+  backward from live values. Outputs, memory operations, control predicates
+  and merge assignments keep their inputs. Effects still stored as text
+  must register every input when lowered. A new arithmetic rewrite should
+  expose its operands through `Expression::visit_inputs`.
+
+Two other rules matter at control-flow boundaries. [Guarded moves](src/metal/moves.rs)
+carry the condition under which each component is defined, including through
+a swizzle. [Loops](src/metal/loops.rs) snapshot incoming components before
+assigning their next values. In a sampling loop a retired lane can still
+contribute to its neighbors' derivatives while its own exit result stays fixed.
+
+## Adding an optimization
+
+The [Khronos pass manager](https://github.com/KhronosGroup/SPIRV-Tools/blob/main/source/opt/pass_manager.cpp)
+and [definition tracking](https://github.com/KhronosGroup/SPIRV-Tools/blob/main/source/opt/def_use_manager.h)
+are useful references for pass order and analysis lifetime. This backend uses
+a small ordered Rust pipeline. Its intermediate representation covers typed
+arithmetic, snapshots and record reads. Much of the control flow and the
+remaining effects are opaque statements, so a pass cannot freely move them.
+
+* Put rewrites that change instruction numbering in the plan before liveness.
+* Use lowering when a proof depends on the state at a particular edge.
+  [Loop versioning](src/metal/ir/ranges.rs) checks the induction variable at
+  the back edge and keeps the original checked loop as a fallback.
+* Use the typed pass sequence for value rewrites. The lookup and division
+  passes only consult original definitions they preserve. A pass that
+  changes these facts must rebuild them or consume the rewritten expressions.
+  [Uniform branch sinking](src/metal/ir/branch.rs) runs after dead-code
+  removal so it can test exclusive uses.
+* Test both a positive case and a near miss through [`translate`](src/tests.rs).
+  Then [replay the same bytecode](../../shaders/README.md#fxc-and-replay)
+  and check reflection, stage linking and GPU readback. Shorter Metal alone
+  cannot establish a GPU speedup.
