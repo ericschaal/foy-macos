@@ -444,20 +444,6 @@ impl Emitter {
                 "unsupported saturation modifier"
             );
         }
-        // An early return can retire a derivative's neighbors. Direct stage
-        // inputs are already defined before any lane leaves the fragment.
-        let early_derivative = crate::alu::derivative(opcode)
-            && self.stage == Stage::Fragment
-            && self.divergent_return
-            && self.branches.is_empty()
-            && self.loops.is_empty()
-            && matches!(ops, [_, input] if input.reg_type == Reg::Input);
-        if crate::alu::derivative(opcode) {
-            ensure!(
-                self.derivatives_allowed() || early_derivative,
-                "derivative outside uniform fragment flow"
-            );
-        }
         if let Some(target) = memory::atomic_target(opcode) {
             return self.atomic(id, opcode, target, ops);
         }
@@ -674,6 +660,28 @@ impl Emitter {
         for op in src {
             args.push(self.source(op, read_lanes)?);
         }
+        let mut early_derivative = false;
+        if crate::alu::derivative(opcode) && !self.derivatives_allowed() {
+            if self.can_promote_gradient() {
+                // Only the value moves. A conditional destination still belongs to its arm.
+                let [arg] = args.as_slice() else {
+                    bail!("expected a derivative operand")
+                };
+                let depth = self.promote_inputs(arg.values().to_vec())?;
+                self.promote.insert(id, depth);
+            } else {
+                // A direct stage input is available before a divergent return.
+                ensure!(
+                    self.stage == Stage::Fragment
+                        && self.divergent_return
+                        && self.branches.is_empty()
+                        && self.loops.is_empty()
+                        && matches!(src, [input] if input.reg_type == Reg::Input),
+                    "derivative outside uniform fragment flow"
+                );
+                early_derivative = true;
+            }
+        }
         self.number(
             id,
             inst,
@@ -702,7 +710,7 @@ impl Emitter {
 pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shader> {
     let plan = plan::Plan::new(stage, program)?;
     let mut emitter = lower(&plan, interface.clone(), BTreeMap::new())?;
-    // Only re-emit if a divergent sample required moving earlier pure operations.
+    // Only re-emit if a gradient required moving earlier pure operations.
     if !emitter.promote.is_empty() {
         emitter = lower(&plan, interface, emitter.promote)?;
     }

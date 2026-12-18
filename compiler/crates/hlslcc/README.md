@@ -25,10 +25,12 @@ empty modifiers and declared minimum precision at direct operands only.
 Labels sharing a switch body become one condition in the plan. A label
 after executable code without a terminating break or return still fails.
 
-The [driver](src/metal.rs) repeats lowering when a sample or its inputs need
+The [driver](src/metal.rs) repeats lowering when a sample or derivative needs
 to move ahead of a divergent branch. Both runs share the frozen plan so
-instruction IDs still name the same values. The [sampler](src/metal/memory/sample.rs)
-can move a chain of immutable definitions. For ordinary samples it can
+instruction IDs still name the same values. The [control-flow analysis](src/metal/control.rs)
+traces immutable dependencies to the first nonuniform branch. It places
+explicit derivatives there and keeps the original destination write in
+its arm. The [sampler](src/metal/memory/sample.rs) uses the same proof to
 compute gradients early. For a biased sample the whole read must move,
 including the array slice and the bias, to retain Metal's implicit mip
 selection. A branch-local merge on any required input blocks the move.

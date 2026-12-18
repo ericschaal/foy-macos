@@ -104,15 +104,14 @@ to `.build/proton/` and checks its SHA-256. The
 [test](src/gpu/bytecode.rs) extracts the tests directory to temporary
 storage and deduplicates precompiled SM4.0, SM4.1 and SM5.0 vertex and
 pixel shaders and SM5.0 compute shaders. It checks all accepted shaders
-with Metal, links three stage pairs and runs 58 GPU readbacks. These
+with Metal, links three stage pairs and runs 59 GPU readbacks. These
 include partial sparse mappings, individual samples, early returns,
 short buffer views, switches, mixed-type varyings, atomics, memory barriers,
-coverage masks and clip distances. Of the 58 checks, 48 use the pinned
-test shaders and ten add synthetic fragment programs. Two read and compare
+coverage masks and clip distances. Of the 59 checks, 48 use the pinned
+test shaders and eleven add synthetic fragment programs. Two read and compare
 the same depth texture, six check shared switch labels and conservative
-depth outputs, and two check mip bias across a split quad.
-This target runs without a Unity
-installation, Wine, FXC, Vulkan or Proton.
+depth outputs, two check mip bias and one checks fine and coarse derivatives
+across a split quad. This target runs without a Unity installation, Wine, FXC, Vulkan or Proton.
 It uses the Rust translator alone. See the [independent comparison](RESULTS.md#valve-proton-and-vkd3d-proton)
 for the separate C++ and SPIR-V experiments.
 
@@ -244,7 +243,7 @@ not reuse the saved Metal text.
 
 ## Run on a GPU
 
-`make test-fxc` checks 77 cases on the device. Alongside the 15 timing
+`make test-fxc` checks 80 cases on the device. Alongside the 15 timing
 workloads it covers preview, shadow and underwater paths, both FFT directions
 from 8 to 512 points, histogram and waveform atomics. It also checks partial
 volumes with untouched padding, dispatches smaller than the destination,
@@ -345,7 +344,10 @@ binding contract is independent of the Unity player ABI.
   dependencies before a branch and pass explicit gradients to the sample.
   For a biased sample it can move the entire immutable read before the
   branch if all inputs, including the bias and slice, are available there.
-  It can also evaluate derivatives of stage inputs before an early return.
+  Explicit derivatives can move with their inputs when they depend only
+  on values available to the entire quad. A varying merge or a mutable
+  branch-local read blocks the move. Direct input derivatives can move
+  before an early return.
   A read-only terminal branch can instead run across a quad. In a masked
   loop each lane retains its own exit state. Unsupported control flow still
   returns a diagnostic.

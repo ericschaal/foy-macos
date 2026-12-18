@@ -2,6 +2,41 @@
 use super::*;
 
 impl Emitter {
+    pub(super) fn can_promote_gradient(&self) -> bool {
+        self.stage == Stage::Fragment
+            && !self.divergent_return
+            && self.loops.iter().all(|scope| scope.active.is_some())
+            && !self.derivatives_allowed()
+    }
+
+    // Trace only pure definitions and immutable reads to uniform control.
+    pub(super) fn promote_inputs(&mut self, mut work: Vec<Lane>) -> Result<usize> {
+        let depth = self
+            .branches
+            .iter()
+            .position(|b| !b.uniform)
+            .context("no uniform dominator")?;
+        let start = self.branches[depth].start;
+        while let Some(lane) = work.pop() {
+            let Lane::Value { base, .. } = lane else {
+                continue;
+            };
+            match base {
+                Base::Input(..) | Base::Constant(..) | Base::Builtin(_) => (),
+                Base::Merge(n) if n < self.branches[depth].first_merge => (),
+                Base::Head { id, .. } if id < self.branches[depth].first_merge => (),
+                Base::Result { id, .. } => {
+                    if id < start || self.promote.insert(id, depth).is_some() {
+                        continue;
+                    }
+                    self.definitions.extend_inputs(id, &mut work)?;
+                }
+                _ => bail!("gradient depends on unproven value"),
+            }
+        }
+        Ok(depth)
+    }
+
     pub(super) fn control(&mut self, id: u32, inst: &Instruction, ops: &[Operand]) -> Result<()> {
         use Op::*;
         match (inst.opcode, ops) {

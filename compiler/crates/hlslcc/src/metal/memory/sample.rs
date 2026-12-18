@@ -4,34 +4,6 @@ use super::*;
 use ir::texture::{Comparison, Sample as SampleOp, Sampling};
 
 impl Emitter {
-    // Trace only pure definitions and immutable reads to uniform control.
-    fn promote_inputs(&mut self, mut work: Vec<Lane>) -> Result<usize> {
-        let depth = self
-            .branches
-            .iter()
-            .position(|b| !b.uniform)
-            .context("no uniform dominator")?;
-        let start = self.branches[depth].start;
-        while let Some(lane) = work.pop() {
-            let Lane::Value { base, .. } = lane else {
-                continue;
-            };
-            match base {
-                Base::Input(..) | Base::Constant(..) | Base::Builtin(_) => (),
-                Base::Merge(n) if n < self.branches[depth].first_merge => (),
-                Base::Head { id, .. } if id < self.branches[depth].first_merge => (),
-                Base::Result { id, .. } => {
-                    if id < start || self.promote.insert(id, depth).is_some() {
-                        continue;
-                    }
-                    self.definitions.extend_inputs(id, &mut work)?;
-                }
-                _ => bail!("gradient depends on unproven value"),
-            }
-        }
-        Ok(depth)
-    }
-
     pub(super) fn sample(
         &mut self,
         result: TextureResult<'_>,
@@ -46,12 +18,8 @@ impl Emitter {
         };
         // A read-only texture sample using a direct interpolant can execute
         // before a divergent branch, where the whole quad has valid gradients.
-        let divergent = matches!(opcode, Sample | SampleB)
-            && status.is_none()
-            && self.stage == Stage::Fragment
-            && !self.divergent_return
-            && self.loops.iter().all(|scope| scope.active.is_some())
-            && !self.derivatives_allowed();
+        let divergent =
+            matches!(opcode, Sample | SampleB) && status.is_none() && self.can_promote_gradient();
         let hoist = divergent && opcode == Sample && coords.reg_type == Reg::Input;
         ensure!(
             matches!(opcode, SampleL | SampleD | SampleCLz | Gather4 | Gather4C)

@@ -82,14 +82,49 @@ fn conservative_depth(vertex: &str) -> Result<()> {
     Ok(())
 }
 
-// The split at x = 3 cuts through a quad. At one texel per pixel, bias
-// selects the mip without changing which lanes execute the output write.
-fn biased_mip(vertex: &str) -> Result<()> {
-    let position = SignatureElement {
+fn position_xy() -> SignatureElement<'static> {
+    SignatureElement {
         system_value: 1,
         rw_mask: 3,
         ..field("SV_Position")
-    };
+    }
+}
+
+// Differentiate x*y across the split quad. Fine differences vary by row
+// or column. Coarse differences use the quad's top row or left column.
+fn split_derivatives(vertex: &str) -> Result<()> {
+    #[rustfmt::skip]
+    let ops = [
+        0x04002064, 0x101032, 0, 1, 0x03000065, 0x1020f2, 0, 0x02000068, 1,
+        0x07000031, 0x100012, 0, 0x10100a, 0, 0x4001, 3f32.to_bits(),
+        0x0304001f, 0x10000a, 0, // if x < 3
+        0x07000038, 0x100012, 0, 0x10100a, 0, 0x10101a, 0, // r0.x = x*y
+        0x0500007b, 0x102012, 0, 0x10000a, 0, // dx fine
+        0x0500007d, 0x102022, 0, 0x10000a, 0, // dy fine
+        0x0500007a, 0x102042, 0, 0x10000a, 0, // dx coarse
+        0x0500007c, 0x102082, 0, 0x10000a, 0, // dy coarse
+        0x01000012, 0x05000036, 0x1020f2, 0, 0x4001, 0, 0x01000015, 0x0100003e,
+    ];
+    let fragment = pixel(&ops, &[position_xy()], None)?;
+    let expected: Vec<_> = (0..64)
+        .flat_map(|i| {
+            let (x, y) = (i % 8, i / 8);
+            if x < 3 {
+                [y, x, y & !1, x & !1].map(|v| (v as f32 + 0.5).to_bits())
+            } else {
+                [0; 4]
+            }
+        })
+        .collect();
+    verify(
+        "Divergent fine and coarse derivatives",
+        &json!({"vertex":vertex, "fragment":fragment.msl, "expected":expected}),
+    )
+}
+
+// The split at x = 3 cuts through a quad. At one texel per pixel, bias
+// selects the mip without changing which lanes execute the output write.
+fn biased_mip(vertex: &str) -> Result<()> {
     #[rustfmt::skip]
     let ops = [
         0x04000059, 0x208e46, 0, 1, 0x0300005a, 0x106000, 0, 0x04001858, 0x107000, 0, 0x5555,
@@ -100,7 +135,7 @@ fn biased_mip(vertex: &str) -> Result<()> {
         0x0c00004a, 0x1020f2, 0, 0x100046, 0, 0x107e46, 0, 0x106000, 0, 0x20800a, 0, 0,
         0x01000012, 0x05000036, 0x1020f2, 0, 0x4001, 0, 0x01000015, 0x0100003e,
     ];
-    let fragment = pixel(&ops, &[position], None)?;
+    let fragment = pixel(&ops, &[position_xy()], None)?;
     let base: Vec<_> = (1..=64).map(|i| (i as f32).to_bits()).collect();
     let mip: Vec<_> = (65..=80).map(|i| (i as f32).to_bits()).collect();
     for bias in [0f32, 1.] {
@@ -664,6 +699,7 @@ fn proton() -> Result<()> {
     let vertex = &shaders["vs_mismatch_min16float.h:3"].msl;
     mixed_depth(vertex)?;
     conservative_depth(vertex)?;
+    split_derivatives(vertex)?;
     biased_mip(vertex)?;
     let half = 0.5f32.to_bits();
     let one = 1f32.to_bits();

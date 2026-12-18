@@ -111,10 +111,11 @@ fn fragment_derivatives_require_uniform_control() -> Result<()> {
     assert_eq!(result.targets, [("float4", 0)]);
     assert!(result.msl.contains("dfdx(in.v0.x)"));
     assert!(result.msl.contains("[[color(0)]]"));
-    let error = translate(&pixel([0x10100a, 0]))
-        .err()
-        .context("accepted varying branch")?;
-    assert!(format!("{error:#}").contains("derivative outside uniform fragment flow"));
+    let varying = translate(&pixel([0x10100a, 0]))?.msl;
+    let (entry, branch) = varying
+        .split_once("if (")
+        .context("missing varying branch")?;
+    assert!(entry.contains("dfdx(in.v0.x)") && !branch.contains("dfdx("));
     Ok(())
 }
 
@@ -181,20 +182,33 @@ fn gradient_dependencies_survive_a_nested_join_but_cannot_cross_a_phi() -> Resul
         0x07000000, 0x100032, 0, 0x101046, 0, 0x101046, 0, // r0.xy = v0.xy + v0.xy
         0x0304001f, 0x10101a, 0, // if_nz v0.y
     ];
+    let sample = [
+        0x09000045, 0x1000f2, 0, 0x100046, 0, 0x107e46, 0, 0x106000, 0,
+    ];
+    let dx = [0x0500007a, 0x1000f2, 0, 0x10000a, 0]; // deriv_rtx_coarse r0, r0.x
     let after = [
-        0x01000015, 0x09000045, 0x1000f2, 0, 0x100046, 0, 0x107e46, 0, 0x106000,
-        0, // sample t0 at r0.xy
         0x01000012, 0x05000036, 0x1000f2, 0, 0x4001, 0, 0x01000015, 0x05000036, 0x1020f2, 0,
         0x100e46, 0,
     ];
-    let emit = |nested: &[u32]| translate(&pixel_shader(&[&before[..], nested, &after].concat()));
-    let code = emit(&[])?.msl;
-    let (entry, branch) = code.split_once("if (").context("missing varying branch")?;
-    assert!(entry.contains(" + ") && entry.contains("dfdx(") && entry.contains("dfdy("));
-    assert!(branch.contains(".sample(") && branch.contains("gradient2d("));
     let overwrite = [0x05000036, 0x100012, 0, 0x4001, 0];
-    let error = emit(&overwrite).err().context("hoisted a varying merge")?;
-    assert!(format!("{error:#}").contains("gradient depends on unproven value"));
+    for op in [&sample[..], &dx] {
+        let emit = |nested: &[u32]| {
+            translate(&pixel_shader(
+                &[&before[..], nested, &[0x01000015], op, &after].concat(),
+            ))
+        };
+        let code = emit(&[])?.msl;
+        let (entry, branch) = code.split_once("if (").context("missing varying branch")?;
+        assert!(entry.contains(" + "));
+        if op == sample {
+            assert!(entry.contains("dfdx(") && entry.contains("dfdy("));
+            assert!(branch.contains(".sample(") && branch.contains("gradient2d("));
+        } else {
+            assert!(entry.contains("quad_shuffle(") && !branch.contains("quad_shuffle("));
+        }
+        let error = emit(&overwrite).err().context("hoisted a varying merge")?;
+        assert!(format!("{error:#}").contains("gradient depends on unproven value"));
+    }
     Ok(())
 }
 
