@@ -61,7 +61,7 @@ impl Expression {
                         key.args[1].render(Float)?
                     )?;
                 } else {
-                    arithmetic(op, &key.args, width, Some(out))?;
+                    arithmetic(op, &key.args, width, key.fused_mad, Some(out))?;
                 }
                 if cast {
                     out.push(')');

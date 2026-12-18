@@ -61,6 +61,11 @@ impl Emitter {
         let key = ValueKey {
             opcode: opcode.to_u32(),
             saturate: inst.saturate,
+            // Unity's built-in vertex transforms use fma. Matching their rounding
+            // keeps depth equal across passes even when Metal enables fast math.
+            fused_mad: opcode == Op::Mad
+                && self.stage == Stage::Vertex
+                && self.interface.unity.is_some(),
             width: width as u8,
             args,
         };
@@ -71,7 +76,13 @@ impl Emitter {
         let (id, ty) = match self.available.values.entry(Rc::new(key)) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
-                let ty = arithmetic(opcode, &entry.key().args, width, None)?;
+                let ty = arithmetic(
+                    opcode,
+                    &entry.key().args,
+                    width,
+                    entry.key().fused_mad,
+                    None,
+                )?;
                 let ty = if inst.saturate { Float } else { ty };
                 let rhs = Expression::Arithmetic {
                     key: entry.key().clone(),

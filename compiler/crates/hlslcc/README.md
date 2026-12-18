@@ -12,6 +12,9 @@ interface](src/graphics/unity.rs) over the same typed operations. It packs
 vertex attributes in declaration order, splits shared register lanes by
 semantic and applies constant relocations before swizzling. The player
 also needs inline samplers, color target remapping and the point-size bit.
+Unity vertex shaders use Metal `fma` for DXBC `mad` so their depth rounds
+like the built-in passes drawing the same geometry. Separate multiply and
+add instructions stay separate.
 The [layout planner](../unity/src/layout.rs) recognizes Unity's flexible
 two-element declarations and records the draw buffer and stride in each
 job. A dynamic read can access the current instance record within the

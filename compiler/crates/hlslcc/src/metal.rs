@@ -43,6 +43,7 @@ use std::{
 struct ValueKey {
     opcode: u32,
     saturate: bool,
+    fused_mad: bool,
     width: u8,
     args: Box<[Source]>,
 }

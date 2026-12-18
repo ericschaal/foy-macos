@@ -16,7 +16,7 @@ static NSData *words(NSArray<NSNumber *> *values) {
 }
 
 static id<MTLFunction> compile(id<MTLDevice> device, NSString *source, NSString *entry,
-                               BOOL textureAtomics, NSError **error) {
+                               BOOL textureAtomics, BOOL fastMath, NSError **error) {
     MTLCompileOptions *options = [MTLCompileOptions new];
     options.languageVersion = MTLLanguageVersion2_3;
     if ([source hasPrefix:@"#define xlatMtlMain v"])
@@ -25,7 +25,7 @@ static id<MTLFunction> compile(id<MTLDevice> device, NSString *source, NSString 
         if (@available(macOS 14.0, *)) options.languageVersion = MTLLanguageVersion3_1;
         else return nil;
     }
-    options.fastMathEnabled = NO;
+    options.fastMathEnabled = fastMath;
     id<MTLLibrary> lib = [device newLibraryWithSource:source options:options error:error];
     return entry ? [lib newFunctionWithName:entry] : nil;
 }
@@ -110,9 +110,10 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     BOOL hasDepth = slices || test[@"depth"];
     if (side > 4096 || (slices && side != 8)) return NO;
     MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
-    p.vertexFunction = compile(device, test[@"vertex"], graphicsEntry(test[@"vertex"]), NO, error);
+    p.vertexFunction = compile(device, test[@"vertex"], graphicsEntry(test[@"vertex"]),
+                               NO, [test[@"fastVertexMath"] boolValue], error);
     if (!p.vertexFunction) return NO;
-    p.fragmentFunction = compile(device, test[@"fragment"], graphicsEntry(test[@"fragment"]), NO, error);
+    p.fragmentFunction = compile(device, test[@"fragment"], graphicsEntry(test[@"fragment"]), NO, NO, error);
     if (!p.fragmentFunction) return NO;
     MTLPixelFormat format = [test[@"uint"] boolValue] ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRGBA32Float;
     NSUInteger channels = [test[@"channels"] unsignedIntValue] ?: 4;
@@ -350,7 +351,7 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
     NSDictionary *kernel = test[@"kernel"];
     NSDictionary *slots = kernel[@"bindings"];
     NSDictionary *atomicFormats = kernel[@"atomic_textures"];
-    id<MTLFunction> fn = compile(queue.device, kernel[@"msl"], @"computeMain", atomicFormats.count > 0, error);
+    id<MTLFunction> fn = compile(queue.device, kernel[@"msl"], @"computeMain", atomicFormats.count > 0, NO, error);
     if (!fn) return NO;
     id<MTLComputePipelineState> pipeline = [queue.device newComputePipelineStateWithFunction:fn error:error];
     if (!pipeline) return NO;

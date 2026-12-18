@@ -122,6 +122,7 @@ pub fn arithmetic(
     opcode: Opcode,
     src: &[Source],
     width: usize,
+    fused_mad: bool,
     mut out: Option<&mut String>,
 ) -> Result<Type> {
     use Opcode::*;
@@ -144,6 +145,15 @@ pub fn arithmetic(
                 emit(Float, format_args!("{float}({dot})"))
             }
         }
+        (Mad, [a, b, c]) if fused_mad => emit(
+            Float,
+            format_args!(
+                "fma({}, {}, {})",
+                read(a, Float)?,
+                read(b, Float)?,
+                read(c, Float)?
+            ),
+        ),
         (Mad, [a, b, c]) => emit(
             Float,
             format_args!(
