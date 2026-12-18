@@ -3,18 +3,51 @@ export MACOSX_DEPLOYMENT_TARGET ?= 11.0
 export SDKROOT ?= $(shell xcrun --sdk macosx --show-sdk-path)
 export CARGO_TARGET_DIR := $(CURDIR)/target
 JOBS ?= 4
+FXC_SURVEY ?= $(CURDIR)/.build/shader-library/fxc
+ifneq ($(wildcard .build/vkd3d-1.19/vkd3d-compiler),)
+export VKD3D_COMPILER ?= $(CURDIR)/.build/vkd3d-1.19/vkd3d-compiler
+endif
 
-.PHONY: all tools cli test test-native test-gpu test-runtime test-source source
+.PHONY: all configure tools cli shaders test test-shaders test-bytecode test-proton test-fxc bench-fxc bench-fxc-controls bench-shaders test-native test-gpu test-runtime test-source source
 all: tools cli
 
-tools:
+configure:
 	cmake -S . -B target/native -DCMAKE_BUILD_TYPE=Release \
 		-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$(MACOSX_DEPLOYMENT_TARGET)" \
 		-DCMAKE_OSX_SYSROOT="$(SDKROOT)" -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$(CURDIR)/target/release"
+
+tools: configure
 	cmake --build target/native --parallel $(JOBS) --target unity-hlslcc check check-links $(TEST_PROBES)
 
 cli:
 	cargo build --release --locked --jobs $(JOBS) -p unity-mac
+
+shaders:
+	cargo build --release --locked --jobs $(JOBS) -p shader-library -p hlslcc
+	target/release/shader-library
+
+test-shaders: configure
+	cmake --build target/native --target shader_readback
+	SHADER_READBACK="$(CURDIR)/target/release/shader_readback" \
+		cargo test --locked --release -p shader-library gpu::corpus_readback -- --ignored --nocapture
+
+test-bytecode test-proton: configure
+	cmake --build target/native --target check shader_readback $(if $(filter test-proton,$@),check-links proton_readback)
+	SHADER_READBACK="$(CURDIR)/target/release/shader_readback" \
+		cargo test --locked --release -p shader-library gpu::bytecode::$(if $(filter test-proton,$@),proton,conformance) -- --ignored --nocapture
+
+bench-shaders: tools
+	cmake --build target/native --target shader_readback
+	SHADER_READBACK="$(CURDIR)/target/release/shader_readback" \
+		cargo test --locked --release -p shader-library gpu::foveation_timing -- --ignored --nocapture
+
+test-fxc: FXC_TEST = readback
+bench-fxc: FXC_TEST = timing
+bench-fxc-controls: FXC_TEST = controls
+test-fxc bench-fxc bench-fxc-controls: tools
+	cmake --build target/native --target shader_readback
+	SHADER_READBACK="$(CURDIR)/target/release/shader_readback" FXC_SURVEY="$(abspath $(FXC_SURVEY))" \
+		cargo test --locked --release -p shader-library gpu::fxc::$(FXC_TEST) -- --ignored --nocapture
 
 test:
 	cargo fmt --all --check
@@ -45,6 +78,10 @@ test-source: source
 source:
 	sh export.sh unity-mac .gitignore Cargo.toml Cargo.lock CMakeLists.txt Makefile export.sh \
 		crates/core/src/lib.rs crates/cli/src/main.rs crates/unity/src/lib.rs \
+		crates/hlslcc/src/lib.rs shaders/src/main.rs shaders/sources.json \
+		graphics/tests/shader_readback.m graphics/tests/proton_readback.m \
+		shaders/fixtures/structured.hlsl shaders/fixtures/flow.hlsl shaders/fixtures/indexed.hlsl \
+		shaders/fixtures/shadow.hlsl shaders/fixtures/ratio.hlsl \
 		crates/packager/src/lib.rs runtime/2022.3.7f1.json runtime/2022.3.7f1-mono.json \
 		graphics/translate.cpp graphics/check.m graphics/links.m graphics/metal_entry.h graphics/metal_source.h \
 		graphics/tests/sampler_readback.m graphics/tests/storage_readback.mm \

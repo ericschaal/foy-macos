@@ -125,7 +125,20 @@ impl Parser {
         Ok(required)
     }
 
-    pub fn parse(&self, program: &Program, source: &str, digest: Digest) -> Result<Interface> {
+    /// Metal vertex and render-target slots, including HLSLcc's attribute remapping.
+    pub fn graphics_slots(&self, source: &str) -> Result<(Slots, Slots)> {
+        Ok((
+            slots(&self.attribute, "[[ attribute(", source, 31)?,
+            slots(&self.color, "[[ color(", source, 8)?,
+        ))
+    }
+
+    pub(crate) fn parse(
+        &self,
+        program: &Program,
+        source: &str,
+        digest: Digest,
+    ) -> Result<Interface> {
         let varyings: BTreeSet<_> = self
             .varying
             .captures_iter(source)
@@ -139,12 +152,13 @@ impl Parser {
         // The serialized Metal point-size bit is inverted in Unity 2022.
         let point = LE::read_u32(&program.code.bytes[36..]) & 1 == 0;
         ensure!(!point || vertex, "point-size flag on a fragment");
+        let (attributes, colors) = self.graphics_slots(source)?;
         Ok(Interface {
             digest,
             kind: program.kind,
             varyings,
-            attributes: slots(&self.attribute, "[[ attribute(", source, 31)?,
-            colors: slots(&self.color, "[[ color(", source, 8)?,
+            attributes,
+            colors,
             point,
             layer: source.contains("render_target_array_index"),
             required: self.bindings(source, vertex)?,

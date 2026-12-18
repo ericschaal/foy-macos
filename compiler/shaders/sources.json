@@ -1,0 +1,32 @@
+{
+  "builtin": {
+    "version": "2022.3.7f1",
+    "url": "https://download.unity3d.com/download_unity/b16b3b16c7a0/builtin_shaders-2022.3.7f1.zip",
+    "archive": "builtin-2022.3.7f1.zip",
+    "sha256": "c2dcaa950e1b5fd4a4722728d170f32b340fa2513e5fdfb4b4cc6e15c2ffb2fa",
+    "root": "builtin",
+    "strip": 0,
+    "members": ["*.shader", "*.compute", "*.cginc", "*.glslinc", "license.txt"],
+    "license": "license.txt"
+  },
+  "postprocessing": {
+    "version": "3.0.1",
+    "url": "https://download.packages.unity.com/com.unity.postprocessing/-/com.unity.postprocessing-3.0.1.tgz",
+    "archive": "postprocessing-3.0.1.tgz",
+    "sha256": "15c7fbc933f14ebc1b04b3eb2e7c77f9089f92d5a01a7ce01a4a614950fa1fb1",
+    "root": "Packages/com.unity.postprocessing",
+    "strip": 1,
+    "members": ["package/PostProcessing/Shaders/*.shader", "package/PostProcessing/Shaders/*.compute", "package/PostProcessing/Shaders/*.hlsl", "package/LICENSE.md"],
+    "license": "LICENSE.md"
+  },
+  "crest": {
+    "version": "4.23.0",
+    "url": "https://codeload.github.com/wave-harmonic/crest/tar.gz/db0658ff0b2e93e4a9e28cc2867509658b0ecc00",
+    "archive": "crest-4.23.0.tar.gz",
+    "sha256": "dded7fcb09dd1232f98d2fe7196c1655ee2a2ff05bd3a22755f2580626fcfb98",
+    "root": "Assets/Crest",
+    "strip": 4,
+    "members": ["*/crest/Assets/Crest/*.shader", "*/crest/Assets/Crest/*.compute", "*/crest/Assets/Crest/*.hlsl", "*/crest/Assets/Crest/Crest/LICENSE"],
+    "license": "Crest/LICENSE"
+  }
+}

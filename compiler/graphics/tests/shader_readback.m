@@ -1,0 +1,418 @@
+// Device-only part of the Rust compiler's texture tests. Inputs and expected
+// results are raw 32-bit words so comparisons include every channel and slice.
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+static MTLSize sizeOfGrid(NSArray *v) {
+    return MTLSizeMake([v[0] unsignedIntValue], [v[1] unsignedIntValue], [v[2] unsignedIntValue]);
+}
+
+static NSData *words(NSArray<NSNumber *> *values) {
+    NSMutableData *data = [NSMutableData dataWithLength:values.count * sizeof(uint32_t)];
+    uint32_t *p = data.mutableBytes;
+    for (NSNumber *v in values) *p++ = v.unsignedIntValue;
+    return data;
+}
+
+static id<MTLFunction> compile(id<MTLDevice> device, NSString *source, NSString *entry, NSError **error) {
+    MTLCompileOptions *options = [MTLCompileOptions new];
+    options.languageVersion = MTLLanguageVersion2_3;
+    options.fastMathEnabled = NO;
+    id<MTLLibrary> lib = [device newLibraryWithSource:source options:options error:error];
+    return [lib newFunctionWithName:entry];
+}
+
+typedef void (^Encode)(id<MTLCommandBuffer>, NSUInteger);
+typedef NSMutableDictionary<NSString *, id<MTLResource>> Resources;
+
+// Different allocations can have measurably different throughput even for
+// identical shaders. Reinitialize the same resources before each readback.
+static id<MTLTexture> texture(Resources *resources, NSString *key, id<MTLDevice> device, MTLTextureDescriptor *d) {
+    if (!resources[key]) resources[key] = [device newTextureWithDescriptor:d];
+    return (id<MTLTexture>)resources[key];
+}
+
+static id<MTLTexture> upload(Resources *resources, NSString *key, id<MTLDevice> device, NSDictionary *input) {
+    MTLSize size = sizeOfGrid(input[@"size"]);
+    NSUInteger channels = [input[@"channels"] unsignedIntValue];
+    MTLPixelFormat format = channels == 4 ? MTLPixelFormatRGBA32Float :
+                            channels == 2 ? MTLPixelFormatRG32Float :
+                            [input[@"depth"] boolValue] ? MTLPixelFormatDepth32Float :
+                            [input[@"uint"] boolValue] ? MTLPixelFormatR32Uint : MTLPixelFormatR32Float;
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                       width:size.width height:size.height mipmapped:NO];
+    if ([input[@"volume"] boolValue]) {
+        d.textureType = MTLTextureType3D;
+        d.depth = size.depth;
+    } else if ([input[@"cube"] boolValue]) {
+        if (size.width != size.height || size.depth != 6) return nil;
+        d.textureType = MTLTextureTypeCube;
+    } else if (size.depth > 1) {
+        d.textureType = MTLTextureType2DArray;
+        d.arrayLength = size.depth;
+    }
+    d.usage = [key hasPrefix:@"u"] ? MTLTextureUsageShaderWrite : MTLTextureUsageShaderRead;
+    if ([input[@"read"] boolValue]) d.usage |= MTLTextureUsageShaderRead;
+    d.storageMode = MTLStorageModeShared;
+    id<MTLTexture> tex = texture(resources, key, device, d);
+    NSData *data = words(input[@"data"]);
+    NSUInteger row = size.width * channels * 4, image = row * size.height;
+    if (!tex || data.length != image * size.depth) return nil;
+    MTLRegion region = MTLRegionMake3D(0, 0, 0, size.width, size.height, d.depth);
+    NSUInteger slices = d.textureType == MTLTextureTypeCube ? 6 : d.arrayLength;
+    for (NSUInteger i = 0; i < slices; ++i)
+        [tex replaceRegion:region mipmapLevel:0 slice:i withBytes:(const char *)data.bytes + i * image
+               bytesPerRow:row bytesPerImage:image];
+    return tex;
+}
+
+static BOOL mismatch(NSError **error) {
+    *error = [NSError errorWithDomain:@"ReadbackMismatch" code:3 userInfo:nil];
+    return NO;
+}
+
+static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resources, Encode *encode, NSError **error) {
+    id<MTLDevice> device = queue.device;
+    NSUInteger slices = [test[@"slices"] unsignedIntegerValue];
+    NSUInteger side = [test[@"side"] unsignedIntegerValue] ?: 8;
+    BOOL hasDepth = slices || test[@"depth"];
+    if (side > 4096 || (slices && side != 8)) return NO;
+    MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
+    p.vertexFunction = compile(device, test[@"vertex"], @"xlatMtlMain", error);
+    if (!p.vertexFunction) return NO;
+    p.fragmentFunction = compile(device, test[@"fragment"], @"xlatMtlMain", error);
+    if (!p.fragmentFunction) return NO;
+    MTLPixelFormat format = [test[@"uint"] boolValue] ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRGBA32Float;
+    NSUInteger channels = [test[@"channels"] unsignedIntValue] ?: 4;
+    if (channels == 2) format = MTLPixelFormatRG32Float;
+    else if (channels != 4) return NO;
+    p.colorAttachments[0].pixelFormat = format;
+    if (hasDepth) p.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+    MTLVertexDescriptor *layout = [MTLVertexDescriptor new];
+    NSMutableArray<NSData *> *attributes = [NSMutableArray array];
+    for (NSArray *v in test[@"attributes"]) [attributes addObject:words(v)];
+    NSUInteger count = (slices || test[@"uv"]) ? 2 : 1 + attributes.count;
+    if (count > 16 || (attributes.count && attributes.count + 1 != count)) return NO;
+    for (NSUInteger i = 0; i < count; ++i) {
+        layout.attributes[i].format = MTLVertexFormatFloat4;
+        layout.attributes[i].bufferIndex = 30-i;
+        layout.layouts[30-i].stride = 16;
+    }
+    p.vertexDescriptor = layout;
+    id<MTLRenderPipelineState> pipeline = [device newRenderPipelineStateWithDescriptor:p error:error];
+    if (!pipeline) return NO;
+
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                                 width:side height:side mipmapped:NO];
+    d.storageMode = MTLStorageModeShared;
+    d.usage = MTLTextureUsageRenderTarget;
+    id<MTLTexture> output = texture(resources, @"output", device, d);
+    if (!output) return NO;
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = output;
+    pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+    pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 1, 1, 1);
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+    id<MTLTexture> multisampled = nil;
+    if (hasDepth) {
+        d.pixelFormat = MTLPixelFormatDepth32Float;
+        pass.depthAttachment.texture = texture(resources, @"depth", device, d);
+        if (!pass.depthAttachment.texture) return NO;
+        pass.depthAttachment.loadAction = MTLLoadActionClear;
+        pass.depthAttachment.storeAction = MTLStoreActionStore;
+    }
+    if (slices) {
+        d.pixelFormat = MTLPixelFormatR32Float;
+        d.textureType = slices == 1 ? MTLTextureType2DMultisample : MTLTextureType2DMultisampleArray;
+        d.sampleCount = 4;
+        d.storageMode = MTLStorageModePrivate;
+        d.arrayLength = slices;
+        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        multisampled = texture(resources, @"msaa", device, d);
+        if (!multisampled) return NO;
+        for (NSUInteger i = 0; i < slices; ++i) {
+            MTLRenderPassDescriptor *clear = [MTLRenderPassDescriptor renderPassDescriptor];
+            clear.colorAttachments[0].texture = multisampled;
+            clear.colorAttachments[0].slice = i;
+            clear.colorAttachments[0].loadAction = MTLLoadActionClear;
+            clear.colorAttachments[0].storeAction = MTLStoreActionStore;
+            clear.colorAttachments[0].clearColor = MTLClearColorMake(i ? 0.75 : 0.25, 0, 0, 1);
+            [[cmd renderCommandEncoderWithDescriptor:clear] endEncoding];
+        }
+    }
+    id<MTLDepthStencilState> depth = nil;
+    if (hasDepth) {
+        MTLDepthStencilDescriptor *state = [MTLDepthStencilDescriptor new];
+        state.depthCompareFunction = MTLCompareFunctionAlways;
+        state.depthWriteEnabled = YES;
+        depth = [device newDepthStencilStateWithDescriptor:state];
+    }
+    NSMutableArray<NSData *> *buffers = [NSMutableArray array];
+    for (NSArray *v in test[@"buffers"]) [buffers addObject:words(v)];
+    NSMutableDictionary<NSNumber *, NSData *> *fragment = [NSMutableDictionary dictionary];
+    if (test[@"color"]) fragment[@0] = words(test[@"color"]);
+    for (NSString *key in test[@"fragmentBuffers"])
+        fragment[@(key.integerValue)] = words(test[@"fragmentBuffers"][key]);
+    NSMutableDictionary<NSNumber *, id<MTLTexture>> *textures = [NSMutableDictionary dictionary];
+    if (test[@"input"]) {
+        NSDictionary *image = @{@"size":@[@(side),@(side),@1], @"channels":@4, @"data":test[@"input"]};
+        textures[@0] = upload(resources, @"input", device, image);
+        if (!textures[@0]) return NO;
+    }
+    for (NSString *key in test[@"textures"]) {
+        id<MTLTexture> t = upload(resources, key, device, test[@"textures"][key]);
+        if (!t) return NO;
+        textures[@(key.integerValue)] = t;
+    }
+    NSMutableArray *samplers = [NSMutableArray array];
+    NSUInteger nSamplers = [test[@"samplers"] unsignedIntValue] ?: (test[@"input"] ? 1 : 0);
+    if (nSamplers > 16) return NO;
+    for (NSUInteger i = 0; i < nSamplers; ++i) {
+        MTLSamplerDescriptor *s = [MTLSamplerDescriptor new];
+        if ([test[@"comparison"] containsObject:@(i)]) s.compareFunction = MTLCompareFunctionLess;
+        [samplers addObject:[device newSamplerStateWithDescriptor:s]];
+    }
+    BOOL quad = [test[@"quad"] boolValue];
+    *encode = ^(id<MTLCommandBuffer> command, NSUInteger count) {
+        // A fresh pass per draw prevents hidden-surface removal of earlier draws.
+        for (NSUInteger n = 0; n < count; ++n) {
+            id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
+            [encoder setRenderPipelineState:pipeline];
+            [encoder setFrontFacingWinding:[test[@"reverse"] boolValue] ? MTLWindingClockwise : MTLWindingCounterClockwise];
+            const float vertices[] = {-1,-1,0.5,1, 3,-1,0.5,1, -1,3,0.5,1, 3,3,0.5,1};
+            [encoder setVertexBytes:vertices length:sizeof(vertices) atIndex:30];
+            for (NSUInteger i = 0; i < attributes.count; ++i)
+                [encoder setVertexBytes:attributes[i].bytes length:attributes[i].length atIndex:29-i];
+            if (test[@"uv"] || slices) {
+                const float uv[] = {0,1,0,0, 2,1,0,0, 0,-1,0,0};
+                const float projected[] = {0,0,0,0, 2,0,0,0, 0,2,0,0};
+                [encoder setVertexBytes:slices ? projected : uv length:sizeof(uv) atIndex:29];
+            }
+            if (slices) [encoder setFragmentTexture:multisampled atIndex:0];
+            if (depth) [encoder setDepthStencilState:depth];
+            for (NSUInteger i = 0; i < buffers.count; ++i)
+                [encoder setVertexBytes:buffers[i].bytes length:buffers[i].length atIndex:i];
+            for (NSNumber *i in fragment)
+                [encoder setFragmentBytes:fragment[i].bytes length:fragment[i].length atIndex:i.unsignedIntegerValue];
+            for (NSNumber *i in textures)
+                [encoder setFragmentTexture:textures[i] atIndex:i.unsignedIntegerValue];
+            for (NSUInteger i = 0; i < samplers.count; ++i)
+                [encoder setFragmentSamplerState:samplers[i] atIndex:i];
+            [encoder drawPrimitives:quad ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle
+                       vertexStart:0 vertexCount:quad ? 4 : 3];
+            [encoder endEncoding];
+        }
+    };
+    (*encode)(cmd, 1);
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    if (cmd.status != MTLCommandBufferStatusCompleted) {
+        *error = cmd.error;
+        return NO;
+    }
+    NSMutableData *readback = [NSMutableData dataWithLength:side*side*channels*4];
+    [output getBytes:readback.mutableBytes bytesPerRow:side*channels*4 fromRegion:MTLRegionMake2D(0,0,side,side) mipmapLevel:0];
+    const uint32_t *pixels = readback.bytes;
+    NSData *expected = words(test[@"expected"]);
+    if (expected.length != readback.length) return NO;
+    if (hasDepth) {
+        NSMutableData *z = [NSMutableData dataWithLength:side*side*4];
+        [pass.depthAttachment.texture getBytes:z.mutableBytes bytesPerRow:side*4 fromRegion:MTLRegionMake2D(0,0,side,side) mipmapLevel:0];
+        NSData *want = slices ? expected : words(test[@"depth"]);
+        if (!slices && want.length != z.length) return NO;
+        for (NSUInteger i = 0; i < side*side; ++i) {
+            uint32_t value = ((const uint32_t *)z.bytes)[i];
+            uint32_t target = ((const uint32_t *)want.bytes)[slices ? i*channels : i];
+            if (value != target) {
+                NSLog(@"depth %lu: expected %08x, got %08x", i, target, value);
+                return mismatch(error);
+            }
+        }
+    }
+    for (NSUInteger i = 0; i < side*side*channels; ++i) {
+        uint32_t want = ((const uint32_t *)expected.bytes)[i];
+        if (pixels[i] != want) {
+            NSLog(@"pixel %lu channel %lu: expected %08x, got %08x", i/channels, i%channels, want, pixels[i]);
+            return mismatch(error);
+        }
+    }
+    return YES;
+}
+
+// One warmup block, then ABBA and BAAB blocks to balance execution order.
+static BOOL timePair(id<MTLCommandQueue> queue, Encode __strong *encode, NSUInteger batch, NSError **error) {
+    if (!batch || batch > 1024) return NO;
+    NSArray<NSMutableArray *> *samples = @[[NSMutableArray array], [NSMutableArray array]];
+    for (NSUInteger block = 0; block < 22; ++block) {
+        for (NSUInteger i = 0; i < 4; ++i) @autoreleasepool {
+            NSUInteger backend = (block + (i == 0 || i == 3)) % 2;
+            id<MTLCommandBuffer> cmd = [queue commandBuffer];
+            encode[backend](cmd, batch);
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            if (cmd.status != MTLCommandBufferStatusCompleted) {
+                *error = cmd.error;
+                return NO;
+            }
+            if (block) [samples[backend] addObject:@((cmd.GPUEndTime - cmd.GPUStartTime) * 1e6 / batch)];
+        }
+    }
+    NSDictionary *report = @{@"samples_us":samples, @"batch":@(batch), @"device":queue.device.name,
+                             @"order":@"ABBA/BAAB", @"warmup_blocks":@1};
+    NSData *json = [NSJSONSerialization dataWithJSONObject:report options:0 error:error];
+    return json && fwrite(json.bytes, 1, json.length, stdout) == json.length;
+}
+
+static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resources, Encode *encode, NSError **error) {
+    NSDictionary *kernel = test[@"kernel"];
+    NSDictionary *slots = kernel[@"bindings"];
+    id<MTLFunction> fn = compile(queue.device, kernel[@"msl"], @"computeMain", error);
+    if (!fn) return NO;
+    id<MTLComputePipelineState> pipeline = [queue.device newComputePipelineStateWithFunction:fn error:error];
+    if (!pipeline) return NO;
+    if (pipeline.staticThreadgroupMemoryLength > queue.device.maxThreadgroupMemoryLength) {
+        NSLog(@"Threadgroup needs %lu bytes, device supports %lu",
+              pipeline.staticThreadgroupMemoryLength, queue.device.maxThreadgroupMemoryLength);
+        *error = [NSError errorWithDomain:@"ThreadgroupSize" code:4 userInfo:nil];
+        return NO;
+    }
+
+    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+    id<MTLSamplerState> point = nil;
+    if (slots[@"s0"]) {
+        MTLSamplerDescriptor *desc = [MTLSamplerDescriptor new];
+        if ([kernel[@"comparison_samplers"] containsObject:slots[@"s0"]])
+            desc.compareFunction = MTLCompareFunctionLess;
+        point = [queue.device newSamplerStateWithDescriptor:desc];
+    }
+    NSMutableDictionary<NSNumber *, NSData *> *constants = [NSMutableDictionary dictionary];
+    for (NSString *key in kernel[@"constants"]) {
+        NSUInteger index = key.integerValue;
+        if (index >= [test[@"buffers"] count]) return NO;
+        NSData *buffer = words(test[@"buffers"][index]);
+        if (!buffer.length || buffer.length < [kernel[@"constants"][key] unsignedIntValue]) return NO;
+        NSNumber *slot = slots[[@"b" stringByAppendingString:key]];
+        if (!slot) return NO;
+        constants[slot] = buffer;
+    }
+    NSMutableDictionary<NSString *, id<MTLBuffer>> *buffers = [NSMutableDictionary dictionary];
+    NSDictionary *records = test[@"records"];
+    if (records.count || slots[@"sizes"]) {
+        uint32_t sizes[29] = {0};
+        for (NSString *key in records) {
+            NSUInteger slot = [slots[key] unsignedIntegerValue];
+            NSData *data = words(records[key][@"data"]);
+            NSUInteger length = [records[key][@"bytes"] unsignedIntegerValue];
+            if (!slots[key] || slot >= 29 || length > data.length || !data.length) return NO;
+            sizes[slot] = (uint32_t)length;
+            id<MTLBuffer> buffer = (id<MTLBuffer>)resources[key];
+            if (!buffer) {
+                buffer = [queue.device newBufferWithLength:data.length options:MTLResourceStorageModeShared];
+                resources[key] = buffer;
+            }
+            if (!buffer || buffer.length != data.length) return NO;
+            memcpy(buffer.contents, data.bytes, data.length);
+            buffers[key] = buffer;
+        }
+        if (slots[@"sizes"]) constants[slots[@"sizes"]] = [NSData dataWithBytes:sizes length:sizeof(sizes)];
+    }
+    NSMutableDictionary *textures = [NSMutableDictionary dictionary];
+    NSDictionary *inputs = test[@"textures"];
+    for (NSString *key in inputs) {
+        NSDictionary *input = inputs[key];
+        if (!slots[key]) return NO;
+        if (buffers[key]) return NO;
+        id<MTLTexture> tex = upload(resources, key, queue.device, input);
+        if (!tex) return NO;
+        textures[key] = tex;
+    }
+    MTLSize groups = sizeOfGrid(test[@"groups"]), threads = sizeOfGrid(kernel[@"threads"]);
+    *encode = ^(id<MTLCommandBuffer> command, NSUInteger count) {
+        id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+        [encoder setComputePipelineState:pipeline];
+        if (point) [encoder setSamplerState:point atIndex:[slots[@"s0"] unsignedIntValue]];
+        for (NSNumber *slot in constants) {
+            NSData *data = constants[slot];
+            [encoder setBytes:data.bytes length:data.length atIndex:slot.unsignedIntegerValue];
+        }
+        for (NSString *key in buffers)
+            [encoder setBuffer:buffers[key] offset:0 atIndex:[slots[key] unsignedIntValue]];
+        for (NSString *key in textures)
+            [encoder setTexture:textures[key] atIndex:[slots[key] unsignedIntValue]];
+        for (NSUInteger k = 0; k < count; ++k)
+            [encoder dispatchThreadgroups:groups threadsPerThreadgroup:threads];
+        [encoder endEncoding];
+    };
+    (*encode)(cmd, 1);
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    if (cmd.status != MTLCommandBufferStatusCompleted) {
+        *error = cmd.error;
+        return NO;
+    }
+    for (NSString *key in records) {
+        id<MTLBuffer> buffer = buffers[key];
+        NSData *expected = words(records[key][@"expected"] ?: records[key][@"data"]);
+        if (!buffer || buffer.length != expected.length || memcmp(buffer.contents, expected.bytes, expected.length)) {
+            NSLog(@"Buffer mismatch for %@",key);
+            return mismatch(error);
+        }
+    }
+    for (NSString *key in inputs) {
+        if (![key hasPrefix:@"u"]) continue;
+        id<MTLTexture> tex = textures[key];
+        NSUInteger row = tex.width * [inputs[key][@"channels"] unsignedIntValue] * 4, image = row * tex.height;
+        NSMutableData *result = [NSMutableData dataWithLength:image * tex.depth * tex.arrayLength];
+        MTLRegion region = MTLRegionMake3D(0, 0, 0, tex.width, tex.height, tex.depth);
+        for (NSUInteger i = 0; i < tex.arrayLength; ++i)
+            [tex getBytes:(char *)result.mutableBytes + i * image bytesPerRow:row bytesPerImage:image
+                fromRegion:region mipmapLevel:0 slice:i];
+        NSData *expected = words(inputs[key][@"expected"]);
+        if (result.length != expected.length) return NO;
+        const uint32_t *got = result.bytes, *want = expected.bytes;
+        for (NSUInteger i = 0; i < result.length / 4; ++i) {
+            if (got[i] != want[i]) {
+                NSLog(@"%@ word %lu: expected %08x, got %08x", key, (unsigned long)i, want[i], got[i]);
+                return mismatch(error);
+            }
+        }
+    }
+    return YES;
+}
+
+int main(int argc, const char **argv) {
+    @autoreleasepool {
+        if (argc != 2) return 2;
+        NSError *error = nil;
+        NSData *data = [NSData dataWithContentsOfFile:@(argv[1]) options:0 error:&error];
+        NSDictionary *test = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:&error] : nil;
+        id<MTLCommandQueue> queue = [MTLCreateSystemDefaultDevice() newCommandQueue];
+        if (!queue || !test) return 1;
+        Encode encode[2] = {nil, nil};
+        Resources *resources = [NSMutableDictionary dictionary];
+        for (NSUInteger i = 0; i < (test[@"reference"] ? 2 : 1); ++i) {
+            NSMutableDictionary *job = [test mutableCopy];
+            if (i) {
+                for (NSString *key in (test[@"kernel"] ? @[@"kernel"] : @[@"vertex",@"fragment"])) {
+                    if (!test[@"reference"][key]) return 2;
+                    job[key] = test[@"reference"][key];
+                }
+            }
+            Encode work = nil;
+            if (!(job[@"kernel"] ? dispatch(queue, job, resources, &work, &error) : draw(queue, job, resources, &work, &error))) {
+                if ([error.domain isEqual:@"ThreadgroupSize"]) return 4;
+                NSLog(@"%@ readback failed on %@: %@", i ? @"C++" : @"Rust", queue.device.name, error);
+                if (i && [error.domain isEqual:@"ReadbackMismatch"]) return 3;
+                return 1;
+            }
+            encode[i] = work;
+        }
+        if (test[@"batch"] && (!encode[1] || !timePair(queue, encode, [test[@"batch"] unsignedIntegerValue], &error))) {
+            NSLog(@"GPU timing failed on %@: %@", queue.device.name, error);
+            return 1;
+        }
+    }
+    return 0;
+}

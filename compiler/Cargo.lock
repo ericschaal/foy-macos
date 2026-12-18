@@ -452,6 +452,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hlslcc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dxbc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -889,6 +899,24 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "shader-library"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dxbc",
+ "hlslcc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "unity-mac",
+ "unity-packager",
+ "unity-serialized",
+ "unity-shader-plan",
+ "walkdir",
 ]
 
 [[package]]

@@ -58,6 +58,8 @@ static NSString *linkPair(id<MTLDevice> device, MTLCompileOptions *options,
         NSString *kind = attribute[0];
         MTLVertexFormat format;
         if ([kind isEqual:@"float4"]) format = MTLVertexFormatFloat4;
+        else if ([kind isEqual:@"uint4"]) format = MTLVertexFormatUInt4;
+        else if ([kind isEqual:@"int4"]) format = MTLVertexFormatInt4;
         else if ([kind isEqual:@"float3"]) format = MTLVertexFormatFloat3;
         else if ([kind isEqual:@"float2"]) format = MTLVertexFormatFloat2;
         else if ([kind isEqual:@"float"]) format = MTLVertexFormatFloat;
@@ -79,7 +81,10 @@ static NSString *linkPair(id<MTLDevice> device, MTLCompileOptions *options,
         NSString *kind = output[0];
         MTLPixelFormat format;
         if ([kind isEqual:@"float4"]) format = MTLPixelFormatRGBA16Float;
+        else if ([kind isEqual:@"uint4"]) format = MTLPixelFormatRGBA32Uint;
+        else if ([kind isEqual:@"int4"]) format = MTLPixelFormatRGBA32Sint;
         else if ([kind isEqual:@"float2"]) format = MTLPixelFormatRG16Float;
+        else if ([kind isEqual:@"float"]) format = MTLPixelFormatR16Float;
         else if ([kind isEqual:@"rgb11"]) format = MTLPixelFormatRG11B10Float;
         else if ([kind isEqual:@"rgba8"]) format = MTLPixelFormatRGBA8Unorm;
         else if ([kind isEqual:@"bgra8"]) format = MTLPixelFormatBGRA8Unorm;

@@ -1,0 +1,627 @@
+//! Exercise precompiled D3D test vectors independently of our HLSL frontend.
+use super::*;
+use std::collections::BTreeSet;
+
+fn check(
+    root: &Path,
+    files: Vec<PathBuf>,
+    expected: [(usize, usize); 2],
+) -> Result<BTreeMap<String, hlslcc::Shader>> {
+    let dir = root.join("msl");
+    fs::create_dir(&dir)?;
+    let mut sources = BTreeMap::new();
+    let mut inputs = BTreeSet::new();
+    let mut shaders = BTreeMap::new();
+    let mut coverage = [(0, 0); 2];
+    for path in files {
+        let source = fs::read_to_string(&path)?;
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .context("non-UTF8 test name")?;
+        let lines: Vec<_> = source.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.trim_start().starts_with("0x43425844,") {
+                continue;
+            }
+            let bytes: Vec<_> = lines[i..]
+                .iter()
+                .flat_map(|l| l.split_whitespace())
+                .map_while(|word| {
+                    u32::from_str_radix(word.trim_end_matches(',').strip_prefix("0x")?, 16).ok()
+                })
+                .flat_map(u32::to_le_bytes)
+                .collect();
+            let Some(container) = dxbc::scan_dxbc(&bytes).pop() else {
+                continue;
+            };
+            let Some(code) = container
+                .chunks
+                .iter()
+                .find(|c| matches!(&c.fourcc, b"SHEX" | b"SHDR"))
+            else {
+                continue;
+            };
+            let version =
+                u32::from_le_bytes(code.data.get(..4).context("missing version")?.try_into()?);
+            let group = match version {
+                0x40 | 0x41 | 0x10040 | 0x10041 => 0,
+                0x50 | 0x10050 | 0x50050 => 1,
+                _ => continue,
+            };
+            if !inputs.insert(Digest::of(&bytes)) {
+                continue;
+            }
+            coverage[group].1 += 1;
+            let id = format!("{name}:{}", i + 1);
+            match hlslcc::translate(&bytes) {
+                Ok(shader) => {
+                    let key = Digest::of(shader.msl.as_bytes());
+                    if sources.insert(key, shader.stage).is_none() {
+                        fs::write(dir.join(format!("{key}.metal")), &shader.msl)?;
+                    }
+                    ensure!(
+                        shaders.insert(id.clone(), shader).is_none(),
+                        "duplicate shader {id}"
+                    );
+                    coverage[group].0 += 1;
+                }
+                Err(error) => eprintln!("{id} {error:#}"),
+            }
+        }
+    }
+    fs::write(dir.join("sources.json"), serde_json::to_vec(&sources)?)?;
+    let probe = PathBuf::from(env::var_os("SHADER_READBACK").context("missing Metal probe")?);
+    let passed = compare::check(root, &probe.with_file_name("check"))?;
+    if passed.len() != sources.len() {
+        for line in fs::read_to_string(root.join("compile.jsonl"))?.lines() {
+            let row: Value = serde_json::from_str(line)?;
+            if row["error"] != "" {
+                let key: Digest = serde_json::from_value(row["sha256"].clone())?;
+                for (id, shader) in &shaders {
+                    if Digest::of(shader.msl.as_bytes()) == key {
+                        eprintln!("{id} {}", row["error"]);
+                    }
+                }
+            }
+        }
+        anyhow::bail!(
+            "{} translated programs failed Metal compilation",
+            sources.len() - passed.len()
+        );
+    }
+    for (i, (ok, total)) in coverage.into_iter().enumerate() {
+        println!("{ok}/{total} SM{} inputs compiled to Metal", 4 + i);
+        assert_eq!(total, expected[i].1);
+        assert!(ok >= expected[i].0);
+    }
+    Ok(shaders)
+}
+
+#[test]
+#[ignore = "requires the vkd3d 1.19 source tree and Metal"]
+fn conformance() -> Result<()> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.build/vkd3d-1.19/tests/d3d12.c");
+    // The pinned file lets us identify each embedded DWORD array by source line.
+    ensure!(
+        Digest::read(fs::File::open(&path)?)?.to_string()
+            == "40339e9d34272bb237dc026d3a9c8cdcf389782f0a522a3978129d546b2364c1",
+        "expected the unmodified vkd3d 1.19 tests"
+    );
+    let shaders = check(
+        tempfile::tempdir()?.path(),
+        vec![path],
+        [(48, 50), (157, 193)],
+    )?;
+    let shader = |line: usize| &shaders[&format!("d3d12.c:{line}")];
+
+    // The fullscreen triangle uses vertex_id and bfi. Check each pixel's raw bits.
+    let draw = |line: usize, constants: &[u32], result: [u32; 4]| {
+        let fragment = shader(line);
+        let integer = line >= 9000;
+        assert_eq!(
+            fragment.targets,
+            [(if integer { "uint4" } else { "float4" }, 0)]
+        );
+        verify(
+            &format!("d3d12.c:{line}"),
+            &json!({
+                "vertex":shader(3357).msl, "fragment":fragment.msl, "uint":integer,
+                "color":constants, "expected":result.repeat(64)
+            }),
+        )
+    };
+    let all = u32::MAX;
+    let one = 1f32.to_bits();
+    draw(8648, &[0; 4], [one, 0, 0, one])?;
+    draw(8682, &[5f32.to_bits(); 4], [one, one, 0, 0])?;
+    draw(8725, &[one, 0, 0, 0], [0, 0, one, one])?;
+    let limit = 8f32.to_bits();
+    draw(8764, &[limit, one, 0, 0], [one, 0, 0, 0])?;
+    draw(8803, &[limit, limit, 0, 0], [limit, 0, 0, 0])?;
+    draw(8841, &[limit, one, 0, 0], [one; 4])?;
+    draw(8938, &[0; 4], [254f32.to_bits(), 0, 0, 0])?;
+    draw(8977, &[0; 4], [509f32.to_bits(), 0, 0, 0])?;
+    draw(
+        9724,
+        &[0xffff0000, 0xffff3c00, 0xffffbc00, 0xffff4000],
+        [0, 1, 0, 2],
+    )?;
+    draw(
+        9766,
+        &[0, one, (-1f32).to_bits(), limit],
+        [0, 0x3c00, 0xbc00, 0x4800],
+    )?;
+    draw(9376, &[32, 1, all, 3], [3; 4])?;
+    draw(9376, &[all, 31, 1, 2], [0x80000002; 4])?;
+    draw(9395, &[0, 0, all, 0], [0; 4])?;
+    draw(9395, &[6, 30, 0x80000000, 0], [all - 1; 4])?;
+    draw(9437, &[all, 0, 0, 0], [15, 0x7fffff, 127, 0x3fffffff])?;
+    draw(
+        9458,
+        &[0x80000001, 0, 0, 0],
+        [0x80000001, 0x80000001, 0x80000000, 0x8000u32.reverse_bits()],
+    )?;
+    draw(9482, &[0x40000001, 0xfffffff0, 0, 0], [2, 0, 30, 3])?;
+    draw(9534, &[0, all, 0, 0], [all, all, all, 0])?;
+    draw(
+        9555,
+        &[0x80000000, all, 4, 1, 31, 33, 1, 32],
+        [all, all, 2, 1],
+    )?;
+    draw(
+        9810,
+        &[all, 1, 3, 5, 2, 4, 6, 8, 2, 3, 4, 5],
+        [0, 7, 14, 35],
+    )?;
+    draw(10042, &[0, 2, 0, all, 1, 2, 3, 4, 5, 6, 7, 8], [1, 6, 3, 8])?;
+
+    // Load and store beyond short views, keeping the underlying guard words intact.
+    verify(
+        "raw copy",
+        &json!({
+            "kernel":shader(17240), "groups":[1,1,1], "buffers":[[4,4,0,0]],
+            "records":{
+                "t0":{"bytes":8,"data":[1,2,3,4]},
+                "t4":{"bytes":16,"data":[5,6,7,8]},
+                "u0":{"bytes":16,"data":vec![9;4],"expected":[1,2,0,0]},
+                "u2":{"bytes":8,"data":vec![9;4],"expected":[5,6,9,9]}
+            }
+        }),
+    )?;
+    let input: Vec<u32> = (0..20).collect();
+    let expected: Vec<u32> = (4..18).chain([SENTINEL; 2]).collect();
+    verify(
+        "partial raw vector store",
+        &json!({
+            "kernel":shader(13478), "groups":[1,1,1], "buffers":[input],
+            "records":{"u0":{"bytes":56,"data":vec![SENTINEL;16],"expected":expected}}
+        }),
+    )?;
+    let mut ids = Vec::new();
+    for y in 0..4 {
+        for x in 0..6 {
+            ids.extend([
+                x / 3,
+                y / 2,
+                0,
+                (y % 2) * 3 + x % 3,
+                x,
+                y,
+                0,
+                x % 3,
+                y % 2,
+                0,
+            ]);
+        }
+    }
+    verify(
+        "thread and group coordinates",
+        &json!({
+            "kernel":shader(22432), "groups":[2,2,1], "buffers":[[2,0,0,0]],
+            "records":{"u0":{"bytes":ids.len()*4,"data":vec![SENTINEL;ids.len()],"expected":ids}}
+        }),
+    )?;
+    // All three fill a single-channel RWTexture2D<float> with b0[0].x.
+    for (line, width, height) in [(23362, 5, 3), (23397, 32, 16), (23476, 16, 8)] {
+        verify(
+            &format!("texture fill {line}"),
+            &json!({
+                "kernel":shader(line), "groups":[1,1,1], "buffers":[[limit,0,0,0]],
+                "textures":{"u0":texture([width,height,1],1,vec![limit;width*height])}
+            }),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the pinned vkd3d-proton archive and Metal"]
+fn proton() -> Result<()> {
+    const REV: &str = "b5cecb26d2854208bb63d221357095168710c516";
+    let archive = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .context("missing compiler directory")?
+        .join(".build/proton/vkd3d-proton.tar.gz");
+    fetch(
+        &archive,
+        &format!("https://codeload.github.com/HansKristian-Work/vkd3d-proton/tar.gz/{REV}"),
+        "c05f79b9e053449f178db3570512c0fe0f4bf32eb2bf0cfc7a46e3f7922f4290",
+        false,
+    )?;
+    let temp = tempfile::tempdir()?;
+    run(Command::new("/usr/bin/tar")
+        .current_dir(temp.path())
+        .arg("-xzf")
+        .arg(&archive)
+        .arg(format!("vkd3d-proton-{REV}/tests")))?;
+    let mut files = Vec::new();
+    for entry in WalkDir::new(temp.path()) {
+        let entry = entry?;
+        if entry.file_type().is_file()
+            && matches!(
+                entry.path().extension().and_then(|s| s.to_str()),
+                Some("h" | "c")
+            )
+        {
+            files.push(entry.into_path());
+        }
+    }
+    files.sort();
+    let shaders = check(temp.path(), files, [(32, 34), (543, 581)])?;
+    // Test all sixteen masks and every byte alignment, including a zero source byte.
+    let mut samples = Vec::new();
+    let mut scores = Vec::new();
+    let source = [0u8, 255, 31, 128, 5, 210, 216, 1];
+    for mask in 0..16 {
+        let mut reference = [255u8, 1, 150, 100];
+        for (i, b) in reference.iter_mut().enumerate() {
+            if mask & (1 << i) == 0 {
+                *b = 0;
+            }
+        }
+        let start = 62000 + mask;
+        samples.extend([u32::from_le_bytes(reference), 0x801fff00, 0x01d8d205, start]);
+        for offset in 0..4 {
+            let mut score = start;
+            for (i, b) in reference.into_iter().enumerate() {
+                if b != 0 {
+                    score += u32::from(b.abs_diff(source[offset + i]));
+                }
+            }
+            scores.push(score);
+        }
+    }
+    verify(
+        "Proton masked sum of absolute differences",
+        &json!({
+            "kernel":shaders["cs_msad.h:3"],"groups":[16,1,1],
+            "records":{"t0":{"bytes":256,"data":samples},"u0":{"bytes":256,"data":vec![SENTINEL;64],"expected":scores}}
+        }),
+    )?;
+    // Clip the fullscreen triangle at x=0, then also at y=0.
+    let distance = |d: [f32; 3]| {
+        d.into_iter()
+            .flat_map(|x| [x.to_bits(), 0, 0, 0])
+            .collect::<Vec<_>>()
+    };
+    for planes in 1..=2 {
+        let mut attributes = vec![distance([-1., 3., -1.])];
+        if planes == 2 {
+            attributes.push(distance([-1., -1., 3.]));
+        }
+        let expected = (0..64)
+            .flat_map(|i| {
+                let visible = i % 8 >= 4 && (planes == 1 || i / 8 < 4);
+                [0f32, 1., if visible { 0. } else { 1. }, 1.].map(f32::to_bits)
+            })
+            .collect::<Vec<_>>();
+        let vs = if planes == 1 {
+            "d3d12_clip_cull_distance.c:222"
+        } else {
+            "d3d12_clip_cull_distance.c:353"
+        };
+        verify(
+            &format!("Proton clip planes {planes}"),
+            &json!({
+                "vertex":shaders[vs].msl,"fragment":shaders["d3d12_test_utils.h:1045"].msl,
+                "attributes":attributes,"buffers":[[0,0,0,0]],"expected":expected
+            }),
+        )?;
+    }
+    // Rotate writers between SIMD groups without racing within a single iteration.
+    let mut indices = Vec::new();
+    let mut values = Vec::new();
+    let mut sums = vec![0f32; 256 * 4];
+    for pass in 0..7 {
+        for lane in 0..256 {
+            let dst = if lane % 13 == 0 {
+                256
+            } else {
+                (lane + pass * 73) % 256
+            };
+            indices.push(dst);
+            for c in 0..4 {
+                let value = (lane + 7 * c + pass) as f32;
+                values.push(value.to_bits());
+                if dst < 256 {
+                    sums[dst * 4 + c] += value;
+                }
+            }
+        }
+    }
+    verify(
+        "Proton device barrier in uniform loop",
+        &json!({
+            "kernel":shaders["d3d12_shaders.c:14602"],"groups":[1,1,1],"buffers":[[7,0,0,0]],
+            "records":{
+                "t0":{"bytes":indices.len()*4,"data":indices},
+                "t1":{"bytes":values.len()*4,"data":values},
+                "u0":{"bytes":4096,"data":vec![SENTINEL;1024],"expected":sums.into_iter().map(f32::to_bits).collect::<Vec<_>>()}
+            }
+        }),
+    )?;
+    for (row, field) in [(0, 3), (1, 0), (0, 4), (0, u32::MAX), (u32::MAX, 1), (2, 0)] {
+        let mut expected = [SENTINEL; 12];
+        if row < 2 && field < 4 {
+            expected[(4 * row + field) as usize] = 37;
+        }
+        verify(
+            &format!("Proton structured store {row}.{field}"),
+            &json!({
+                "kernel":shaders["uav_robustness_oob_structure_element.h:3"], "groups":[1,1,1],
+                "buffers":[[row,field,37,0]],
+                "records":{"u0":{"bytes":32,"data":([SENTINEL;12]),"expected":expected}}
+            }),
+        )?;
+    }
+    // Keep the racing non-atomic output outside its view. The atomic sum is deterministic.
+    verify(
+        "Proton group exchange",
+        &json!({
+            "kernel":shaders["d3d12_shaders.c:7762"], "groups":[4,1,1],
+            "records":{
+                "u0":{"bytes":16,"data":vec![SENTINEL;4],"expected":[32,96,160,224]},
+                "u1":{"bytes":0,"data":vec![SENTINEL;4]}
+            }
+        }),
+    )?;
+    verify(
+        "Proton competing compare stores",
+        &json!({
+            "kernel":shaders["d3d12_sync.c:271"], "groups":[32,1,1],
+            "buffers":[[7,0,0,0]],
+            "records":{"u1":{"bytes":4,"data":[7,SENTINEL],"expected":[17,SENTINEL]}}
+        }),
+    )?;
+    for (bytes, compare) in [(36, 9), (32, 10)] {
+        let before = [
+            0x1au32,
+            9,
+            u32::MAX - 1,
+            0x10,
+            (-20i32) as u32,
+            4,
+            0,
+            u32::MAX,
+            0x55,
+        ];
+        let signed = (-7i32) as u32;
+        let mut after = [8, 13, 11, 29, signed, signed, 13, 13, 0x58];
+        let mut returned = before;
+        if compare != before[1] {
+            after[1] = before[1];
+        }
+        if bytes == 32 {
+            after[8] = before[8];
+            returned[8] = 0;
+        }
+        verify(
+            &format!("Proton atomic results {bytes} bytes"),
+            &json!({
+                "kernel":shaders["d3d12_shaders.c:9368"], "groups":[1,1,1],
+                "buffers":[[13, compare,0,0, signed,0,0,0]],
+                "records":{
+                    "u0":{"bytes":bytes, "data":before, "expected":after},
+                    "u1":{"bytes":36, "data":vec![SENTINEL;9], "expected":returned}
+                }
+            }),
+        )?;
+    }
+    let probe = PathBuf::from(env::var_os("SHADER_READBACK").context("missing Metal probe")?);
+    let pairs = ["varying_mixed", "interstage", "mismatch_min16float"];
+    let mut requests = Vec::new();
+    for name in pairs {
+        let vs = &shaders[&format!("vs_{name}.h:3")];
+        let ps = &shaders[&format!("ps_{name}.h:3")];
+        requests.push(json!([
+            name,
+            Digest::of(vs.msl.as_bytes()),
+            Digest::of(ps.msl.as_bytes()),
+            vs.attributes,
+            ps.targets,
+            false
+        ]));
+    }
+    fs::write(
+        temp.path().join("link-requests.json"),
+        serde_json::to_vec(&requests)?,
+    )?;
+    let linked = compare::link(temp.path(), &probe.with_file_name("check-links"))?;
+    assert_eq!(linked.len(), pairs.len(), "linked {linked:?}");
+
+    for name in [
+        "derivatives",
+        "msaa",
+        "sample_count",
+        "eval_sample",
+        "eval_centroid",
+        "coverage",
+        "stencil",
+        "ld",
+        "ld_uav",
+        "sample",
+        "sample_bias",
+        "sample_grad",
+        "sample_lod",
+        "gather",
+    ] {
+        let vs = &shaders["texture_feedback_vs.h:3"];
+        let (vs, ps) = match name {
+            "derivatives" => {
+                let ps = &shaders["ps_derivative_hoisting.h:3"];
+                assert_eq!(
+                    (ps.bindings["b0"], ps.bindings["u0"], ps.bindings["sizes"]),
+                    (0, 14, 29)
+                );
+                (&shaders["vs_derivative_hoisting.h:3"], ps)
+            }
+            "msaa" => (vs, &shaders["ps_multisample_color.h:3"]),
+            "sample_count" => (vs, &shaders["d3d12_shaders.c:12012"]),
+            "eval_sample" => (
+                &shaders["d3d12_shaders.c:12553"],
+                &shaders["d3d12_shaders.c:12459"],
+            ),
+            "eval_centroid" => (
+                &shaders["d3d12_shaders.c:12553"],
+                &shaders["d3d12_shaders.c:12645"],
+            ),
+            "coverage" => (vs, &shaders["ps_export_coverage.h:3"]),
+            "stencil" => (vs, &shaders["ps_stencil_export.h:3"]),
+            _ => (vs, &shaders[&format!("texture_feedback_{name}.h:3")]),
+        };
+        verify_instrumented(
+            &format!("Proton {name}"),
+            Command::new(probe.with_file_name("proton_readback"))
+                .current_dir(temp.path().join("msl"))
+                .arg(name)
+                .arg(Digest::of(vs.msl.as_bytes()).to_string())
+                .arg(Digest::of(ps.msl.as_bytes()).to_string()),
+            true,
+        )?;
+    }
+    let vertex = &shaders["vs_mismatch_min16float.h:3"].msl;
+    let half = 0.5f32.to_bits();
+    let one = 1f32.to_bits();
+    let depths = [0, half, one, one, half, 0];
+    for (face, depth) in depths.into_iter().enumerate() {
+        verify(
+            &format!("Proton depth cube face {face}"),
+            &json!({
+                "vertex":vertex, "fragment":shaders["d3d12_shaders.c:5917"].msl,
+                "color":[half,(face as f32).to_bits(),0,0],"samplers":1,"comparison":[0],
+                "textures":{"0":{"size":[1,1,6],"channels":1,"depth":true,"cube":true,"data":depths}},
+                "expected":vec![if depth > half { one } else { 0 };64*4]
+            }),
+        )?;
+    }
+    let depth = |x: usize, y: usize| depths[(x.min(7) + y.min(7) * 2) % 6];
+    let mut image = Vec::new();
+    let mut gathered = Vec::new();
+    for y in 0..8 {
+        for x in 0..8 {
+            image.push(depth(x, y));
+            for (u, v) in [(x, y + 1), (x + 1, y + 1), (x + 1, y), (x, y)] {
+                gathered.push(if depth(u, v) > half { one } else { 0 });
+            }
+        }
+    }
+    verify(
+        "Proton depth gather",
+        &json!({
+            "vertex":vertex, "fragment":shaders["d3d12_shaders.c:5590"].msl,
+            "color":[8,8,0,0,half,0,0,0],"samplers":1,"comparison":[0],
+            "textures":{"0":{"size":[8,8,1],"channels":1,"depth":true,"data":image}},
+            "expected":gathered
+        }),
+    )?;
+    for reference in [half, one] {
+        verify(
+            &format!("Proton implicit comparison {}", f32::from_bits(reference)),
+            &json!({
+                "vertex":vertex, "fragment":shaders["ps_depth_compare.h:3"].msl,
+                "color":[reference,0,0,0],"samplers":2,"comparison":[1],
+                "textures":{"0":{"size":[1,1,1],"channels":1,"depth":true,"data":[one]}},
+                "expected":vec![if reference < one { one } else { 0 };64*4]
+            }),
+        )?;
+    }
+    verify(
+        "Proton coverage input",
+        &json!({
+            "vertex":vertex, "fragment":shaders["ps_atoc.h:3"].msl,
+            "color":[0.5f32.to_bits(),0,0,0],
+            "expected":([1f32,1.,1.,0.5].map(f32::to_bits).repeat(64))
+        }),
+    )?;
+    for (limit, red) in [(0f32, 1f32), (254., 1.), (255., 0.)] {
+        verify(
+            &format!("Proton conditional return {limit}"),
+            &json!({
+                "vertex":vertex, "fragment":shaders["d3d12_shaders.c:1312"].msl,
+                "color":[limit.to_bits(),0,0,0], "expected":([red.to_bits(),0,0,0].repeat(64))
+            }),
+        )?;
+    }
+    // Both exits before the implicit sample depend only on draw-wide data.
+    let ps = &shaders["descriptors_visibility_ps.h:3"];
+    let texel = [0, 1f32.to_bits(), 0, 1f32.to_bits()];
+    for len in [8, 12] {
+        let mut sizes = [0u32; 29];
+        sizes[ps.bindings["t0"] as usize] = len;
+        let pixel = if len == 12 {
+            texel
+        } else {
+            [1f32.to_bits(), 0, 0, 1f32.to_bits()]
+        };
+        verify(
+            &format!("Proton read-only buffer {len} bytes"),
+            &json!({
+                "vertex":vertex, "fragment":ps.msl, "samplers":1,
+                "fragmentBuffers":{
+                    "0":([1f32, 2., 3., 4.].map(f32::to_bits)),
+                    (ps.bindings["t0"].to_string()):[2,4,8],
+                    (ps.bindings["sizes"].to_string()):sizes
+                },
+                "textures":{(ps.bindings["t1"].to_string()):{"size":[1,1,1],"channels":4,"data":texel}},
+                "expected":pixel.repeat(64)
+            }),
+        )?;
+    }
+    verify(
+        "Proton sample zero",
+        &json!({
+            "vertex":vertex, "fragment":shaders["ps_multisample_color.h:3"].msl,
+            "expected":([1f32.to_bits(), 0, 0, 1f32.to_bits()].repeat(64))
+        }),
+    )?;
+    for (selector, value) in [(0, 1), (3, 2), (u32::MAX, 3)] {
+        verify(
+            &format!("Proton switch {selector}"),
+            &json!({
+                "vertex":vertex, "fragment":shaders["d3d12_shaders.c:2218"].msl,
+                "uint":true, "color":[selector,0,0,0], "expected":vec![value;64*4]
+            }),
+        )?;
+    }
+    // The projected edge from (0,8) to (16,0) leaves a triangle of clear pixels.
+    let expected: Vec<_> = (0..64)
+        .flat_map(|i| {
+            let pixel = if i % 8 + 2 * (i / 8) < 15 {
+                [37., 19.]
+            } else {
+                [0., 1.]
+            };
+            pixel.map(f32::to_bits)
+        })
+        .collect();
+    verify(
+        "Proton mixed flat varyings",
+        &json!({
+            "vertex":shaders["vs_varying_mixed.h:3"].msl,
+            "fragment":shaders["ps_varying_mixed.h:3"].msl,
+            "buffers":[[37, 19, 0, 0]], "channels":2,
+            "expected":expected
+        }),
+    )
+}

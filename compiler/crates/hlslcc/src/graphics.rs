@@ -1,0 +1,578 @@
+//! Stage interfaces use the original D3D register and component packing.
+//! Vertex attributes and pixel inputs must be bound by register, not semantic order.
+use crate::{
+    Slot, Stage,
+    values::{Base, Lane, Symbol, Type, channel, expression, index, plain},
+    word,
+};
+use anyhow::{Context, Result, bail, ensure};
+use dxbc::{
+    chunks::signature::{MinPrecision, parse_signature},
+    shex::{ComponentSelect, Operand, RegisterType},
+};
+use std::{collections::BTreeMap, fmt::Write};
+
+// DXBC uses the same sentinel register for these independent scalar outputs.
+const DEPTH: u8 = 1;
+const COVERAGE: u8 = 2;
+const STENCIL: u8 = 4;
+
+pub fn scalar_output(reg: RegisterType) -> Option<(u8, &'static str, Type)> {
+    match reg {
+        RegisterType::OutputDepth => Some((DEPTH, "depth", Type::Float)),
+        RegisterType::OutputCoverageMask => Some((COVERAGE, "coverage", Type::Uint)),
+        RegisterType::Unknown(41) => Some((STENCIL, "stencil", Type::Uint)),
+        _ => None,
+    }
+}
+
+pub fn signatures(stage: Stage, signatures: [Option<(&str, &[u8])>; 2]) -> Result<Interface> {
+    let mut interface = Interface::default();
+    if stage == Stage::Compute {
+        return Ok(interface);
+    }
+    for (i, (tag, chunk)) in ["ISGN", "OSGN"].into_iter().zip(signatures).enumerate() {
+        let (tag, data) = chunk.with_context(|| format!("missing {tag}"))?;
+        let n = word(data)? as usize;
+        let stride = if tag.ends_with('1') { 32 } else { 24 };
+        ensure!(
+            n <= 128 && data.len() >= 8 + stride * n,
+            "invalid {tag} length"
+        );
+        let fields = parse_signature(tag, data);
+        ensure!(fields.len() == n, "truncated {tag}");
+        for f in fields {
+            ensure!(
+                f.stream.unwrap_or(0) == 0
+                    && matches!(
+                        (f.min_precision, f.component_type),
+                        (None | Some(MinPrecision::Default), _) | (Some(MinPrecision::Float16), 3)
+                    ),
+                "unsupported {tag} stream or precision"
+            );
+            ensure!(
+                !f.semantic_name.is_empty() && (1..=15).contains(&f.mask),
+                "invalid {tag} field"
+            );
+            if i == 1 && stage == Stage::Fragment && f.register == u32::MAX {
+                let bit = match (
+                    f.semantic_name.to_ascii_lowercase().as_str(),
+                    f.component_type,
+                ) {
+                    ("depth" | "sv_depth", 3) => DEPTH,
+                    ("sv_coverage", 1) => COVERAGE,
+                    ("sv_stencilref", 1) => STENCIL,
+                    _ => bail!("unsupported scalar fragment output"),
+                };
+                ensure!(
+                    interface.scalars & bit == 0 && f.mask == 1 && f.semantic_index == 0,
+                    "invalid scalar output signature"
+                );
+                interface.scalars |= bit;
+                continue;
+            }
+            if f.system_value == 4 {
+                ensure!(
+                    matches!((i, stage), (0, Stage::Fragment) | (1, Stage::Vertex))
+                        && f.component_type == 1
+                        && f.mask == 1
+                        && interface.layer[i].replace(f.register).is_none(),
+                    "invalid render target array index"
+                );
+            }
+            let ty = match (f.component_type, f.system_value) {
+                (3, _) => Type::Float,
+                (1, 0 | 4) => Type::Uint,
+                (1, 6 | 8 | 9) if i == 0 && f.mask == 1 => Type::Uint,
+                (1, 7 | 10) if i == 0 && stage == Stage::Fragment && f.mask == 1 => Type::Uint,
+                (2, 0) => Type::Int,
+                _ => bail!("unsupported {tag} signature"),
+            };
+            ensure!(f.register < 32, "invalid {tag} register");
+            if stage == Stage::Vertex && i == 1 && f.system_value == 2 {
+                for &lane in crate::values::channels(f.mask) {
+                    interface.clip.push((f.register, lane));
+                }
+                ensure!(interface.clip.len() <= 8, "too many clip distances");
+            }
+            let (mask, kind) = interface.signature[i].entry(f.register).or_insert((0, ty));
+            ensure!(*mask & f.mask == 0, "overlapping {tag} fields");
+            if *kind != ty {
+                // Flat varyings can share a register. Use a raw carrier on both
+                // sides of the link and reinterpret each lane at its use.
+                ensure!(
+                    matches!((i, stage), (0, Stage::Fragment) | (1, Stage::Vertex))
+                        && f.system_value == 0
+                        && interface.layer[i] != Some(f.register),
+                    "mixed types in {tag} register"
+                );
+                *kind = Type::Uint;
+            }
+            *mask |= f.mask;
+            if i == 1
+                && stage == Stage::Vertex
+                && f.semantic_name.eq_ignore_ascii_case("POSITION")
+                && f.semantic_index == 0
+                && f.mask == 15
+            {
+                interface.legacy_position = Some(f.register);
+            }
+        }
+    }
+    Ok(interface)
+}
+
+#[derive(Clone, Default)]
+pub struct Interface {
+    inputs: BTreeMap<u32, u8>,
+    outputs: BTreeMap<u32, u8>,
+    pub(crate) written: BTreeMap<u32, u8>,
+    position: Option<u32>,
+    layer: [Option<u32>; 2],
+    clip: Vec<(u32, u8)>,
+    signature: [BTreeMap<u32, (u8, Type)>; 2],
+    legacy_position: Option<u32>,
+    scalars: u8,
+    declared_scalars: u8,
+    coverage_input: bool,
+    builtins: BTreeMap<u32, Symbol>,
+    interpolation: BTreeMap<u32, &'static str>,
+    pulled: u32,
+}
+
+fn declare(fields: &mut BTreeMap<u32, u8>, op: &Operand, reg: RegisterType) -> Result<u32> {
+    plain(op)?;
+    let slot = index(op, reg)?;
+    let ComponentSelect::Mask(mask @ 1..=15) = op.components else {
+        bail!("missing interface mask")
+    };
+    let used = fields.entry(slot).or_default();
+    ensure!(
+        slot < 32 && *used & mask == 0,
+        "invalid or overlapping stage declaration"
+    );
+    *used |= mask;
+    Ok(slot)
+}
+
+impl Interface {
+    pub fn pull(&mut self, input: &Operand) -> Result<()> {
+        plain(input)?;
+        let slot = index(input, RegisterType::Input)?;
+        ensure!(slot < 32, "invalid interpolation register");
+        self.pulled |= 1 << slot;
+        Ok(())
+    }
+
+    pub fn input(
+        &mut self,
+        stage: Stage,
+        op: &Operand,
+        interpolation: Option<&str>,
+        sv: Option<&str>,
+    ) -> Result<()> {
+        if op.reg_type == RegisterType::Coverage {
+            plain(op)?;
+            ensure!(
+                stage == Stage::Fragment
+                    && !self.coverage_input
+                    && op.indices.is_empty()
+                    && op.components == ComponentSelect::OneComponent
+                    && interpolation.is_none()
+                    && sv.is_none(),
+                "invalid coverage input"
+            );
+            self.coverage_input = true;
+            return Ok(());
+        }
+        let slot = declare(&mut self.inputs, op, RegisterType::Input)?;
+        let &(_, ty) = self.signature[0]
+            .get(&slot)
+            .context("missing input signature")?;
+        if self.layer[0] == Some(slot) {
+            ensure!(
+                sv == Some("render_target_array_index")
+                    && op.components == ComponentSelect::Mask(1),
+                "invalid layer input"
+            );
+        }
+        let builtin = match (stage, sv) {
+            (Stage::Vertex, Some("vertex_id")) => Some(Symbol::VertexId),
+            (Stage::Vertex, Some("instance_id")) => Some(Symbol::InstanceId),
+            (Stage::Fragment, Some("is_front_face")) => Some(Symbol::FrontFacing),
+            (Stage::Fragment, Some("sample_index")) => Some(Symbol::SampleId),
+            (Stage::Fragment, Some("primitive_id")) => Some(Symbol::PrimitiveId),
+            (Stage::Fragment, Some("render_target_array_index")) if self.layer[0] == Some(slot) => {
+                Some(Symbol::Layer)
+            }
+            _ => None,
+        };
+        if let Some(name) = builtin {
+            ensure!(
+                op.components == ComponentSelect::Mask(1)
+                    && self.signature[0][&slot].0 == 1
+                    && !self.builtins.values().any(|&v| v == name),
+                "invalid {name} input"
+            );
+            self.builtins.insert(slot, name);
+            return Ok(());
+        }
+        match (stage, sv, interpolation) {
+            (Stage::Vertex, None, None) if slot < 31 => (),
+            (Stage::Fragment, None, Some(mode)) => {
+                let attr = match mode {
+                    "linear" => "",
+                    "constant" => "flat",
+                    "linearCentroid" => "centroid_perspective",
+                    "linearSample" => "sample_perspective",
+                    "linearNoperspective" => "center_no_perspective",
+                    "linearNoperspectiveCentroid" => "centroid_no_perspective",
+                    "linearNoperspectiveSample" => "sample_no_perspective",
+                    _ => bail!("unsupported interpolation {mode}"),
+                };
+                ensure!(
+                    attr == "flat" || ty == Type::Float,
+                    "interpolated integer input"
+                );
+                ensure!(
+                    *self.interpolation.entry(slot).or_insert(attr) == attr,
+                    "mixed interpolation in v{slot}"
+                );
+            }
+            (Stage::Fragment, Some("position"), Some("linear" | "linearNoperspective")) => {
+                ensure!(
+                    ty == Type::Float && self.position.replace(slot).is_none(),
+                    "invalid position"
+                );
+            }
+            _ => bail!("unsupported input {sv:?} {interpolation:?}"),
+        }
+        Ok(())
+    }
+
+    pub fn output(&mut self, stage: Stage, op: &Operand, sv: Option<&str>) -> Result<()> {
+        if let Some((bit, name, _)) = scalar_output(op.reg_type) {
+            plain(op)?;
+            ensure!(
+                self.scalars & bit != 0
+                    && self.declared_scalars & bit == 0
+                    && sv.is_none()
+                    && op.indices.is_empty()
+                    && (op.components == ComponentSelect::OneComponent
+                        || (bit == COVERAGE && op.components == ComponentSelect::ZeroComponent)),
+                "invalid {name} declaration"
+            );
+            self.declared_scalars |= bit;
+            return Ok(());
+        }
+        let slot = declare(&mut self.outputs, op, RegisterType::Output)?;
+        let &(_, ty) = self.signature[1]
+            .get(&slot)
+            .context("missing output signature")?;
+        if let ComponentSelect::Mask(mask) = op.components {
+            for &lane in crate::values::channels(mask) {
+                ensure!(
+                    self.clip.contains(&(slot, lane)) == (sv == Some("clip_distance")),
+                    "clip declaration disagrees with signature"
+                );
+            }
+        }
+        if self.layer[1] == Some(slot) {
+            ensure!(
+                sv == Some("render_target_array_index")
+                    && op.components == ComponentSelect::Mask(1),
+                "invalid layer output"
+            );
+            return Ok(());
+        }
+        match (stage, sv) {
+            (Stage::Vertex, Some("position")) => {
+                ensure!(
+                    ty == Type::Float
+                        && op.components == ComponentSelect::Mask(15)
+                        && self.position.replace(slot).is_none(),
+                    "invalid position output"
+                );
+            }
+            (Stage::Vertex, Some("clip_distance")) if ty == Type::Float => (),
+            (Stage::Vertex, None) => (),
+            (Stage::Fragment, None) if slot < 8 => (),
+            _ => bail!("unsupported output {sv:?}"),
+        }
+        Ok(())
+    }
+
+    pub fn read(&self, op: &Operand, c: u8) -> Result<Lane> {
+        if op.reg_type == RegisterType::Coverage {
+            ensure!(
+                self.coverage_input && op.indices.is_empty() && c == 0,
+                "invalid coverage read"
+            );
+            return Ok(Lane::Value {
+                base: Base::Builtin(Symbol::Coverage),
+                ty: Type::Uint,
+                component: None,
+            });
+        }
+        let slot = index(op, RegisterType::Input)?;
+        ensure!(
+            self.inputs
+                .get(&slot)
+                .is_some_and(|mask| mask & (1 << c) != 0),
+            "undeclared input"
+        );
+        if let Some(&name) = self.builtins.get(&slot) {
+            return Ok(Lane::Value {
+                base: Base::Builtin(name),
+                ty: Type::Uint,
+                component: None,
+            });
+        }
+        Ok(Lane::Value {
+            base: Base::Input(slot, self.pulled & (1 << slot) != 0),
+            ty: self.signature[0][&slot].1,
+            component: Some(c),
+        })
+    }
+
+    fn output_type(&self, stage: Stage, slot: u32) -> &'static str {
+        let (mask, ty) = self.signature[1][&slot];
+        match (stage, ty, mask) {
+            (Stage::Fragment, Type::Float, 1) => "float",
+            (Stage::Fragment, Type::Float, 3) => "float2",
+            _ => ty.vector(4),
+        }
+    }
+
+    pub fn write(
+        &mut self,
+        stage: Stage,
+        op: &Operand,
+        lanes: &[u8],
+        values: &[Lane],
+    ) -> Result<String> {
+        if let Some((bit, name, ty)) = scalar_output(op.reg_type) {
+            ensure!(
+                self.declared_scalars & bit != 0 && lanes == [0] && op.indices.is_empty(),
+                "undeclared {name}"
+            );
+            *self.written.entry(u32::MAX).or_default() |= bit;
+            return Ok(format!("out.{name} = {};", expression(values, ty)));
+        }
+        let slot = index(op, RegisterType::Output)?;
+        let mask = lanes.iter().fold(0, |bits, c| bits | (1 << c));
+        ensure!(
+            self.outputs.get(&slot).is_some_and(|m| m & mask == mask),
+            "undeclared output"
+        );
+        *self.written.entry(slot).or_default() |= mask;
+        if self.layer[1] == Some(slot) {
+            return Ok(format!("out.o{slot} = {};", expression(values, Type::Uint)));
+        }
+        let ty = self.signature[1][&slot].1;
+        let mut line = format!("out.o{slot}");
+        if self.output_type(stage, slot) != ty.vector(lanes.len()) {
+            line.push('.');
+            line.extend(lanes.iter().copied().map(channel));
+        }
+        write!(line, " = {};", crate::values::operand(values, ty))?;
+        // Keep the original varying register available to the following stage.
+        for (i, &(reg, c)) in self.clip.iter().enumerate() {
+            if reg == slot && mask & (1 << c) != 0 {
+                write!(line, " out.clip[{i}] = out.o{slot}.{};", channel(c))?;
+            }
+        }
+        Ok(line)
+    }
+
+    pub fn slots(&self, stage: Stage) -> (Vec<Slot>, Vec<Slot>) {
+        match stage {
+            Stage::Vertex => (
+                self.inputs
+                    .keys()
+                    .filter(|s| !self.builtins.contains_key(s))
+                    .map(|&s| (self.signature[0][&s].1.vector(4), s))
+                    .collect(),
+                vec![],
+            ),
+            Stage::Fragment => (
+                vec![],
+                self.outputs
+                    .keys()
+                    .map(|&s| (self.output_type(stage, s), s))
+                    .collect(),
+            ),
+            Stage::Compute => (vec![], vec![]),
+        }
+    }
+
+    pub fn has_outputs(&self) -> bool {
+        self.scalars != 0 || !self.outputs.is_empty()
+    }
+
+    pub fn merge_writes(&mut self, other: &BTreeMap<u32, u8>, uniform_vertex: bool) {
+        // Draw-wide modes can leave unused user varyings at their zero initializer.
+        // Position, clip, layer and fragment outputs must be defined on every path.
+        for &slot in self.outputs.keys() {
+            let mask = other.get(&slot).copied().unwrap_or_default();
+            let written = self.written.entry(slot).or_default();
+            if uniform_vertex
+                && Some(slot) != self.position.or(self.legacy_position)
+                && Some(slot) != self.layer[1]
+                && !self.clip.iter().any(|&(reg, _)| reg == slot)
+            {
+                *written |= mask;
+            } else {
+                *written &= mask;
+            }
+        }
+        if let Some(bits) = self.written.get_mut(&u32::MAX) {
+            *bits &= other.get(&u32::MAX).copied().unwrap_or_default();
+        }
+    }
+
+    pub fn check_writes(&self) -> Result<()> {
+        ensure!(
+            self.outputs
+                .iter()
+                .all(|(s, m)| self.written.get(s) == Some(m))
+                && self
+                    .clip
+                    .iter()
+                    .all(|&(s, c)| self.written.get(&s).is_some_and(|m| m & (1 << c) != 0))
+                && self.written.get(&u32::MAX).copied().unwrap_or_default() == self.scalars,
+            "incomplete graphics outputs"
+        );
+        Ok(())
+    }
+
+    pub fn finish(
+        self,
+        stage: Stage,
+        mut params: Vec<String>,
+        body: &str,
+        code: &mut String,
+    ) -> Result<()> {
+        self.check_writes()?;
+        for (fields, signature) in [&self.inputs, &self.outputs]
+            .into_iter()
+            .zip(&self.signature)
+        {
+            for (slot, mask) in fields {
+                ensure!(
+                    signature.get(slot).is_some_and(|(m, _)| m & mask == *mask),
+                    "stage register {slot} not in signature"
+                );
+            }
+        }
+        let vertex = stage == Stage::Vertex;
+        let position = self.position.or(self.legacy_position);
+        ensure!(
+            !vertex
+                || position
+                    .is_some_and(|s| self.outputs.get(&s) == Some(&15)
+                        && self.signature[1][&s].1 == Type::Float),
+            "missing vertex position"
+        );
+        if let Some(slot) = position {
+            ensure!(
+                self.pulled & (1 << slot) == 0,
+                "cannot interpolate position"
+            );
+        }
+        if self.coverage_input {
+            params.push("uint sys_sample_mask [[sample_mask]]".into());
+        }
+        for name in self.builtins.values() {
+            let ty = if *name == Symbol::FrontFacing {
+                "bool"
+            } else {
+                "uint"
+            };
+            params.push(format!("{ty} sys_{name} [[{name}]]"));
+        }
+        if self.pulled != 0 {
+            writeln!(code, "#include <metal_interpolate>")?;
+        }
+        if self.inputs.len() > self.builtins.len() {
+            writeln!(code, "struct Input {{")?;
+            for &slot in self.inputs.keys() {
+                if self.builtins.contains_key(&slot) {
+                    continue;
+                }
+                let mode = self.interpolation.get(&slot).copied().unwrap_or("");
+                let attr = if vertex {
+                    format!("attribute({slot})")
+                } else if position == Some(slot) {
+                    "position".into()
+                } else if self.pulled & (1 << slot) != 0 {
+                    let perspective = match mode {
+                        "" => "perspective",
+                        "center_no_perspective" => "no_perspective",
+                        _ => bail!("invalid pull-model interpolation"),
+                    };
+                    writeln!(
+                        code,
+                        "    interpolant<float4, interpolation::{perspective}> v{slot} [[user(locn{slot})]];"
+                    )?;
+                    continue;
+                } else if !mode.is_empty() {
+                    format!("user(locn{slot}), {mode}")
+                } else {
+                    format!("user(locn{slot})")
+                };
+                let ty = self.signature[0][&slot].1.vector(4);
+                writeln!(code, "    {ty} v{slot} [[{attr}]];")?;
+            }
+            writeln!(code, "}};")?;
+            params.push("Input in [[stage_in]]".into());
+        }
+        let args = params.join(",\n    ");
+        if !self.has_outputs() {
+            ensure!(
+                !vertex && self.signature[1].is_empty(),
+                "missing stage outputs"
+            );
+            writeln!(code, "fragment void xlatMtlMain(\n    {args}) {{\n{body}}}")?;
+            return Ok(());
+        }
+        writeln!(code, "struct Output {{")?;
+        if !self.clip.is_empty() {
+            writeln!(
+                code,
+                "    [[clip_distance]] float clip[{}];",
+                self.clip.len()
+            )?;
+        }
+        for &slot in self.outputs.keys() {
+            if self.layer[1] == Some(slot) {
+                writeln!(code, "    uint o{slot} [[render_target_array_index]];")?;
+                continue;
+            }
+            let attr = if !vertex {
+                format!("color({slot})")
+            } else if position == Some(slot) {
+                "position".into()
+            } else {
+                format!("user(locn{slot})")
+            };
+            let ty = self.output_type(stage, slot);
+            writeln!(code, "    {ty} o{slot} [[{attr}]];")?;
+        }
+        if self.scalars & DEPTH != 0 {
+            writeln!(code, "    float depth [[depth(any)]];")?;
+        }
+        if self.scalars & COVERAGE != 0 {
+            writeln!(code, "    uint coverage [[sample_mask]];")?;
+        }
+        if self.scalars & STENCIL != 0 {
+            writeln!(code, "    uint stencil [[stencil]];")?;
+        }
+        let qualifier = if vertex { "vertex" } else { "fragment" };
+        writeln!(
+            code,
+            "}};\n\n{qualifier} Output xlatMtlMain(\n    {args}) {{\n    Output out = {{}};\n{body}    return out;\n}}"
+        )?;
+        Ok(())
+    }
+}

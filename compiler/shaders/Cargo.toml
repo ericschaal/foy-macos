@@ -1,0 +1,24 @@
+[package]
+name = "shader-library"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+hlslcc = { path = "../crates/hlslcc" }
+clap = { version = "4.6", features = ["derive"] }
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+unity-mac = { path = "../crates/cli" }
+unity-packager = { path = "../crates/packager" }
+unity-serialized = { path = "../crates/unity" }
+unity-shader-plan = { path = "../crates/core" }
+walkdir.workspace = true
+
+[dev-dependencies]
+dxbc = "0.1"
+
+[lints]
+workspace = true

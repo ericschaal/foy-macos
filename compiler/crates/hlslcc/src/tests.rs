@@ -1,0 +1,870 @@
+use super::*;
+use dxbc::chunks::{
+    WritableChunk,
+    signature::{SignatureElement, write_signature},
+};
+
+fn instructions(version: u32, body: &[u32]) -> WritableChunk {
+    let count = body.len() as u32 + 3;
+    let data = [version, count]
+        .into_iter()
+        .chain(body.iter().copied())
+        .chain([0x0100003e])
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    WritableChunk {
+        fourcc: *b"SHEX",
+        data,
+    }
+}
+
+fn shader(body: &[u32]) -> Vec<u8> {
+    dxbc::build_dxbc(&[instructions(0x50050, body)])
+}
+
+#[rustfmt::skip]
+const DECL:&[u32]=&[
+    0x0400009b,8,4,1,           // dcl_thread_group 8,4,1
+    0x0400409c,0x11e001,3,0x5555, // dcl_uav_typed_texture2darray u3
+    0x0200005f,0x20072,           // dcl_input vThreadID.xyz
+    0x02000068,1,                 // dcl_temps 1
+];
+
+#[test]
+fn only_widen_recognized_precision_hints_at_direct_operand_boundaries() -> Result<()> {
+    let bytes = |words: &[u32]| {
+        words
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect::<Vec<_>>()
+    };
+    let mut op = bytes(&[0x07000036, 0x80102032, 0x4001, 0, 0x80101046, 0x4001, 1]);
+    widen_io(&mut op, true)?;
+    assert_eq!(op, bytes(&[0x05000036, 0x102032, 0, 0x101046, 1]));
+    let mut truncated = bytes(&[0x03000062, 0x80101032, 0x4001]);
+    assert!(widen_io(&mut truncated, false).is_err());
+    for words in [
+        [0x04000062, 0x80101032, 0x4002, 0],
+        [0x04000062, 0x80101032, 0x4041, 0],
+        [0x04000062, 0x80100032, 0x4001, 0],
+    ] {
+        let mut other = bytes(&words);
+        widen_io(&mut other, false)?;
+        assert_eq!(other, bytes(&words));
+    }
+    Ok(())
+}
+
+#[test]
+fn identity_swizzles_are_removed_only_at_the_declared_width() {
+    use values::{Base, Lane, Type, expression};
+
+    let pair = |width| {
+        [0, 1].map(|c| Lane::Value {
+            ty: Type::Float,
+            base: Base::Result {
+                id: 7,
+                uniform: false,
+                width,
+            },
+            component: Some(c),
+        })
+    };
+    assert_eq!(expression(&pair(2), Type::Float), "v7");
+    assert_eq!(expression(&pair(4), Type::Float), "v7.xy");
+    assert_eq!(expression(&pair(2), Type::Uint), "as_type<uint2>(v7)");
+    assert_eq!(expression(&pair(2)[..1], Type::Uint), "as_type<uint>(v7.x)");
+}
+
+#[test]
+fn fragment_derivatives_require_uniform_control() -> Result<()> {
+    let field = |name: &'static str| SignatureElement {
+        semantic_name: name.into(),
+        semantic_index: 0,
+        system_value: 0,
+        component_type: 3,
+        register: 0,
+        mask: 15,
+        rw_mask: 0,
+        stream: None,
+        min_precision: None,
+    };
+    let pixel = |condition: [u32; 2]| {
+        let body = [
+            0x03001062,
+            0x1010f2,
+            0, // dcl_input_ps linear v0
+            0x03000065,
+            0x1020f2,
+            0, // dcl_output o0
+            0x02000068,
+            1,
+            0x0304001f,
+            condition[0],
+            condition[1],
+            0x0500000b,
+            0x100012,
+            0,
+            0x10100a,
+            0, // deriv_rtx r0.x, v0.x
+            0x01000012,
+            0x05000036,
+            0x100012,
+            0,
+            0x4001,
+            0, // mov r0.x, 0
+            0x01000015,
+            0x05000036,
+            0x1020f2,
+            0,
+            0x10000a,
+            0, // mov o0, r0.x
+        ];
+        dxbc::build_dxbc(&[
+            write_signature(*b"ISGN", &[field("TEXCOORD")]),
+            write_signature(*b"OSGN", &[field("SV_Target")]),
+            instructions(0x50, &body),
+        ])
+    };
+    let result = translate(&pixel([0x4001, 1]))?;
+    assert_eq!(result.stage, Stage::Fragment);
+    assert_eq!(result.targets, [("float4", 0)]);
+    assert!(result.msl.contains("dfdx(in.v0.x)"));
+    assert!(result.msl.contains("[[color(0)]]"));
+    let error = translate(&pixel([0x10100a, 0]))
+        .err()
+        .context("accepted varying branch")?;
+    assert!(format!("{error:#}").contains("derivative outside uniform fragment flow"));
+    Ok(())
+}
+
+#[test]
+fn sincos_shares_range_reduction_only_for_matching_lanes() -> Result<()> {
+    let mut decl = DECL.to_vec();
+    decl[DECL.len() - 1] = 2; // dcl_temps 2
+    let emit = |inst: &[u32]| translate(&shader(&[&decl[..], inst].concat()));
+    let mut pair = [0x0700004d, 0x100032, 0, 0x100032, 1, 0x4001, 0x3f000000];
+    let both = emit(&pair)?.msl;
+    assert!(both.contains("float2 cos4;"));
+    assert!(both.contains("float2 sin4 = sincos(float2(0.5f), cos4);"));
+    pair[3] = 0x100042;
+    let split = emit(&pair)?.msl;
+    assert!(split.contains("float2 sin4 = sin(") && split.contains("float cos4 = cos("));
+    let cos = emit(&[0x0600004d, 0xd000, 0x100012, 0, 0x4001, 0])?.msl;
+    assert!(cos.contains("float cos4 = cos(") && !cos.contains("sincos("));
+    Ok(())
+}
+
+#[test]
+fn masked_moves_read_old_lanes_and_preserve_float_bits() -> Result<()> {
+    let code = shader(
+        &[
+            DECL,
+            &[
+                0x05000036, 0x100032, 0, 0x4001, 0x3f800000, // mov r0.xy, 1
+                0x05000036, 0x100022, 0, 0x4001, 0x80000000, // mov r0.y, -0
+                0x05000036, 0x100032, 0, 0x100016, 0, // mov r0.xy, r0.yxxx
+                0x060000a4, 0x11e0f2, 3, 0x20246, 0x100446, 0, // store u3, tid, r0.xyxy
+            ],
+        ]
+        .concat(),
+    );
+    let result = translate(&code)?;
+    assert_eq!(result.threads, Some([8, 4, 1]));
+    assert_eq!(result.bindings["u3"], 0);
+    assert!(
+        result.msl.contains("float4(-0.0f, 1.0f, -0.0f, 1.0f)"),
+        "{}",
+        result.msl
+    );
+    assert!(!result.msl.contains("const "));
+    Ok(())
+}
+
+#[test]
+fn rejects_truncation_oversized_counts_and_unsupported_instructions() {
+    let mut code = shader(DECL);
+    for end in 0..code.len() {
+        assert!(translate(&code[..end]).is_err());
+    }
+    code[28..32].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(translate(&code).is_err());
+    for tail in [
+        &[0u32][..],
+        &[0x010007ff],
+        &[0x0400009b, 1, 1, 1],
+        &[0x0300001f, 0x4001, 1],
+        &[0x01000015],
+        &[0x04000036, 0x100012, 0, 0x4001],
+    ] {
+        assert!(
+            translate(&shader(&[DECL, tail].concat())).is_err(),
+            "{tail:?}"
+        );
+    }
+    assert!(translate(&shader(&[0x0400009b, 32, 32, 2])).is_err());
+}
+
+#[test]
+fn rejects_undeclared_reads_and_branch_local_values() {
+    let store = [0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 0];
+    assert!(translate(&shader(&[DECL, &store].concat())).is_err());
+    let branch = [
+        0x0304001f, 0x4001, 1, 0x05000036, 0x100012, 0, 0x4001, 0, 0x01000015,
+    ];
+    assert!(translate(&shader(&[DECL, &branch, &store].concat())).is_err());
+}
+
+#[test]
+fn undefined_padding_can_be_copied_but_never_observed() -> Result<()> {
+    let copy = [
+        0x05000036, 0x100012, 0, 0x4001, 17, // mov r0.x, 17
+        0x05000036, 0x100062, 0, 0x100106, 0, // mov r0.yz, r0.xxyx
+    ];
+    let mut store = [0x060000a4, 0x11e0f2, 3, 0x20246, 0x100556, 0];
+    let valid = translate(&shader(&[DECL, &copy, &store].concat()))?;
+    assert!(valid.msl.contains("as_type<float>(0x00000011u)"));
+    store[4] = 0x100aa6;
+    assert!(translate(&shader(&[DECL, &copy, &store].concat())).is_err());
+    Ok(())
+}
+
+#[test]
+fn complementary_predicates_define_both_paths() -> Result<()> {
+    let init = [
+        0x06000020, 0x100012, 0, 0x20006, 0x4001, 0, // ieq r0.x, tid.x, 0
+        0x09000037, 0x100022, 0, 0x10000a, 0, 0x4001, 99, 0x10001a,
+        0, // movc r0.y, r0.x, 99, r0.y
+    ];
+    let mut branch = [
+        0x0500003b, 0x100012, 0, 0x10000a, 0, // not r0.x, r0.x
+        0x0304001f, 0x10000a, 0, // if_nz r0.x
+        0x05000036, 0x100022, 0, 0x4001, 7, 0x01000015,
+    ];
+    let store = [0x060000a4, 0x11e0f2, 3, 0x20246, 0x100556, 0];
+    let valid = translate(&shader(&[DECL, &init, &branch, &store].concat()))?;
+    assert!(valid.msl.contains("m0 = 7u;"));
+    assert!(valid.msl.contains("m0 = 99u;"));
+    assert!(translate(&shader(&[DECL, &init, &store].concat())).is_err());
+    branch[5] = 0x0300001f; // if_z overwrites only the already initialized path
+    assert!(translate(&shader(&[DECL, &init, &branch, &store].concat())).is_err());
+    Ok(())
+}
+
+#[test]
+fn zero_flag_must_kill_the_undefined_lane_before_use() -> Result<()> {
+    let mut branch = [
+        0x0204001f, 0x2000a, // if_nz tid.x
+        0x05000036, 0x100022, 0, 0x4001, 99, // mov r0.y, 99
+        0x04000036, 0x100012, 0, 0x2001a, // mov r0.x, tid.y
+        0x01000012, 0x05000036, 0x100012, 0, 0x4001, 0, // else mov r0.x, 0
+        0x01000015, 0x0300001f, 0x10000a, 0, // if_z r0.x
+        0x05000036, 0x100022, 0, 0x4001, 7, 0x01000015, 0x060000a4, 0x11e0f2, 3, 0x20246, 0x100556,
+        0,
+    ];
+    let compile = |code: &[u32]| translate(&shader(&[DECL, code].concat()));
+    let msl = compile(&branch)?.msl;
+    assert!(msl.contains(" = 99u;") && msl.contains(" = 7u;"));
+    branch[16] = 1;
+    assert!(compile(&branch).is_err());
+    branch[16] = 0;
+    branch[18] = 0x0304001f; // if_nz no longer covers the undefined path
+    branch[19] = 0x100006; // vkd3d encodes the scalar predicate as xxxx
+    assert!(compile(&branch).is_err());
+    let mut invert = [
+        0x05000036, 0x100012, 0, 0x10000a, 0, 0x0500003b, 0x100012, 0, 0x10000a, 0,
+    ];
+    let test = |ops: &[u32]| compile(&[&branch[..18], ops, &branch[18..]].concat());
+    test(&invert)?;
+    invert[8] = 0x10001a; // different source, cannot use the proof
+    assert!(test(&invert).is_err());
+    invert[8] = 0x10000a;
+    invert[5] = 0x05000036; // two identity moves
+    assert!(test(&invert).is_err());
+    Ok(())
+}
+
+#[test]
+fn fuse_only_exact_upper_bounds_on_the_same_lanes() -> Result<()> {
+    let mut body = [
+        0x0800001c, 0x100032, 0, 0x4002, 0x7f800000, 0x7fc00000, 0,
+        0, // ftou r0.xy, (+inf, NaN)
+        0x07000054, 0x100032, 0, 0x100e46, 0, 0x4001, 2, // umin r0.xy, r0.xy, 2
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100446, 0,
+    ];
+    let compile = |code: &[u32]| translate(&shader(&[DECL, code].concat())).map(|s| s.msl);
+    let fused = compile(&body)?;
+    assert!(fused.contains("uint2(fmin(fmax(") && !fused.contains("4294967296.0f"));
+    body[14] = (1 << 24) + 1;
+    assert!(compile(&body)?.contains("4294967296.0f"));
+    body[14] = 2;
+    body[11] = 0x100016; // r0.yx
+    assert!(compile(&body)?.contains("4294967296.0f"));
+    Ok(())
+}
+
+#[test]
+fn fold_masked_constants_only_for_the_same_bounded_index() -> Result<()> {
+    let cb = [0x04000059, 0x208e46, 0, 1];
+    let mut body = [
+        0x0400001c, 0x100032, 0, 0x20046, // ftou r0.xy, tid.xy
+        0x07000054, 0x100032, 0, 0x100e46, 0, 0x4001, 1, // umin r0.xy, r0.xy, 1
+        0x07000020, 0x100042, 0, 0x10000a, 0, 0x4001, 0, // ieq r0.z, r0.x, 0
+        0x07000020, 0x100082, 0, 0x10000a, 0, 0x4001, 1, // ieq r0.w, r0.x, 1
+        0x08000001, 0x100042, 0, 0x10002a, 0, 0x20800a, 0, 0, // and r0.z, r0.z, b0[0].x
+        0x08000001, 0x100082, 0, 0x10003a, 0, 0x20801a, 0, 0, // and r0.w, r0.w, b0[0].y
+        0x0700003c, 0x100012, 0, 0x10002a, 0, 0x10003a, 0, // or r0.x, r0.z, r0.w
+    ];
+    let emit = |body: &[u32]| translate(&shader(&[DECL, &cb, body].concat()));
+    assert!(
+        emit(&body)?
+            .msl
+            .contains("select(b0[0].x, b0[0].y, as_type<float>(tid.x) >= 1.0f)")
+    );
+    body[10] = 2; // The two masks no longer cover the whole domain.
+    assert!(!emit(&body)?.msl.contains("select("));
+    body[10] = 1;
+    body[21] = 0x10001a; // r0.y may differ from r0.x
+    assert!(!emit(&body)?.msl.contains("select("));
+    Ok(())
+}
+
+#[test]
+fn refine_division_only_for_integer_inputs_and_a_uniform_unsigned_scale() -> Result<()> {
+    let cb = [0x04000059, 0x208e46, 0, 1];
+    let mut body = [
+        0x0400002b, 0x100032, 0, 0x20046, // itof r0.xy, tid.xy
+        0x06000056, 0x100042, 0, 0x208006, 0, 0, // utof r0.z, b0[0].x
+        0x0700000e, 0x100032, 0, 0x100046, 0, 0x100aa6, 0, // div r0.xy, r0.xy, r0.zz
+    ];
+    let emit = |body: &[u32]| translate(&shader(&[DECL, &cb, body].concat()));
+    assert!(
+        emit(&body)?
+            .msl
+            .contains("refinedRatio<true>(v5, float2(v6))")
+    );
+    body[15] = 0x100046; // two different, varying divisors
+    assert!(!emit(&body)?.msl.contains("refinedRatio"));
+    body[15] = 0x100aa6;
+    body[4] = 0x0600002b; // signed denominator
+    assert!(!emit(&body)?.msl.contains("refinedRatio"));
+    body[4] = 0x06000056;
+    body[0] = 0x04000036; // bitcast without conversion
+    assert!(!emit(&body)?.msl.contains("refinedRatio"));
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "exhaustive midpoint check, run in release mode"
+)]
+fn corrected_quotients_near_binary32_midpoints() {
+    use std::num::Wrapping;
+    // See shaders/RESULTS.md. Solve 2*s*a - k*b = delta near odd midpoints k/2.
+    const N: i64 = 1 << 23;
+    let mut checked = 0;
+    for b in N..2 * N {
+        let g = b.isolate_lowest_one();
+        if g >= 8 {
+            continue;
+        }
+        // Invert the odd factor of b modulo a power of two, doubling bits each step.
+        let mut inv = Wrapping(1i64);
+        for _ in 0..5 {
+            inv *= Wrapping(2) - Wrapping(b / g) * inv;
+        }
+        for magnitude in (g..8).step_by((2 * g) as usize) {
+            if magnitude * N >= 4 * b {
+                continue;
+            }
+            for delta in [-magnitude, magnitude] {
+                for s in [N, 2 * N] {
+                    let period = 2 * s / g;
+                    let k0 = (Wrapping(-delta / g) * inv).0 & (period - 1);
+                    let first = 2 * N + (k0 - 2 * N).rem_euclid(period);
+                    for k in (first..4 * N).step_by(period as usize) {
+                        let a = (k * b + delta) / (2 * s);
+                        if !(N..2 * N).contains(&a) || (a >= b) != (s == N) {
+                            continue;
+                        }
+                        assert_eq!(2 * s * a - k * b, delta);
+                        let nearest = (2 * s * a + b) / (2 * b);
+                        let (x, d) = (a as f32, b as f32);
+                        let r = 1.0 / d;
+                        let q = x * r;
+                        let y = (-q).mul_add(d, x).mul_add(r, q);
+                        assert_eq!(y, nearest as f32 / s as f32, "{a}/{b}");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 30_735_434);
+}
+
+#[test]
+fn structured_reads_share_a_checked_record_only_in_scope() -> Result<()> {
+    let resource = [0x040000a2, 0x107000, 0, 12]; // structured t0, stride 12
+    let load = |offset| {
+        [
+            0x080000a7, 0x100012, 0, 0x2000a, 0x4001, offset, 0x107006, 0,
+        ]
+    };
+    let emit = |body: &[u32]| translate(&shader(&[DECL, &resource, body].concat()));
+    let pair = [load(0), load(8)].concat();
+    let same = emit(&pair)?.msl;
+    assert_eq!(same.matches("t0[tid.x]").count(), 1);
+    assert!(same.contains("sizes[14] / 12u") && same.contains("array<uint, 3>{}"));
+    let branch = [&[0x0304001f, 0x4001, 1][..], &pair, &[0x01000015], &pair].concat();
+    assert_eq!(emit(&branch)?.msl.matches("t0[tid.x]").count(), 2);
+    assert!(emit(&[load(0), load(12)].concat()).is_err());
+    Ok(())
+}
+
+#[test]
+fn volume_tiling_requires_independent_dispatch_ids() -> Result<()> {
+    let mut decl = DECL.to_vec();
+    decl[1..4].fill(4);
+    decl[4] = 0x0400289c; // texture3d u3
+    decl.extend([0x04002858, 0x107001, 5, 0x5555]); // texture3d t5
+    let body = [
+        0x0700002d, 0x1000f2, 0, 0x4001, 0, 0x107e46, 5, // ld r0, 0, t5
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100e46, 0, // store u3, tid, r0
+    ];
+    let emit = |extra: &[u32]| translate(&shader(&[&decl[..], extra, &body].concat()));
+    assert!(emit(&[])?.msl.contains("threads_per_grid"));
+    for input in [0x21072, 0x22072, 0x24012] {
+        assert!(!emit(&[0x0200005f, input])?.msl.contains("threads_per_grid"));
+    }
+    let read_write = [0x070000a3, 0x1000f2, 0, 0x4001, 0, 0x11ee46, 3];
+    assert!(!emit(&read_write)?.msl.contains("threads_per_grid"));
+    let buffer = [0x040000a2, 0x107000, 0, 12];
+    assert!(!emit(&buffer)?.msl.contains("threads_per_grid"));
+    Ok(())
+}
+
+#[test]
+fn only_a_read_of_alpha_needs_default_channel_correction() -> Result<()> {
+    let mut body = [
+        0x04001858, 0x107001, 5, 0x5555, // dcl_resource_texture2d t5
+        0x0700002d, 0x100012, 0, 0x4001, 0, 0x107006, 5,
+    ];
+    let red = translate(&shader(&[DECL, &body].concat()))?;
+    assert!(red.msl.contains("t5.read(") && !red.msl.contains("t5.get_width"));
+    body[9] = 0x107ff6;
+    let alpha = translate(&shader(&[DECL, &body].concat()))?;
+    assert!(alpha.msl.contains("t5.get_width") && !alpha.msl.contains("get_num_mip_levels"));
+    Ok(())
+}
+
+#[test]
+fn residency_uses_the_same_access_as_the_texel_and_requires_a_status() -> Result<()> {
+    let mut decl = DECL.to_vec();
+    decl[DECL.len() - 1] = 2;
+    let mut body = [
+        0x04001858, 0x107001, 5, 0x5555, // dcl_resource_texture2d t5
+        0x090000df, 0x1000f2, 0, 0x100012, 1, 0x4001, 0, 0x107e46, 5, // ld feedback
+        0x050000ea, 0x100022, 1, 0x10000a, 1, // check_access_fully_mapped r1.y, r1.x
+    ];
+    let emit = |code: &[u32]| translate(&shader(&[&decl[..], code].concat()));
+    let msl = emit(&body)?.msl;
+    assert_eq!(msl.matches(".sparse_read(").count(), 1);
+    assert!(msl.contains("access5.value()") && msl.contains("access5.resident()"));
+    body[17] = 0; // the color is not a status
+    assert!(emit(&body).is_err());
+    body[8] = 0; // the two results may not alias
+    assert!(emit(&body[..13]).is_err());
+    Ok(())
+}
+
+#[test]
+fn conditional_move_can_initialize_part_of_a_vector() -> Result<()> {
+    let code = [
+        0x05000036, 0x100042, 0, 0x4001, 5, // mov r0.z, 5
+        0x06000020, 0x100012, 0, 0x20006, 0x4001, 0, // ieq r0.x, tid.x, 0
+        0x09000037, 0x100062, 0, 0x10000a, 0, 0x4001, 99, 0x100e46,
+        0, // movc r0.yz, r0.x, 99, r0
+        0x0300001f, 0x10000a, 0, // if_z r0.x
+        0x05000036, 0x100022, 0, 0x4001, 7, 0x01000015, 0x060000a4, 0x11e0f2, 3, 0x20246, 0x100996,
+        0, // store u3, tid, r0.yzyz
+    ];
+    let output = translate(&shader(&[DECL, &code].concat()))?;
+    assert!(output.msl.contains("select(5u, 99u,"));
+    assert!(output.msl.contains("m0 = 7u;") && output.msl.contains("m0 = 99u;"));
+    Ok(())
+}
+
+#[test]
+fn narrow_color_outputs_keep_their_attachment_width() -> Result<()> {
+    for (mask, ty) in [(1, "float"), (3, "float2")] {
+        let target = SignatureElement {
+            semantic_name: "SV_Target".into(),
+            semantic_index: 0,
+            system_value: 0,
+            component_type: 3,
+            register: 0,
+            mask,
+            rw_mask: 15 ^ mask,
+            stream: None,
+            min_precision: None,
+        };
+        let dst = 0x102002 | (u32::from(mask) << 4);
+        let shader = translate(&dxbc::build_dxbc(&[
+            write_signature(*b"ISGN", &[]),
+            write_signature(*b"OSGN", &[target]),
+            instructions(0x50, &[0x03000065, dst, 0, 0x05000036, dst, 0, 0x4001, 0]),
+        ]))?;
+        assert_eq!(shader.targets, [(ty, 0)]);
+        assert!(shader.msl.contains(&format!("    {ty} o0 [[color(0)]]")));
+        assert!(shader.msl.contains("out.o0 = "));
+    }
+    Ok(())
+}
+
+#[test]
+fn typed_color_must_be_written_on_each_exit() -> Result<()> {
+    let signature = SignatureElement {
+        semantic_name: "SV_Target".into(),
+        semantic_index: 0,
+        system_value: 0,
+        component_type: 1,
+        register: 0,
+        mask: 15,
+        rw_mask: 0,
+        stream: None,
+        min_precision: None,
+    };
+    let pixel = |version, other: &[u32]| {
+        let body = [
+            &[0x03000065, 0x1020f2, 0, 0x0304001f, 0x4001, 1][..],
+            &[0x05000036, 0x1020f2, 0, 0x4001, 8],
+            other,
+            &[0x01000015],
+        ]
+        .concat();
+        dxbc::build_dxbc(&[
+            write_signature(*b"ISGN", &[]),
+            write_signature(*b"OSGN", std::slice::from_ref(&signature)),
+            instructions(version, &body),
+        ])
+    };
+    let otherwise = [0x01000012, 0x05000036, 0x1020f2, 0, 0x4001, 9];
+    for version in [0x40, 0x41, 0x50] {
+        let output = translate(&pixel(version, &otherwise))?;
+        assert_eq!(output.targets, [("uint4", 0)]);
+        assert!(output.msl.contains("out.o0 = uint4(9u)"));
+        assert!(translate(&pixel(version, &[])).is_err());
+        assert!(translate(&pixel(version, &[0x01000012, 0x0100003e])).is_err());
+    }
+    assert!(translate(&pixel(0x51, &otherwise)).is_err());
+    Ok(())
+}
+
+#[test]
+fn depth_and_coverage_require_independent_writes_on_each_exit() -> Result<()> {
+    let output = |name: &'static str, component_type| SignatureElement {
+        semantic_name: name.into(),
+        semantic_index: 0,
+        system_value: 0,
+        component_type,
+        register: u32::MAX,
+        mask: 1,
+        rw_mask: 14,
+        stream: None,
+        min_precision: None,
+    };
+    let pixel = |body: &[u32]| {
+        dxbc::build_dxbc(&[
+            write_signature(*b"ISGN", &[]),
+            write_signature(*b"OSGN", &[output("SV_Coverage", 1), output("SV_Depth", 3)]),
+            instructions(0x50, body),
+        ])
+    };
+    let declare = &[0x02000065, 0xf000, 0x02000065, 0xc001][..];
+    let coverage = &[0x04000036, 0xf001, 0x4001, 5][..];
+    let depth = &[0x04000036, 0xc001, 0x4001, 0][..];
+    let msl = translate(&pixel(&[declare, coverage, depth].concat()))?.msl;
+    assert!(msl.contains("out.coverage = 5u") && msl.contains("out.depth = "));
+    for (first, last) in [(coverage, depth), (depth, coverage)] {
+        let branch = &[0x0304001f, 0x4001, 1][..];
+        let incomplete = [declare, first, branch, last, &[0x01000015]].concat();
+        assert!(translate(&pixel(&incomplete)).is_err());
+        assert!(
+            translate(&pixel(
+                &[declare, first, &[0x0304003f, 0x4001, 1], last].concat()
+            ))
+            .is_err()
+        );
+    }
+    assert!(translate(&pixel(&[&declare[2..], coverage, depth].concat())).is_err());
+    Ok(())
+}
+
+#[test]
+fn resource_extensions_must_match_declared_dimension_and_type() -> Result<()> {
+    let mut query = [
+        0x04004058, 0x107001, 5, 0x5555, 0x8900003d, 0x80000202, 0x155543, 0x1000f2, 0, 0x4001, 0,
+        0x107e46, 5,
+    ];
+    let check = |query: &[u32]| translate(&shader(&[DECL, query].concat()));
+    assert!(check(&query)?.msl.contains("t5.get_array_size()"));
+    query[5] = 0x800000c2;
+    assert!(check(&query).is_err());
+    query[5] = 0x80000202;
+    query[6] = 0x111103;
+    assert!(check(&query).is_err());
+    Ok(())
+}
+
+#[test]
+fn switch_arms_read_the_original_selector_and_merge_their_results() -> Result<()> {
+    let selector = [0x04000036, 0x100012, 0, 0x2000a, 0x0300004c, 0x10000a, 0]; // r0.x = tid.x, switch r0.x
+    let mut body = [
+        0x03000006, 0x4001, 0, // case 0
+        0x05000036, 0x100012, 0, 0x4001, 2, 0x01000002, 0x03000006, 0x4001, 2, // case 2
+        0x05000036, 0x100012, 0, 0x4001, 3, 0x01000002, 0x0100000a, // default
+        0x05000036, 0x100012, 0, 0x4001, 4, 0x01000002, 0x01000017, // endswitch
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 0,
+    ];
+    let emit = |code: &[u32]| translate(&shader(&[DECL, &selector, code].concat()));
+    let msl = emit(&body)?.msl;
+    assert!(msl.contains("if (tid.x == 0u)") && msl.contains("if (tid.x == 2u)"));
+    assert!(msl.contains(" = 4u;") && msl.contains("as_type<float>(m"));
+    assert!(emit(&body[..25]).is_err()); // missing endswitch
+    body[11] = 0;
+    assert!(emit(&body).is_err()); // duplicate label
+    body[11] = 2;
+    body[8] = 0x0100003a; // nop instead of break
+    assert!(emit(&body).is_err());
+    Ok(())
+}
+
+#[test]
+fn loop_preserves_iteration_state_and_rejects_unbalanced_edges() -> Result<()> {
+    let init = [0x05000036, 0x100012, 0, 0x4001, 0];
+    let body = [
+        0x01000030, // loop
+        0x07000020, 0x100022, 0, 0x10000a, 0, 0x4001, 4, 0x0304001f, 0x10001a, 0, 0x01000002,
+        0x01000015, // conditional break
+        0x0700001e, 0x100012, 0, 0x10000a, 0, 0x4001, 1,          // iadd r0.x, r0.x, 1
+        0x01000016, // endloop
+    ];
+    let store = [0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 0];
+    let valid = translate(&shader(&[DECL, &init, &body, &store].concat()))?;
+    assert!(valid.msl.contains("h0 + 1u"));
+    assert!(valid.msl.contains("float4(as_type<float>(m0))"));
+    assert!(translate(&shader(&[DECL, &init, &body[1..]].concat())).is_err());
+    assert!(translate(&shader(&[DECL, &init, &body[..body.len() - 1]].concat())).is_err());
+    assert!(translate(&shader(&[DECL, &[0x01000030, 0x01000016]].concat())).is_err());
+    Ok(())
+}
+
+#[test]
+fn scalar_atomic_indices_do_not_discard_explicit_offsets() -> Result<()> {
+    let resource = [0x0400009e, 0x11e000, 0, 4];
+    let emit = |code: &[u32]| translate(&shader(&[DECL, &resource, code].concat()));
+    let scalar = emit(&[
+        0x04000036, 0x100012, 0, 0x2000a, 0x070000ad, 0x11e000, 0, 0x100006, 0, 0x4001, 1,
+    ])?;
+    assert!(scalar.msl.contains("&u0[tid.x]"));
+    let pair = emit(&[0x060000ad, 0x11e000, 0, 0x20246, 0x4001, 1])?;
+    assert!(pair.msl.contains("tid.y < 4u") && pair.msl.contains("(tid.y & 3u) == 0u"));
+    Ok(())
+}
+
+#[test]
+fn barriers_require_uniform_entry_exit_and_back_edges() -> Result<()> {
+    let emit = |code: &[u32]| translate(&shader(&[DECL, code].concat()));
+    let sync = 0x010048be; // sync_uglobal_t
+    let mut code = [
+        0x05000036, 0x100012, 0, 0x4001, 0, 0x01000030, 0x07000020, 0x100022, 0, 0x10000a, 0,
+        0x4001, 4, 0x03040003, 0x10001a, 0, sync, 0x0700001e, 0x100012, 0, 0x10000a, 0, 0x4001, 1,
+        0x01000016,
+    ];
+    assert!(
+        emit(&code)?
+            .msl
+            .contains("threadgroup_barrier(mem_flags::mem_device")
+    );
+    // The limit or the increment can depend on the thread ID.
+    for (op, src) in [(6, 11), (17, 22)] {
+        code[op] -= 1 << 24;
+        let variant = [&code[..src], &[0x2000a], &code[src + 2..]].concat();
+        assert!(emit(&variant).is_err());
+        code[op] += 1 << 24;
+    }
+    let divergent = &[0x0204001f, 0x2000a][..];
+    assert!(emit(&[divergent, &[sync, 0x01000015]].concat()).is_err());
+    assert!(emit(&[divergent, &[0x0100003e, 0x01000015, sync]].concat()).is_err());
+    assert!(emit(&[0x010040be]).is_err()); // memory fence without execution synchronization
+    Ok(())
+}
+
+#[test]
+fn loop_test_reads_the_updated_counter_and_preserves_a_carried_predicate() -> Result<()> {
+    let init = [0x05000036, 0x100012, 0, 0x4001, 0]; // mov r0.x, 0
+    let mut body = [
+        0x01000030, 0x07000020, 0x100022, 0, 0x10000a, 0, 0x4001, 4, // ieq r0.y, r0.x, 4
+        0x03040003, 0x10001a, 0, // breakc_nz r0.y
+        0x0700001e, 0x100012, 0, 0x10000a, 0, 0x4001, 1, // iadd r0.x, r0.x, 1
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100556, 0,          // store r0.y
+        0x01000007, // continue
+        0x01000016,
+    ];
+    let emit = |code: &[u32]| translate(&shader(&[DECL, &init, code].concat()));
+    let msl = emit(&body)?.msl;
+    assert!(msl.contains("while (!(m0 == 4u))"));
+    assert!(msl.contains("float4(0.0f)") && msl.contains("continue;"));
+    body[8] = 0x03000003; // breakc_z, exit before the first iteration
+    let msl = emit(&body)?.msl;
+    assert!(msl.contains("while (m0 == 4u)"));
+    assert!(msl.contains("as_type<float>(0xffffffffu)"));
+    let flag = [0x05000036, 0x100022, 0, 0x4001, 7];
+    let msl = emit(&[&flag[..], &body, &body[18..24]].concat())?.msl;
+    assert!(msl.contains("while (true)") && msl.contains("float4(as_type<float>(m1))"));
+    body[9] = 0x10000a; // break uses the counter, not the comparison
+    assert!(emit(&body)?.msl.contains("while (true)"));
+    Ok(())
+}
+
+#[test]
+fn reuses_pure_expressions_only_in_scope() -> Result<()> {
+    // and r0.x, vThreadID.x, 3
+    let mask = [0x06000001, 0x100012, 0, 0x20006, 0x4001, 3];
+    let begin = [0x0304001f, 0x4001, 1]; // if_nz l(1)
+    let end = [0x01000015];
+    let code = shader(&[DECL, &mask, &mask, &begin, &mask, &end, &mask].concat());
+    let result = translate(&code)?;
+    assert_eq!(result.msl.matches("tid.x & 3u").count(), 2);
+    Ok(())
+}
+
+#[test]
+fn branch_merge_preserves_only_live_lanes() -> Result<()> {
+    // Both arms write all lanes. Only .z crosses the join into the store.
+    let branch = [
+        0x0304001f, 0x4001, 1, 0x05000036, 0x1000f2, 0, 0x4001, 42, 0x01000012, 0x05000036,
+        0x1000f2, 0, 0x4001, 19, 0x01000015, 0x060000a4, 0x11e0f2, 3, 0x20246, 0x100aa6, 0,
+    ];
+    let result = translate(&shader(&[DECL, &branch].concat()))?;
+    assert_eq!(result.msl.matches("uint m").count(), 1);
+    assert!(result.msl.contains("m0 = 42u;"));
+    assert!(result.msl.contains("m0 = 19u;"));
+    assert!(result.msl.contains("float4(as_type<float>(m0))"));
+    Ok(())
+}
+
+#[test]
+fn rejects_aliasing_chunk_table_entries() {
+    let payload = WritableChunk {
+        fourcc: *b"STAT",
+        data: vec![0; 4],
+    };
+    let mut code = dxbc::build_dxbc(&[
+        payload,
+        WritableChunk {
+            fourcc: *b"SHDR",
+            data: shader(DECL)[44..].to_vec(),
+        },
+    ]);
+    assert!(translate(&code).is_ok());
+    // The chunk table is not required to be in file order.
+    code[32..40].rotate_left(4);
+    assert!(translate(&code).is_ok());
+    for offset in [0, 36, 44, code.len() as u32 - 7, u32::MAX] {
+        let mut bad = code.clone();
+        bad[32..36].copy_from_slice(&offset.to_le_bytes());
+        assert!(translate(&bad).is_err());
+    }
+    let mut bad = code.clone();
+    bad[44..48].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(translate(&bad).is_err());
+    code.copy_within(36..40, 32);
+    let fail = translate(&code).err().map(|e| e.to_string());
+    assert_eq!(fail.as_deref(), Some("overlapping DXBC chunks"));
+}
+
+#[test]
+fn signed_integer_clamp_preserves_the_sign_bit() -> Result<()> {
+    let clamp = [
+        0x06000024,
+        0x100012,
+        0,
+        0x20006,
+        0x4001,
+        u32::MAX, // imax r0.x, tid.x, -1
+        0x07000025,
+        0x100012,
+        0,
+        0x10000a,
+        0,
+        0x4001,
+        16, // imin r0.x, r0.x, 16
+        0x060000a4,
+        0x11e0f2,
+        3,
+        0x20246,
+        0x100006,
+        0,
+    ];
+    let out = translate(&shader(&[DECL, &clamp].concat()))?;
+    assert!(
+        out.msl
+            .contains("max(as_type<int>(tid.x), as_type<int>(0xffffffffu))")
+    );
+    assert!(out.msl.contains("min(v4, as_type<int>(0x00000010u))"));
+    Ok(())
+}
+
+#[test]
+fn resinfo_converts_the_whole_dimension_vector() -> Result<()> {
+    let mut query = [
+        0x04004058, 0x107001, 5, 0x5555, // dcl_resource_texture2darray t5
+        0x0700003d, 0x1000f2, 0, 0x4001, 0, 0x107e46, 5, // resinfo r0, 0, t5
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100e46, 0,
+    ];
+    let program = translate(&shader(&[DECL, &query].concat()))?;
+    assert!(
+        program
+            .msl
+            .contains("float4(uint4(0u < t5.get_num_mip_levels()")
+    );
+    query[4] |= 2 << 11;
+    let integer = translate(&shader(&[DECL, &query].concat()))?;
+    assert!(integer.msl.contains("const uint4 v5 = uint4("));
+    Ok(())
+}
+
+#[test]
+fn masked_dot_reads_xyz_even_when_writing_w() -> Result<()> {
+    let dot = [
+        0x0d000010,
+        0x100082,
+        0,
+        0x4002,
+        1f32.to_bits(),
+        2f32.to_bits(),
+        3f32.to_bits(),
+        4f32.to_bits(),
+        0x4002,
+        5f32.to_bits(),
+        6f32.to_bits(),
+        7f32.to_bits(),
+        8f32.to_bits(),
+        0x060000a4,
+        0x11e0f2,
+        3,
+        0x20246,
+        0x100ff6,
+        0,
+    ];
+    let result = translate(&shader(&[DECL, &dot].concat()))?;
+    assert!(
+        result
+            .msl
+            .contains("dot(float3(1.0f, 2.0f, 3.0f), float3(5.0f, 6.0f, 7.0f))")
+    );
+    Ok(())
+}

@@ -1,0 +1,108 @@
+//! Pinned Unity editor preview passes. Check the user-selectable modes and
+//! depth as well as color, including adjacent rays that exit on different steps.
+use super::*;
+
+pub(super) fn mesh(mode: u32) -> Value {
+    let (object, frame) = transforms();
+    let mut params = [0u32; 16];
+    params[9] = 7; // select the last UV channel
+    params[10] = mode;
+    params[12..14].fill(1f32.to_bits());
+    let mut attrs = vec![vec![0u32; 12]; 8];
+    attrs[7] = [-1f32, -1., 0., 1., 3., -1., 0., 1., -1., 3., 0., 1.]
+        .map(f32::to_bits)
+        .to_vec();
+    let vertex = [0.25f32, 0.5, 0.75, 1.];
+    for v in [[0., 0., 1., 0.], [1., 0., 0., 0.], vertex] {
+        attrs.push(v.map(f32::to_bits).repeat(3));
+    }
+    let color = match mode {
+        0 => [1., 0.9, 0.6, 1.],
+        1 => vertex,
+        2 => [1., 0.5, 0.5, 1.],
+        3 => [0.5, 0.5, 1., 1.],
+        4 => [0.518, 0.54, 0.588, 1.],
+        _ => unreachable!(),
+    };
+    json!({"buffers":[params,object,frame],"color":params,"attributes":attrs,
+        "input":vec![1f32.to_bits();256],"expected":color.map(f32::to_bits).repeat(64)})
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Volume {
+    Slices,
+    Sdf,
+    Stepped,
+    Mixed,
+    Long,
+    Far,
+    Hit,
+    Miss,
+}
+
+pub(super) fn volume(mode: Volume, side: usize) -> Value {
+    let sdf = mode != Volume::Slices;
+    let (object, mut frame) = transforms();
+    // Project every hit to z=1/4. Misses explicitly return zero depth.
+    frame[78] = 0;
+    frame[82] = 0.25f32.to_bits();
+    let mut view = vec![0u32; 36];
+    view[18] = (-2f32).to_bits();
+    let mut params = [0f32; 32];
+    params[12..15].fill(2.);
+    params[16..19].copy_from_slice(&[0.5, 0.5, 0.375]);
+    let ramp = [0.1f32, 0.1, 0.1, 1.];
+    let slice = [0.25f32, 0.5, 0.75, 1.];
+    let mut colors = ramp.map(f32::to_bits).to_vec();
+    if mode == Volume::Stepped {
+        // Isolate the Z normal so the ramp distinguishes early and late hits exactly.
+        frame[52] = 0;
+        colors.extend(slice.map(f32::to_bits).repeat(3));
+    }
+    let mut field = Vec::new();
+    if sdf {
+        params[24] = 1.;
+        params[28] = 0.25;
+        params[29] = 1.;
+        // The near plane is one third of the way from the camera to the
+        // interpolated position. A step of 8 exits the box, a zero step hits.
+        for i in 0..32 * 4 * 4 {
+            let (x, z) = (i % 32, i / (32 * 4));
+            let d: f32 = match mode {
+                Volume::Sdf | Volume::Stepped | Volume::Mixed if z == 0 && x < 15 => 0.,
+                Volume::Stepped | Volume::Long if z == 2 && x < 16 => 0.,
+                Volume::Mixed if z == 1 && x < 16 => 0.,
+                Volume::Far if z == 3 => 0.,
+                Volume::Hit if z == 0 => 0.,
+                Volume::Stepped | Volume::Mixed => 1.,
+                Volume::Long | Volume::Far => 0.25,
+                _ => 32.,
+            };
+            field.extend([d.to_bits(), 0, 0, 0]);
+        }
+    } else {
+        params[21..23].fill(8.); // only the Z slice intersects the volume
+        field = slice.map(f32::to_bits).repeat(32 * 4 * 4);
+    }
+    let mut depth = Vec::new();
+    let mut expected = Vec::new();
+    for i in 0..side * side {
+        let x = i % side;
+        let color = match mode {
+            Volume::Slices => slice,
+            Volume::Hit | Volume::Far => ramp,
+            Volume::Sdf | Volume::Stepped if (2 * x + 1) * 16 < side * 13 => ramp,
+            Volume::Stepped if x < side / 2 => slice,
+            Volume::Mixed | Volume::Long if x < side / 2 => ramp,
+            _ => [0.; 4],
+        };
+        depth.push(if color[3] == 1. { 0.25f32.to_bits() } else { 0 });
+        expected.extend(color.map(f32::to_bits));
+    }
+    let params = params.map(f32::to_bits);
+    json!({"side":side,"buffers":[params,object,frame],
+        "fragmentBuffers":{"0":params,"1":view,"2":object,"3":frame},
+        "textures":{"0":{"size":[colors.len()/4,1,1],"channels":4,"data":colors},
+            "1":{"size":[32,4,4],"volume":true,"channels":4,"data":field}},
+        "samplers":if sdf {2} else {4},"expected":expected,"depth":depth})
+}

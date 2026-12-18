@@ -1,0 +1,323 @@
+# Rust HLSLcc and the shader source library
+
+Use the same inputs to measure four things independently.
+
+* **Coverage** tracks HLSL frontend errors, Rust translation errors, Metal compilation
+  and vertex/fragment linking.
+* **Correctness** checks offscreen GPU results against CPU expectations for a small
+  set of real shaders and targeted fixtures.
+* **Translation cost** measures the Rust compiler on a fixed set of bytecode in memory.
+* **GPU time** compares the generated shaders on matching, verified draw and dispatch workloads.
+
+The [M5 Pro results](RESULTS.md) give the coverage, per-workload timings and
+limitations of the reference run.
+
+### Where Apple's converter fits
+
+The two tools reach Metal from different bytecode generations.
+
+| Backend | Input | Output | Resource binding |
+| --- | --- | --- | --- |
+| [Rust HLSLcc](../crates/hlslcc/) | SM4/5 DXBC with a `SHDR` or `SHEX` chunk | MSL source and stage metadata | Explicit Metal buffer, texture and sampler slots |
+| [Apple Metal shader converter](https://developer.apple.com/metal/shader-converter/) | Shader Model 6 DXIL | Metal IR in a `.metallib` | [Top-level argument buffer](https://developer.apple.com/videos/play/wwdc2023/10124/?time=990) |
+
+Our [probe](../graphics/tests/shader_readback.m) compiles MSL with
+`newLibraryWithSource`. The FXC sweep has 1,290 `SHEX` programs and zero
+DXIL chunks. For an Apple comparison starting with HLSL, use DXC for an
+SM6 version of each entry point. Match resource layouts, floating-point
+options and output checks before timing. That experiment compares two
+source-to-GPU pipelines. The Rust/C++ experiment holds the DXBC fixed.
+
+## Get started
+
+Run the commands below from the [compiler workspace](../) on Apple silicon.
+The [Rust DXBC compiler](../crates/hlslcc/) builds and tests without a Unity
+installation, the shader archives, a GPU or the C++ worker.
+
+```sh
+cargo test --locked -p hlslcc -p shader-library
+make shaders
+target/release/shader-library --offline
+```
+
+## What gets downloaded
+
+[sources.json](sources.json) pins URLs, SHA-256 digests, archive members and
+license paths. The first run downloads about 235 MiB. macOS `tar` extracts
+only the selected shader files and license notices. Generated files stay in
+`.build/shader-library/` outside Git. Keep the upstream license terms with
+the sources, especially the Unity Companion License for Post Processing.
+
+| Source | Files | ShaderLab files | Kernel declarations | Notice under `library/` |
+| --- | ---: | ---: | ---: | --- |
+| [Unity 2022.3.7f1](https://unity.com/releases/editor/whats-new/2022.3.7f1) | 352 | 285 | 38 | `builtin/license.txt` |
+| [Post Processing 3.0.1](https://download.packages.unity.com/com.unity.postprocessing/-/com.unity.postprocessing-3.0.1.tgz) | 65 | 27 | 35 | `Packages/com.unity.postprocessing/LICENSE.md` |
+| [Crest 4.23.0](https://github.com/wave-harmonic/crest/tree/db0658ff0b2e93e4a9e28cc2867509658b0ecc00) | 98 | 56 | 32 | `Assets/Crest/Crest/LICENSE` |
+
+The 515 files include 368 ShaderLab files, 29 compute files and 118 includes.
+`library/index.json` records source hashes, block locations, pragmas and 901
+resolved include references. The index retains conditional source and distinct
+kernel definitions, including multiple configurations of the same FFT entry.
+Every run verifies `archives/` and compares the extracted tree to the pinned
+inputs. Local changes cause an error. Choose another `--cache DIR` to keep them.
+`--offline` requires all three archives.
+
+## Compile and verify
+
+The default harness uses Apple Clang and [vkd3d 1.19](https://dl.winehq.org/vkd3d/source/)
+to produce D3D11 Shader Model 5.0 bytecode. Supply `vkd3d-compiler` on PATH
+or set `VKD3D_COMPILER` to its absolute path. See the local build below.
+The Rust compiler itself begins at DXBC. DXIL and SPIR-V are different formats.
+
+```sh
+export VKD3D_COMPILER="$PWD/.build/vkd3d-1.19/vkd3d-compiler"  # for the local build
+target/release/shader-library --offline --compile .build/my-cases
+target/release/hlslcc .build/my-cases/Copy-fragment.dxbc
+make test-shaders
+make test-bytecode
+```
+
+`--compile` requires all 29 regression stages to translate. Each output
+directory must be new. A successful run saves the preprocessed HLSL, the
+DXBC, the generated Metal and a `cases.json` manifest with digests, bindings
+and stage information. `make test-shaders` uses the default offline cache,
+builds the Metal adapter and runs 18 compute dispatches and eight draws with
+Metal API and shader validation enabled. It checks every output word, including
+untouched storage, depth and array slices. The [CPU expectations](src/gpu.rs)
+include zero-phase Gerstner waves and binary32 division with signed inputs,
+a zero divisor, and cases where a reciprocal multiply loses a bit.
+
+`make test-bytecode` separately reads the pinned vkd3d 1.19
+`tests/d3d12.c` from the local source tree below. It checks the file hash,
+extracts independent SM4 and SM5 bytecode, checks each accepted program
+on Metal and runs 27 GPU readbacks. No HLSL frontend runs in this test.
+
+### Proton conformance tests
+
+Run `make test-proton` independently on an Apple GPU with sparse texture
+and 4× MSAA support. The first run downloads a
+[pinned vkd3d-proton archive](https://github.com/HansKristian-Work/vkd3d-proton/tree/b5cecb26d2854208bb63d221357095168710c516/tests)
+to `.build/proton/` and checks its SHA-256. The
+[test](src/gpu/bytecode.rs) extracts the tests directory to temporary
+storage and deduplicates precompiled SM4.0, SM4.1 and SM5.0 vertex and
+pixel shaders and SM5.0 compute shaders. It checks all accepted shaders
+with Metal, links three stage pairs and runs 16 GPU readbacks. These
+include partial sparse mappings, individual samples, early returns,
+short buffer views, switches and mixed-type varyings. This target needs
+neither a Unity installation nor Wine, FXC, Vulkan or Proton at runtime.
+It uses the Rust translator alone. See the [independent comparison](RESULTS.md#valve-proton-and-vkd3d-proton)
+for the separate C++ and SPIR-V experiments.
+
+## Survey and compare
+
+```sh
+make tools
+tools="$PWD/target/release"
+"$tools/shader-library" --offline --survey .build/my-survey --compare
+"$tools/shader-library" --bench .build/my-survey
+```
+
+The survey attempts 523 explicit vertex/fragment pairs and 105 kernel
+declarations. It retains failures so the denominator stays visible. Each
+successful translation has an MSL file under the case ID. `msl/sources.json`
+deduplicates programs by digest. `link-requests.json` contains only complete
+vertex/fragment pairs without a geometry stage. The linker builds synthetic
+Metal pipelines using the declared attributes and targets.
+
+Omit `--compare` for a Rust-only survey without a GPU or `make tools`.
+With `--compare`, the harness also sends each distinct DXBC input to the
+bundled C++ worker in a subprocess. It applies the worker's standard flags,
+without Unity asset repair, relocation or inline samplers. The same Metal
+checker compiles both outputs and the linker builds both sets of pipelines.
+Vertex attribute slots follow each backend's independent remapping.
+The harness checks that common color targets have the same slots and widths.
+Scalar, two-channel and four-channel float outputs use R16Float, RG16Float and
+RGBA16Float attachments respectively. A worker failure is recorded per input and
+the survey continues. `comparison.json` groups successes by both distinct
+DXBC, source-stage jobs and complete graphics pairs. Inspect `compile.jsonl`
+and `links.jsonl` in the output directory and its `reference/` subdirectory
+for Rust and C++ diagnostics respectively. Comparison mode records
+backend failures in the report, so check the counts even on a successful run.
+
+Add `--variants` to a survey to retain the base jobs and probe keyword choices
+one group at a time. The sweep handles explicit `shader_feature` and
+`multi_compile` choices, their local and stage-specific forms, fog and
+instancing. A group with no off option retains its first required choice when
+another group changes. Both stages get a case ID for linking. The manifest
+marks the extra jobs with `variant: true` and records each stage's defines.
+Some variants produce identical bytecode. Use distinct DXBC counts to measure
+how much additional compiler work the sweep covers.
+
+```sh
+"$tools/shader-library" --offline --survey .build/my-variants --variants
+jq '.counts' .build/my-survey/cases.json
+jq '.jobs, .distinct_dxbc, .linked_pairs' .build/my-survey/comparison.json
+jq -r '.cases[] | select(.status != "translated") | [.path,.entry,.error] | @tsv' .build/my-survey/cases.json
+```
+
+`--bench` checks the saved DXBC digests and warms up once. It reports newly
+supported cases separately so the timed set stays fixed. It times eleven
+single-threaded runs over the same distinct, previously successful inputs
+and prints the median, emitted source bytes and number of changed MSL
+digests. A formerly successful translation that now fails stops the run.
+Use the same survey directory to compare two release builds. The timed
+region excludes disk access, preprocessing, Metal compilation and GPU execution.
+Neither MSL byte count nor compilation success establishes rendering speed.
+
+## FXC and replay
+
+The optional Microsoft frontend uses a local x64 Windows SDK
+10.0.26100.3916 install under Wine. Supply the directory containing
+`fxc.exe` and `d3dcompiler_47.dll`. The [frontend](src/cases.rs) verifies
+both binaries by SHA-256 and invokes FXC with `/O3 /Gec`. The repository
+doesn't distribute either file. Use the SDK under its
+[license terms](https://aka.ms/WinSDKLicenseURL).
+
+For example, with an existing isolated CrossOver bottle and the two files
+under `.build/fxc-sdk/`, run the following from the compiler workspace.
+
+```sh
+make tools shaders
+export WINE="/Applications/CrossOver.app/Contents/SharedSupport/CrossOver/bin/wine"
+export CX_BOTTLE="$PWD/.build/FXC-test"
+target/release/shader-library --offline --variants --fxc .build/fxc-sdk \
+  --survey .build/shader-library/fxc --compare
+```
+
+Once a survey exists, reuse the exact input bytes. Replay checks the source
+index, job metadata and saved input digests. It retains frontend failures.
+Use the same variant setting as the original survey to reproduce its workload.
+Choose a fresh output directory for each run. These commands only need the
+cached archives and survey, the local toolchain and Metal.
+
+```sh
+make tools shaders
+target/release/shader-library --offline --variants \
+  --replay .build/shader-library/fxc --survey .build/new-run --compare
+target/release/shader-library --bench .build/new-run
+make test-fxc FXC_SURVEY=.build/new-run
+make bench-fxc FXC_SURVEY=.build/new-run
+```
+
+`FXC_SURVEY` defaults to `.build/shader-library/fxc`. The FXC readbacks
+need the variant sweep for Crest's keyword-specific underwater shaders.
+The tests translate verified bytecode with the current builds. They do
+not reuse the saved Metal text.
+
+## Run on a GPU
+
+`make test-fxc` checks 57 cases on the device. Alongside the 15 timing
+workloads it covers preview, shadow and underwater paths, both FFT directions
+from 8 to 512 points, histogram and waveform atomics. It also checks partial
+volumes with untouched padding, a single-channel volume boundary, varying
+wave phases with an out-of-view record, foveation ring boundaries and
+zero scale, and neighboring rays that return different colors after
+different numbers of steps. Every output word
+must match the CPU expectation.
+The probe enables Metal API and shader validation. If instrumentation
+exceeds the hardware threadgroup limit, it reports the capacity failure and
+retries with API validation alone. A readback mismatch always fails the test.
+
+`make bench-fxc` runs eight compute workloads and seven graphics passes.
+It prints the geometric mean of the paired Rust/C++ time ratios for the
+14 workloads excluding the selection outline when all 14 match. The
+outline still gets its own timing and correctness check.
+`make bench-shaders` runs the two vkd3d foveation kernels separately.
+A Rust mismatch fails the run. A C++ mismatch is reported and excluded from
+timing. Every timed shader must match the CPU result on its full workload.
+Use an idle GPU and repeat the run. Each `GPU_RESULT` line contains raw
+microseconds per dispatch or render pass, device, batch size, shader hashes
+and a digest of the fixture. The [measurement procedure](RESULTS.md)
+explains the block order and timing boundaries.
+
+## Scope of the inputs
+
+The [source preparation](src/cases.rs) uses one desktop configuration per
+program, with D3D11, gamma color, BRDF1, box projection and legacy `half`
+types promoted to float. CG programs receive the built-in support, variable
+and shader utility headers. The harness applies stage, selected LightMode and
+per-kernel defines. It does not expand the keyword matrix, generate surface
+shaders, interpret render states or enforce renderer restrictions. This is
+a reproducible compiler workload. Actual Unity player variants and driver
+performance need separate measurements.
+
+The two base-stage errors on the FXC sweep come from the Crest example
+`Masked.shader`. Its shadow pass expects one of `_MASK_NONE`,
+`_MASK_MASKED` or `_MASK_FILL`. The no-keyword probe calls an undeclared
+`Clip` function. All three keyword cases compile. The no-keyword probes
+remain in the frontend count so the same 2,617 jobs can be replayed.
+
+## Calling the Rust compiler
+
+`hlslcc::translate(&bytes)` returns a `Shader`. The `hlslcc FILE.dxbc` command
+prints the same metadata and MSL as JSON. It supports a subset of SM4.0,
+SM4.1 and SM5.0 vertex and pixel shaders and `cs_5_0`. Unsupported
+instructions, undefined reads and malformed containers can produce errors.
+There is no fallback to C++. The experimental
+binding contract is independent of the Unity player ABI.
+
+* Use `computeMain` and the reported threadgroup size for compute, or
+  `xlatMtlMain` for graphics. The hardware checks target MSL 2.3.
+* Bind `bN` at Metal buffer N using the original 16-byte DXBC register rows.
+  `constants` reports minimum byte lengths. Use `bindings` for all resources.
+  Texture, sampler and buffer indices are separate namespaces. Depth samplers
+  need a compare function supplied by the caller.
+* For structured views, `strides` maps each D3D register to bytes per record.
+  Buffer slots 14 through 28 hold the views. When `sizes` appears in the
+  binding map, bind 29 unsigned 32-bit view lengths at buffer 29. Index the
+  array by Metal buffer slot. Lengths are bytes and must fit the backing
+  allocations. Slot 30 remains available for vertex data.
+* Vertex attributes, varyings and color targets follow D3D register packing.
+  Bind the reported types and slots in `attributes` and `targets`. The linker
+  assumes matching varying registers across the two stages.
+* For a partially assigned graphics temporary in a draw-wide conditional
+  with no default, the compiler uses zero on the unspecified path. Unused
+  vertex varyings can similarly retain their zero initializer. Position,
+  layer, depth and fragment outputs still require definite writes.
+* In divergent fragment flow, the compiler can move immutable coordinate
+  dependencies before a branch and pass explicit gradients to the sample.
+  It can also evaluate derivatives of stage inputs before an early return.
+  A read-only terminal branch can instead run across a quad. In a masked
+  loop each lane retains its own exit state. Unsupported control flow still
+  returns a diagnostic.
+* Metal supplies one for an absent alpha channel on an out-of-bounds
+  read. DXBC loads require zero there. The compiler corrects alpha when
+  the load consumes it, while RGB can use the native Metal behavior.
+  See the [Metal Shading Language Specification, section 6.13](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=239).
+* Supported 2D texture feedback instructions use Metal sparse reads,
+  samples or gathers. Bind a sparse texture with the intended tile
+  mappings. The status consumed by `CheckAccessFullyMapped` comes from
+  residency, including when a mapped tile contains black texels.
+* Keep fast math disabled as in the readback tests. The
+  [division checks](RESULTS.md#binary32-rounding) assume round-to-nearest,
+  ties-to-even and correctly rounded reciprocal and fused multiply-add.
+
+## Local frontend build
+
+For a local macOS build, use a recent GNU Bison, Flex, pkg-config, the
+SPIR-V headers and the Xcode SDK. The example uses Homebrew paths for
+Bison and the installed SPIR-V headers. Start in a fresh build directory.
+The executable needs no Vulkan device or Windows runtime.
+
+```sh
+mkdir -p .build
+(
+  set -eu
+  cd .build
+  curl -fL https://dl.winehq.org/vkd3d/source/vkd3d-1.19.tar.xz -o vkd3d-1.19.tar.xz
+  curl -fL https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/refs/tags/v1.3.290 -o vulkan-headers.tar.gz
+  shasum -a 256 -c <<'HASHES'
+034613605baab8ba84674f8d272cf22b5e86bc6bc03fc5728ef9bce07308baa6  vkd3d-1.19.tar.xz
+f38a653bf93cab7a2a229a53d2d53b1cba9a2819e4c0a7de13c54085bde9bcf5  vulkan-headers.tar.gz
+HASHES
+  tar xf vkd3d-1.19.tar.xz
+  tar xf vulkan-headers.tar.gz
+  cd vkd3d-1.19
+  ./configure --disable-tests --without-ncurses --disable-shared \
+    SONAME_LIBVULKAN=libvulkan.1.dylib BISON="$(brew --prefix bison)/bin/bison" \
+    CPPFLAGS="-I$PWD/../Vulkan-Headers-1.3.290/include -I$(brew --prefix)/include"
+  make include/private/vkd3d_version.h
+  make -j4 vkd3d-compiler
+  ./vkd3d-compiler --version
+)
+```

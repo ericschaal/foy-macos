@@ -21,6 +21,16 @@ In a Git checkout, `make source` exports this committed directory to
 directory and run the same commands there. For offline builds, prepopulate
 Cargo's registry cache and set `CARGO_NET_OFFLINE=true`.
 
+## Rust HLSLcc and shader library
+
+The [experimental Rust compiler](crates/hlslcc/) translates SM4/5 graphics and
+SM5 compute DXBC to Metal. Run `make shaders` to build it and fetch the pinned
+Unity built-ins, Post Processing and Crest sources. The [shader library guide](shaders/)
+covers FXC and vkd3d surveys, replay, GPU readback and paired Metal timings
+against the C++ worker. See the [M5 Pro results](shaders/RESULTS.md).
+These commands are independent of project conversion.
+`unity-mac` continues to use the bundled `unity-hlslcc` worker.
+
 ## Inspect and translate a project
 
 Use a Windows x64 Unity 2022.3 Mono player with loose serialized assets
