@@ -71,6 +71,16 @@ pub(in crate::metal) enum Header {
 #[derive(Clone)]
 pub(in crate::metal) enum Flow {
     If(Predicate, Block, Option<Block>),
+    Blend {
+        id: u32,
+        base: Box<[Lane]>,
+        endpoint: Box<[Lane]>,
+        body: Block,
+    },
+    Set {
+        id: u32,
+        rhs: Expression,
+    },
     Loop(Header, Block),
     Tail {
         skip: Predicate,
@@ -129,6 +139,33 @@ impl Flow {
     pub(super) fn render(&self, out: &mut String, indent: usize) -> Result<()> {
         use crate::values::operand;
         match self {
+            Self::Blend {
+                id,
+                base,
+                endpoint,
+                body,
+            } => {
+                writeln!(
+                    out,
+                    "{} v{id} = {};",
+                    Float.vector(base.len()),
+                    operand(base, Float)
+                )?;
+                writeln!(
+                    out,
+                    "{:indent$}if (quad_any(any({} != {}))) {{",
+                    "",
+                    operand(base, Uint),
+                    operand(endpoint, Uint)
+                )?;
+                body.render_at(out, indent + 4)?;
+                write!(out, "{:indent$}}}", "")?;
+            }
+            Self::Set { id, rhs } => {
+                write!(out, "v{id} = ")?;
+                rhs.render(out)?;
+                out.push(';');
+            }
             Self::If(condition, yes, no) => {
                 writeln!(out, "if ({condition}) {{")?;
                 yes.render_at(out, indent + 4)?;

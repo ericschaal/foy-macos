@@ -49,6 +49,11 @@ impl Predicate {
 impl Flow {
     fn visit_inputs(&self, mut visit: impl FnMut(&[Lane])) {
         match self {
+            Self::Blend { base, endpoint, .. } => {
+                visit(base);
+                visit(endpoint);
+            }
+            Self::Set { rhs, .. } => rhs.visit_inputs(visit),
             Self::If(test, ..)
             | Self::Hit { test, .. }
             | Self::Discard { test, .. }

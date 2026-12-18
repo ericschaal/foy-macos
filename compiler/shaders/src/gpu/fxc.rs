@@ -163,6 +163,11 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
         let mut ramp = preview::mip_ramp(false);
         draw("Preview3DSDF-L28", &mut ramp)?;
         verify("Preview3DSDF mip ramp", &ramp)?;
+        for mixed in [true, false] {
+            let mut data = preview::colored_hits(mixed, 8);
+            draw("Preview3DSDF-L28", &mut data)?;
+            verify(&format!("Preview3DSDF colored ramp mixed={mixed}"), &data)?;
+        }
         // Keep the triangle full-screen but shrink the ray box between pixel centers.
         let mut outside = preview::volume(Volume::Hit, 8);
         for i in 12..15 {

@@ -1,4 +1,5 @@
 //! Structured Metal statements. Formatting happens after the final rewrite.
+mod blend;
 mod branch;
 pub(super) mod buffer;
 mod flow;
@@ -176,7 +177,7 @@ impl Statement {
                 Flow::Tail {
                     sample, fallback, ..
                 } => [Some(sample), Some(fallback)],
-                Flow::Loop(_, body) => [Some(body), None],
+                Flow::Loop(_, body) | Flow::Blend { body, .. } => [Some(body), None],
                 _ => [None, None],
             },
             _ => [None, None],
@@ -239,7 +240,8 @@ impl Block {
                 Flow::Tail {
                     sample, fallback, ..
                 } => sample.any(test) || fallback.any(test),
-                Flow::Loop(_, body) => body.any(test),
+                Flow::Loop(_, body) | Flow::Blend { body, .. } => body.any(test),
+                Flow::Set { rhs, .. } => test(rhs),
                 _ => false,
             },
             _ => false,

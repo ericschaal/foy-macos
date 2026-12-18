@@ -1,6 +1,5 @@
-//! Combine adjacent selects when a uniform condition can skip expensive work.
-//! Only sink a contiguous, exclusively used arithmetic suffix. Moving a texture
-//! sample or a derivative across this branch would require a separate proof.
+//! Sink exclusive work into uniform branches. Adjacent selects only move
+//! arithmetic. The blend pass proves when a whole quad can skip samples.
 use super::*;
 
 struct Choice<'a> {
@@ -52,12 +51,12 @@ impl Statement {
 
 impl Block {
     // Walk backwards so live includes effects and every definition after the group.
-    pub(super) fn sink_uniform_choices(&mut self, live: &mut Live) {
+    pub(super) fn sink_branches(&mut self, defs: &Definitions, live: &mut Live) {
         let mut end = self.len();
         let mut moved = Vec::new();
         while end != 0 {
             for block in self.0[end - 1].children_mut().rev() {
-                block.sink_uniform_choices(live);
+                block.sink_branches(defs, live);
             }
             let mut first = end - 1;
             let mut replacement = None;
@@ -75,6 +74,9 @@ impl Block {
                     first = begin;
                     replacement = Some(group);
                 }
+            } else if let Some((begin, group)) = self.guard_blend(end, defs, live) {
+                first = begin;
+                replacement = Some(group);
             }
             for line in &self.0[first..end] {
                 line.visit_inputs(|args| live.keep(args));

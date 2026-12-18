@@ -247,6 +247,62 @@ fn terminal_output_copies_keep_sampling_on_the_correct_arm() -> Result<()> {
 }
 
 #[test]
+fn blend_guard_needs_a_finite_weight_normal_endpoint_and_exclusive_reads() -> Result<()> {
+    let entry = [
+        0x0300005a, 0x106000, 0, // s0
+        0x04001858, 0x107000, 0, 0x5555, // t0
+        0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x02000068, 4, 0x05000036, 0x1000f2, 3,
+        0x4001, 0, 0x01000030, // r3 = 0, loop
+        0x09000045, 0x1000f2, 0, 0x101046, 0, 0x107e46, 0, 0x106000, 0, 0x09000045, 0x1000f2, 1,
+        0x101016, 0, 0x107e46, 0, 0x106000, 0,
+    ];
+    let emit = |endpoint: f32, sat: u32, extra: &[u32]| {
+        let ops = [
+            0x07000038 | sat,
+            0x100012,
+            0,
+            0x10000a,
+            0,
+            0x10000a,
+            1, // r0.x = saturate(r0.x * r1.x)
+            0x08000000,
+            0x1000f2,
+            2,
+            0x80101e46,
+            0x41,
+            0,
+            0x4001,
+            endpoint.to_bits(), // end - v0
+            0x09000032,
+            0x1000f2,
+            3,
+            0x100006,
+            0,
+            0x100e46,
+            2,
+            0x101e46,
+            0, // mad r3, r0.x, r2, v0
+        ];
+        let tail = [0x01000002, 0x01000016, 0x05000036, 0x1020f2, 0, 0x100e46, 3];
+        translate(&pixel_shader(&[&entry[..], &ops, extra, &tail].concat())).map(|s| s.msl)
+    };
+    let sat = 1 << 13;
+    let code = emit(0.25, sat, &[])?;
+    let (before, after) = code
+        .split_once("if (quad_any(any(")
+        .context("missing blend guard")?;
+    assert!(!before.contains(".sample("));
+    assert_eq!(after.matches(".sample(").count(), 2);
+    for value in [0., -0., f32::INFINITY, f32::NAN, f32::from_bits(1)] {
+        assert!(!emit(value, sat, &[])?.contains("quad_any(any("));
+    }
+    assert!(!emit(0.25, 0, &[])?.contains("quad_any(any("));
+    let shared = [0x05000036, 0x100082, 3, 0x10000a, 1]; // r3.w also reads r1.x
+    assert!(!emit(0.25, sat, &shared)?.contains("quad_any(any("));
+    Ok(())
+}
+
+#[test]
 fn first_loop_vote_must_dominate_every_implicit_sample() -> Result<()> {
     let entry = [
         0x0300005a, 0x106000, 0, // s0

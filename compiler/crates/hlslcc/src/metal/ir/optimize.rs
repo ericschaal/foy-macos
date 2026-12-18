@@ -13,8 +13,8 @@ impl Block {
             Stage::Vertex => (),
         }
         self.eliminate_dead(&mut Live::new(defs.0.len()));
-        if stage == Stage::Fragment && self.uses(Op::Movc) {
-            self.sink_uniform_choices(&mut Live::new(defs.0.len()));
+        if stage == Stage::Fragment && (self.uses(Op::Movc) || self.uses(Op::Mad)) {
+            self.sink_branches(defs, &mut Live::new(defs.0.len()));
         }
     }
 
