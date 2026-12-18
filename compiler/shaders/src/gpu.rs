@@ -394,15 +394,24 @@ fn measure(id: &str, mut data: Value, batch: usize) -> Result<Option<f64>> {
     ensure!(report["batch"] == batch, "wrong batch size");
     report["id"] = json!(id);
     report["inputs"] = data["inputs"].take();
-    if let Some(size) = data["kernel"].get("metal_threads") {
+    if let Some(kernel) = data.get("kernel") {
+        let actual = report
+            .as_object_mut()
+            .and_then(|obj| obj.remove("threads_per_threadgroup"))
+            .context("missing Metal launch shapes")?;
+        let logical = &kernel["threads"];
         ensure!(
-            data["reference"]["kernel"].get("metal_threads").is_none(),
-            "unexpected C++ layout"
+            actual.as_array().is_some_and(|pair| pair.len() == 2)
+                && (actual[0] == *logical || Some(&actual[0]) == kernel.get("metal_threads"))
+                && actual[1] == *logical
+                && data["reference"]["kernel"].get("metal_threads").is_none(),
+            "unexpected Metal launch shapes {actual}"
         );
         report["dispatch"] = json!({
             "groups": data["groups"],
-            "threads": data["kernel"]["threads"],
-            "metal_threads": size,
+            "threads": logical,
+            "metal_threads": actual[0],
+            "cpp_threads": actual[1],
         });
     }
     let mut samples: [Vec<f64>; 2] = serde_json::from_value(report["samples_us"].clone())?;

@@ -245,7 +245,9 @@ A Rust mismatch fails the run. A C++ mismatch is reported and excluded from
 timing. Every timed shader must match the CPU result on its full workload.
 Use an idle GPU and repeat the run. Each `GPU_RESULT` line contains raw
 microseconds per dispatch or render pass, device, batch size, shader hashes
-and a digest of the fixture. The [measurement procedure](RESULTS.md)
+and a digest of the fixture. For compute, `dispatch` records the DXBC group
+counts and size plus the actual Rust and C++ launch shapes, including any
+device fallback. The [measurement procedure](RESULTS.md)
 explains the block order and timing boundaries.
 
 ## Scope of the inputs

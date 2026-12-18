@@ -255,7 +255,8 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
 }
 
 // One warmup block, then ABBA and BAAB blocks to balance execution order.
-static BOOL timePair(id<MTLCommandQueue> queue, Encode __strong *encode, NSUInteger batch, NSError **error) {
+static BOOL timePair(id<MTLCommandQueue> queue, Encode __strong *encode, NSUInteger batch,
+                     NSArray *shapes, NSError **error) {
     if (!batch || batch > 1024) return NO;
     NSArray<NSMutableArray *> *samples = @[[NSMutableArray array], [NSMutableArray array]];
     for (NSUInteger block = 0; block < 22; ++block) {
@@ -272,13 +273,15 @@ static BOOL timePair(id<MTLCommandQueue> queue, Encode __strong *encode, NSUInte
             if (block) [samples[backend] addObject:@((cmd.GPUEndTime - cmd.GPUStartTime) * 1e6 / batch)];
         }
     }
-    NSDictionary *report = @{@"samples_us":samples, @"batch":@(batch), @"device":queue.device.name,
-                             @"order":@"ABBA/BAAB", @"warmup_blocks":@1};
+    NSMutableDictionary *report = [@{@"samples_us":samples, @"batch":@(batch), @"device":queue.device.name,
+                                     @"order":@"ABBA/BAAB", @"warmup_blocks":@1} mutableCopy];
+    if (shapes.count) report[@"threads_per_threadgroup"] = shapes;
     NSData *json = [NSJSONSerialization dataWithJSONObject:report options:0 error:error];
     return json && fwrite(json.bytes, 1, json.length, stdout) == json.length;
 }
 
-static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resources, Encode *encode, NSError **error) {
+static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resources,
+                     NSMutableArray *shapes, Encode *encode, NSError **error) {
     NSDictionary *kernel = test[@"kernel"];
     NSDictionary *slots = kernel[@"bindings"];
     id<MTLFunction> fn = compile(queue.device, kernel[@"msl"], @"computeMain", error);
@@ -355,6 +358,7 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
         partial = grid.width % shape.width || grid.height % shape.height || grid.depth % shape.depth;
         groups = MTLSizeMake(grid.width / shape.width, grid.height / shape.height, grid.depth / shape.depth);
     }
+    [shapes addObject:@[@(threads.width), @(threads.height), @(threads.depth)]];
     *encode = ^(id<MTLCommandBuffer> command, NSUInteger count) {
         id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
         [encoder setComputePipelineState:pipeline];
@@ -420,6 +424,7 @@ int main(int argc, const char **argv) {
         if (!queue || !test) return 1;
         Encode encode[2] = {nil, nil};
         Resources *resources = [NSMutableDictionary dictionary];
+        NSMutableArray *shapes = [NSMutableArray array];
         for (NSUInteger i = 0; i < (test[@"reference"] ? 2 : 1); ++i) {
             NSMutableDictionary *job = [test mutableCopy];
             if (i) {
@@ -429,7 +434,7 @@ int main(int argc, const char **argv) {
                 }
             }
             Encode work = nil;
-            if (!(job[@"kernel"] ? dispatch(queue, job, resources, &work, &error) : draw(queue, job, resources, &work, &error))) {
+            if (!(job[@"kernel"] ? dispatch(queue, job, resources, shapes, &work, &error) : draw(queue, job, resources, &work, &error))) {
                 if ([error.domain isEqual:@"ThreadgroupSize"]) return 4;
                 NSLog(@"%@ readback failed on %@: %@", i ? @"C++" : @"Rust", queue.device.name, error);
                 if (i && [error.domain isEqual:@"ReadbackMismatch"]) return 3;
@@ -437,7 +442,7 @@ int main(int argc, const char **argv) {
             }
             encode[i] = work;
         }
-        if (test[@"batch"] && (!encode[1] || !timePair(queue, encode, [test[@"batch"] unsignedIntegerValue], &error))) {
+        if (test[@"batch"] && (!encode[1] || !timePair(queue, encode, [test[@"batch"] unsignedIntegerValue], shapes, &error))) {
             NSLog(@"GPU timing failed on %@: %@", queue.device.name, error);
             return 1;
         }
