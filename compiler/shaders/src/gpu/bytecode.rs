@@ -35,19 +35,23 @@ fn pixel(
             ..field(name)
         });
     }
-    let data = [0x50, ops.len() as u32 + 2]
+    hlslcc::translate(&dxbc::build_dxbc(&[
+        write_signature(*b"ISGN", inputs),
+        write_signature(*b"OSGN", &outputs),
+        program(0x50, ops),
+    ]))
+}
+
+fn program(version: u32, ops: &[u32]) -> WritableChunk {
+    let data = [version, ops.len() as u32 + 2]
         .into_iter()
         .chain(ops.iter().copied())
         .flat_map(u32::to_le_bytes)
         .collect();
-    hlslcc::translate(&dxbc::build_dxbc(&[
-        write_signature(*b"ISGN", inputs),
-        write_signature(*b"OSGN", &outputs),
-        WritableChunk {
-            fourcc: *b"SHEX",
-            data,
-        },
-    ]))
+    WritableChunk {
+        fourcc: *b"SHEX",
+        data,
+    }
 }
 
 // The probe rasterizes at z = 0.5. Exercise equality and both labels of
@@ -253,7 +257,8 @@ fn check(
             match hlslcc::translate(&bytes) {
                 Ok(shader) => {
                     let key = Digest::of(shader.msl.as_bytes());
-                    if sources.insert(key, shader.stage).is_none() {
+                    let target = compare::target(shader.stage, !shader.atomic_textures.is_empty());
+                    if sources.insert(key, target).is_none() {
                         fs::write(dir.join(format!("{key}.metal")), &shader.msl)?;
                     }
                     ensure!(
@@ -292,6 +297,71 @@ fn check(
         assert!(ok >= expected[i].0);
     }
     Ok(shaders)
+}
+
+#[test]
+#[ignore = "requires Metal 3.1 texture atomics"]
+fn texture_atomics() -> Result<()> {
+    let kernel = |ops: &[u32]| hlslcc::translate(&dxbc::build_dxbc(&[program(0x50050, ops)]));
+    // Both sides of the comparison have the sign bit set in some lanes.
+    // The last column reads outside the atomic view. Store the returned old
+    // word in a separate, wider texture and check the zero at the boundary.
+    #[rustfmt::skip]
+    let max = kernel(&[
+        0x0400189c, 0x11e001, 1, 0x4444, 0x0400189c, 0x11e001, 7, 0x4444,
+        0x0200005f, 0x20032, 0x02000068, 1, 0x0400009b, 5, 2, 1,
+        0x080000bc, 0x100012, 0, 0x11e000, 7, 0x20246, 0x4001, 0x80000007,
+        0x060000a4, 0x11e0f2, 1, 0x20246, 0x100006, 0,
+        0x060000b1, 0x11e000, 7, 0x20246, 0x4001, 0xffffff00,
+        0x0100003e,
+    ])?;
+    let old = [
+        0,
+        42,
+        0x80000006,
+        0x80000007,
+        0x80000008,
+        0xfffffff0,
+        u32::MAX,
+        1,
+    ];
+    let expected = old.map(|v| v.clamp(0x80000007, 0xffffff00));
+    let returned = [&old[..4], &[0], &old[4..], &[0]].concat();
+    verify(
+        "Texture min/max and previous word",
+        &json!({
+            "kernel":max, "groups":[1,1,1], "textures":{
+                "u1":{"size":[5,2,1], "channels":1, "uint":true, "data":vec![SENTINEL;10], "expected":returned},
+                "u7":{"size":[4,2,1], "channels":1, "data":old, "expected":expected}
+            }
+        }),
+    )?;
+
+    // Every thread subtracts one from the element indexed by its Z coordinate.
+    // Preserve all other elements, including the other slice of each row.
+    for (kind, name) in [(1, "buffer"), (5, "volume"), (8, "array")] {
+        #[rustfmt::skip]
+        let add = kernel(&[
+            0x0400009c | (kind << 11), 0x11e001, 2, 0x3333,
+            0x0200005f, 0x20072, 0x0400009b, 8, 4, 2,
+            0x060000ad, 0x11e000, 2, 0x20aa6, 0x4001, u32::MAX, // atomic_iadd u2, tid.zzz, -1
+            0x0100003e,
+        ])?;
+        let size = if kind == 1 { [8, 1, 1] } else { [2, 2, 2] };
+        let mut expected = [10i32; 8];
+        expected[0] -= 64;
+        expected[if kind == 1 { 1 } else { 7 }] -= 64;
+        verify(
+            &format!("Contended signed atomic {name}"),
+            &json!({
+                "kernel":add, "groups":[2,1,1], "textures":{
+                    "u2":{"size":size, "channels":1, "buffer":kind==1, "volume":kind==5,
+                          "data":vec![10;8], "expected":expected.map(|v|v as u32)}
+                }
+            }),
+        )?;
+    }
+    Ok(())
 }
 
 #[test]

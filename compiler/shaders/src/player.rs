@@ -89,7 +89,8 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
                 );
                 coverage.translated += 1;
                 let key = Digest::of(shader.msl.as_bytes());
-                if sources.insert(key, stage).is_none()
+                let target = compare::target(stage, !shader.atomic_textures.is_empty());
+                if sources.insert(key, target).is_none()
                     && let Some(dir) = &msl
                 {
                     fs::write(dir.join(format!("{key}.metal")), shader.msl)?;

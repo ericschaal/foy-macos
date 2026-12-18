@@ -43,6 +43,21 @@ pub(in crate::metal) enum Atomic {
     CompareExchange(Lane),
 }
 
+impl Atomic {
+    pub(super) fn method(self) -> Result<&'static str> {
+        Ok(match self {
+            Self::And => "fetch_and",
+            Self::Or => "fetch_or",
+            Self::Xor => "fetch_xor",
+            Self::Add => "fetch_add",
+            Self::UMin | Self::IMin => "fetch_min",
+            Self::UMax | Self::IMax => "fetch_max",
+            Self::Exchange => "exchange",
+            Self::CompareExchange(_) => bail!("compare exchange requires a retry loop"),
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::metal) enum Offset {
     Raw,
@@ -272,41 +287,33 @@ impl BufferOp {
                     write!(out, "uint v{id} = 0u;\n{:indent$}", "")?;
                 }
                 write!(out, "if ({guard}) ")?;
-                let method = match op {
-                    Atomic::And => "fetch_and",
-                    Atomic::Or => "fetch_or",
-                    Atomic::Xor => "fetch_xor",
-                    Atomic::Add => "fetch_add",
-                    Atomic::UMin => "fetch_min",
-                    Atomic::UMax => "fetch_max",
-                    Atomic::Exchange => "exchange",
-                    Atomic::IMin | Atomic::IMax | Atomic::CompareExchange(_) => {
-                        // Retry spurious weak failures. A real mismatch returns the observed word.
-                        let (initial, test, desired) = if let Atomic::CompareExchange(new) = op {
-                            (
-                                value.clone(),
-                                format!("v{id} == {value}"),
-                                expression(&[new], Uint),
-                            )
-                        } else {
-                            // One word can mix signed and unsigned min/max.
-                            let cmp = if matches!(op, Atomic::IMax) { "<" } else { ">" };
-                            (
-                                format!("atomic_load_explicit({ptr}, memory_order_relaxed)"),
-                                format!("as_type<int>(v{id}) {cmp} as_type<int>({value})"),
-                                value,
-                            )
-                        };
-                        writeln!(out, "{{\n{:indent$}    v{id} = {initial};", "")?;
-                        writeln!(
-                            out,
-                            "{:indent$}    while ({test} && !atomic_compare_exchange_weak_explicit({ptr}, &v{id}, {desired}, memory_order_relaxed, memory_order_relaxed)) {{}}",
-                            ""
-                        )?;
-                        write!(out, "{:indent$}}}", "")?;
-                        return Ok(());
-                    }
-                };
+                if retry {
+                    // Retry spurious weak failures. A real mismatch returns the observed word.
+                    let (initial, test, desired) = if let Atomic::CompareExchange(new) = op {
+                        (
+                            value.clone(),
+                            format!("v{id} == {value}"),
+                            expression(&[new], Uint),
+                        )
+                    } else {
+                        // One word can mix signed and unsigned min/max.
+                        let cmp = if matches!(op, Atomic::IMax) { "<" } else { ">" };
+                        (
+                            format!("atomic_load_explicit({ptr}, memory_order_relaxed)"),
+                            format!("as_type<int>(v{id}) {cmp} as_type<int>({value})"),
+                            value,
+                        )
+                    };
+                    writeln!(out, "{{\n{:indent$}    v{id} = {initial};", "")?;
+                    writeln!(
+                        out,
+                        "{:indent$}    while ({test} && !atomic_compare_exchange_weak_explicit({ptr}, &v{id}, {desired}, memory_order_relaxed, memory_order_relaxed)) {{}}",
+                        ""
+                    )?;
+                    write!(out, "{:indent$}}}", "")?;
+                    return Ok(());
+                }
+                let method = op.method()?;
                 if returns {
                     write!(out, "v{id} = ")?;
                 }

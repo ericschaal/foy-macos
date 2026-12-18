@@ -45,6 +45,9 @@ pub struct Shader {
     /// Metal sampler slots requiring a caller-selected depth comparison function.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub comparison_samplers: Vec<u32>,
+    /// Metal texture slots requiring Metal 3.1, shaderAtomic usage and the given R32 format.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub atomic_textures: BTreeMap<u32, &'static str>,
     /// D3D register to Metal slot. For structured buffers, sizes[slot] is the view length in bytes.
     pub bindings: BTreeMap<String, u32>,
     pub msl: String,

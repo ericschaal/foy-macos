@@ -75,7 +75,7 @@ enum TailGuard {
 #[derive(Default)]
 struct Emitter {
     buffers: BTreeMap<View, Buffer>,
-    atomic_buffers: BTreeSet<View>,
+    atomic_views: BTreeSet<View>,
     stage: Stage,
     interface: Interface,
     samplers: BTreeMap<u32, bool>,
@@ -445,7 +445,7 @@ impl Emitter {
             );
         }
         if let Some(target) = memory::atomic_target(opcode) {
-            return self.atomic(id, opcode, target, ops);
+            return self.atomic(id, inst, target, ops);
         }
         match (opcode, ops) {
             (Sync, []) => {
@@ -746,7 +746,7 @@ fn lower(
                 .operands()
                 .get(target)
                 .context("missing atomic destination")?;
-            emitter.atomic_buffers.insert(memory::writable(dst)?);
+            emitter.atomic_views.insert(memory::writable(dst)?);
         } else if matches!(inst.opcode, Op::Eval_sampleIndex | Op::Eval_centroid) {
             ensure!(
                 emitter.stage == Stage::Fragment,

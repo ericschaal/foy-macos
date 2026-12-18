@@ -52,7 +52,7 @@ impl Emitter {
             n < 8192 && bytes.is_multiple_of(4) && (4..=32768 - allocated).contains(&bytes),
             "invalid threadgroup allocation"
         );
-        let atomic = self.atomic_buffers.contains(&key);
+        let atomic = self.atomic_views.contains(&key);
         let buf = Buffer {
             storage: Storage::Threadgroup(bytes),
             stride,
@@ -227,7 +227,7 @@ impl Emitter {
                         .values()
                         .filter(|b| matches!(b.storage, Storage::Device(_)))
                         .count() as u32;
-                let atomic = self.atomic_buffers.contains(&key);
+                let atomic = self.atomic_views.contains(&key);
                 ensure!(n < limit && slot < 29, "invalid buffer declaration");
                 ensure!(
                     !self.textures.contains_key(&key)
@@ -356,11 +356,20 @@ impl Emitter {
             bindings.insert(format!("s{s}"), *s);
             params.push(format!("sampler s{s} [[sampler({s})]]"));
         }
+        let mut atomic_textures = BTreeMap::new();
         let mut textures: Vec<_> = self.textures.iter().collect();
         textures.sort_by_cached_key(|(key, _)| (key.read_only(), key.to_string()));
         for (slot, (name, tex)) in textures.into_iter().enumerate() {
             let (kind, access) = tex.declaration(!name.read_only())?;
             ensure!(slot < 128, "texture limit exceeded");
+            if self.atomic_views.contains(name) {
+                let format = match tex.ty {
+                    Uint => "r32Uint",
+                    Type::Int => "r32Sint",
+                    Float => bail!("floating-point texture atomic"),
+                };
+                atomic_textures.insert(slot as u32, format);
+            }
             bindings.insert(name.to_string(), slot as u32);
             params.push(format!(
                 "{kind}<{}, access::{access}> {name} [[texture({slot})]]",
@@ -476,6 +485,7 @@ inline T refinedRatio(T x, T d) {
                 .into_iter()
                 .filter_map(|(slot, compare)| compare.then_some(slot))
                 .collect(),
+            atomic_textures,
             strides,
             threads: self.threads,
             metal_threads: layout.metal_threads(),

@@ -1289,6 +1289,35 @@ fn loop_preserves_iteration_state_and_rejects_unbalanced_edges() -> Result<()> {
 }
 
 #[test]
+fn typed_atomics_use_integer_texels_and_preserve_the_old_word() -> Result<()> {
+    let emit = |format, op| {
+        let uav = [0x0400189c, 0x11e001, 7, format]; // u7, texture2d
+        let fetch = [op, 0x100012, 0, 0x11e000, 7, 0x20246, 0x4001, 42];
+        let store = [0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 0];
+        translate(&shader(&[DECL, &uav, &fetch, &store].concat()))
+    };
+    let max = emit(0x4444, 0x080000bc)?;
+    assert!(max.msl.contains("texture2d<uint, access::read_write> u7"));
+    assert!(
+        max.msl
+            .contains("u7.atomic_fetch_max(tid.xy, uint4(42u)).x")
+    );
+    assert!(max.msl.contains("u3.write("));
+    assert_eq!(max.atomic_textures[&max.bindings["u7"]], "r32Uint");
+    assert_eq!(max.atomic_textures.len(), 1);
+    assert!(max.metal_threads.is_none());
+    assert!(
+        emit(0x3333, 0x080000ba)?
+            .msl
+            .contains("u7.atomic_fetch_max(")
+    );
+    assert!(emit(0x5555, 0x080000b4).is_err()); // float
+    assert!(emit(0x3333, 0x080000bc).is_err()); // unsigned max on signed data
+    assert!(emit(0x4444, 0x080000ba).is_err()); // signed max on unsigned data
+    Ok(())
+}
+
+#[test]
 fn scalar_atomic_indices_do_not_discard_explicit_offsets() -> Result<()> {
     let resource = [0x0400009e, 0x11e000, 0, 4];
     let emit = |code: &[u32]| translate(&shader(&[DECL, &resource, code].concat()));

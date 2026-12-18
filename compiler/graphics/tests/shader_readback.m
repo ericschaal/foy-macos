@@ -14,9 +14,14 @@ static NSData *words(NSArray<NSNumber *> *values) {
     return data;
 }
 
-static id<MTLFunction> compile(id<MTLDevice> device, NSString *source, NSString *entry, NSError **error) {
+static id<MTLFunction> compile(id<MTLDevice> device, NSString *source, NSString *entry,
+                               BOOL textureAtomics, NSError **error) {
     MTLCompileOptions *options = [MTLCompileOptions new];
     options.languageVersion = MTLLanguageVersion2_3;
+    if (textureAtomics) {
+        if (@available(macOS 14.0, *)) options.languageVersion = MTLLanguageVersion3_1;
+        else return nil;
+    }
     options.fastMathEnabled = NO;
     id<MTLLibrary> lib = [device newLibraryWithSource:source options:options error:error];
     return [lib newFunctionWithName:entry];
@@ -32,7 +37,8 @@ static id<MTLTexture> texture(Resources *resources, NSString *key, id<MTLDevice>
     return (id<MTLTexture>)resources[key];
 }
 
-static id<MTLTexture> upload(Resources *resources, NSString *key, id<MTLDevice> device, NSDictionary *input) {
+static id<MTLTexture> upload(Resources *resources, NSString *key, id<MTLDevice> device,
+                             NSDictionary *input, NSString *atomicFormat) {
     MTLSize size = sizeOfGrid(input[@"size"]);
     NSUInteger channels = [input[@"channels"] unsignedIntValue];
     MTLPixelFormat format = channels == 4 ? MTLPixelFormatRGBA32Float :
@@ -41,7 +47,10 @@ static id<MTLTexture> upload(Resources *resources, NSString *key, id<MTLDevice> 
                             [input[@"uint"] boolValue] ? MTLPixelFormatR32Uint : MTLPixelFormatR32Float;
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                                        width:size.width height:size.height mipmapped:NO];
-    if ([input[@"volume"] boolValue]) {
+    if ([input[@"buffer"] boolValue]) {
+        if (size.height != 1 || size.depth != 1) return nil;
+        d.textureType = MTLTextureTypeTextureBuffer;
+    } else if ([input[@"volume"] boolValue]) {
         d.textureType = MTLTextureType3D;
         d.depth = size.depth;
     } else if ([input[@"cube"] boolValue]) {
@@ -58,6 +67,14 @@ static id<MTLTexture> upload(Resources *resources, NSString *key, id<MTLDevice> 
     }
     d.usage = [key hasPrefix:@"u"] ? MTLTextureUsageShaderWrite : MTLTextureUsageShaderRead;
     if ([input[@"read"] boolValue]) d.usage |= MTLTextureUsageShaderRead;
+    if (atomicFormat) {
+        if (channels != 1 || ![key hasPrefix:@"u"]) return nil;
+        if ([atomicFormat isEqual:@"r32Uint"]) d.pixelFormat = MTLPixelFormatR32Uint;
+        else if ([atomicFormat isEqual:@"r32Sint"]) d.pixelFormat = MTLPixelFormatR32Sint;
+        else return nil;
+        if (@available(macOS 14.0, *)) d.usage |= MTLTextureUsageShaderRead | MTLTextureUsageShaderAtomic;
+        else return nil;
+    }
     d.storageMode = MTLStorageModeShared;
     id<MTLTexture> tex = texture(resources, key, device, d);
     NSData *data = words(input[@"data"]);
@@ -90,9 +107,9 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     BOOL hasDepth = slices || test[@"depth"];
     if (side > 4096 || (slices && side != 8)) return NO;
     MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
-    p.vertexFunction = compile(device, test[@"vertex"], @"xlatMtlMain", error);
+    p.vertexFunction = compile(device, test[@"vertex"], @"xlatMtlMain", NO, error);
     if (!p.vertexFunction) return NO;
-    p.fragmentFunction = compile(device, test[@"fragment"], @"xlatMtlMain", error);
+    p.fragmentFunction = compile(device, test[@"fragment"], @"xlatMtlMain", NO, error);
     if (!p.fragmentFunction) return NO;
     MTLPixelFormat format = [test[@"uint"] boolValue] ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRGBA32Float;
     NSUInteger channels = [test[@"channels"] unsignedIntValue] ?: 4;
@@ -170,11 +187,11 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     NSMutableDictionary<NSNumber *, id<MTLTexture>> *textures = [NSMutableDictionary dictionary];
     if (test[@"input"]) {
         NSDictionary *image = @{@"size":@[@(side),@(side),@1], @"channels":@4, @"data":test[@"input"]};
-        textures[@0] = upload(resources, @"input", device, image);
+        textures[@0] = upload(resources, @"input", device, image, nil);
         if (!textures[@0]) return NO;
     }
     for (NSString *key in test[@"textures"]) {
-        id<MTLTexture> t = upload(resources, key, device, test[@"textures"][key]);
+        id<MTLTexture> t = upload(resources, key, device, test[@"textures"][key], nil);
         if (!t) return NO;
         textures[@(key.integerValue)] = t;
     }
@@ -284,7 +301,8 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
                      NSMutableArray *shapes, Encode *encode, NSError **error) {
     NSDictionary *kernel = test[@"kernel"];
     NSDictionary *slots = kernel[@"bindings"];
-    id<MTLFunction> fn = compile(queue.device, kernel[@"msl"], @"computeMain", error);
+    NSDictionary *atomicFormats = kernel[@"atomic_textures"];
+    id<MTLFunction> fn = compile(queue.device, kernel[@"msl"], @"computeMain", atomicFormats.count > 0, error);
     if (!fn) return NO;
     id<MTLComputePipelineState> pipeline = [queue.device newComputePipelineStateWithFunction:fn error:error];
     if (!pipeline) return NO;
@@ -340,7 +358,7 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
         NSDictionary *input = inputs[key];
         if (!slots[key]) return NO;
         if (buffers[key]) return NO;
-        id<MTLTexture> tex = upload(resources, key, queue.device, input);
+        id<MTLTexture> tex = upload(resources, key, queue.device, input, atomicFormats[[slots[key] stringValue]]);
         if (!tex) return NO;
         textures[key] = tex;
     }

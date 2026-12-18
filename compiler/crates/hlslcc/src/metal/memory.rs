@@ -171,33 +171,22 @@ impl Emitter {
         Ok(())
     }
 
-    pub(super) fn atomic(&mut self, id: u32, op: Op, target: usize, ops: &[Operand]) -> Result<()> {
+    pub(super) fn atomic(
+        &mut self,
+        id: u32,
+        inst: &Instruction,
+        target: usize,
+        ops: &[Operand],
+    ) -> Result<()> {
         use Op::*;
         let Some([dst, address, value, tail @ ..]) = ops.get(target..) else {
             bail!("missing atomic operand")
         };
         let name = writable(dst)?;
-        let buf = *self
-            .buffers
-            .get(&name)
-            .context("undeclared atomic buffer")?;
-        ensure!(buf.atomic, "expected atomic storage");
-        let index = self.uint(address, 0)?;
-        let offset = if buf.stride == 0 {
-            Offset::Raw
-        } else {
-            let offset = self.uint(address, 1)?;
-            // vkd3d broadcasts a scalar index for single-word structures.
-            let scalar = address.reg_type == Reg::Temp
-                && matches!(address.components, Select::Swizzle([a,b,c,d]) if a == b && a == c && a == d);
-            if buf.stride == 4 && (scalar || offset == Lane::Literal(0)) {
-                Offset::Scalar
-            } else {
-                Offset::dynamic(buf, offset, 1)?
-            }
-        };
+        self.check_resource(inst, std::slice::from_ref(dst))?;
+        ensure!(inst.tex_offsets.is_none(), "offset on atomic operation");
         let value = self.uint(value, 0)?;
-        let op = match (op, tail) {
+        let op = match (inst.opcode, tail) {
             (AtomicAnd | ImmAtomicAnd, []) => Atomic::And,
             (AtomicOr | ImmAtomicOr, []) => Atomic::Or,
             (AtomicXor | ImmAtomicXor, []) => Atomic::Xor,
@@ -212,18 +201,63 @@ impl Emitter {
             }
             _ => bail!("invalid atomic operands"),
         };
-        self.body.buffer(BufferOp::Atomic {
-            id,
-            address: Address {
+        if let Some(texture) = self.textures.get_mut(&name) {
+            ensure!(
+                self.stage == Stage::Compute,
+                "texture atomics require a compute shader"
+            );
+            let texture = texture.use_as(Access::ReadWrite)?;
+            ensure!(
+                match op {
+                    Atomic::IMax | Atomic::IMin => texture.ty == Type::Int,
+                    Atomic::UMax | Atomic::UMin => texture.ty == Uint,
+                    Atomic::CompareExchange(_) => false,
+                    _ => texture.ty != Float,
+                },
+                "unsupported texture atomic or format"
+            );
+            let coords = self.coordinates(address, texture.kind, None)?;
+            self.body.texture(TextureOp::Atomic {
                 view: name,
-                buffer: buf,
-                index,
-                offset,
-            },
-            value,
-            op,
-            returns: target == 1,
-        });
+                ty: texture.ty,
+                op,
+                coords,
+                value,
+                result: (target == 1).then_some(id),
+            });
+        } else {
+            let buf = *self
+                .buffers
+                .get(&name)
+                .context("undeclared atomic buffer")?;
+            ensure!(buf.atomic, "expected atomic storage");
+            let index = self.uint(address, 0)?;
+            let offset = if buf.stride == 0 {
+                Offset::Raw
+            } else {
+                let offset = self.uint(address, 1)?;
+                // vkd3d broadcasts a scalar index for single-word structures.
+                let scalar = address.reg_type == Reg::Temp
+                    && matches!(address.components, Select::Swizzle([a,b,c,d]) if a == b && a == c && a == d);
+                if buf.stride == 4 && (scalar || offset == Lane::Literal(0)) {
+                    Offset::Scalar
+                } else {
+                    Offset::dynamic(buf, offset, 1)?
+                }
+            };
+            self.body.buffer(BufferOp::Atomic {
+                id,
+                address: Address {
+                    view: name,
+                    buffer: buf,
+                    index,
+                    offset,
+                },
+                value,
+                op,
+                returns: target == 1,
+            });
+        }
         if target == 1 {
             let Select::Mask(mask @ (1 | 2 | 4 | 8)) = ops[0].components else {
                 bail!("invalid atomic result mask")

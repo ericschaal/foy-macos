@@ -14,11 +14,27 @@ use unity_mac::{Toolchain, run_bounded, translate_dxbc};
 use unity_serialized::MetalInterfaceParser;
 use unity_shader_plan::{Digest, GRAPHICS_FLAGS, Job, Stage};
 
+// Keep ordinary stages on the same language version as the C++ worker.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum Target<S = Stage> {
+    Default(S),
+    Metal31 { metal_3_1: S },
+}
+
+pub(super) fn target<S>(stage: S, texture_atomics: bool) -> Target<S> {
+    if texture_atomics {
+        Target::Metal31 { metal_3_1: stage }
+    } else {
+        Target::Default(stage)
+    }
+}
+
 // The checker exits 1 for shader diagnostics. Missing or duplicate reports
 // and infrastructure errors must never count as a compiler result.
 pub(super) fn check(dir: &Path, checker: &Path) -> Result<BTreeSet<String>> {
     let msl = dir.join("msl");
-    let mut pending: BTreeMap<String, Stage> =
+    let mut pending: BTreeMap<String, Target> =
         serde_json::from_slice(&fs::read(msl.join("sources.json"))?)?;
     let report = dir.join("compile.jsonl");
     let status = run_bounded(

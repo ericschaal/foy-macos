@@ -8,7 +8,7 @@ ifneq ($(wildcard .build/vkd3d-1.19/vkd3d-compiler),)
 export VKD3D_COMPILER ?= $(CURDIR)/.build/vkd3d-1.19/vkd3d-compiler
 endif
 
-.PHONY: all configure tools cli shaders test test-shaders test-bytecode test-proton test-fxc bench-fxc bench-fxc-controls bench-shaders test-native test-gpu test-runtime test-source source
+.PHONY: all configure tools cli shaders test test-shaders test-bytecode test-proton test-texture-atomics test-fxc bench-fxc bench-fxc-controls bench-shaders test-native test-gpu test-runtime test-source source
 all: tools cli
 
 configure:
@@ -31,10 +31,13 @@ test-shaders: configure
 	SHADER_READBACK="$(CURDIR)/target/release/shader_readback" \
 		cargo test --locked --release -p shader-library gpu::corpus_readback -- --ignored --nocapture
 
-test-bytecode test-proton: configure
+test-bytecode: BYTECODE_TEST = conformance
+test-proton: BYTECODE_TEST = proton
+test-texture-atomics: BYTECODE_TEST = texture_atomics
+test-bytecode test-proton test-texture-atomics: configure
 	cmake --build target/native --target check shader_readback $(if $(filter test-proton,$@),check-links proton_readback)
 	SHADER_READBACK="$(CURDIR)/target/release/shader_readback" \
-		cargo test --locked --release -p shader-library gpu::bytecode::$(if $(filter test-proton,$@),proton,conformance) -- --ignored --nocapture
+		cargo test --locked --release -p shader-library gpu::bytecode::$(BYTECODE_TEST) -- --ignored --nocapture
 
 bench-shaders: tools
 	cmake --build target/native --target shader_readback

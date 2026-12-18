@@ -296,6 +296,9 @@ impl Job<'_> {
                 row["attributes"] = json!(result.attributes);
                 row["targets"] = json!(result.targets);
                 row["comparison_samplers"] = json!(result.comparison_samplers);
+                if !result.atomic_textures.is_empty() {
+                    row["atomic_textures"] = json!(result.atomic_textures);
+                }
                 row["strides"] = json!(result.strides);
                 row["constants"] = json!(result.constants);
                 row["threads"] = json!(result.threads);
@@ -513,7 +516,8 @@ pub fn compile(root: &Path, library: &Library, dest: &Path, mode: Mode) -> Resul
         *counts.entry(status.to_owned()).or_insert(0usize) += 1;
         if survey && status == "translated" {
             let key = row["metal"].as_str().context("missing digest")?;
-            if sources.insert(key.to_owned(), job.stage).is_none() {
+            let target = crate::compare::target(job.stage, row.get("atomic_textures").is_some());
+            if sources.insert(key.to_owned(), target).is_none() {
                 fs::copy(
                     dir.join(format!("{}.metal", job.id)),
                     dir.join("msl").join(format!("{key}.metal")),

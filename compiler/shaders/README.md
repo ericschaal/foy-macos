@@ -95,6 +95,11 @@ with the FXC tests.
 extracts independent SM4 and SM5 bytecode, checks each accepted program
 on Metal and runs 27 GPU readbacks. No HLSL frontend runs in this test.
 
+`make test-texture-atomics` runs four additional compute readbacks on
+[Apple family 6 or later](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf)
+with macOS 14 or later. These check unsigned min/max, returned words at a
+texture boundary and contended signed adds on buffers, arrays and volumes.
+
 ### Proton conformance tests
 
 Run `make test-proton` independently on an Apple GPU with sparse texture
@@ -310,8 +315,14 @@ There is no fallback to C++. The experimental
 binding contract is independent of the Unity player ABI.
 
 * Use `computeMain` for compute or `xlatMtlMain` for graphics. The hardware
-  checks target MSL 2.3. The `threads` field always gives the DXBC group
+  checks default to MSL 2.3. The `threads` field always gives the DXBC group
   shape. Dispatching the original counts with that shape remains valid.
+* If `atomic_textures` is present, compile that kernel with MSL 3.1 or later.
+  The map gives the required pixel format (`r32Uint` or `r32Sint`) for each
+  **Metal texture slot**. Allocate those views with
+  [shaderAtomic](https://developer.apple.com/documentation/metal/mtltextureusage/shaderatomic),
+  shader read and shader write usage. Raw and structured buffer atomics
+  continue to use ordinary device buffers.
 * When `metal_threads` appears, the kernel also supports a different
   physical group shape. Multiply the original group counts by `threads`
   component by component to obtain the exact grid. Dispatch that grid

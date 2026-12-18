@@ -3,7 +3,18 @@
 #import "metal_source.h"
 
 static NSString *validate(id<MTLDevice> device, MTLCompileOptions *options,
-                          NSString *key, NSString *stage) {
+                          NSString *key, id stage) {
+    if ([stage isKindOfClass:NSDictionary.class]) {
+        if ([stage count] != 1 || ![stage[@"metal_3_1"] isEqual:@"compute"])
+            return @"Unknown shader target";
+        if (@available(macOS 14.0, *)) {
+            options = [options copy];
+            options.languageVersion = MTLLanguageVersion3_1;
+            stage = stage[@"metal_3_1"];
+        } else {
+            return @"Texture atomics require Metal 3.1";
+        }
+    }
     MTLFunctionType type;
     if ([stage isEqual:@"vertex"]) type = MTLFunctionTypeVertex;
     else if ([stage isEqual:@"fragment"]) type = MTLFunctionTypeFragment;

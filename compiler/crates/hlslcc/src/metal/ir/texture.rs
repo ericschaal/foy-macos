@@ -167,6 +167,14 @@ pub(in crate::metal) enum TextureOp {
         coords: Coordinates,
         value: Source,
     },
+    Atomic {
+        view: View,
+        ty: Type,
+        op: buffer::Atomic,
+        coords: Coordinates,
+        value: Lane,
+        result: Option<u32>,
+    },
     SampleCount {
         id: u32,
         view: Option<View>,
@@ -250,6 +258,29 @@ impl TextureOp {
                 ref value,
             } => {
                 write!(out, "{view}.write({}, {coords});", value.display(ty)?)?;
+            }
+            Self::Atomic {
+                view,
+                ty,
+                op,
+                ref coords,
+                value,
+                result,
+            } => {
+                if let Some(id) = result {
+                    write!(out, "const uint v{id} = as_type<uint>(")?;
+                }
+                write!(
+                    out,
+                    "{view}.atomic_{}({coords}, {}({}))",
+                    op.method()?,
+                    ty.vector(4),
+                    operand(&[value], ty)
+                )?;
+                if result.is_some() {
+                    out.push_str(".x)");
+                }
+                out.push(';');
             }
             Self::SampleCount { id, view, ty } => {
                 let v = ty.vector(4);
