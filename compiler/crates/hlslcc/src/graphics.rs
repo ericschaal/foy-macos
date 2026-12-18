@@ -152,10 +152,19 @@ pub fn signatures(stage: Stage, signatures: [Option<(&str, &[u8])>; 2]) -> Resul
                     "invalid render target array index"
                 );
             }
+            if i == 0 && stage == Stage::Fragment && f.system_value == 9 {
+                ensure!(
+                    f.component_type == 1
+                        && f.mask.is_power_of_two()
+                        && interface.front_face.replace((f.register, f.mask)).is_none(),
+                    "invalid front face signature"
+                );
+            }
             let ty = match (f.component_type, f.system_value) {
                 (3, _) => Type::Float,
                 (1, 0 | 4) => Type::Uint,
-                (1, 6 | 8 | 9) if i == 0 && f.mask == 1 => Type::Uint,
+                (1, 9) if i == 0 && stage == Stage::Fragment => Type::Uint,
+                (1, 6 | 8) if i == 0 && f.mask == 1 => Type::Uint,
                 (1, 7 | 10) if i == 0 && stage == Stage::Fragment && f.mask == 1 => Type::Uint,
                 (2, 0) => Type::Int,
                 _ => bail!("unsupported {tag} signature"),
@@ -207,7 +216,8 @@ pub struct Interface {
     scalars: u8,
     declared_scalars: u8,
     coverage_input: bool,
-    builtins: BTreeMap<u32, Symbol>,
+    front_face: Option<(u32, u8)>,
+    builtins: BTreeMap<u32, (u8, Symbol)>,
     interpolation: BTreeMap<u32, &'static str>,
     pulled: u32,
 }
@@ -228,6 +238,14 @@ fn declare(fields: &mut BTreeMap<u32, u8>, op: &Operand, reg: RegisterType) -> R
 }
 
 impl Interface {
+    // A flat varying can share a DXBC input register with a system value.
+    fn stage_inputs(&self) -> impl Iterator<Item = u32> + '_ {
+        self.inputs.iter().filter_map(|(&slot, &mask)| {
+            let system = self.builtins.get(&slot).map_or(0, |&(m, _)| m);
+            (mask & !system != 0).then_some(slot)
+        })
+    }
+
     pub fn pull(&mut self, input: &Operand) -> Result<()> {
         plain(input)?;
         let slot = index(input, RegisterType::Input)?;
@@ -279,14 +297,29 @@ impl Interface {
             }
             _ => None,
         };
-        if let Some(name) = builtin {
+        let ComponentSelect::Mask(mask) = op.components else {
+            bail!("missing input mask");
+        };
+        if self
+            .front_face
+            .is_some_and(|(s, m)| s == slot && m & mask != 0)
+        {
             ensure!(
-                op.components == ComponentSelect::Mask(1)
-                    && self.signature[0][&slot].0 == 1
-                    && !self.builtins.values().any(|&v| v == name),
+                builtin == Some(Symbol::FrontFacing),
+                "front face declared as a varying"
+            );
+        }
+        if let Some(name) = builtin {
+            let matches = if name == Symbol::FrontFacing {
+                self.front_face == Some((slot, mask))
+            } else {
+                mask == 1 && self.signature[0][&slot].0 == 1
+            };
+            ensure!(
+                matches && !self.builtins.values().any(|&(_, v)| v == name),
                 "invalid {name} input"
             );
-            self.builtins.insert(slot, name);
+            self.builtins.insert(slot, (mask, name));
             return Ok(());
         }
         match (stage, sv, interpolation) {
@@ -394,7 +427,9 @@ impl Interface {
                 .is_some_and(|mask| mask & (1 << c) != 0),
             "undeclared input"
         );
-        if let Some(&name) = self.builtins.get(&slot) {
+        if let Some(&(mask, name)) = self.builtins.get(&slot)
+            && mask & (1 << c) != 0
+        {
             return Ok(Lane::Value {
                 base: Base::Builtin(name),
                 ty: Type::Uint,
@@ -472,10 +507,8 @@ impl Interface {
     pub fn slots(&self, stage: Stage) -> (Vec<Slot>, Vec<Slot>) {
         match stage {
             Stage::Vertex => (
-                self.inputs
-                    .keys()
-                    .filter(|s| !self.builtins.contains_key(s))
-                    .map(|&s| (self.signature[0][&s].1.vector(4), s))
+                self.stage_inputs()
+                    .map(|s| (self.signature[0][&s].1.vector(4), s))
                     .collect(),
                 vec![],
             ),
@@ -567,7 +600,7 @@ impl Interface {
         if self.coverage_input {
             params.push("uint sys_sample_mask [[sample_mask]]".into());
         }
-        for name in self.builtins.values() {
+        for (_, name) in self.builtins.values() {
             let ty = if *name == Symbol::FrontFacing {
                 "bool"
             } else {
@@ -578,12 +611,10 @@ impl Interface {
         if self.pulled != 0 {
             writeln!(code, "#include <metal_interpolate>")?;
         }
-        if self.inputs.len() > self.builtins.len() {
+        let mut inputs = self.stage_inputs().peekable();
+        if inputs.peek().is_some() {
             writeln!(code, "struct Input {{")?;
-            for &slot in self.inputs.keys() {
-                if self.builtins.contains_key(&slot) {
-                    continue;
-                }
+            for slot in inputs {
                 let mode = self.interpolation.get(&slot).copied().unwrap_or("");
                 let attr = if vertex {
                     format!("attribute({slot})")

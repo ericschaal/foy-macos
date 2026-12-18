@@ -72,6 +72,84 @@ fn pixel_shader(body: &[u32]) -> Vec<u8> {
 }
 
 #[test]
+fn packed_front_face_keeps_the_flat_varying_in_its_own_lane() -> Result<()> {
+    let field = |name: &'static str, system_value, component_type, mask| SignatureElement {
+        semantic_name: name.into(),
+        semantic_index: 0,
+        system_value,
+        component_type,
+        register: 0,
+        mask,
+        rw_mask: 0,
+        stream: None,
+        min_precision: None,
+    };
+    let emit = |mask, read_instance| {
+        let inputs = [
+            field("SV_InstanceID", 0, 1, 1),
+            field("SV_IsFrontFace", 9, 1, mask),
+        ];
+        let mut ops = vec![0x04000863, 0x101022, 0, 9]; // dcl_input_ps_sgv v0.y, is_front_face
+        if read_instance {
+            ops.extend([0x03000862, 0x101012, 0]);
+        }
+        ops.extend([
+            0x03000065, 0x1020f2, 0, 0x09000037, 0x1020f2, 0, 0x10101a, 0,
+        ]);
+        if read_instance {
+            ops.extend([0x10100a, 0]);
+        } else {
+            ops.extend([0x4001, 1f32.to_bits()]);
+        }
+        ops.extend([0x4001, 0]);
+        translate(&dxbc::build_dxbc(&[
+            write_signature(*b"ISGN", &inputs),
+            write_signature(*b"OSGN", &[field("SV_Target", 0, 3, 15)]),
+            instructions(0x50, &ops),
+        ]))
+    };
+    let msl = emit(2, true)?.msl;
+    assert!(msl.contains("uint4 v0 [[user(locn0), flat]]"));
+    assert!(msl.contains("in.v0.x") && msl.contains("sys_front_facing"));
+    assert!(!msl.contains("in.v0.y"));
+    assert!(!emit(2, false)?.msl.contains("[[stage_in]]"));
+    for bad in [1, 4, 6] {
+        assert!(emit(bad, true).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn saturated_rounding_clamps_after_the_operation() -> Result<()> {
+    for (op, method) in [
+        (0x40, "rint"),
+        (0x41, "floor"),
+        (0x42, "ceil"),
+        (0x43, "trunc"),
+    ] {
+        let shader = translate(&pixel_shader(&[
+            0x03001062,
+            0x1010f2,
+            0,
+            0x03000065,
+            0x1020f2,
+            0,
+            0x05002000 | op,
+            0x1020f2,
+            0,
+            0x101e46,
+            0,
+        ]))?;
+        assert!(
+            shader
+                .msl
+                .contains(&format!("fmax(float4(0.0f), {method}(in.v0)"))
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn fragment_derivatives_require_uniform_control() -> Result<()> {
     let pixel = |condition: [u32; 2]| {
         let body = [

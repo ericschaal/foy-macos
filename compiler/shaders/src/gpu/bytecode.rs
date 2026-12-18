@@ -94,6 +94,52 @@ fn position_xy() -> SignatureElement<'static> {
     }
 }
 
+// Instance data and rasterizer state occupy different lanes in one DXBC input.
+// The rasterizer supplies the face, so the vertex must only supply the varying.
+fn packed_face() -> Result<()> {
+    let instance = SignatureElement {
+        component_type: 1,
+        mask: 1,
+        rw_mask: 1,
+        ..field("SV_InstanceID")
+    };
+    let face = SignatureElement {
+        component_type: 1,
+        system_value: 9,
+        mask: 2,
+        rw_mask: 2,
+        ..field("SV_IsFrontFace")
+    };
+    let vertex = r#"#include <metal_stdlib>
+using namespace metal;
+struct V { float4 position [[position]]; uint4 data [[user(locn0)]]; };
+vertex V xlatMtlMain(uint i [[vertex_id]]) {
+    float2 xy = float2((i << 1) & 2, i & 2) * 2.0f - 1.0f;
+    return { float4(xy, 0.5f, 1.0f), uint4(as_type<uint>(2.0f), 0, 0, 0) };
+}"#;
+    #[rustfmt::skip]
+    let ops = [
+        0x03000862, 0x101012, 0, 0x04000863, 0x101022, 0, 9,
+        0x03000065, 0x1020f2, 0, 0x02000068, 1,
+        0x09000037, 0x100012, 0, 0x10101a, 0, 0x10100a, 0, 0x4001, 0.25f32.to_bits(),
+        0x05002042, 0x102012, 0, 0x10000a, 0, // ceil_sat
+        0x05002040, 0x102022, 0, 0x10000a, 0, // round_ne_sat
+        0x05002041, 0x102042, 0, 0x10000a, 0, // floor_sat
+        0x05002043, 0x102082, 0, 0x10000a, 0, // trunc_sat
+        0x0100003e,
+    ];
+    let fragment = pixel(&ops, &[instance, face], None)?;
+    for reverse in [false, true] {
+        let bit = if reverse { 0 } else { 1f32.to_bits() };
+        verify(
+            &format!("Packed front face reverse={reverse}"),
+            &json!({"vertex":vertex, "fragment":fragment.msl, "reverse":reverse,
+                "expected":([1f32.to_bits(),bit,bit,bit].repeat(64))}),
+        )?;
+    }
+    Ok(())
+}
+
 // Differentiate x*y across the split quad. Fine differences vary by row
 // or column. Coarse differences use the quad's top row or left column.
 fn split_derivatives(vertex: &str) -> Result<()> {
@@ -769,6 +815,7 @@ fn proton() -> Result<()> {
     let vertex = &shaders["vs_mismatch_min16float.h:3"].msl;
     mixed_depth(vertex)?;
     conservative_depth(vertex)?;
+    packed_face()?;
     split_derivatives(vertex)?;
     biased_mip(vertex)?;
     let half = 0.5f32.to_bits();

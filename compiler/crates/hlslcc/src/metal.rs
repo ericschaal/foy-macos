@@ -440,6 +440,10 @@ impl Emitter {
                         | Sqrt
                         | Rcp
                         | Rsq
+                        | Round_ne
+                        | Round_ni
+                        | Round_pi
+                        | Round_z
                 ) || crate::alu::derivative(opcode),
                 "unsupported saturation modifier"
             );
