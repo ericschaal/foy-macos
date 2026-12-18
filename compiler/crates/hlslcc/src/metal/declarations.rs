@@ -471,12 +471,12 @@ inline T refinedRatio(T x, T d) {
         }
         if self.stage == Stage::Compute {
             let tile = if self.can_tile_volume() {
-                // Exchange two X and Z bits for a 16x4 slab. Unpaired edge IDs stay put.
+                // This permutation is its own inverse. Only X and Z can leave the grid.
                 params.push("uint3 grid [[threads_per_grid]]".into());
                 concat!(
                     "    const uint swapBits = ((tid.x >> 2u) ^ tid.z) & 3u;\n",
                     "    const uint3 tiled = tid ^ uint3(swapBits << 2u, 0u, swapBits);\n",
-                    "    if (all(tiled < grid)) tid = tiled;\n",
+                    "    if (all(tiled.xz < grid.xz)) tid = tiled;\n",
                 )
             } else {
                 ""

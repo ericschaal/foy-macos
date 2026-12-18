@@ -135,39 +135,30 @@ impl Emitter {
         Ok(())
     }
 
-    fn coordinates(
-        &mut self,
-        op: &Operand,
-        kind: &str,
-        tex: &str,
-        level: &str,
-        offset: Option<[i8; 3]>,
-    ) -> Result<(String, String)> {
+    fn coordinates(&mut self, op: &Operand, kind: &str, offset: Option<[i8; 3]>) -> Result<String> {
+        if kind == "texture_buffer" {
+            ensure!(offset.is_none(), "offset on typed buffer");
+            return self.read(op, &[0], Uint);
+        }
+        if kind == "texture3d" {
+            let xyz = self.read(op, &[0, 1, 2], Uint)?;
+            return Ok(match offset {
+                Some([x, y, z]) => format!("({xyz} + uint3(int3({x}, {y}, {z})))"),
+                None => xyz,
+            });
+        }
         let mut xy = self.read(op, &[0, 1], Uint)?;
         if let Some([x, y, z]) = offset {
-            ensure!(z == 0, "unsupported load offset in z");
+            ensure!(z == 0, "invalid 2D texture offset");
             xy = format!("({xy} + uint2(int2({x}, {y})))");
         }
-        let z = if matches!(kind, "texture2d" | "texture2d_ms") {
-            String::new()
-        } else {
-            self.read(op, &[2], Uint)?
-        };
-        let args = match kind {
-            "texture3d" if offset.is_some() => format!("uint3({xy}, {z})"),
-            "texture3d" => self.read(op, &[0, 1, 2], Uint)?,
-            "texture2d_array" | "texture2d_ms_array" => format!("{xy}, {z}"),
-            _ => xy.clone(),
-        };
-        let mut guard =
-            format!("all({xy} < uint2({tex}.get_width({level}), {tex}.get_height({level})))");
-        if kind == "texture3d" {
-            write!(guard, " && {z} < {tex}.get_depth({level})")?;
+        match kind {
+            "texture2d" | "texture2d_ms" => Ok(xy),
+            "texture2d_array" | "texture2d_ms_array" => {
+                Ok(format!("{xy}, {}", self.read(op, &[2], Uint)?))
+            }
+            _ => bail!("invalid texture coordinates"),
         }
-        if matches!(kind, "texture2d_array" | "texture2d_ms_array") {
-            write!(guard, " && {z} < {tex}.get_array_size()")?;
-        }
-        Ok((args, guard))
     }
 
     fn texture_result(
@@ -382,19 +373,7 @@ impl Emitter {
                 ensure!(dst.components == Select::Mask(15), "partial texture store");
                 let name = format!("u{}", index(dst, Reg::Uav)?);
                 let texture = *self.textures.get(&name).context("undeclared UAV")?;
-                // MSL texture writes outside the view are discarded, including array
-                // slices. Reads still need guards because absent alpha defaults to one.
-                let args = match texture.kind {
-                    "texture_buffer" => self.read(coords, &[0], Uint)?,
-                    "texture2d" => self.read(coords, &[0, 1], Uint)?,
-                    "texture2d_array" => format!(
-                        "{}, {}",
-                        self.read(coords, &[0, 1], Uint)?,
-                        self.read(coords, &[2], Uint)?
-                    ),
-                    "texture3d" => self.read(coords, &[0, 1, 2], Uint)?,
-                    _ => bail!("invalid UAV kind"),
-                };
+                let args = self.coordinates(coords, texture.kind, None)?;
                 let value = self.read(value, &[0, 1, 2, 3], texture.ty)?;
                 self.line(format_args!("{name}.write({value}, {args});"))
             }
@@ -839,59 +818,17 @@ impl Emitter {
                     && tail.len() == usize::from(opcode == LdMs),
                 "invalid load"
             );
-            if texture.kind == "texture_buffer" {
-                ensure!(inst.tex_offsets.is_none(), "offset on typed buffer");
-                let i = self.read(coords, &[0], Uint)?;
-                let ty = texture.ty.vector(4);
-                self.line(format_args!(
-                    "const {ty} {name} = {i} < {tex}.get_width() ? {tex}.read({i}) : {ty}(0);"
-                ))?;
-                return self.texture_result(dst, lanes, resource, id, texture.ty);
+            // D3D11.3 §§19.1.3.3, 22.4.6 and MSL §6.13 agree on bound textures.
+            // Out-of-range loads zero present channels and preserve missing-channel defaults.
+            let mut args = self.coordinates(coords, texture.kind, inst.tex_offsets)?;
+            if let [sample] = tail {
+                write!(args, ", {}", self.read(sample, &[0], Uint)?)?;
+            } else if !uav && texture.kind != "texture_buffer" {
+                write!(args, ", {}", self.read(coords, &[3], Uint)?)?;
             }
-            let mip = if uav || texture.multisampled() {
-                None
-            } else {
-                Some(self.source(coords, &[3])?)
-            };
-            let level = mip
-                .as_ref()
-                .map(|s| s.render(Uint))
-                .transpose()?
-                .unwrap_or_default();
-            let (args, guard) =
-                self.coordinates(coords, texture.kind, &tex, &level, inst.tex_offsets)?;
-            // MSL 6.13 already zeroes out-of-bounds RGB. A format without
-            // alpha supplies one in W, whereas DXBC requires zero there too.
-            let mut needs_alpha = false;
-            for &i in lanes {
-                needs_alpha |= component(resource, i)? == 3;
-            }
-            let (read, valid) = if let [sample] = tail {
-                let sample = self.read(sample, &[0], Uint)?;
-                (
-                    format!("{tex}.read({args}, {sample})"),
-                    format!("{guard} && {sample} < {tex}.get_num_samples()"),
-                )
-            } else if uav {
-                (self.texture_access(id, status, &tex, "read", &args)?, guard)
-            } else {
-                let valid = if mip.is_some_and(|s| s.values() == [Lane::Literal(0)]) {
-                    guard
-                } else {
-                    format!("{level} < {tex}.get_num_mip_levels() && {guard}")
-                };
-                (
-                    self.texture_access(id, status, &tex, "read", &format!("{args}, {level}"))?,
-                    valid,
-                )
-            };
+            let read = self.texture_access(id, status, &tex, "read", &args)?;
             let ty = texture.ty.vector(4);
-            if needs_alpha {
-                self.line(format_args!("{ty} {name} = {read};"))?;
-                self.line(format_args!("{name}.w = {valid} ? {name}.w : 0;"))?;
-            } else {
-                self.line(format_args!("const {ty} {name} = {read};"))?;
-            }
+            self.line(format_args!("const {ty} {name} = {read};"))?;
             return self.texture_result(dst, lanes, resource, id, texture.ty);
         }
         bail!("invalid load operands")

@@ -112,6 +112,13 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
         return tools.check();
     }
     if run == Run::Readback {
+        for channels in [1, 2, 4] {
+            compare(
+                "Texture3DLerp-1",
+                &format!("3D boundary {channels} channels"),
+                volume_boundary(channels),
+            )?;
+        }
         for mode in 0..=4 {
             let mut data = preview::mesh(mode);
             draw("MeshPreviewShader-L28", &mut data)?;
@@ -274,29 +281,6 @@ fn readback() -> Result<()> {
             "textures":{"u0":texture([8,8,2],4,expected)}
         }),
     )?;
-    // R32 supplies alpha=1 inside the volume. A DXBC load outside it must give zero.
-    let expected = (0..64)
-        .flat_map(|i| {
-            if i % 4 < 3 && i / 4 % 4 < 3 && i / 16 < 3 {
-                [2f32.to_bits(), 0, 0, 1f32.to_bits()]
-            } else {
-                [0; 4]
-            }
-        })
-        .collect();
-    let mut output = texture([4; 3], 4, expected);
-    output["volume"] = json!(true);
-    let params = [4f32, 4., 4., 0., 0., 0., 0., 0.].map(f32::to_bits);
-    verify(
-        "3D alpha boundary",
-        &json!({
-            "kernel":hlslcc::translate(&survey.input("Texture3DLerp-1")?)?,
-            "groups":[1,1,1],"buffers":[params],"textures":{
-                "u0":output,
-                "t0":{"volume":true,"size":[3,3,3],"channels":1,"data":vec![2f32.to_bits();27]}
-            }
-        }),
-    )?;
     for i in 0..14 {
         let id = format!("FFTCompute-{i}");
         let kernel = hlslcc::translate(&survey.input(&id)?)?;
@@ -314,6 +298,28 @@ fn readback() -> Result<()> {
         verify(id, &data)?;
     }
     paired(&survey, Run::Readback)
+}
+
+// D3D11.3 §22.4.6 keeps missing alpha at one, even beyond the last texel.
+fn volume_boundary(channels: usize) -> Value {
+    let texel = [2f32, -3., 4., 0.5].map(f32::to_bits);
+    let mut expected = Vec::new();
+    for i in 0..64 {
+        let mut color = [0, 0, 0, 1f32.to_bits()];
+        if i % 4 < 3 && i / 4 % 4 < 3 && i / 16 < 3 {
+            color[..channels].copy_from_slice(&texel[..channels]);
+        } else {
+            color[..channels].fill(0);
+        }
+        expected.extend(color);
+    }
+    let mut output = texture([4; 3], 4, expected);
+    output["volume"] = json!(true);
+    let params = [4f32, 4., 4., 0., 0., 0., 0., 0.].map(f32::to_bits);
+    json!({"groups":[1,1,1],"buffers":[params],"textures":{
+        "u0":output,
+        "t0":{"volume":true,"size":[3,3,3],"channels":channels,"data":texel[..channels].repeat(27)}
+    }})
 }
 
 // Four quarter-period impulses give an exact direct DFT using only 1, -1, i

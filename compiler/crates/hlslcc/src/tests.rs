@@ -446,7 +446,7 @@ fn volume_tiling_requires_independent_dispatch_ids() -> Result<()> {
 }
 
 #[test]
-fn only_a_read_of_alpha_needs_default_channel_correction() -> Result<()> {
+fn texture_loads_preserve_native_format_defaults() -> Result<()> {
     let mut body = [
         0x04001858, 0x107001, 5, 0x5555, // dcl_resource_texture2d t5
         0x0700002d, 0x100012, 0, 0x4001, 0, 0x107006, 5,
@@ -455,7 +455,8 @@ fn only_a_read_of_alpha_needs_default_channel_correction() -> Result<()> {
     assert!(red.msl.contains("t5.read(") && !red.msl.contains("t5.get_width"));
     body[9] = 0x107ff6;
     let alpha = translate(&shader(&[DECL, &body].concat()))?;
-    assert!(alpha.msl.contains("t5.get_width") && !alpha.msl.contains("get_num_mip_levels"));
+    assert!(alpha.msl.contains("t5.read(") && !alpha.msl.contains("get_width"));
+    assert!(!alpha.msl.contains(".w = ") && !alpha.msl.contains("get_num_mip_levels"));
     Ok(())
 }
 
