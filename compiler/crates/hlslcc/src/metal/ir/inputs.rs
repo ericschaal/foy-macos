@@ -122,7 +122,6 @@ impl BufferOp {
                 }
             }
             Self::Shared { .. } | Self::Counter { .. } | Self::Barrier(_) | Self::Length { .. } => {
-                ()
             }
         }
     }

@@ -10,6 +10,7 @@ mod moves;
 mod numbering;
 mod plan;
 mod resources;
+mod tables;
 
 use ir::buffer::{Array, BufferOp, Fence};
 use ir::{Block, Definitions, Expression, Flow, Header, Mask, Pair, Predicate};

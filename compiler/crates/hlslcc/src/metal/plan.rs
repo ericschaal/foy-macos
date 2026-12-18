@@ -13,6 +13,9 @@ impl Plan {
     pub(super) fn new(stage: Stage, program: Program) -> Result<Self> {
         let mut body = program.instructions;
         lower_switches(&mut body)?;
+        if let Some(promoted) = tables::scalarize(&body) {
+            body = promoted;
+        }
         if stage == Stage::Fragment {
             fold_early_return(&mut body);
         }

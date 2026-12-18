@@ -449,6 +449,34 @@ fn texture_atomics() -> Result<()> {
 
 fn structured_buffers() -> Result<()> {
     let kernel = |ops: &[u32]| hlslcc::translate(&dxbc::build_dxbc(&[program(0x50050, ops)]));
+    // Table rows depend on both the thread and the induction variable.
+    // Preserve the last comparison and counter after the loop exits.
+    #[rustfmt::skip]
+    let table = kernel(&[
+        0x0400009e,0x11e000,0,16, 0x0200005f,0x20012, 0x02000068,1,
+        0x04000069,0,4,4, 0x0400009b,8,1,1,
+        0x05000036,0x100012,0,0x4001,0,
+        0x01000030, 0x07000021,0x100022,0,0x10000a,0,0x4001,4,
+        0x03040003,0x10001a,0,
+        0x0600001e,0x100042,0,0x10000a,0,0x2000a,
+        0x07000036,0x4203012,0,0x10000a,0,0x10002a,0,
+        0x0700001e,0x100012,0,0x10000a,0,0x4001,1, 0x01000016,
+        0x06000036,0x100042,0,0x20300a,0,1,
+        0x06000036,0x100082,0,0x20300a,0,3,
+        0x080000a8,0x11e0f2,0,0x2000a,0x4001,0,0x100e46,0,
+        0x0100003e,
+    ])?;
+    let expected = (0..8)
+        .flat_map(|i| [4, u32::MAX, i + 1, i + 3])
+        .collect::<Vec<_>>();
+    verify(
+        "Counted table and exit values",
+        &json!({
+            "kernel":table, "groups":[1,1,1], "records":{
+                "u0":{"bytes":128,"data":vec![SENTINEL;32],"expected":expected}
+            }
+        }),
+    )?;
     // Load the same fields through a cached SRV record and a flat UAV.
     // Row six exists in the allocation but is outside both views.
     #[rustfmt::skip]

@@ -1060,6 +1060,40 @@ fn corrected_quotients_near_binary32_midpoints() {
 }
 
 #[test]
+fn scalarize_only_proven_table_loops_and_keep_exit_values() -> Result<()> {
+    #[rustfmt::skip]
+    let init = [
+        0x04000069,0,4,4, 0x05000036,0x100012,0,0x4001,0,
+        0x01000030, 0x07000021,0x100022,0,0x10000a,0,0x4001,4,
+        0x03040003,0x10001a,0,
+        0x07000036,0x4203012,0,0x10000a,0,0x10000a,0,
+    ];
+    let step = [0x0700001e, 0x100012, 0, 0x10000a, 0, 0x4001, 1, 0x01000016];
+    let read = [0x06000036, 0x100042, 0, 0x20300a, 0, 3];
+    let emit = |init: &[u32], body: &[u32], step: &[u32], read: &[u32]| {
+        translate(&shader(&[DECL, init, body, step, read].concat()))
+    };
+    let code = emit(&init, &[], &step, &read)?.msl;
+    assert!(!code.contains("x0[") && !code.contains("while ("));
+    // Both changes disprove the trip count. A stale copy of the loop test
+    // must not be used to promote an unrelated array index.
+    let mut invalid = init;
+    invalid[8] = 1;
+    assert!(emit(&invalid, &[], &step, &read).is_err());
+    let mut stride = step;
+    stride[6] = 2;
+    assert!(emit(&init, &[], &stride, &read).is_err());
+    assert!(emit(&init, &init[4..9], &step, &read).is_err());
+    let mut bad = read;
+    bad[5] = 4;
+    assert!(emit(&init, &[], &step, &bad).is_err());
+    let mut alias = read;
+    alias[2] = 1;
+    assert!(emit(&init, &[], &step, &alias).is_err());
+    Ok(())
+}
+
+#[test]
 fn dynamic_load_checks_the_last_swizzled_field_in_both_buffer_layouts() -> Result<()> {
     let emit = |decl, view, stride| {
         translate(&shader(
