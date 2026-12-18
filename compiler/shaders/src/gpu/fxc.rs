@@ -88,6 +88,12 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
     };
     if run == Run::Controls {
         let mut matched = compare("Gerstner-0", "Gerstner-varying", varying_waves(128))?.is_some();
+        matched &= compare(
+            "Preview3DSliced-L27",
+            "Preview3DSliced-Normal",
+            preview::normal_slice(0, 256),
+        )?
+        .is_some();
         for size @ [x, y, z] in [[16; 3], [32; 3], [25, 33, 23], [64; 3]] {
             for (id, color) in [("Texture3DLerp-0", false), ("Texture3DLerp-1", true)] {
                 matched &=
@@ -112,6 +118,13 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
         return tools.check();
     }
     if run == Run::Readback {
+        for sampler in 0..3 {
+            compare(
+                "Preview3DSliced-L27",
+                &format!("normal slice sampler {sampler}"),
+                preview::normal_slice(sampler, 8),
+            )?;
+        }
         for channels in [1, 2] {
             compare(
                 &format!("MultiScaleVODownsample2-{}", channels - 1),

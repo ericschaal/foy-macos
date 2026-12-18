@@ -1,5 +1,6 @@
 //! Ordered Metal statements. Effects keep their position, while immutable
 //! arithmetic retains typed operands until the last optimization has run.
+mod branch;
 mod optimize;
 use super::*;
 
@@ -201,7 +202,7 @@ impl Block {
 
 // Phi inputs are explicit assignments. Both arms and every loop exit keep the
 // assigned values live even if the corresponding computation is in another block.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Live {
     values: Vec<bool>,
     heads: BTreeSet<u32>,

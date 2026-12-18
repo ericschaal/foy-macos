@@ -119,6 +119,50 @@ fn fragment_derivatives_require_uniform_control() -> Result<()> {
 }
 
 #[test]
+fn uniform_choices_sink_only_exclusive_arithmetic() -> Result<()> {
+    let mut body = [
+        0x04000059, 0x208e46, 0, 1, // b0
+        0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x02000068, 1, 0x0500004b, 0x100012, 0,
+        0x10100a, 0, // sqrt r0.x, v0.x
+        0x0500004b, 0x100022, 0, 0x10101a, 0, // sqrt r0.y, v0.y
+        0x0a002037, 0x100042, 0, 0x20800a, 0, 0, 0x10000a, 0, 0x10102a, 0, 0x0a002037, 0x100082, 0,
+        0x20800a, 0, 0, 0x10001a, 0, 0x10103a, 0, 0x05000036, 0x1020f2, 0, 0x100ee6,
+        0, // o0 = r0.zwzw
+    ];
+    let emit = |code: &[u32]| translate(&pixel_shader(code)).map(|s| s.msl);
+    let yes = emit(&body)?;
+    assert!(yes.contains("if (as_type<uint>(b0[0].x) != 0u)"));
+    let (active, _) = yes.split_once("} else {").context("missing branch")?;
+    assert_eq!(active.matches("sqrt(").count(), 2);
+    // A varying condition must not introduce a divergent branch.
+    let varying = [
+        &body[..22],
+        &[0x09002037, 0x100042, 0, 0x10100a, 0],
+        &body[28..32],
+        &[0x09002037, 0x100082, 0, 0x10100a, 0],
+        &body[38..],
+    ]
+    .concat();
+    assert!(!emit(&varying)?.contains("if ("));
+    assert_eq!(yes.matches("fmin(").count(), 4);
+    body[45] = 0x100e46; // both square roots also feed an output
+    assert!(!emit(&body)?.contains("if ("));
+    body[45] = 0x100ee6;
+    body[35] = 0x20801a; // neighboring selects read different flags
+    assert!(!emit(&body)?.contains("if ("));
+    body[35] = 0x20800a;
+    body[40] = 0x10001a; // both arms read the last square root
+    assert!(!emit(&body)?.contains("if ("));
+    body[40] = 0x10103a;
+    body.swap(28, 30);
+    body.swap(38, 40);
+    let no = emit(&body)?;
+    let (_, active) = no.split_once("} else {").context("missing else")?;
+    assert_eq!(active.matches("sqrt(").count(), 2);
+    Ok(())
+}
+
+#[test]
 fn first_loop_vote_must_dominate_every_implicit_sample() -> Result<()> {
     let entry = [
         0x0300005a, 0x106000, 0, // s0

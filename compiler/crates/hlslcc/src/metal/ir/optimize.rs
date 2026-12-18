@@ -13,7 +13,12 @@ impl Block {
             Stage::Fragment => self.refine_division(None),
             Stage::Vertex => (),
         }
-        self.eliminate_dead(live);
+        if plan.stage == Stage::Fragment && self.uses(Op::Movc) {
+            self.eliminate_dead(&mut live.clone());
+            self.sink_uniform_choices(live);
+        } else {
+            self.eliminate_dead(live);
+        }
     }
 
     // Both passes need only the original casts and roots. Neither rewrites those.

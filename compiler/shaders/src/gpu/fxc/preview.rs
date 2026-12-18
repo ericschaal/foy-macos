@@ -40,6 +40,18 @@ pub(super) enum Volume {
     Miss,
 }
 
+pub(super) fn normal_slice(sampler: u32, side: usize) -> Value {
+    let mut data = volume(Volume::Slices, side);
+    // The packed channels decode to (0, 0, 1). The ordinary slice keeps blue at 0.75.
+    let packed = [0.5f32, 0.5, 0.75, 1.].map(f32::to_bits);
+    let normal = [0.5f32, 0.5, 1., 1.].map(f32::to_bits);
+    data["fragmentBuffers"]["0"][20] = json!(1f32.to_bits());
+    data["fragmentBuffers"]["0"][28] = json!((sampler as f32).to_bits());
+    data["textures"]["1"]["data"] = json!(packed.repeat(32 * 4 * 4));
+    data["expected"] = json!(normal.repeat(side * side));
+    data
+}
+
 pub(super) fn mip_ramp(stepped: bool) -> Value {
     let mut data = volume(
         if stepped {
