@@ -211,14 +211,16 @@ not reuse the saved Metal text.
 
 ## Run on a GPU
 
-`make test-fxc` checks 72 cases on the device. Alongside the 15 timing
+`make test-fxc` checks 77 cases on the device. Alongside the 15 timing
 workloads it covers preview, shadow and underwater paths, both FFT directions
 from 8 to 512 points, histogram and waveform atomics. It also checks partial
-volumes with untouched padding, R32, RG32 and RGBA32 volume boundaries,
+volumes with untouched padding, dispatches smaller than the destination,
+R32, RG32 and RGBA32 volume boundaries,
 clipped downsampling, varying wave phases, signed wave indices, empty and
 truncated buffer views, foveation ring boundaries and zero scale.
 The distance-field tests check
-fully culled quads, adjacent hits at different steps and two mip levels.
+fully culled quads, changing step lengths, adjacent hits at different steps,
+unequal blend endpoints and two mip levels.
 The [stepped mip test](RESEARCH.md) checks Rust's quad policy independently.
 Every output word must match the CPU expectation.
 The probe enables Metal API and shader validation. If instrumentation
@@ -232,10 +234,11 @@ outline still gets its own timing and correctness check. The report also
 shows the 12 workloads left after excluding both foveation kernels, and
 the four ray marching, volume interpolation and wave workloads.
 
-`make bench-fxc-controls` checks 18 additional inputs separately. It varies
+`make bench-fxc-controls` checks 19 additional inputs separately. It varies
 volume dimensions, slice decoding, wave phase, the number of records per
 slice and the positions of hits and misses. `MixedColor` also exercises an
-unequal color ramp on the same field as `Mixed`. Set
+unequal color ramp on the same field as `Mixed`. `Changing` varies the
+distance along all three axes before half the rays hit a surface. Set
 `FXC_SURVEY` to the same directory for the main and control runs.
 `make bench-shaders` runs the two vkd3d foveation kernels separately.
 A Rust mismatch fails the run. A C++ mismatch is reported and excluded from

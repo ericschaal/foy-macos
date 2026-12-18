@@ -34,6 +34,7 @@ pub(super) enum Volume {
     Sdf,
     Stepped,
     Mixed,
+    Changing,
     Long,
     Far,
     Hit,
@@ -135,6 +136,7 @@ pub(super) fn volume(mode: Volume, side: usize) -> Value {
         frame[52] = 0;
         colors.extend(slice.map(f32::to_bits).repeat(3));
     }
+    let slices = if mode == Volume::Changing { 32 } else { 4 };
     let mut field = Vec::new();
     if sdf {
         params[24] = 1.;
@@ -142,12 +144,15 @@ pub(super) fn volume(mode: Volume, side: usize) -> Value {
         params[29] = 1.;
         // The near plane is one third of the way from the camera to the
         // interpolated position. A step of 8 exits the box, a zero step hits.
-        for i in 0..32 * 4 * 4 {
-            let (x, z) = (i % 32, i / (32 * 4));
+        for i in 0..32 * 4 * slices {
+            let (x, y, z) = (i % 32, i / 32 % 4, i / (32 * 4));
             let d: f32 = match mode {
                 Volume::Sdf | Volume::Stepped | Volume::Mixed if z == 0 && x < 15 => 0.,
                 Volume::Stepped | Volume::Long if z == 2 && x < 16 => 0.,
                 Volume::Mixed if z == 1 && x < 16 => 0.,
+                // Vary the stride along every axis. Only the left half reaches a zero.
+                Volume::Changing if x < 16 && z >= 14 => 0.,
+                Volume::Changing => 0.25 + ((x + 3 * y + 5 * z) % 12) as f32 / 16.,
                 Volume::Far if z == 3 => 0.,
                 Volume::Hit if z == 0 => 0.,
                 Volume::Stepped | Volume::Mixed => 1.,
@@ -169,7 +174,7 @@ pub(super) fn volume(mode: Volume, side: usize) -> Value {
             Volume::Hit | Volume::Far => ramp,
             Volume::Sdf | Volume::Stepped if (2 * x + 1) * 16 < side * 13 => ramp,
             Volume::Stepped if x < side / 2 => slice,
-            Volume::Mixed | Volume::Long if x < side / 2 => ramp,
+            Volume::Mixed | Volume::Changing | Volume::Long if x < side / 2 => ramp,
             _ => [0.; 4],
         };
         depth.push(if color[3] == 1. { 0.25f32.to_bits() } else { 0 });
@@ -179,6 +184,6 @@ pub(super) fn volume(mode: Volume, side: usize) -> Value {
     json!({"side":side,"buffers":[params,object,frame],
         "fragmentBuffers":{"0":params,"1":view,"2":object,"3":frame},
         "textures":{"0":{"size":[colors.len()/4,1,1],"channels":4,"data":colors},
-            "1":{"size":[32,4,4],"volume":true,"channels":4,"data":field}},
+            "1":{"size":[32,4,slices],"volume":true,"channels":4,"data":field}},
         "samplers":if sdf {2} else {4},"expected":expected,"depth":depth})
 }

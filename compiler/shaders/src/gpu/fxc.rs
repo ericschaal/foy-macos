@@ -114,6 +114,7 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
             Volume::Far,
             Volume::Hit,
             Volume::Miss,
+            Volume::Changing,
         ] {
             matched &= compare(
                 "Preview3DSDF-L28",
@@ -153,6 +154,15 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
                 volume_boundary(channels),
             )?;
         }
+        for (id, color) in [("Texture3DLerp-0", false), ("Texture3DLerp-1", true)] {
+            // Only dispatch 4³ threads. A rounded-up physical group would overwrite the sentinel.
+            let mut data = lerp(color, [8; 3], [4; 3]);
+            data["groups"] = json!([1, 1, 1]);
+            for axis in 0..3 {
+                data["buffers"][0][axis] = json!(8f32.to_bits());
+            }
+            compare(id, &format!("{id} short grid"), data)?;
+        }
         for mode in 0..=4 {
             let mut data = preview::mesh(mode);
             draw("MeshPreviewShader-L28", &mut data)?;
@@ -161,6 +171,7 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
         for (mode, case) in [
             (Volume::Sdf, "mixed quad"),
             (Volume::Stepped, "multiple steps"),
+            (Volume::Changing, "changing step lengths"),
         ] {
             let mut data = preview::volume(mode, 8);
             draw("Preview3DSDF-L28", &mut data)?;
