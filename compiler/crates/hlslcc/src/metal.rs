@@ -5,6 +5,7 @@ mod declarations;
 mod lookup;
 mod loops;
 mod memory;
+mod plan;
 
 use crate::{
     Shader, Stage,
@@ -851,7 +852,7 @@ impl Emitter {
             let source = self.source(s, lanes)?;
             return self.write(dst, lanes, source.values());
         }
-        if let (crate::CHECK_MAPPED, [status]) = (opcode, src) {
+        if let (crate::decode::CHECK_MAPPED, [status]) = (opcode, src) {
             let status = self.source(status, lanes)?;
             ensure!(
                 !status.abs
@@ -885,7 +886,7 @@ impl Emitter {
                 | LdMs
                 | Ld
                 | LdUavTyped
-        ) || crate::feedback_op(opcode).is_some()
+        ) || crate::decode::feedback_op(opcode).is_some()
         {
             return self.load(id, inst, dst, lanes, src);
         }
@@ -994,36 +995,24 @@ impl Emitter {
     }
 }
 
-pub fn emit(stage: Stage, mut p: Program, interface: Interface) -> Result<Shader> {
-    control::lower_switches(&mut p.instructions)?;
-    if stage == Stage::Fragment {
-        control::fold_early_return(&mut p.instructions);
-    }
-    let (ret, body) = p.instructions.split_last().context("missing return")?;
-    ensure!(
-        ret.opcode == Op::Ret
-            && matches!(&ret.kind, Kind::Generic { operands } if operands.is_empty())
-            && !ret.saturate
-            && ret.precise_mask == 0,
-        "expected final ret"
-    );
-    let joins = crate::liveness::joins(body)?;
+pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shader> {
+    let plan = plan::Plan::new(stage, program)?;
     let mut emitter = Emitter {
-        stage,
-        dce: dce::Dce::new(body),
+        stage: plan.stage,
+        dce: dce::Dce::new(&plan.body),
         interface: interface.clone(),
         ..Default::default()
     };
-    lower(&mut emitter, body, &joins)?;
+    lower(&mut emitter, &plan)?;
     // Only re-emit if a divergent sample required moving earlier pure operations.
     if !emitter.promote.is_empty() {
         emitter = Emitter {
-            stage,
+            stage: plan.stage,
             interface,
             promote: emitter.promote,
             ..Default::default()
         };
-        lower(&mut emitter, body, &joins)?;
+        lower(&mut emitter, &plan)?;
     }
     if let Some(dce) = emitter.dce.take() {
         dce.eliminate(&mut emitter.body);
@@ -1031,18 +1020,10 @@ pub fn emit(stage: Stage, mut p: Program, interface: Interface) -> Result<Shader
     emitter.finish()
 }
 
-fn lower(
-    emitter: &mut Emitter,
-    body: &[Instruction],
-    joins: &BTreeMap<usize, crate::liveness::Join>,
-) -> Result<()> {
+fn lower(emitter: &mut Emitter, plan: &plan::Plan) -> Result<()> {
+    let body = &plan.body;
     let mut started = false;
     emitter.body.reserve(body.len() * 48);
-    let tail = if emitter.stage == Stage::Fragment {
-        control::sampling_tail(body)
-    } else {
-        None
-    };
     for inst in body {
         if let Some(target) = memory::atomic_target(inst.opcode) {
             let dst = inst
@@ -1110,7 +1091,7 @@ fn lower(
                     && !inst.saturate
                     && inst.precise_mask == 0 =>
             {
-                emitter.merge(&joins[&i])
+                emitter.merge(&plan.joins[&i])
             }
             Kind::Generic { operands } => {
                 started = true;
@@ -1133,7 +1114,7 @@ fn lower(
         if inst.opcode == Op::If && emitter.sampling_tail && !emitter.loops.is_empty() {
             emitter.mark_quad_exit(&body[i + 1..])?;
         }
-        if tail == Some(i)
+        if plan.sampling_tail == Some(i)
             && let [outer] = emitter.branches.as_mut_slice()
             && !outer.uniform
             && emitter.loops.is_empty()

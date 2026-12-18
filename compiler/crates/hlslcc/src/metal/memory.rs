@@ -395,7 +395,7 @@ impl Emitter {
         src: &[Operand],
     ) -> Result<()> {
         use Op::*;
-        let (opcode, status, src) = if let Some(op) = crate::feedback_op(inst.opcode) {
+        let (opcode, status, src) = if let Some(op) = crate::decode::feedback_op(inst.opcode) {
             let (flag, src) = src.split_first().context("missing texture status")?;
             ensure!(
                 flag.reg_type == Reg::Temp

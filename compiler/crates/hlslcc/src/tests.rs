@@ -1,4 +1,5 @@
 use super::*;
+use anyhow::Context;
 use dxbc::chunks::{
     WritableChunk,
     signature::{SignatureElement, write_signature},
@@ -29,31 +30,6 @@ const DECL:&[u32]=&[
     0x0200005f,0x20072,           // dcl_input vThreadID.xyz
     0x02000068,1,                 // dcl_temps 1
 ];
-
-#[test]
-fn only_widen_recognized_precision_hints_at_direct_operand_boundaries() -> Result<()> {
-    let bytes = |words: &[u32]| {
-        words
-            .iter()
-            .flat_map(|w| w.to_le_bytes())
-            .collect::<Vec<_>>()
-    };
-    let mut op = bytes(&[0x07000036, 0x80102032, 0x4001, 0, 0x80101046, 0x4001, 1]);
-    widen_io(&mut op, true)?;
-    assert_eq!(op, bytes(&[0x05000036, 0x102032, 0, 0x101046, 1]));
-    let mut truncated = bytes(&[0x03000062, 0x80101032, 0x4001]);
-    assert!(widen_io(&mut truncated, false).is_err());
-    for words in [
-        [0x04000062, 0x80101032, 0x4002, 0],
-        [0x04000062, 0x80101032, 0x4041, 0],
-        [0x04000062, 0x80100032, 0x4001, 0],
-    ] {
-        let mut other = bytes(&words);
-        widen_io(&mut other, false)?;
-        assert_eq!(other, bytes(&words));
-    }
-    Ok(())
-}
 
 #[test]
 fn identity_swizzles_are_removed_only_at_the_declared_width() {

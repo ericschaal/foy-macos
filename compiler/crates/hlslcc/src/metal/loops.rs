@@ -138,7 +138,7 @@ impl Emitter {
                 Op::Loop => nested += 1,
                 Op::Break | Op::Breakc if nested == 0 => header = false,
                 op if matches!(
-                    crate::feedback_op(op).unwrap_or(op),
+                    crate::decode::feedback_op(op).unwrap_or(op),
                     Op::Sample | Op::SampleB | Op::SampleC | Op::Sync
                 ) || crate::alu::derivative(op) =>
                 {

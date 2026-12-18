@@ -2,8 +2,8 @@
 //! Vertex attributes and pixel inputs must be bound by register, not semantic order.
 use crate::{
     Slot, Stage,
+    decode::word,
     values::{Base, Lane, Symbol, Type, channel, expression, index, plain},
-    word,
 };
 use anyhow::{Context, Result, bail, ensure};
 use dxbc::{
