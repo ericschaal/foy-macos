@@ -331,9 +331,49 @@ fn complementary_predicates_define_both_paths() -> Result<()> {
     let valid = translate(&shader(&[DECL, &init, &branch, &store].concat()))?;
     assert!(valid.msl.contains("m0 = 7u;"));
     assert!(valid.msl.contains("m0 = 99u;"));
+    // Bitwise not reverses an all-bits mask. Both 1 and ~1 are nonzero.
+    let mut and = [0x07000001, 0x100012, 0, 0x10000a, 0, 0x4001, u32::MAX];
+    let masked = |op: &[u32]| {
+        translate(&shader(
+            &[DECL, &init[..6], op, &init[6..], &branch, &store].concat(),
+        ))
+    };
+    assert!(masked(&and)?.msl.contains("m0 = 99u;"));
+    and[6] = 1;
+    assert!(masked(&and).is_err());
     assert!(translate(&shader(&[DECL, &init, &store].concat())).is_err());
     branch[5] = 0x0300001f; // if_z overwrites only the already initialized path
     assert!(translate(&shader(&[DECL, &init, &branch, &store].concat())).is_err());
+    Ok(())
+}
+
+#[test]
+fn guarded_values_follow_copies_and_complementary_selects() -> Result<()> {
+    let mut decl = DECL.to_vec();
+    decl[DECL.len() - 1] = 2;
+    let initial = [
+        0x06000020, 0x100012, 0, 0x20006, 0x4001, 0, // ieq r0.x, tid.x, 0
+        0x09000037, 0x100022, 0, 0x10000a, 0, 0x4001, 99, 0x10001a,
+        0, // r0.y = r0.x ? 99 : undef
+        0x05000036, 0x100042, 1, 0x10001a, 0, // r1.z = r0.y
+        0x05000036, 0x100022, 0, 0x4001, 17, // overwrite original
+    ];
+    let store = [0x060000a4, 0x11e0f2, 3, 0x20246, 0x100aa6, 1]; // store r1.z
+    let emit = |code: &[u32]| translate(&shader(&[&decl[..], &initial, code, &store].concat()));
+    assert!(emit(&[]).is_err());
+    let fill = [
+        0x0300001f, 0x10000a, 0, // if_z r0.x
+        0x05000036, 0x100042, 1, 0x4001, 7, 0x01000015,
+    ];
+    let msl = emit(&fill)?.msl;
+    assert!(msl.contains("m0 = 7u;") && msl.contains("m0 = 99u;"));
+    let mut select = [0x09000037, 0x100042, 1, 0x10000a, 0, 0x10002a, 1, 0x4001, 7];
+    assert!(emit(&select)?.msl.contains("select(7u, 99u,"));
+    select[3] = 0x10001a; // unrelated condition
+    assert!(emit(&select).is_err());
+    select[3] = 0x10000a;
+    select[5..].rotate_left(2); // read the undefined lane on the wrong side
+    assert!(emit(&select).is_err());
     Ok(())
 }
 

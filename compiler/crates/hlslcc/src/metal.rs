@@ -6,6 +6,7 @@ mod ir;
 mod lookup;
 mod loops;
 mod memory;
+mod moves;
 mod plan;
 
 use ir::{Block, Definitions, Expression, Live};
@@ -227,7 +228,7 @@ struct Emitter {
     branches: Vec<Branch>,
     sampling_tail: Option<TailGuard>,
     divergent_return: bool,
-    guarded: Option<(Lane, Changes)>,
+    guarded: BTreeMap<(usize, usize), moves::Guarded>,
     loops: Vec<loops::Loop>,
     merges: u32,
     prologue: String,
@@ -474,9 +475,7 @@ impl Emitter {
         let temp = self.temps.get_mut(slot).context("undeclared destination")?;
         for (&i, value) in lanes.iter().zip(values) {
             let i = usize::from(i);
-            if let Some((_, pending)) = &mut self.guarded {
-                pending.remove(&(slot, i));
-            }
+            self.guarded.remove(&(slot, i));
             if let Some(branch) = self.branches.last_mut() {
                 branch.before.entry((slot, i)).or_insert(temp[i]);
             }
@@ -747,19 +746,23 @@ impl Emitter {
             _ => ops,
         };
         let (dst, src) = ops.split_first().context("expected destination")?;
-        let mut mask = match dst.components {
+        let mask = match dst.components {
             Select::OneComponent if scalar_output(dst.reg_type).is_some() => 1,
             Select::Mask(mask @ 1..=15) => mask,
             _ => bail!("invalid write mask"),
         };
-        if matches!(opcode, Mov | Movc) && !inst.saturate && dst.reg_type == Reg::Temp {
-            mask = self.conditional_move(dst, mask, src, opcode)?;
-            if mask == 0 {
-                return Ok(());
-            }
-        }
         let lanes = channels(mask);
-        let width = lanes.len();
+        if opcode == Movc
+            && !inst.saturate
+            && dst.reg_type == Reg::Temp
+            && let [test, yes, no] = src
+            && !yes.abs
+            && !yes.negate
+            && !no.abs
+            && !no.negate
+        {
+            return self.select_temp(id, inst, dst, lanes, [test, yes, no]);
+        }
         if matches!(opcode, Eval_sampleIndex | Eval_centroid) {
             let Some((input, tail)) = src.split_first() else {
                 bail!("missing interpolant")
@@ -797,18 +800,7 @@ impl Emitter {
             && !s.negate
         {
             if dst.reg_type == Reg::Temp && s.reg_type == Reg::Temp {
-                plain(dst)?;
-                // Preserve undefined padding through copies. Only a use of the lane
-                // needs a value, and aliased writes read from the same snapshot.
-                let src = *self
-                    .temps
-                    .get(index(s, Reg::Temp)? as usize)
-                    .context("undeclared temporary")?;
-                let mut values = [None; 4];
-                for (i, &c) in lanes.iter().enumerate() {
-                    values[i] = src[component(s, c)? as usize];
-                }
-                return self.write_temp(dst, lanes, values);
+                return self.copy_temp(dst, lanes, s);
             }
             let source = self.source(s, lanes)?;
             return self.write(dst, lanes, source.values());
@@ -863,11 +855,32 @@ impl Emitter {
         for op in src {
             args.push(self.alu_source(op, read_lanes)?);
         }
+        self.number(
+            id,
+            inst,
+            dst,
+            lanes,
+            args.into_boxed_slice(),
+            early_derivative,
+        )
+    }
+
+    fn number(
+        &mut self,
+        id: u32,
+        inst: &Instruction,
+        dst: &Operand,
+        lanes: &[u8],
+        args: Box<[Source]>,
+        early_derivative: bool,
+    ) -> Result<()> {
+        let opcode = inst.opcode;
+        let width = lanes.len();
         let key = ValueKey {
             opcode: opcode.to_u32(),
             saturate: inst.saturate,
             width: width as u8,
-            args: args.into_boxed_slice(),
+            args,
         };
         let uniform = key
             .args

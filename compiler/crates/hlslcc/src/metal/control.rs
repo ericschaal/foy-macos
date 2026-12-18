@@ -2,76 +2,6 @@
 use super::*;
 
 impl Emitter {
-    // A masked self-copy keeps undefined lanes undefined. A conditional
-    // initialization becomes available only on an edge proving its predicate.
-    pub(super) fn conditional_move(
-        &mut self,
-        dst: &Operand,
-        mask: u8,
-        src: &[Operand],
-        opcode: Op,
-    ) -> Result<u8> {
-        let lanes = channels(mask);
-        let Some(old) = src.last() else {
-            return Ok(mask);
-        };
-        if old.reg_type != Reg::Temp
-            || old.indices != dst.indices
-            || old.abs
-            || old.negate
-            || !lanes.iter().all(|&i| component(old, i).ok() == Some(i))
-        {
-            return Ok(mask);
-        }
-        plain(dst)?;
-        let slot = index(dst, Reg::Temp)? as usize;
-        let temp = *self.temps.get(slot).context("undeclared destination")?;
-        if opcode == Op::Mov {
-            ensure!(src.len() == 1, "invalid move");
-            return Ok(0);
-        }
-        let [test, new, _] = src else {
-            return Ok(mask);
-        };
-        if new.abs || new.negate {
-            return Ok(mask);
-        }
-        plain(test)?;
-        let mut remaining = mask;
-        for &i in lanes {
-            // Defined lanes still need the ordinary select on both paths.
-            if temp[i as usize].is_some() {
-                continue;
-            }
-            let predicate = self.lane(test, i)?;
-            let value = self.lane(new, i)?;
-            let (prior, pending) = self
-                .guarded
-                .get_or_insert_with(|| (predicate, Changes::new()));
-            ensure!(*prior == predicate, "unrelated conditional initializations");
-            pending.insert((slot, i as usize), Some(value));
-            remaining &= !(1 << i);
-        }
-        Ok(remaining)
-    }
-
-    fn opposite(&self, a: Lane, b: Lane) -> bool {
-        use Op::*;
-        let (Some(a_def), Some(b_def)) = (self.definitions.scalar(a), self.definitions.scalar(b))
-        else {
-            return false;
-        };
-        let (left, right) = (Op::from_u32(a_def.opcode), Op::from_u32(b_def.opcode));
-        match (left, right) {
-            (Eq, Ne) | (Ne, Eq) | (IEq, INe) | (INe, IEq) => a_def.args == b_def.args,
-            // Only comparisons guarantee all-zero or all-one bits.
-            (Eq | Ne | Lt | Ge | IEq | INe | ILt | IGe | ULt | UGe, Not) => {
-                b_def.args[0].values() == [a]
-            }
-            _ => false,
-        }
-    }
-
     pub(super) fn control(&mut self, id: u32, inst: &Instruction, ops: &[Operand]) -> Result<()> {
         use Op::*;
         match (inst.opcode, ops) {
@@ -129,29 +59,22 @@ impl Emitter {
                         .is_some_and(dispatch::tests_low_bit);
                 }
                 let condition = if let [_, label] = ops {
-                    ensure!(self.guarded.is_none(), "unproven switch initialization");
+                    ensure!(self.guarded.is_empty(), "unproven switch initialization");
                     format!("{cond} == {}", self.read(label, &[0], Uint)?)
                 } else {
                     let cmp = if inst.test_nonzero { "!=" } else { "==" };
                     format!("{cond} {cmp} 0u")
                 };
                 let mut before = Changes::new();
-                if let Some((predicate, pending)) = self.guarded.take() {
-                    let same = predicate == source.values()[0];
-                    ensure!(
-                        same || self.opposite(predicate, source.values()[0]),
-                        "unproven conditional initialization"
-                    );
-                    for (key @ (r, c), value) in pending {
-                        if let Some(parent) = self.branches.last_mut() {
-                            parent.before.entry(key).or_insert(None);
-                        }
-                        if same == inst.test_nonzero {
-                            self.temps[r][c] = value;
-                            before.insert(key, None);
-                        } else {
-                            before.insert(key, value);
-                        }
+                for (key @ (r, c), guard) in std::mem::take(&mut self.guarded) {
+                    let defined = guard
+                        .defined(&self.definitions, source.values()[0], inst.test_nonzero)
+                        .context("unproven conditional initialization")?;
+                    if defined {
+                        self.temps[r][c] = Some(guard.value);
+                        before.insert(key, None);
+                    } else {
+                        before.insert(key, Some(guard.value));
                     }
                 }
                 self.branches.push(Branch {
@@ -168,7 +91,7 @@ impl Emitter {
                 Ok(())
             }
             (Else, []) => {
-                self.guarded = None;
+                self.guarded.clear();
                 let branch = self.branches.last_mut().context("unexpected else")?;
                 ensure!(branch.then_arm.is_none(), "duplicate else");
                 let mut values = Changes::new();
@@ -188,7 +111,7 @@ impl Emitter {
     }
 
     pub(super) fn merge(&mut self, join: &crate::liveness::Join) -> Result<()> {
-        self.guarded = None;
+        self.guarded.clear();
         self.available.clear();
         self.indexed.clear();
         let branch = self.branches.pop().context("unexpected endif")?;

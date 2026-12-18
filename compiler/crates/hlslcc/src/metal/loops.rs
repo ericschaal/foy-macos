@@ -112,7 +112,7 @@ impl Emitter {
     }
 
     pub(super) fn enter_loop(&mut self, id: u32, tail: &[Instruction]) -> Result<bool> {
-        self.guarded = None;
+        self.guarded.clear();
         ensure!(self.loops.len() < 16, "excessive loop nesting");
         let mut nested = 0;
         let mut writes = BTreeSet::new();
@@ -269,7 +269,7 @@ impl Emitter {
     }
 
     pub(super) fn loop_edge(&mut self, inst: &Instruction, operands: &[Operand]) -> Result<()> {
-        self.guarded = None;
+        self.guarded.clear();
         let mut scope = self.loops.pop().context("unexpected loop edge")?;
         let exit = matches!(inst.opcode, Op::Break | Op::Breakc);
         let end = inst.opcode == Op::EndLoop;
