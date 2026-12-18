@@ -2,6 +2,65 @@
 use super::*;
 use std::collections::BTreeSet;
 
+// Exercise all four return shapes in one binding. The last access determines
+// that the earlier ordinary loads and samples came from a depth view.
+fn mixed_depth(vertex: &str) -> Result<()> {
+    use dxbc::chunks::{
+        WritableChunk,
+        signature::{SignatureElement, write_signature},
+    };
+    let target = SignatureElement {
+        semantic_name: "SV_Target".into(),
+        semantic_index: 0,
+        system_value: 0,
+        component_type: 3,
+        register: 0,
+        mask: 15,
+        rw_mask: 0,
+        stream: None,
+        min_precision: None,
+    };
+    let half = 0.5f32.to_bits();
+    let ops = [
+        0x0300005a, 0x106000, 0, 0x0300085a, 0x106000, 1, // s0, s1 comparison
+        0x04001858, 0x107000, 0, 0x5555, 0x03000065, 0x1020f2, 0, 0x02000068, 2, 0x0700002d,
+        0x1000f2, 0, 0x4001, 0, 0x107e46, 0, // load
+        0x09000045, 0x1000f2, 1, 0x4001, half, 0x107e46, 0, 0x106000, 0, // sample
+        0x07000000, 0x1000f2, 0, 0x100e46, 0, 0x100e46, 1, 0x0900006d, 0x1000f2, 1, 0x4001, half,
+        0x107e46, 0, 0x10600a, 0, // gather red
+        0x07000000, 0x1000f2, 0, 0x100e46, 0, 0x100e46, 1, 0x0b000047, 0x1000f2, 1, 0x4001, half,
+        0x107e46, 0, 0x106000, 1, 0x4001, half, // sample_c_lz
+        0x07000000, 0x1020f2, 0, 0x100e46, 0, 0x100e46, 1, 0x0100003e,
+    ];
+    let data = [0x50, ops.len() as u32 + 2]
+        .into_iter()
+        .chain(ops)
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    let fragment = hlslcc::translate(&dxbc::build_dxbc(&[
+        write_signature(*b"ISGN", &[]),
+        write_signature(*b"OSGN", &[target]),
+        WritableChunk {
+            fourcc: *b"SHEX",
+            data,
+        },
+    ]))?;
+    for d in [0.25f32, 0.75] {
+        let c = if d > 0.5 { 1. } else { 0. };
+        let expected = [3. * d + c, d + c, d + c, 2. + d + c];
+        verify(
+            &format!("Mixed depth {d}"),
+            &json!({
+                "vertex":vertex, "fragment":fragment.msl, "samplers":2,
+                "comparison":fragment.comparison_samplers,
+                "textures":{"0":{"size":[1,1,1],"channels":1,"depth":true,"data":[d.to_bits()]}},
+                "expected":expected.map(f32::to_bits).repeat(64)
+            }),
+        )?;
+    }
+    Ok(())
+}
+
 fn check(
     root: &Path,
     files: Vec<PathBuf>,
@@ -501,6 +560,7 @@ fn proton() -> Result<()> {
         )?;
     }
     let vertex = &shaders["vs_mismatch_min16float.h:3"].msl;
+    mixed_depth(vertex)?;
     let half = 0.5f32.to_bits();
     let one = 1f32.to_bits();
     let depths = [0, half, one, one, half, 0];

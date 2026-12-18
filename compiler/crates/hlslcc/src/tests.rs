@@ -119,6 +119,42 @@ fn fragment_derivatives_require_uniform_control() -> Result<()> {
 }
 
 #[test]
+fn depth_views_support_comparisons_and_ordinary_reads_in_either_order() -> Result<()> {
+    let decl = [
+        0x0300005a, 0x106000, 0, // s0
+        0x0300085a, 0x106000, 1, // s1 comparison
+        0x04001858, 0x107000, 0, 0x5555, // t0
+        0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x02000068, 2,
+    ];
+    let cmp = [
+        0x0b000047, 0x1000f2, 0, 0x101046, 0, 0x107e46, 0, 0x106000, 1, 0x4001, 0,
+    ];
+    let sample = [
+        0x09000045, 0x1000f2, 1, 0x101046, 0, 0x107e46, 0, 0x106000, 0,
+    ];
+    let load = [0x0700002d, 0x1000f2, 1, 0x4001, 0, 0x107e46, 0];
+    let out = [0x07000000, 0x1020f2, 0, 0x100e46, 0, 0x100e46, 1];
+    for read in [&sample[..], &load[..]] {
+        for (a, b) in [(&cmp[..], read), (read, &cmp[..])] {
+            let shader = translate(&pixel_shader(&[&decl[..], a, b, &out].concat()))?;
+            assert_eq!(shader.comparison_samplers, [1]);
+            assert!(shader.msl.contains("depth2d<float, access::sample> t0"));
+            assert!(shader.msl.contains("float4(t0.sample_compare("));
+            assert!(shader.msl.contains(", 0.0f, 0.0f, 1.0f);"));
+        }
+    }
+    let mut gather = sample;
+    gather[0] = 0x0900006d;
+    gather[7] = 0x10601a; // gather green
+    let code = pixel_shader(&[&decl[..], &gather, &cmp, &out].concat());
+    let err = translate(&code)
+        .err()
+        .context("accepted a non-red depth gather")?;
+    assert!(err.to_string().contains("expected red channel"));
+    Ok(())
+}
+
+#[test]
 fn array_samples_keep_the_slice_out_of_explicit_gradients() -> Result<()> {
     let mut body = [
         0x0300005a, 0x106000, 0, // s0

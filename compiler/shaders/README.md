@@ -104,10 +104,12 @@ to `.build/proton/` and checks its SHA-256. The
 [test](src/gpu/bytecode.rs) extracts the tests directory to temporary
 storage and deduplicates precompiled SM4.0, SM4.1 and SM5.0 vertex and
 pixel shaders and SM5.0 compute shaders. It checks all accepted shaders
-with Metal, links three stage pairs and runs 48 GPU readbacks. These
+with Metal, links three stage pairs and runs 50 GPU readbacks. These
 include partial sparse mappings, individual samples, early returns,
 short buffer views, switches, mixed-type varyings, atomics, memory barriers,
-coverage masks and clip distances. This target runs without a Unity
+coverage masks and clip distances. Two additional synthetic cases in that
+total exercise ordinary reads, sampling, gathering and comparison on the
+same depth texture. This target runs without a Unity
 installation, Wine, FXC, Vulkan or Proton.
 It uses the Rust translator alone. See the [independent comparison](RESULTS.md#valve-proton-and-vkd3d-proton)
 for the separate C++ and SPIR-V experiments.

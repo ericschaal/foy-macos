@@ -109,6 +109,8 @@ impl Texture {
             (Some(Access::Read), Access::Sample) | (Some(Access::Sample), Access::Read) => {
                 Access::Sample
             }
+            (Some(Access::Read | Access::Sample), Access::Compare)
+            | (Some(Access::Compare), Access::Read | Access::Sample) => Access::Compare,
             _ => bail!("incompatible texture access modes"),
         });
         Ok(*self)

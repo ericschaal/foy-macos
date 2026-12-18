@@ -706,6 +706,13 @@ pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shad
     if !emitter.promote.is_empty() {
         emitter = lower(&plan, interface, emitter.promote)?;
     }
+    if emitter
+        .textures
+        .values()
+        .any(|t| t.access == Some(Access::Compare))
+    {
+        emitter.body.resolve_depth_reads(&emitter.textures)?;
+    }
     emitter.body.optimize(stage, &emitter.definitions);
     emitter.finish()
 }

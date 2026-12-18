@@ -168,7 +168,7 @@ impl Emitter {
                 let Select::Scalar(i) = sampler.components else {
                     bail!("missing gather channel")
                 };
-                Sampling::Gather(i)
+                Sampling::Gather(Some(i))
             }
             _ => bail!("invalid sampling operands"),
         };

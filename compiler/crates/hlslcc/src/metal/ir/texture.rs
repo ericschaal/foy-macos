@@ -70,7 +70,7 @@ pub(in crate::metal) enum Sampling {
     Gradients(Box<(Source, Source)>),
     Hoisted,
     Compare(Comparison, Source),
-    Gather(u8),
+    Gather(Option<u8>), // Depth gathers have no component selector.
 }
 
 #[derive(Clone)]
@@ -128,7 +128,7 @@ impl Sample {
         if let Some([x, y]) = self.offset {
             write!(out, ", int2({x}, {y})")?;
         }
-        if let Sampling::Gather(i) = self.sampling {
+        if let Sampling::Gather(Some(i)) = self.sampling {
             write!(out, ", component::{}", channel(i))?;
         }
         out.push(')');
@@ -142,6 +142,12 @@ pub(in crate::metal) enum Fetch {
     Sample(Box<Sample>),
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::metal) enum Texel {
+    Vector(Type),
+    Depth,
+}
+
 #[derive(Clone)]
 pub(in crate::metal) enum TextureOp {
     Gradients {
@@ -151,7 +157,7 @@ pub(in crate::metal) enum TextureOp {
     Read {
         id: u32,
         view: View,
-        ty: Type,
+        texel: Texel,
         fetch: Fetch,
         sparse: bool,
     },
@@ -189,17 +195,21 @@ impl TextureOp {
             Self::Read {
                 id,
                 view,
-                ty,
+                texel,
                 ref fetch,
                 sparse,
             } => {
-                let ty = ty.vector(4);
+                let ty = match texel {
+                    Texel::Vector(ty) => ty.vector(4),
+                    Texel::Depth => "float4",
+                };
+                let depth = matches!(texel, Texel::Depth);
                 let compare = matches!(fetch, Fetch::Sample(sample) if matches!(sample.sampling, Sampling::Compare(..)));
                 if sparse {
                     write!(out, "const auto access{id} = {view}.sparse_")?;
                 } else {
                     write!(out, "const {ty} v{id} = ")?;
-                    if compare {
+                    if compare || depth {
                         out.push_str("float4(");
                     }
                     write!(out, "{view}.")?;
@@ -220,7 +230,14 @@ impl TextureOp {
                         ";\n{:indent$}const uint mapped{id} = 0u - uint(access{id}.resident());",
                         ""
                     )?;
-                    write!(out, "\n{:indent$}const {ty} v{id} = access{id}.value()", "")?;
+                    write!(out, "\n{:indent$}const {ty} v{id} = ", "")?;
+                    if depth {
+                        out.push_str("float4(");
+                    }
+                    write!(out, "access{id}.value()")?;
+                }
+                if depth {
+                    out.push_str(", 0.0f, 0.0f, 1.0f)");
                 } else if compare {
                     out.push(')');
                 }
@@ -281,6 +298,45 @@ impl TextureOp {
 }
 
 impl Block {
+    // A comparison can follow an ordinary read of the same view. Only
+    // resolve the scalar result after every use of the binding is known.
+    pub(in crate::metal) fn resolve_depth_reads(
+        &mut self,
+        textures: &BTreeMap<View, Texture>,
+    ) -> Result<()> {
+        for s in &mut self.0 {
+            for block in s.children_mut() {
+                block.resolve_depth_reads(textures)?;
+            }
+            let Statement::Texture(op) = s else { continue };
+            let TextureOp::Read {
+                view, texel, fetch, ..
+            } = op.as_mut()
+            else {
+                continue;
+            };
+            if textures.get(view).context("undeclared texture")?.access != Some(Access::Compare) {
+                continue;
+            }
+            if let Fetch::Sample(sample) = fetch {
+                match &mut sample.sampling {
+                    Sampling::Compare(..) => continue,
+                    Sampling::Gather(channel) => {
+                        ensure!(
+                            channel.is_none_or(|c| c == 0),
+                            "expected red channel for depth gather"
+                        );
+                        *channel = None;
+                        continue;
+                    }
+                    _ => (),
+                }
+            }
+            *texel = Texel::Depth;
+        }
+        Ok(())
+    }
+
     // MSL §6.13 ignores out-of-bounds texture writes. Predicate just the
     // destination of a short pointwise arm. Every speculative read is a
     // bound SRV load at mip zero with defined out-of-bounds results.
