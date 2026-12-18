@@ -3,6 +3,19 @@
 use super::*;
 
 impl Block {
+    // Every translation test also checks that a final cleanup would be a no-op.
+    #[cfg(test)]
+    pub(in crate::metal) fn check_final_liveness(&self, defs: &Definitions) -> Result<()> {
+        let mut cleaned = self.clone();
+        cleaned.eliminate_dead(&mut Live::new(defs.0.len()));
+        let mut before = String::new();
+        let mut after = String::new();
+        self.render(&mut before)?;
+        cleaned.render(&mut after)?;
+        assert_eq!(before, after, "late rewrite invalidated liveness");
+        Ok(())
+    }
+
     pub(in crate::metal) fn optimize(&mut self, stage: Stage, defs: &Definitions) {
         match stage {
             Stage::Compute => {
@@ -86,13 +99,14 @@ impl Block {
     fn eliminate_dead(&mut self, live: &mut Live) {
         // Phi assignments break cycles. All arithmetic inputs precede their uses.
         for statement in self.0.iter_mut().rev() {
-            for block in statement.children_mut().rev() {
-                block.eliminate_dead(live);
-            }
             if matches!(statement, Statement::Define { id, .. } if !live.values[*id as usize]) {
                 continue;
             }
+            // A scheduled march tests values defined inside its check and step.
             statement.visit_inputs(|args| live.keep(args));
+            for block in statement.children_mut().rev() {
+                block.eliminate_dead(live);
+            }
         }
         self.0.retain(|statement| match statement {
             Statement::Output(_)

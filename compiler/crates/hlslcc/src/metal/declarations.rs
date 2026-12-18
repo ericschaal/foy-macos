@@ -312,6 +312,8 @@ impl Emitter {
         ensure!(self.branches.is_empty(), "unclosed conditional");
         ensure!(self.loops.is_empty(), "unclosed loop");
         let layout = self.schedule_dispatch();
+        #[cfg(test)]
+        self.body.check_final_liveness(&self.definitions)?;
         let mut bindings = BTreeMap::new();
         let mut params = Vec::new();
         for slot in self.constants.keys() {
