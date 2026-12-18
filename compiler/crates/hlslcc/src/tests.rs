@@ -190,6 +190,46 @@ fn uniform_choices_sink_only_exclusive_arithmetic() -> Result<()> {
 }
 
 #[test]
+fn terminal_output_copies_keep_sampling_on_the_correct_arm() -> Result<()> {
+    let entry = [
+        0x0300005a, 0x106000, 0, // s0
+        0x04001858, 0x107000, 0, 0x5555, // t0
+        0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x02000068, 1,
+    ];
+    let init = [0x05000036, 0x1000f2, 0, 0x4001, 0];
+    let test = [0x0304001f, 0x10100a, 0];
+    let sample = [
+        0x09000045, 0x1000f2, 0, 0x101046, 0, 0x107e46, 0, 0x106000, 0,
+    ];
+    let end = [0x01000015, 0x05000036, 0x1020f2, 0, 0x100e46, 0];
+    let emit = |body: &[&[u32]]| {
+        translate(&pixel_shader(
+            &[&entry[..], &body.concat(), &sample, &end].concat(),
+        ))
+    };
+    assert!(emit(&[&test]).is_err()); // missing result on the other arm
+    for (code, miss) in [
+        (emit(&[&init, &test])?, "== 0u"),
+        (emit(&[&test, &init, &[0x01000012]])?, "!= 0u"),
+    ] {
+        assert!(
+            code.msl
+                .contains(&format!("takeTail = !(as_type<uint>(in.v0.x) {miss});"))
+        );
+        let (_, body) = code
+            .msl
+            .split_once("if (quad_any(takeTail))")
+            .context("missing vote")?;
+        let (hit, miss) = body
+            .split_once("if (!takeTail)")
+            .context("missing miss case")?;
+        assert!(hit.contains(".sample(") && !miss.contains(".sample("));
+        assert!(miss.contains("float4(0.0f)"));
+    }
+    Ok(())
+}
+
+#[test]
 fn first_loop_vote_must_dominate_every_implicit_sample() -> Result<()> {
     let entry = [
         0x0300005a, 0x106000, 0, // s0

@@ -23,6 +23,8 @@ const SOURCES: &[&str] = &[
     "builtin/DefaultResourcesExtra/Internal-BlitToDepth_MSAA.shader",
     "builtin/DefaultResourcesExtra/VR/Shaders/BlitTexArraySliceToDepth_MSAA.shader",
     "builtin/EditorDefaultResources/SceneView/SceneViewSelected.shader",
+    "builtin/EditorDefaultResources/Previews/Preview3DSDF.shader",
+    "builtin/EditorDefaultResources/Previews/Preview3DSliced.shader",
     "Packages/com.unity.postprocessing/PostProcessing/Shaders/Debug/Vectorscope.compute",
     "Packages/com.unity.postprocessing/PostProcessing/Shaders/Builtins/Copy.shader",
     "Packages/com.unity.postprocessing/PostProcessing/Shaders/Builtins/ScreenSpaceReflections.shader",
@@ -558,7 +560,7 @@ pub fn compile(root: &Path, library: &Library, dest: &Path, mode: Mode) -> Resul
         );
     }
     ensure!(
-        survey || cases.len() == 31,
+        survey || cases.len() == 35,
         "unexpected regression suite size"
     );
     fs::write(

@@ -9,6 +9,7 @@ use std::{
 
 mod bytecode;
 mod fxc;
+mod preview;
 
 const SENTINEL: u32 = 0xdead_beef;
 
@@ -248,6 +249,13 @@ fn corpus_readback() -> Result<()> {
         data["kernel"] = serde_json::to_value(kernel)?;
         verify(id, &data)?;
     }
+    let draw = |id: &str, name: &str, mut data: Value| -> Result<()> {
+        for stage in ["vertex", "fragment"] {
+            data[stage] =
+                Value::String(fs::read_to_string(dir.join(format!("{id}-{stage}.metal")))?);
+        }
+        verify(name, &data)
+    };
     for (id, reverse) in [
         ("Unlit-Color", false),
         ("Internal-BlitToDepth_MSAA", false),
@@ -259,12 +267,33 @@ fn corpus_readback() -> Result<()> {
         ("MaskFill", false),
         ("MaskFill", true),
     ] {
-        let mut data = graphics(id, reverse, 8);
-        for stage in ["vertex", "fragment"] {
-            data[stage] =
-                Value::String(fs::read_to_string(dir.join(format!("{id}-{stage}.metal")))?);
-        }
-        verify(id, &data)?;
+        draw(id, id, graphics(id, reverse, 8))?;
+    }
+    for mode in [
+        preview::Volume::Sdf,
+        preview::Volume::Stepped,
+        preview::Volume::Slices,
+    ] {
+        let id = if mode == preview::Volume::Slices {
+            "Preview3DSliced"
+        } else {
+            "Preview3DSDF"
+        };
+        draw(id, &format!("{id} {mode:?}"), preview::volume(mode, 8))?;
+    }
+    for stepped in [false, true] {
+        draw(
+            "Preview3DSDF",
+            &format!("Preview3DSDF mip ramp stepped={stepped}"),
+            preview::mip_ramp(stepped),
+        )?;
+    }
+    for sampler in 0..3 {
+        draw(
+            "Preview3DSliced",
+            &format!("Preview3DSliced normal sampler {sampler}"),
+            preview::normal_slice(sampler, 8),
+        )?;
     }
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! Pinned Unity editor preview passes. Check the user-selectable modes and
+//! Shared Unity editor preview fixtures for FXC and vkd3d. Check modes and
 //! depth as well as color, including adjacent rays that exit on different steps.
 use super::*;
 

@@ -5,7 +5,7 @@ use super::*;
 pub(super) struct Plan {
     pub stage: Stage,
     pub body: Vec<Instruction>,
-    pub joins: BTreeMap<usize, crate::liveness::Join>,
+    pub live: crate::liveness::Liveness,
     pub sampling_tail: Option<usize>,
 }
 
@@ -24,16 +24,16 @@ impl Plan {
                 && ret.precise_mask == 0,
             "expected final ret"
         );
-        let joins = crate::liveness::joins(&body)?;
         let sampling_tail = if stage == Stage::Fragment {
-            sampling_tail(&body)
+            sampling_tail(&mut body)
         } else {
             None
         };
+        let live = crate::liveness::analyze(&body)?;
         Ok(Self {
             stage,
             body,
-            joins,
+            live,
             sampling_tail,
         })
     }
@@ -178,24 +178,57 @@ fn fold_early_return(code: &mut Vec<Instruction>) {
 
 // A terminal read-only else can run across a whole quad. The first arm then
 // replaces its outputs for lanes that missed, with no live temporaries to merge.
-fn sampling_tail(body: &[Instruction]) -> Option<usize> {
+fn sampling_tail(body: &mut Vec<Instruction>) -> Option<usize> {
     use Op::*;
-    if body.last()?.opcode != EndIf {
+    let end = body.iter().rposition(|i| i.opcode != Mov)?;
+    if body[end].opcode != EndIf {
         return None;
     }
     let mut depth = 0;
     let mut sample = false;
-    for (i, inst) in body.iter().enumerate().rev() {
+    let mut split = None;
+    for (i, inst) in body[..=end].iter().enumerate().rev() {
         match inst.opcode {
             EndIf => depth += 1,
-            If | Case if depth == 1 => break,
+            If | Case | Else if depth == 1 => {
+                if sample && (inst.opcode == Else || (inst.opcode == If && end + 1 < body.len())) {
+                    split = Some((i, inst.opcode == If));
+                }
+                break;
+            }
             If | Case => depth -= 1,
-            Else if depth == 1 => return sample.then_some(i),
             Sample => sample = true,
             op if memory::atomic_target(op).is_some() => break,
             Ret | Retc | Continue | Continuec | StoreStructured | StoreRaw | StoreUavTyped => break,
             _ => (),
         }
     }
-    None
+    let (i, single) = split?;
+    if end + 1 == body.len() {
+        return Some(i);
+    }
+    // Duplicate a trailing chain of output copies into both arms. A single
+    // sampling arm becomes the else arm so the other lanes keep their outputs.
+    let copies = &body[end + 1..];
+    let output = |reg| reg == Reg::Output || scalar_output(reg).is_some();
+    if !copies.iter().all(|op| {
+        matches!(op.operands(), [dst, src]
+        if (dst.reg_type == Reg::Temp || output(dst.reg_type)) && src.reg_type == Reg::Temp)
+    }) || !copies.iter().any(|op| output(op.operands()[0].reg_type))
+    {
+        return None;
+    }
+    let n = copies.len();
+    let mut before = copies.to_vec();
+    let close = body.remove(end);
+    if single {
+        body[i].test_nonzero = !body[i].test_nonzero;
+        let mut alternate = close.clone();
+        alternate.opcode = Else;
+        before.push(alternate);
+    }
+    let start = i + usize::from(single);
+    body.splice(start..start, before);
+    body.push(close);
+    Some(start + n)
 }

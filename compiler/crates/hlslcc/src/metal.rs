@@ -990,6 +990,13 @@ fn lower(
                 "conditional crosses loop boundary"
             );
         }
+        // Old conditional copies can die before an unrelated branch. A back
+        // edge can still read them, so use textual last reads only outside loops.
+        if inst.opcode == Op::If && emitter.loops.is_empty() && !emitter.guarded.is_empty() {
+            emitter
+                .guarded
+                .retain(|&(r, _), _| plan.live.last_read.get(r).is_none_or(|&last| last >= i));
+        }
         let result = match &inst.kind {
             Kind::Generic { operands }
                 if !started
@@ -1029,7 +1036,7 @@ fn lower(
                     && !inst.saturate
                     && inst.precise_mask == 0 =>
             {
-                emitter.merge(&plan.joins[&i])
+                emitter.merge(&plan.live.joins[&i])
             }
             Kind::Generic { operands } => {
                 started = true;

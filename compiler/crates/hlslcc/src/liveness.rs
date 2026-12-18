@@ -22,10 +22,16 @@ pub struct Fallback {
     pub ones: Vec<u8>,
 }
 
-pub fn joins(code: &[Instruction]) -> Result<BTreeMap<usize, Join>> {
+#[derive(Default)]
+pub struct Liveness {
+    pub joins: BTreeMap<usize, Join>,
+    pub last_read: Vec<usize>,
+}
+
+pub fn analyze(code: &[Instruction]) -> Result<Liveness> {
     let mut result = BTreeMap::new();
     if !code.iter().any(|i| i.opcode == Opcode::EndIf) {
-        return Ok(result);
+        return Ok(Liveness::default());
     }
     let n = code
         .iter()
@@ -36,6 +42,7 @@ pub fn joins(code: &[Instruction]) -> Result<BTreeMap<usize, Join>> {
         .unwrap_or(0);
     ensure!(n <= 4096, "invalid temporary count");
     let mut live = vec![0u8; n];
+    let mut last_read = vec![0; n];
     let mut branches = Vec::new();
     let mut fallback = None;
     for (id, inst) in code.iter().enumerate().rev() {
@@ -135,6 +142,9 @@ pub fn joins(code: &[Instruction]) -> Result<BTreeMap<usize, Join>> {
             let mask = live
                 .get_mut(*reg as usize)
                 .context("undeclared temporary")?;
+            if !matches!(op.components, Select::Mask(_)) {
+                last_read[*reg as usize] = last_read[*reg as usize].max(id);
+            }
             match op.components {
                 Select::Mask(bits) => *mask &= !bits,
                 Select::Scalar(i) => *mask |= 1 << i,
@@ -148,5 +158,8 @@ pub fn joins(code: &[Instruction]) -> Result<BTreeMap<usize, Join>> {
         }
     }
     ensure!(branches.is_empty(), "unexpected endif");
-    Ok(result)
+    Ok(Liveness {
+        joins: result,
+        last_read,
+    })
 }

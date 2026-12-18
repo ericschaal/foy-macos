@@ -2,7 +2,6 @@
 use super::*;
 use preview::Volume;
 mod crest;
-mod preview;
 
 struct Survey {
     root: PathBuf,
