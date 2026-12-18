@@ -314,6 +314,7 @@ fn fold_masked_constants_only_for_the_same_bounded_index() -> Result<()> {
         0x08000001, 0x100042, 0, 0x10002a, 0, 0x20800a, 0, 0, // and r0.z, r0.z, b0[0].x
         0x08000001, 0x100082, 0, 0x10003a, 0, 0x20801a, 0, 0, // and r0.w, r0.w, b0[0].y
         0x0700003c, 0x100012, 0, 0x10002a, 0, 0x10003a, 0, // or r0.x, r0.z, r0.w
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 0, // store r0.xxxx
     ];
     let emit = |body: &[u32]| translate(&shader(&[DECL, &cb, body].concat()));
     assert!(
@@ -321,11 +322,69 @@ fn fold_masked_constants_only_for_the_same_bounded_index() -> Result<()> {
             .msl
             .contains("select(b0[0].x, b0[0].y, as_type<float>(tid.x) >= 1.0f)")
     );
+    let mut root = [
+        0x0400004b,
+        0x100032,
+        0,
+        0x20016, // sqrt r0.xy, tid.yx
+        0x07000038,
+        0x100032,
+        0,
+        0x4001,
+        7f32.to_bits(),
+        0x100046,
+        0, // mul r0.xy, 7, r0.xy
+        0x0500001c,
+        0x100032,
+        0,
+        0x100046,
+        0, // ftou r0.xy, r0.xy
+    ];
+    let scaled = |prefix: &[u32]| emit(&[prefix, &body[4..]].concat()).map(|s| s.msl);
+    // The nearest float to 1/49 still rounds below the first entry.
+    let cutoff = f32::from_bits(0x3ca72f06);
+    assert!(cutoff.next_down().sqrt() * 7.0 < 1.0 && cutoff.sqrt() * 7.0 >= 1.0);
+    let simplified = scaled(&root)?;
+    assert!(simplified.contains(&format!("as_type<float>(tid.y) >= {cutoff:?}f")));
+    assert!(!simplified.contains("sqrt(") && !simplified.contains("fmin("));
+    // A second use of the original index must keep the entire chain.
+    let both = emit(
+        &[
+            &root[..],
+            &body[4..],
+            &[0x060000a4, 0x11e0f2, 3, 0x20246, 0x100556, 0],
+        ]
+        .concat(),
+    )?
+    .msl;
+    assert!(both.contains("sqrt(") && both.contains("fmin(") && both.contains("select("));
+    root[0] |= 1 << 13; // saturate the sqrt
+    assert!(!scaled(&root)?.contains("as_type<float>(tid.y) >="));
+    root[0] &= !(1 << 13);
+    root[8] = (-7f32).to_bits();
+    assert!(!scaled(&root)?.contains("as_type<float>(tid.y) >="));
     body[10] = 2; // The two masks no longer cover the whole domain.
     assert!(!emit(&body)?.msl.contains("select("));
     body[10] = 1;
     body[21] = 0x10001a; // r0.y may differ from r0.x
     assert!(!emit(&body)?.msl.contains("select("));
+    Ok(())
+}
+
+#[test]
+fn dead_arithmetic_keeps_indirect_addresses_and_side_effects() -> Result<()> {
+    let cb = [0x04000059, 0x208e46, 0, 4];
+    let body = [
+        0x0600001e, 0x100012, 0, 0x2000a, 0x4001, 1, // iadd r0.x, tid.x, 1
+        0x0700001e, 0x100022, 0, 0x10000a, 0, 0x4001, 17, // unused
+        0x07000036, 0x100012, 0, 0x420800a, 0, 0x10000a, 0,          // mov r0.x, b0[r0.x].x
+        0x010048be, // sync_uglobal_t
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 0,
+    ];
+    let msl = translate(&shader(&[DECL, &cb, &body].concat()))?.msl;
+    assert!(msl.contains("v5 = tid.x + 1u") && msl.contains("b0[v5]"));
+    assert!(!msl.contains("17u") && msl.contains("threadgroup_barrier("));
+    assert!(msl.contains("u3.write("));
     Ok(())
 }
 
@@ -336,6 +395,7 @@ fn refine_division_only_for_integer_inputs_and_a_uniform_unsigned_scale() -> Res
         0x0400002b, 0x100032, 0, 0x20046, // itof r0.xy, tid.xy
         0x06000056, 0x100042, 0, 0x208006, 0, 0, // utof r0.z, b0[0].x
         0x0700000e, 0x100032, 0, 0x100046, 0, 0x100aa6, 0, // div r0.xy, r0.xy, r0.zz
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100446, 0, // store r0.xyxy
     ];
     let emit = |body: &[u32]| translate(&shader(&[DECL, &cb, body].concat()));
     assert!(

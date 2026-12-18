@@ -231,7 +231,7 @@ impl Emitter {
             let size = buf.bytes();
             (format!("{x} / 4u < {size} / 4u"), format!("{x} / 4u"))
         } else {
-            let offset = self.lane(address, 1)?;
+            let offset = self.source(address, &[1])?.lanes[0];
             // vkd3d broadcasts a scalar index for single-word structures.
             let scalar = address.reg_type == Reg::Temp
                 && matches!(address.components, Select::Swizzle([a,b,c,d]) if a == b && a == c && a == d);

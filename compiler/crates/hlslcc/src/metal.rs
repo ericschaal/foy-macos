@@ -1,5 +1,6 @@
 //! Lower the decoded SM5 program into Metal, tracking every temporary component.
 mod control;
+mod dce;
 mod declarations;
 mod lookup;
 mod loops;
@@ -213,6 +214,7 @@ struct Emitter {
     prologue: String,
     expression: String,
     body: String,
+    dce: Option<dce::Dce>,
     pure: BTreeMap<ValueKey, (u32, Type)>,
     lookups: lookup::Lookups,
     integer_casts: HashMap<u32, IntegerCast>,
@@ -379,7 +381,7 @@ impl Emitter {
                         } else {
                             0
                         };
-                        let lane = self.lane(address, 0)?;
+                        let lane = self.source(address, &[0])?.lanes[0];
                         let key = (prefix, *slot, offset, lane);
                         if let Some(&known) = self.indexed.get(&key) {
                             known
@@ -418,6 +420,14 @@ impl Emitter {
     }
 
     fn source(&mut self, op: &Operand, lanes: &[u8]) -> Result<Source> {
+        let src = self.alu_source(op, lanes)?;
+        if let Some(dce) = &mut self.dce {
+            dce.keep(src.values());
+        }
+        Ok(src)
+    }
+
+    fn alu_source(&mut self, op: &Operand, lanes: &[u8]) -> Result<Source> {
         let mut values = [Lane::Literal(0); 4];
         for (dst, &i) in values.iter_mut().zip(lanes) {
             *dst = self.lane(op, i)?;
@@ -470,6 +480,9 @@ impl Emitter {
             return Ok(());
         }
         if dst.reg_type == Reg::Output || scalar_output(dst.reg_type).is_some() {
+            if let Some(dce) = &mut self.dce {
+                dce.keep(values);
+            }
             let line = self.interface.write(self.stage, dst, lanes, values)?;
             return self.line(line);
         }
@@ -519,6 +532,15 @@ impl Emitter {
         }
     }
 
+    fn pure_line(&mut self, id: u32, line: std::fmt::Arguments<'_>) -> Result<()> {
+        let start = self.body.len();
+        self.definition_line(id, line)?;
+        if let Some(dce) = &mut self.dce {
+            dce.define(id, start..self.body.len());
+        }
+        Ok(())
+    }
+
     // min(ftou(x), k) can clamp before conversion for exactly representable
     // bounds. fmax maps NaNs to zero and fmin bounds positive infinity.
     fn bounded_ftou(&mut self, id: u32, cast: &Instruction, min: &Instruction) -> Result<bool> {
@@ -554,9 +576,12 @@ impl Emitter {
         {
             return Ok(false);
         }
-        let src = self.source(src, lanes)?;
+        let src = self.alu_source(src, lanes)?;
+        if let Some(dce) = &mut self.dce {
+            dce.operands(src.values().iter());
+        }
         if self.stage == Stage::Compute {
-            self.lookups.seed(id, &src, &cap);
+            self.lookups.seed(id, &src, &cap, &self.pure);
         }
         for lane in &mut cap {
             if let Lane::Literal(n) = lane {
@@ -574,7 +599,7 @@ impl Emitter {
         if self.stage == Stage::Fragment && !self.derivatives_allowed() {
             self.movable_inputs.insert(id, src.values().to_vec());
         }
-        self.definition_line(id, format_args!("const {ty} v{id} = {rhs};"))?;
+        self.pure_line(id, format_args!("const {ty} v{id} = {rhs};"))?;
         self.result(
             dst,
             lanes,
@@ -874,7 +899,7 @@ impl Emitter {
         };
         let mut args = Vec::with_capacity(src.len());
         for op in src {
-            args.push(self.source(op, read_lanes)?);
+            args.push(self.alu_source(op, read_lanes)?);
         }
         let key = ValueKey {
             opcode: opcode.to_u32(),
@@ -913,6 +938,7 @@ impl Emitter {
                     };
                     self.integer_casts.insert(id, cast);
                 }
+                let mut folded = None;
                 if inst.saturate {
                     let t = Float.vector(width);
                     if ty == Uint && opcode == Movc {
@@ -921,14 +947,21 @@ impl Emitter {
                     }
                     rhs = format!("fmin({t}(1.0f), fmax({t}(0.0f), {rhs}))");
                 } else if ty == Uint {
-                    self.lookups.fold(id, opcode, args, &mut rhs);
+                    folded = self.lookups.fold(id, opcode, args, &mut rhs);
+                }
+                if let Some(dce) = &mut self.dce {
+                    if let Some(inputs) = folded {
+                        dce.operands(inputs.iter());
+                    } else {
+                        dce.operands(args.iter().flat_map(Source::values));
+                    }
                 }
                 entry.insert((id, ty));
                 let line = format_args!("const {} v{id} = {rhs};", ty.vector(width));
                 if early_derivative {
                     writeln!(self.prologue, "    {line}")?;
                 } else {
-                    self.definition_line(id, line)?;
+                    self.pure_line(id, line)?;
                 }
                 self.expression = rhs;
                 (id, ty)
@@ -977,6 +1010,7 @@ pub fn emit(stage: Stage, mut p: Program, interface: Interface) -> Result<Shader
     let joins = crate::liveness::joins(body)?;
     let mut emitter = Emitter {
         stage,
+        dce: dce::Dce::new(body),
         interface: interface.clone(),
         ..Default::default()
     };
@@ -990,6 +1024,9 @@ pub fn emit(stage: Stage, mut p: Program, interface: Interface) -> Result<Shader
             ..Default::default()
         };
         lower(&mut emitter, body, &joins)?;
+    }
+    if let Some(dce) = emitter.dce.take() {
+        dce.eliminate(&mut emitter.body);
     }
     emitter.finish()
 }
