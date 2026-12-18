@@ -3,6 +3,7 @@ mod bench;
 mod cases;
 mod compare;
 mod index;
+mod player;
 
 use std::{
     collections::BTreeMap,
@@ -48,6 +49,12 @@ struct Args {
     /// Time the Rust translator on distinct successful DXBC inputs in a saved run.
     #[arg(long, conflicts_with_all = ["compile", "survey"])]
     bench: Option<PathBuf>,
+    /// Survey an installed Unity Data folder offline, including UnityFS .bundle files.
+    #[arg(long, conflicts_with_all = ["compile", "survey", "bench"])]
+    player: Option<PathBuf>,
+    /// Check every distinct Rust output from --player on the Metal device.
+    #[arg(long, requires = "player")]
+    check_metal: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -166,6 +173,9 @@ fn build(cache: &Path, offline: bool) -> Result<(PathBuf, Library)> {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(data) = args.player {
+        return player::run(&data, args.check_metal);
+    }
     if let Some(dir) = args.bench {
         return bench::run(&dir);
     }

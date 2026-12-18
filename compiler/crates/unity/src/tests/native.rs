@@ -130,6 +130,35 @@ fn compute_shader() -> ComputeShader {
     }
 }
 
+#[test]
+fn survey_separates_empty_kernel_slots_from_malformed_bytecode() -> Result<()> {
+    use crate::corpus::{self, Payload};
+    for width in [0, 1] {
+        let temp = tempfile::tempdir()?;
+        let mut shader = compute_shader();
+        shader.variants[0].kernels[0]
+            .unique_variants
+            .push(ComputeShaderKernel {
+                thread_group_size: vec![width; 3],
+                ..Default::default()
+            });
+        let file = installation(temp.path(), &[], Some(shader))?;
+        let mut count = 0;
+        let result = corpus::scan(&[file], |program| {
+            assert!(matches!(program, Payload::Dxbc(Some(Stage::Compute), _)));
+            count += 1;
+            Ok(())
+        });
+        assert_eq!(count, 1);
+        if width == 0 {
+            assert_eq!(result?.empty_kernels, 1);
+        } else {
+            assert!(result.is_err());
+        }
+    }
+    Ok(())
+}
+
 fn installation(
     root: &Path,
     shaders: &[Shader],

@@ -114,6 +114,37 @@ fn project(data: &Path) -> Result<()> {
 }
 
 #[test]
+fn survey_reads_bundled_and_loose_programs_without_extracting_entries() -> Result<()> {
+    use crate::corpus::{self, Payload};
+    use rabex::files::bundlefile::{BundleFileBuilder, CompressionType};
+    let temp = tempfile::tempdir()?;
+    let data = temp.path();
+    project(data)?;
+    let file = data.join("resources.assets");
+    let bundle = data.join("player.bundle");
+    let mut pack =
+        BundleFileBuilder::unityfs(7, &UnityVersion::new(2022, 3, 18)).without_revision();
+    pack.add_file("CAB-test", fs::File::open(&file)?)?;
+    pack.write_to_file(&bundle, CompressionType::None)?;
+    let mut inputs = Vec::new();
+    let report = corpus::scan(&[file, bundle.clone()], |program| {
+        let Payload::Dxbc(Some(Stage::Fragment), bytes) = program else {
+            anyhow::bail!("unexpected shader stage");
+        };
+        assert!(bytes.starts_with(b"DXBC"));
+        inputs.push(Digest::of(bytes));
+        Ok(())
+    })?;
+    assert_eq!((report.files, report.bundles, report.graphics), (2, 1, 4));
+    assert_eq!(inputs.len(), 4);
+    assert!(inputs.iter().all(|d| *d == inputs[0]));
+    assert!(!data.join("CAB-test").exists());
+    fs::write(&bundle, b"not a bundle")?;
+    assert!(corpus::scan(&[bundle], |_| Ok(())).is_err());
+    Ok(())
+}
+
+#[test]
 fn shared_bytecode_keeps_distinct_sampler_states_after_packing() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().canonicalize()?;

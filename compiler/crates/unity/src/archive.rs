@@ -39,16 +39,44 @@ impl Object {
     }
 }
 
-pub(crate) struct Archive {
+pub(crate) struct Archive<R = BufReader<File>> {
     pub file: SerializedFile,
-    reader: BufReader<File>,
+    reader: R,
 }
 
 impl Archive {
     pub fn open(path: &Path) -> Result<Self> {
         let handle = File::open(path)?;
         let len = handle.metadata()?.len();
-        let mut reader = BufReader::new(handle);
+        Self::from_reader(BufReader::new(handle), len)
+    }
+
+    /// Read by file offset so independent projections never interfere with a
+    /// streaming shader visit or require a second file handle.
+    #[cfg(feature = "packaging")]
+    pub fn raw(&self, info: &ObjectInfo) -> Result<Vec<u8>> {
+        use std::os::unix::fs::FileExt;
+        let mut bytes = vec![0; info.m_Size as usize];
+        self.reader
+            .get_ref()
+            .read_exact_at(&mut bytes, info.m_Offset.try_into()?)?;
+        Ok(bytes)
+    }
+
+    #[cfg(feature = "packaging")]
+    pub fn decode<T: serde::de::DeserializeOwned>(
+        &self,
+        info: &ObjectInfo,
+        tpk: &Schemas,
+    ) -> Result<T> {
+        let node = self.file.get_typetree_for(info, tpk)?;
+        tree::from_slice::<T, LE>(&self.raw(info)?, &node)
+            .with_context(|| format!("decoding {:?} object {}", info.m_ClassID, info.m_PathID))
+    }
+}
+
+impl<R: Read + Seek> Archive<R> {
+    pub(crate) fn from_reader(mut reader: R, len: u64) -> Result<Self> {
         let mut header = [0; 48];
         reader.read_exact(&mut header)?;
         ensure!(
@@ -79,29 +107,6 @@ impl Archive {
             );
         }
         Ok(Self { file, reader })
-    }
-
-    /// Read by file offset so independent projections never interfere with a
-    /// streaming shader visit or require a second file handle.
-    #[cfg(feature = "packaging")]
-    pub fn raw(&self, info: &ObjectInfo) -> Result<Vec<u8>> {
-        use std::os::unix::fs::FileExt;
-        let mut bytes = vec![0; info.m_Size as usize];
-        self.reader
-            .get_ref()
-            .read_exact_at(&mut bytes, info.m_Offset.try_into()?)?;
-        Ok(bytes)
-    }
-
-    #[cfg(feature = "packaging")]
-    pub fn decode<T: serde::de::DeserializeOwned>(
-        &self,
-        info: &ObjectInfo,
-        tpk: &Schemas,
-    ) -> Result<T> {
-        let node = self.file.get_typetree_for(info, tpk)?;
-        tree::from_slice::<T, LE>(&self.raw(info)?, &node)
-            .with_context(|| format!("decoding {:?} object {}", info.m_ClassID, info.m_PathID))
     }
 
     pub fn shaders(&self) -> impl Iterator<Item = &ObjectInfo> {

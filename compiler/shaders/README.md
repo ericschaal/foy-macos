@@ -114,6 +114,35 @@ installation, Wine, FXC, Vulkan or Proton.
 It uses the Rust translator alone. See the [independent comparison](RESULTS.md#valve-proton-and-vkd3d-proton)
 for the separate C++ and SPIR-V experiments.
 
+## Survey a local Unity player
+
+The [player survey](src/player.rs) reads an installed Unity Data directory
+offline. The [reader](../crates/unity/src/corpus.rs) handles loose assets,
+scenes, engine defaults and local UnityFS `.bundle` files. It checks the
+serialized schema and round-trips each shader object in memory. It never
+starts the game or changes the installation.
+
+```sh
+cargo build --locked --release -p shader-library
+target/release/shader-library --player "/path/to/Game.app/Contents/Resources/Data"
+make tools
+target/release/shader-library --player "/path/to/Game_Data" --check-metal
+```
+
+The JSON report separates embedded Metal payloads from DXBC. It hashes
+the exact containers, translates each distinct D3D11 vertex, fragment or
+compute program once, and counts other stages and empty kernel slots
+separately. Translation rejections stay in the report. With `--check-metal`,
+the checker compiles the new Metal in a temporary directory, including
+compute pipeline creation. Any compilation failure fails the command.
+Graphics linking, draw results and GPU timing require separate fixtures.
+
+Use local player data with the matching Unity 2022 shader layouts. The
+survey can handle IL2CPP games because it reads serialized shader objects
+independently of managed assemblies. It cannot recover original HLSL or
+download missing remote bundles. Keep player files out of the public
+source library.
+
 ## Survey and compare
 
 ```sh
