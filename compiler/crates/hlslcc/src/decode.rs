@@ -26,25 +26,68 @@ pub(super) fn feedback_op(op: Opcode) -> Option<Opcode> {
     })
 }
 
-// dxbc 0.1 drops minimum precision on re-encode. Widen only explicit min16f
-// stage I/O on direct operands, then round-trip the entire normalized stream.
-fn widen_io(instruction: &mut Vec<u8>, mov: bool) -> Result<()> {
-    let mut offset = 4;
-    for _ in 0..=usize::from(mov) {
-        let token = word(&instruction[offset..])?;
-        match token & 0xffff_f000 {
-            0x8010_1000 | 0x8010_2000 if word(&instruction[offset + 4..])? == 0x4001 => {
-                instruction[offset + 3] &= 0x7f;
-                instruction.drain(offset + 4..offset + 8);
-                instruction[3] -= 1;
-            }
-            0x0010_0000 | 0x0010_1000 | 0x0010_2000 => (),
-            _ => break,
-        }
-        offset += 8;
-        ensure!(offset <= instruction.len(), "truncated direct operand");
+// dxbc 0.1 drops empty modifiers and minimum precision on re-encode.
+// Require byte equality everywhere else, including indices and literals.
+fn round_trips(code: &[u8], program: &Program) -> Result<bool> {
+    use shex::{OperandIndex, RegisterType as Reg};
+    let encoded = shex::encode(program);
+    if encoded == code {
+        return Ok(true);
     }
-    Ok(())
+    let mut normalized = Vec::with_capacity(code.len());
+    normalized.extend_from_slice(&code[..8]);
+    let mut rest = &code[8..];
+    let mut min_precision = false;
+    for inst in &program.instructions {
+        let token = word(rest)?;
+        let len = if inst.opcode == Opcode::CustomData {
+            word(&rest[4..])?
+        } else {
+            (token >> 24) & 127
+        };
+        let (raw, next) = rest
+            .split_at_checked(len as usize * 4)
+            .context("truncated instruction")?;
+        rest = next;
+        let start = normalized.len();
+        normalized.extend_from_slice(raw);
+        if inst.opcode == Opcode::DclGlobalFlags {
+            min_precision = token & (1 << 16) != 0;
+        }
+        let mut offset = start + 4;
+        while word(&normalized[offset - 4..])? >> 31 != 0 {
+            offset += 4;
+            ensure!(offset <= normalized.len(), "truncated opcode extension");
+        }
+        for op in inst.operands() {
+            if !op
+                .indices
+                .iter()
+                .all(|i| matches!(i, OperandIndex::Imm32(_)))
+            {
+                break;
+            }
+            if word(&normalized[offset..])? >> 31 != 0 {
+                let modifier = word(&normalized[offset + 4..])?;
+                let direct = op.indices.len() == 1
+                    && matches!(op.reg_type, Reg::Temp | Reg::Input | Reg::Output);
+                let hint = modifier == 0x4001
+                    || op.reg_type == Reg::Temp && matches!(modifier, 0x10001 | 0x14001);
+                if direct && (modifier == 1 || min_precision && hint) {
+                    normalized[offset + 3] &= 0x7f;
+                    normalized.drain(offset + 4..offset + 8);
+                    normalized[start + 3] -= 1;
+                } else {
+                    offset += 4;
+                }
+            }
+            offset += 4 * (1 + op.indices.len() + op.immediate_values.len());
+            ensure!(offset <= normalized.len(), "truncated direct operand");
+        }
+    }
+    let len = (normalized.len() / 4) as u32;
+    normalized[4..8].copy_from_slice(&len.to_le_bytes());
+    Ok(rest.is_empty() && encoded == normalized)
 }
 
 pub(super) fn decode(bytes: &[u8]) -> Result<(Stage, Program, graphics::Interface)> {
@@ -115,7 +158,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Stage, Program, graphics::Interfac
     let mut instructions = 0;
     let mut sample_info = Vec::new();
     let mut expanded = Vec::new();
-    let mut min_precision = false;
     while !rest.is_empty() {
         let token = word(rest)?;
         let op = Opcode::from_u32(token & 0x7ff);
@@ -157,22 +199,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Stage, Program, graphics::Interfac
             len
         };
         let instruction = rest.get(..len * 4).context("truncated instruction")?;
-        if op == Opcode::DclGlobalFlags {
-            min_precision = token & (1 << 16) != 0;
-        }
-        let mut widened;
-        let instruction = if min_precision
-            && matches!(op, Opcode::DclInputPs | Opcode::DclOutput | Opcode::Mov)
-        {
-            widened = instruction.to_vec();
-            widen_io(&mut widened, op == Opcode::Mov)?;
-            if expanded.is_empty() {
-                expanded.extend_from_slice(&code[..code.len() - rest.len()]);
-            }
-            &widened[..]
-        } else {
-            instruction
-        };
         // dxbc 0.1 parses threadgroup declarations as generic operands. Give
         // their trailing size words explicit immediate tokens for the decoder.
         if matches!(
@@ -223,7 +249,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Stage, Program, graphics::Interfac
         inst.resinfo_return_type = Some(mode);
     }
     ensure!(
-        program.warnings.is_empty() && shex::encode(&program) == code,
+        program.warnings.is_empty() && round_trips(code, &program)?,
         "lossy or malformed instruction stream"
     );
     Ok((stage, program, interface))
@@ -231,25 +257,43 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Stage, Program, graphics::Interfac
 
 #[test]
 fn only_widen_recognized_precision_hints_at_direct_operand_boundaries() -> Result<()> {
-    let bytes = |words: &[u32]| {
-        words
-            .iter()
-            .flat_map(|w| w.to_le_bytes())
-            .collect::<Vec<_>>()
+    let accepts = |ops: &[u32], min_precision| {
+        let flags = if min_precision {
+            0x0101086a
+        } else {
+            0x0100086a
+        };
+        let bytes: Vec<_> = [0x50050, ops.len() as u32 + 3, flags]
+            .into_iter()
+            .chain(ops.iter().copied())
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        shex::decode(&bytes).is_ok_and(|program| {
+            program.warnings.is_empty() && round_trips(&bytes, &program).unwrap_or(false)
+        })
     };
-    let mut op = bytes(&[0x07000036, 0x80102032, 0x4001, 0, 0x80101046, 0x4001, 1]);
-    widen_io(&mut op, true)?;
-    assert_eq!(op, bytes(&[0x05000036, 0x102032, 0, 0x101046, 1]));
-    let mut truncated = bytes(&[0x03000062, 0x80101032, 0x4001]);
-    assert!(widen_io(&mut truncated, false).is_err());
-    for words in [
-        [0x04000062, 0x80101032, 0x4002, 0],
-        [0x04000062, 0x80101032, 0x4041, 0],
-        [0x04000062, 0x80100032, 0x4001, 0],
-    ] {
-        let mut other = bytes(&words);
-        widen_io(&mut other, false)?;
-        assert_eq!(other, bytes(&words));
+    let mov = [0x07000036, 0x80102032, 0x4001, 0, 0x80101046, 0x4001, 1];
+    assert!(accepts(&mov, true));
+    assert!(!accepts(&mov, false));
+    let mad = [
+        0x0a000032, 0x100012, 0, 0x8010000a, 1, 0, 0x4001, 1, 0x4001, 0,
+    ];
+    assert!(accepts(&mad, false));
+    let load = [
+        0x8a00002d, 0x800000c2, 0x155543, 0x100032, 5, 0x80100e46, 0x10001, 4, 0x107e46, 2,
+    ];
+    assert!(accepts(&load, true));
+    assert!(!accepts(&load, false));
+    let literal = [
+        0x09000036, 0x80100012, 0x4001, 0, 0x4002, 0x80100012, 0x4001, 0, 0,
+    ];
+    assert!(accepts(&literal, true));
+    let mut bad = literal;
+    bad[1] |= 1 << 8; // reserved mask bit still fails beside a valid hint
+    assert!(!accepts(&bad, true));
+    assert!(!accepts(&[0x03000062, 0x80101032, 0x4001], true));
+    for modifier in [0x4002, 0x4041, 0x10001, 0x80004001] {
+        assert!(!accepts(&[0x04000062, 0x80101032, modifier, 0], true));
     }
     Ok(())
 }
