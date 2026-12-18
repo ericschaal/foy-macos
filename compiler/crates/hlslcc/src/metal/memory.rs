@@ -160,7 +160,7 @@ impl Emitter {
         let block = if hoist {
             &mut self.branches.first_mut().context("missing branch")?.outer
         } else {
-            self.destination(id)
+            self.destination(Producer::Instruction(id))
         };
         block.texture(TextureOp::Read {
             id,
@@ -536,17 +536,18 @@ impl Emitter {
                 }
                 self.definitions.immutable_read(id, inputs);
             }
-            self.destination(id).buffer(BufferOp::Load {
-                id,
-                address: Address {
-                    view: key,
-                    buffer: buf,
-                    index: input,
-                    offset,
-                },
-                fields,
-                row,
-            });
+            self.destination(Producer::Instruction(id))
+                .buffer(BufferOp::Load {
+                    id,
+                    address: Address {
+                        view: key,
+                        buffer: buf,
+                        index: input,
+                        offset,
+                    },
+                    fields,
+                    row,
+                });
             return self.result(
                 dst,
                 lanes,

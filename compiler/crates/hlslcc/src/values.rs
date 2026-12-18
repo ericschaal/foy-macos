@@ -71,6 +71,7 @@ impl fmt::Display for Symbol {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Base {
     Input(u32, bool),
+    Flat(u32),
     Constant(u32, u32),
     Thread(Symbol),
     GroupIndex,
@@ -84,7 +85,7 @@ pub enum Base {
 impl fmt::Display for Base {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Input(i, false) => write!(out, "in.v{i}"),
+            Self::Input(i, false) | Self::Flat(i) => write!(out, "in.v{i}"),
             Self::Input(i, true) => write!(out, "in.v{i}.interpolate_at_center()"),
             Self::Constant(slot, row) => {
                 out.write_char('b')?;
@@ -122,12 +123,17 @@ pub enum Lane {
 }
 
 impl Lane {
+    // Fragment derivatives need agreement within one primitive's quad.
+    // Compute barriers need the whole workgroup. Flat inputs and face
+    // orientation occur only in fragment programs.
     pub fn uniform(&self) -> bool {
         matches!(
             self,
             Self::Literal(_)
                 | Self::Value {
                     base: Base::Constant(..)
+                        | Base::Flat(_)
+                        | Base::Builtin(Symbol::FrontFacing | Symbol::PrimitiveId | Symbol::Layer)
                         | Base::Result { uniform: true, .. }
                         | Base::Head { uniform: true, .. },
                     ..

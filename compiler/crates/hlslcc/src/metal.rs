@@ -57,6 +57,7 @@ struct Branch {
     mark: Mark,
     start: u32,
     first_merge: u32,
+    first_row: u32,
     outer: Block,
     condition: Predicate,
     uniform: bool,
@@ -70,6 +71,13 @@ struct Branch {
 enum TailGuard {
     QuadVote,
     LoopEntry,
+}
+
+// One DXBC instruction may address several independent constant rows.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Producer {
+    Instruction(u32),
+    Indexed(u32),
 }
 
 #[derive(Default)]
@@ -99,10 +107,10 @@ struct Emitter {
     body: Block,
     available: Available,
     definitions: Definitions,
-    promote: BTreeMap<u32, usize>,
+    promote: BTreeMap<Producer, usize>,
     tables: BTreeMap<u32, Table>,
     immediate: Vec<[u32; 4]>,
-    loads: u32,
+    row_indices: Vec<Lane>,
 }
 
 impl Emitter {
@@ -228,16 +236,18 @@ impl Emitter {
                         if let Some(&known) = self.available.row(&key) {
                             known
                         } else {
-                            let base = Base::Named(self.loads, Symbol::BufferRow);
-                            self.loads += 1;
-                            self.body.buffer(BufferOp::Indexed {
-                                base,
-                                array,
-                                lane,
-                                offset,
-                                size,
-                                ty,
-                            });
+                            let id = self.row_indices.len() as u32;
+                            let base = Base::Named(id, Symbol::BufferRow);
+                            self.row_indices.push(lane);
+                            self.destination(Producer::Indexed(id))
+                                .buffer(BufferOp::Indexed {
+                                    base,
+                                    array,
+                                    lane,
+                                    offset,
+                                    size,
+                                    ty,
+                                });
                             self.available.remember(key, base);
                             base
                         }
@@ -348,7 +358,7 @@ impl Emitter {
         Ok(())
     }
 
-    fn destination(&mut self, id: u32) -> &mut Block {
+    fn destination(&mut self, id: Producer) -> &mut Block {
         match self.promote.get(&id) {
             Some(&depth) if depth < self.branches.len() => &mut self.branches[depth].outer,
             _ => &mut self.body,
@@ -357,7 +367,8 @@ impl Emitter {
 
     fn define(&mut self, id: u32, ty: Type, width: usize, rhs: Expression) {
         self.definitions.define(id, &rhs);
-        self.destination(id).define(id, ty, width, rhs);
+        self.destination(Producer::Instruction(id))
+            .define(id, ty, width, rhs);
     }
 
     // min(ftou(x), k) can clamp before conversion for exactly representable
@@ -673,7 +684,7 @@ impl Emitter {
                     bail!("expected a derivative operand")
                 };
                 let depth = self.promote_inputs(arg.values().to_vec())?;
-                self.promote.insert(id, depth);
+                self.promote.insert(Producer::Instruction(id), depth);
             } else {
                 // A direct stage input is available before a divergent return.
                 ensure!(
@@ -733,7 +744,7 @@ pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shad
 fn lower(
     plan: &plan::Plan,
     interface: Interface,
-    promote: BTreeMap<u32, usize>,
+    promote: BTreeMap<Producer, usize>,
 ) -> Result<Emitter> {
     let body = &plan.body;
     let mut emitter = Emitter {

@@ -140,6 +140,43 @@ vertex V xlatMtlMain(uint i [[vertex_id]]) {
     Ok(())
 }
 
+// The helper at x=3 reads one row beyond b0. Its zero participates in
+// the derivative even though that lane takes the other branch.
+fn indexed_derivative(vertex: &str) -> Result<()> {
+    #[rustfmt::skip]
+    let ops = [
+        0x04000859,0x208e46,0,4,
+        0x04002064,0x101032,0,1, 0x03000065,0x1020f2,0, 0x02000068,1,
+        0x07000031,0x100012,0,0x10100a,0,0x4001,3f32.to_bits(),
+        0x0304001f,0x10000a,0,
+        0x0500001c,0x100012,0,0x10100a,0,
+        0x0a000038,0x100022,0,0x10101a,0,0x620800a,0,1,0x10000a,0,
+        0x0500007b,0x1020f2,0,0x10001a,0,
+        0x01000012,0x05000036,0x1020f2,0,0x4001,0,0x01000015,0x0100003e,
+    ];
+    let fragment = pixel(&ops, &[position_xy()], None)?;
+    let rows = (0..4)
+        .flat_map(|x| [(x as f32).to_bits(); 4])
+        .collect::<Vec<_>>();
+    let expected = (0..64)
+        .flat_map(|i| {
+            let y = (i / 8) as f32 + 0.5;
+            [match i % 8 {
+                0 | 1 => y.to_bits(),
+                2 => (-3. * y).to_bits(),
+                _ => 0,
+            }; 4]
+        })
+        .collect::<Vec<_>>();
+    verify(
+        "Divergent indexed constant derivative",
+        &json!({
+            "vertex":vertex, "fragment":fragment.msl,
+            "fragmentBuffers":{"0":rows}, "expected":expected,
+        }),
+    )
+}
+
 // Differentiate x*y across the split quad. Fine differences vary by row
 // or column. Coarse differences use the quad's top row or left column.
 fn split_derivatives(vertex: &str) -> Result<()> {
@@ -879,6 +916,7 @@ fn proton() -> Result<()> {
     mixed_depth(vertex)?;
     conservative_depth(vertex)?;
     packed_face()?;
+    indexed_derivative(vertex)?;
     split_derivatives(vertex)?;
     biased_mip(vertex)?;
     let half = 0.5f32.to_bits();

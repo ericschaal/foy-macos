@@ -447,7 +447,11 @@ impl Interface {
             });
         }
         Ok(Lane::Value {
-            base: Base::Input(slot, self.pulled & (1 << slot) != 0),
+            base: if self.interpolation.get(&slot) == Some(&"flat") {
+                Base::Flat(slot)
+            } else {
+                Base::Input(slot, self.pulled & (1 << slot) != 0)
+            },
             ty: self.signature[0][&slot].1,
             component: Some(c),
         })

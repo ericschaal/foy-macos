@@ -339,6 +339,23 @@ fn gradient_dependencies_survive_a_nested_join_but_cannot_cross_a_phi() -> Resul
 }
 
 #[test]
+fn gradient_placement_distinguishes_flat_and_interpolated_conditions() -> Result<()> {
+    let emit = |decl| {
+        translate(&pixel_shader(&[
+            decl, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x0304001f, 0x10100a, 0, 0x0500007b,
+            0x1020f2, 0, 0x10101a, 0, 0x01000012, 0x05000036, 0x1020f2, 0, 0x4001, 0, 0x01000015,
+        ]))
+    };
+    for (decl, flat) in [(0x03000862, true), (0x03001062, false)] {
+        let code = emit(decl)?.msl;
+        let (entry, arm) = code.split_once("if (").context("missing varying branch")?;
+        assert_eq!(arm.contains("dfdx("), flat);
+        assert_eq!(entry.contains("dfdx("), !flat);
+    }
+    Ok(())
+}
+
+#[test]
 fn sample_gradients_precede_multiple_divergent_exits() -> Result<()> {
     let exit = [
         0x0304001f, 0x10100a, 0, 0x05000036, 0x1020f2, 0, 0x4001, 0, 0x0100003e, 0x01000015,

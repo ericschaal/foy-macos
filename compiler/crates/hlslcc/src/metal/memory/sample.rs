@@ -161,7 +161,7 @@ impl Emitter {
                 // Bias and explicit gradients cannot be combined. Issue the read
                 // itself where every lane still contributes to implicit LOD.
                 let depth = self.promote_inputs(inputs)?;
-                self.promote.insert(id, depth);
+                self.promote.insert(Producer::Instruction(id), depth);
             } else {
                 self.definitions.immutable_read(id, inputs);
             }

@@ -82,7 +82,9 @@ impl Emitter {
             statement.visit_inputs(|lanes| inputs.extend_from_slice(lanes));
             self.definitions.immutable_read(id, inputs);
         }
-        self.destination(id).0.push(statement);
+        self.destination(Producer::Instruction(id))
+            .0
+            .push(statement);
         (Base::Named(id, symbol), ty)
     }
 }

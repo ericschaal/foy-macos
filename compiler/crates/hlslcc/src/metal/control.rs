@@ -22,9 +22,16 @@ impl Emitter {
                 continue;
             };
             match base {
-                Base::Input(..) | Base::Constant(..) | Base::Builtin(_) => (),
+                Base::Input(..) | Base::Flat(_) | Base::Constant(..) | Base::Builtin(_) => (),
                 Base::Merge(n) if n < self.branches[depth].first_merge => (),
                 Base::Head { id, .. } if id < self.branches[depth].first_merge => (),
+                Base::Named(row, Symbol::BufferRow) => {
+                    if row >= self.branches[depth].first_row
+                        && self.promote.insert(Producer::Indexed(row), depth).is_none()
+                    {
+                        work.push(self.row_indices[row as usize]);
+                    }
+                }
                 Base::Result { id, .. }
                 | Base::Named(
                     id,
@@ -35,7 +42,12 @@ impl Emitter {
                     | Symbol::Left
                     | Symbol::Right,
                 ) => {
-                    if id < start || self.promote.insert(id, depth).is_some() {
+                    if id < start
+                        || self
+                            .promote
+                            .insert(Producer::Instruction(id), depth)
+                            .is_some()
+                    {
                         continue;
                     }
                     self.definitions.extend_inputs(id, &mut work)?;
@@ -119,6 +131,7 @@ impl Emitter {
                     start: id,
                     mark: self.available.mark(),
                     first_merge: self.merges,
+                    first_row: self.row_indices.len() as u32,
                     outer: std::mem::take(&mut self.body),
                     condition,
                     uniform: cond.uniform(),
