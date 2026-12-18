@@ -1,10 +1,11 @@
 //! Ordered Metal statements. Effects keep their position, while immutable
 //! arithmetic retains typed operands until the last optimization has run.
+mod optimize;
 use super::*;
 
 #[derive(Clone)]
 pub(super) enum Expression {
-    Arithmetic(Rc<ValueKey>),
+    Arithmetic { key: Rc<ValueKey>, in_loop: bool },
     Ratio { key: Rc<ValueKey>, bounded: bool },
     Clamped(Rc<(Source, Source)>),
     Select(Rc<lookup::Selection>),
@@ -13,7 +14,7 @@ pub(super) enum Expression {
 impl Expression {
     fn visit_inputs(&self, mut visit: impl FnMut(&[Lane])) {
         match self {
-            Self::Arithmetic(key) | Self::Ratio { key, .. } => {
+            Self::Arithmetic { key, .. } | Self::Ratio { key, .. } => {
                 for arg in &key.args {
                     visit(arg.values());
                 }
@@ -29,7 +30,7 @@ impl Expression {
 
     fn render(&self, out: &mut String) -> Result<()> {
         match self {
-            Self::Arithmetic(key) | Self::Ratio { key, .. } => {
+            Self::Arithmetic { key, .. } | Self::Ratio { key, .. } => {
                 let width = usize::from(key.width);
                 let op = Op::from_u32(key.opcode);
                 let ty = Float.vector(width);
@@ -62,13 +63,19 @@ impl Expression {
             Self::Clamped(cast) => {
                 let (src, cap) = cast.as_ref();
                 let width = src.values().len();
+                let mut limits = cap.lanes;
+                for lane in &mut limits[..width] {
+                    if let Lane::Literal(n) = lane {
+                        *n = (*n as f32).to_bits();
+                    }
+                }
                 write!(
                     out,
                     "{}(fmin(fmax({}, {}(0.0f)), {}))",
                     Uint.vector(width),
                     src.render(Float)?,
                     Float.vector(width),
-                    expression(cap.values(), Float)
+                    expression(&limits[..width], Float)
                 )?;
             }
             Self::Select(select) => select.render(out)?,
@@ -139,19 +146,21 @@ impl Block {
         }
     }
 
-    pub(super) fn eliminate_dead(&mut self, mut live: Live) {
-        // Every operand refers to an earlier definition in straight-line code.
-        for line in self.0.iter().rev() {
-            if let Statement::Define { id, rhs, .. } = &line.statement
-                && live.0[*id as usize]
-            {
-                rhs.visit_inputs(|args| live.keep(args));
-            }
-        }
-        self.0.retain(|line| match &line.statement {
-            Statement::Effect(_) => true,
-            Statement::Define { id, .. } => live.0[*id as usize],
-        });
+    pub(super) fn uses(&self, opcode: Op) -> bool {
+        self.0.iter().any(|line| matches!(&line.statement,
+            Statement::Define {rhs: Expression::Arithmetic {key, ..}, ..} if key.opcode == opcode.to_u32()))
+    }
+
+    pub(super) fn uses_ratio(&self) -> bool {
+        self.0.iter().any(|line| {
+            matches!(
+                &line.statement,
+                Statement::Define {
+                    rhs: Expression::Ratio { .. },
+                    ..
+                }
+            )
+        })
     }
 
     pub(super) fn render(self, out: &mut String) -> Result<()> {

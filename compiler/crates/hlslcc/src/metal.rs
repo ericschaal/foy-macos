@@ -1,13 +1,14 @@
 //! Lower the decoded SM5 program into Metal, tracking every temporary component.
 mod control;
-mod ir;
-use ir::{Block, Expression, Live};
-use std::rc::Rc;
 mod declarations;
+mod ir;
 mod lookup;
 mod loops;
 mod memory;
 mod plan;
+
+use ir::{Block, Expression, Live};
+use std::rc::Rc;
 
 use crate::{
     Shader, Stage,
@@ -171,11 +172,6 @@ struct ValueKey {
 
 type Changes = BTreeMap<(usize, usize), Option<Lane>>;
 
-enum IntegerCast {
-    UniformUint,
-    Other,
-}
-
 struct Table {
     components: u32,
     rows: Vec<[Option<Lane>; 4]>,
@@ -218,10 +214,6 @@ struct Emitter {
     body: Block,
     live: Option<Live>,
     pure: BTreeMap<Rc<ValueKey>, (u32, Type)>,
-    lookups: lookup::Lookups,
-    integer_casts: HashMap<u32, IntegerCast>,
-    uses_refined_ratio: bool,
-    uses_msad: bool,
     movable_inputs: HashMap<u32, Vec<Lane>>,
     promote: BTreeMap<u32, usize>,
     tables: BTreeMap<u32, Table>,
@@ -231,33 +223,6 @@ struct Emitter {
 }
 
 impl Emitter {
-    fn refined_ratio(&self, args: &[Source]) -> Option<bool> {
-        let [x, d] = args else { return None };
-        if x.abs || x.negate || d.abs || d.negate {
-            return None;
-        }
-        // A loop-invariant vector divisor can share its reciprocal across iterations.
-        // Arbitrary floats still need the runtime exponent checks.
-        let vector = self.stage == Stage::Fragment
-            && !self.loops.is_empty()
-            && d.values().len() > 1
-            && d.values().iter().all(Lane::uniform)
-            && !x.values().iter().all(Lane::uniform);
-        let cast = |lane| match lane {
-            Lane::Value {
-                base: Base::Result { id, .. },
-                ..
-            } => self.integer_casts.get(&id),
-            _ => None,
-        };
-        let divisor = *d.values().first()?;
-        // Integer casts bound every nonzero magnitude to [1, 2^32].
-        let bounded = matches!(cast(divisor), Some(IntegerCast::UniformUint))
-            && d.values().iter().all(|&v| v == divisor)
-            && x.values().iter().all(|&v| cast(v).is_some());
-        (bounded || vector).then_some(bounded)
-    }
-
     // Keep multiword read-only records four-byte aligned, including odd strides.
     fn record_type(&self, key: &str, buf: Buffer) -> Option<String> {
         (self.stage == Stage::Compute && key.starts_with('t') && buf.stride > 4)
@@ -565,7 +530,7 @@ impl Emitter {
         {
             return Ok(false);
         }
-        let mut cap = self.alu_source(limit, lanes)?;
+        let cap = self.alu_source(limit, lanes)?;
         if !cap
             .values()
             .iter()
@@ -574,14 +539,6 @@ impl Emitter {
             return Ok(false);
         }
         let src = self.alu_source(src, lanes)?;
-        if self.stage == Stage::Compute {
-            self.lookups.seed(id, &src, cap.values(), &self.pure);
-        }
-        for lane in &mut cap.lanes[..lanes.len()] {
-            if let Lane::Literal(n) = lane {
-                *n = (*n as f32).to_bits();
-            }
-        }
         let uniform = src.values().iter().all(Lane::uniform);
         if self.stage == Stage::Fragment && !self.derivatives_allowed() {
             self.movable_inputs.insert(id, src.values().to_vec());
@@ -903,42 +860,15 @@ impl Emitter {
             .args
             .iter()
             .all(|s| s.values().iter().all(Lane::uniform));
-        let ratio = if opcode == Div {
-            self.refined_ratio(&key.args)
-        } else {
-            None
-        };
         let (id, ty) = match self.pure.entry(Rc::new(key)) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
-                let args = &entry.key().args;
-                self.uses_msad |= opcode == Msad;
-                let mut ty = arithmetic(opcode, args, width, None)?;
-                if self.stage == Stage::Compute && matches!(opcode, Itof | Utof) {
-                    let cast = if opcode == Utof && args[0].values().iter().all(Lane::uniform) {
-                        IntegerCast::UniformUint
-                    } else {
-                        IntegerCast::Other
-                    };
-                    self.integer_casts.insert(id, cast);
-                }
-                let mut rhs = if let Some(bounded) = ratio {
-                    self.uses_refined_ratio = true;
-                    Expression::Ratio {
-                        key: entry.key().clone(),
-                        bounded,
-                    }
-                } else {
-                    Expression::Arithmetic(entry.key().clone())
+                let ty = arithmetic(opcode, &entry.key().args, width, None)?;
+                let ty = if inst.saturate { Float } else { ty };
+                let rhs = Expression::Arithmetic {
+                    key: entry.key().clone(),
+                    in_loop: !self.loops.is_empty(),
                 };
-                if inst.saturate && ty == Uint && opcode == Movc {
-                    ty = Float;
-                } else if !inst.saturate
-                    && ty == Uint
-                    && let Some(select) = self.lookups.fold(id, opcode, args)
-                {
-                    rhs = Expression::Select(Rc::new(select));
-                }
                 entry.insert((id, ty));
                 if early_derivative {
                     let mut line = Block::default();
@@ -996,9 +926,7 @@ pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shad
         };
         lower(&mut emitter, &plan)?;
     }
-    if let Some(live) = emitter.live.take() {
-        emitter.body.eliminate_dead(live);
-    }
+    emitter.body.optimize(&plan, emitter.live.take());
     emitter.finish()
 }
 

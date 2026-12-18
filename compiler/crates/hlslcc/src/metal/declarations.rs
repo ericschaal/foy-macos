@@ -400,7 +400,7 @@ impl Emitter {
         let (attributes, targets) = self.interface.slots(self.stage);
         let mut msl = String::with_capacity(self.body.len() * 48 + 512);
         msl.push_str("#include <metal_stdlib>\nusing namespace metal;\n\n");
-        if self.uses_msad {
+        if self.body.uses(Op::Msad) {
             msl.push_str(
                 "template<typename T>
 inline T maskedSad(T ref, T src, T acc) {
@@ -416,7 +416,7 @@ inline T maskedSad(T ref, T src, T acc) {
 ",
             );
         }
-        if self.uses_refined_ratio {
+        if self.body.uses_ratio() {
             // One FMA correction with a correctly rounded reciprocal. See the
             // binary32 rounding bound in shaders/RESULTS.md.
             msl.push_str(

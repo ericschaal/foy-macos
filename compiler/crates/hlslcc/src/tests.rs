@@ -374,6 +374,8 @@ fn refine_division_only_for_integer_inputs_and_a_uniform_unsigned_scale() -> Res
         0x060000a4, 0x11e0f2, 3, 0x20246, 0x100446, 0, // store r0.xyxy
     ];
     let emit = |body: &[u32]| translate(&shader(&[DECL, &cb, body].concat()));
+    let dead = emit(&body[..17])?.msl;
+    assert!(!dead.contains("refinedRatio") && !dead.contains("const float"));
     assert!(
         emit(&body)?
             .msl

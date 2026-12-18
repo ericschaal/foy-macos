@@ -27,7 +27,7 @@ fn root_threshold(scale: f32, cutoff: f32) -> Option<u32> {
     Some(hi)
 }
 
-fn scaled_root(pure: &BTreeMap<Rc<ValueKey>, (u32, Type)>, index: Lane) -> Option<(Lane, f32)> {
+fn scaled_root(defs: &[Option<Rc<ValueKey>>], index: Lane) -> Option<(Lane, f32)> {
     let operands = |lane, op: Op| {
         let Lane::Value {
             base: Base::Result { id, .. },
@@ -37,7 +37,7 @@ fn scaled_root(pure: &BTreeMap<Rc<ValueKey>, (u32, Type)>, index: Lane) -> Optio
         else {
             return None;
         };
-        let (key, _) = pure.iter().find(|(_, result)| result.0 == id)?;
+        let key = defs[id as usize].as_ref()?;
         (key.opcode == op.to_u32()
             && !key.saturate
             && key.args.iter().all(|arg| !arg.abs && !arg.negate))
@@ -121,7 +121,7 @@ impl Lookups {
         id: u32,
         src: &Source,
         caps: &[Lane],
-        pure: &BTreeMap<Rc<ValueKey>, (u32, Type)>,
+        defs: &[Option<Rc<ValueKey>>],
     ) {
         if src.abs || src.negate {
             return;
@@ -129,7 +129,7 @@ impl Lookups {
         for (c, (&index, &cap)) in src.values().iter().zip(caps).enumerate() {
             if let Literal(n @ 1..=3) = cap {
                 let entries = [0, 1, 2, 3].map(|i| Literal(i.min(n)));
-                let root = scaled_root(pure, index);
+                let root = scaled_root(defs, index);
                 self.0.insert(
                     (id, c),
                     Lookup {
