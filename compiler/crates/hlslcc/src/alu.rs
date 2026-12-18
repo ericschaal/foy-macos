@@ -21,7 +21,7 @@ pub fn derivative(op: Opcode) -> bool {
     )
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Source {
     pub size: u8,
     pub lanes: [Lane; 4],
@@ -66,7 +66,7 @@ impl Source {
         Ok(self.display(ty)?.to_string())
     }
 
-    fn display(&self, ty: Type) -> Result<impl std::fmt::Display> {
+    pub(crate) fn display(&self, ty: Type) -> Result<impl std::fmt::Display> {
         ensure!(
             ty == Float || (!self.abs && (!self.negate || ty == Int)),
             "unsupported operand modifier"

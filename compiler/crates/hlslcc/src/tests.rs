@@ -593,6 +593,24 @@ fn refine_division_only_for_integer_inputs_and_a_uniform_unsigned_scale() -> Res
             .msl
             .contains("refinedRatio<true>(v5, float2(v6))")
     );
+    // A nested else has a dead divide on the other arm. Keep the helper
+    // declaration and the single live use inside the loop.
+    let nested = emit(
+        &[
+            &[0x01000030, 0x0204001f, 0x2000a], // loop, if_nz tid.x
+            &body[..17],
+            &[0x05000036, 0x100032, 0, 0x4001, 0], // overwrite before the loop exit
+            &[0x01000012],                         // else
+            &body,
+            &[0x01000015, 0x01000002, 0x01000016], // endif, break, endloop
+        ]
+        .concat(),
+    )?
+    .msl;
+    assert!(nested.contains("inline T refinedRatio"));
+    let (before, after) = nested.split_once("} else {").context("missing else")?;
+    assert!(!before.contains("refinedRatio<true>"));
+    assert_eq!(after.matches("refinedRatio<true>").count(), 1);
     body[15] = 0x100046; // two different, varying divisors
     assert!(!emit(&body)?.msl.contains("refinedRatio"));
     body[15] = 0x100aa6;

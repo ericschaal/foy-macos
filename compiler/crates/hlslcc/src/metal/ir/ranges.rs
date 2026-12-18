@@ -6,6 +6,7 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(in crate::metal) struct Record {
     pub row: Base,
+    pub checked: bool,
     pub index: Lane,
     pub register: u32,
     pub buffer: Buffer,
@@ -14,6 +15,10 @@ pub(in crate::metal) struct Record {
 impl Record {
     pub(super) fn render(self, out: &mut String) -> Result<()> {
         let i = expression(&[self.index], Uint);
+        if !self.checked {
+            write!(out, "const auto {} = t{}[{i}];", self.row, self.register)?;
+            return Ok(());
+        }
         write!(
             out,
             "const auto {} = {i} < {} ? t{}[{i}] : {}{{}};",
@@ -29,7 +34,7 @@ impl Record {
 #[derive(Clone, Copy)]
 pub(in crate::metal) struct Range {
     pub counter: u32,
-    end: Lane,
+    pub(super) end: Lane,
 }
 
 impl Range {
@@ -91,56 +96,55 @@ impl Range {
     }
 }
 
+impl std::fmt::Display for Range {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            out,
+            "m{} < {}",
+            self.counter,
+            crate::values::operand(&[self.end], Uint)
+        )
+    }
+}
+
 impl Block {
-    pub(in crate::metal) fn record(&mut self, indent: usize, record: Record) {
-        self.0.push(Line {
-            indent,
-            statement: Statement::Record(record),
-        });
+    pub(in crate::metal) fn record(&mut self, record: Record) {
+        self.0.push(Statement::Record(record));
     }
 
-    pub(in crate::metal) fn version_loop(&mut self, body_start: usize, range: Range) {
-        let Some(record) = self.0[body_start..]
-            .iter()
-            .find_map(|line| match line.statement {
-                Statement::Record(r) if range.is_counter(r.index) => Some(r),
+    pub(in crate::metal) fn emit_loop(
+        &mut self,
+        header: Header,
+        body: Block,
+        version: Option<Range>,
+    ) {
+        if let Some(range) = version
+            && let Some(record) = body.0.iter().find_map(|s| match s {
+                Statement::Record(r) if range.is_counter(r.index) => Some(*r),
                 _ => None,
             })
-        else {
-            return;
-        };
-        // Multiword records have stride >= 8. A 32-bit byte length bounds end
-        // below INT_MAX, so signed and unsigned comparisons agree throughout.
-        let original = self.0.split_off(body_start - 1);
-        let indent = original[0].indent;
-        let m = Base::Merge(range.counter);
-        let end = expression(&[range.end], Uint);
-        let count = record.buffer.element_count();
-        self.text(
-            indent,
-            format_args!("if (({m} < {end}) & ({end} <= {count})) {{"),
-        );
-        self.text(indent + 4, format_args!("while ({m} < {end}) {{"));
-        for line in &original[1..] {
-            let statement = match line.statement {
-                Statement::Record(r) if r.row == record.row => Statement::Effect(format!(
-                    "const auto {} = t{}[{i}];",
-                    r.row,
-                    r.register,
-                    i = expression(&[r.index], Uint)
-                )),
-                _ => line.statement.clone(),
-            };
-            self.0.push(Line {
-                indent: line.indent + 4,
-                statement,
-            });
+        {
+            // Multiword records have stride >= 8. A 32-bit byte length bounds end
+            // below INT_MAX, so signed and unsigned comparisons agree throughout.
+            let mut fast = body.clone();
+            for statement in &mut fast.0 {
+                if let Statement::Record(r) = statement
+                    && r.row == record.row
+                {
+                    r.checked = false;
+                }
+            }
+            let mut yes = Block::default();
+            yes.flow(Flow::Loop(Header::Bounded(range), fast));
+            let mut no = Block::default();
+            no.flow(Flow::Loop(header, body));
+            self.flow(Flow::If(
+                Predicate::InBounds(range, record.buffer),
+                yes,
+                Some(no),
+            ));
+        } else {
+            self.flow(Flow::Loop(header, body));
         }
-        self.text(indent, "} else {");
-        for mut line in original {
-            line.indent += 4;
-            self.0.push(line);
-        }
-        self.text(indent, "}");
     }
 }

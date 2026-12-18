@@ -1,0 +1,265 @@
+//! Each control operation owns its child blocks. An optimizer cannot move a
+//! statement through a join or duplicate one side of a peeled loop by accident.
+use super::*;
+use ranges::Range;
+
+#[derive(Clone, Copy)]
+pub(in crate::metal) enum Predicate {
+    Test(Lane, bool),
+    Case(Lane, Lane),
+    AnyHit(u32),
+    InBounds(Range, Buffer),
+}
+
+impl std::fmt::Display for Predicate {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::values::operand;
+        match *self {
+            Self::Test(value, nonzero) => {
+                let op = if nonzero { "!=" } else { "==" };
+                write!(out, "{} {op} 0u", operand(&[value], Uint))
+            }
+            Self::Case(value, label) => write!(
+                out,
+                "{} == {}",
+                operand(&[value], Uint),
+                operand(&[label], Uint)
+            ),
+            Self::AnyHit(id) => write!(out, "quad_any(hit{id})"),
+            Self::InBounds(range, buffer) => write!(
+                out,
+                "({range}) & ({} <= {})",
+                operand(&[range.end], Uint),
+                buffer.element_count()
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::metal) enum Mask {
+    Active(u32),
+    Hit(u32),
+    When(u32, Predicate),
+}
+
+impl std::fmt::Display for Mask {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            Self::Active(id) => write!(out, "active{id}"),
+            Self::Hit(id) => write!(out, "hit{id}"),
+            Self::When(id, test) => write!(out, "active{id} && ({test})"),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(in crate::metal) enum Header {
+    Forever,
+    Compare {
+        op: Op,
+        operands: Box<(Source, Source)>,
+        invert: bool,
+    },
+    Bounded(Range),
+    Masked {
+        active: u32,
+        peel: bool,
+    },
+}
+
+#[derive(Clone)]
+pub(in crate::metal) enum Flow {
+    If(Predicate, Block, Option<Block>),
+    Loop(Header, Block),
+    Tail {
+        skip: Predicate,
+        guard: TailGuard,
+        save_output: bool,
+        sample: Block,
+        fallback: Block,
+    },
+    Hit {
+        id: u32,
+        active: u32,
+        test: Predicate,
+    },
+    Retire {
+        active: u32,
+        mask: Mask,
+        vote: bool,
+    },
+    Break,
+    Continue,
+    Return {
+        guard: Option<Predicate>,
+        output: bool,
+    },
+    Discard {
+        test: Predicate,
+        tail: bool,
+    },
+    Merge {
+        id: u32,
+        ty: Type,
+    },
+    Init {
+        id: u32,
+        value: Lane,
+    },
+    Assign {
+        id: u32,
+        ty: Type,
+        value: Lane,
+        mask: Option<Mask>,
+    },
+    Choice {
+        id: u32,
+        ty: Type,
+        width: usize,
+    },
+    Choose {
+        id: u32,
+        ty: Type,
+        values: Box<[Lane]>,
+    },
+}
+
+impl Flow {
+    pub(super) fn render(&self, out: &mut String, indent: usize) -> Result<()> {
+        use crate::values::operand;
+        match self {
+            Self::If(condition, yes, no) => {
+                writeln!(out, "if ({condition}) {{")?;
+                yes.render_at(out, indent + 4)?;
+                if let Some(no) = no {
+                    writeln!(out, "{:indent$}}} else {{", "")?;
+                    no.render_at(out, indent + 4)?;
+                }
+                write!(out, "{:indent$}}}", "")?;
+            }
+            Self::Loop(Header::Masked { active, peel }, body) => {
+                writeln!(out, "bool active{active} = takeTail;\n{:indent$}do {{", "")?;
+                body.render_at(out, indent + 4)?;
+                if *peel {
+                    // The loop's own unconditional exit votes on later iterations.
+                    writeln!(
+                        out,
+                        "{:indent$}    if (quad_any(active{active})) while (true) {{",
+                        ""
+                    )?;
+                    body.render_at(out, indent + 8)?;
+                    write!(out, "{:indent$}    }}\n{:indent$}}} while (false);", "", "")?;
+                } else {
+                    write!(out, "{:indent$}}} while (quad_any(active{active}));", "")?;
+                }
+            }
+            Self::Loop(header, body) => {
+                out.push_str("while (");
+                match header {
+                    Header::Forever => out.push_str("true"),
+                    Header::Compare {
+                        op,
+                        operands,
+                        invert,
+                    } => {
+                        let cmp = crate::alu::comparison(*op, &operands.0, &operands.1)?;
+                        if *invert {
+                            write!(out, "!({cmp})")?;
+                        } else {
+                            write!(out, "{cmp}")?;
+                        }
+                    }
+                    Header::Bounded(range) => write!(out, "{range}")?,
+                    Header::Masked { .. } => unreachable!(),
+                }
+                out.push_str(") {\n");
+                body.render_at(out, indent + 4)?;
+                write!(out, "{:indent$}}}", "")?;
+            }
+            Self::Tail {
+                skip,
+                guard,
+                save_output,
+                sample,
+                fallback,
+            } => {
+                writeln!(out, "const bool takeTail = !({skip});")?;
+                if *save_output {
+                    writeln!(out, "{:indent$}const Output saved = out;", "")?;
+                }
+                let test = match guard {
+                    TailGuard::QuadVote => "if (quad_any(takeTail)) ",
+                    TailGuard::LoopEntry => "",
+                };
+                writeln!(out, "{:indent$}{test}{{", "")?;
+                sample.render_at(out, indent + 4)?;
+                writeln!(out, "{:indent$}}}\n{:indent$}if (!takeTail) {{", "", "")?;
+                if *save_output {
+                    writeln!(out, "{:indent$}    out = saved;", "")?;
+                }
+                fallback.render_at(out, indent + 4)?;
+                write!(out, "{:indent$}}}", "")?;
+            }
+            Self::Hit { id, active, test } => {
+                write!(out, "const bool hit{id} = active{active} && ({test});")?
+            }
+            Self::Retire { active, mask, vote } => {
+                write!(out, "active{active} &= !(")?;
+                match mask {
+                    Mask::When(_, test) => write!(out, "{test}")?,
+                    _ => write!(out, "{mask}")?,
+                }
+                out.push_str(");");
+                if *vote {
+                    write!(out, "\n{:indent$}if (!quad_any(active{active})) break;", "")?;
+                }
+            }
+            Self::Return { guard, output } => {
+                if let Some(test) = guard {
+                    write!(out, "if ({test}) ")?;
+                }
+                out.push_str(if *output { "return out;" } else { "return;" });
+            }
+            Self::Discard { test, tail } => {
+                let guard = if *tail { "takeTail && " } else { "" };
+                write!(out, "if ({guard}{test}) discard_fragment();")?;
+            }
+            Self::Break => out.push_str("break;"),
+            Self::Continue => out.push_str("continue;"),
+            Self::Merge { id, ty } => write!(out, "{} m{id};", ty.vector(1))?,
+            Self::Init { id, value } => write!(out, "uint m{id} = {};", operand(&[*value], Uint))?,
+            Self::Assign {
+                id,
+                ty,
+                value,
+                mask,
+            } => {
+                write!(out, "m{id} = ")?;
+                if let Some(mask) = mask {
+                    write!(out, "{mask} ? ")?;
+                }
+                write!(out, "{}", operand(&[*value], *ty))?;
+                if mask.is_some() {
+                    write!(out, " : m{id}")?;
+                }
+                out.push(';');
+            }
+            Self::Choice { id, ty, width } => write!(out, "{} v{id};", ty.vector(*width))?,
+            Self::Choose { id, ty, values } => {
+                let value = operand(values, Uint);
+                // Only saturated, unmodified movc has a floating result here.
+                if *ty == Float {
+                    let name = ty.vector(values.len());
+                    write!(
+                        out,
+                        "v{id} = fmin({name}(1.0f), fmax({name}(0.0f), as_type<{name}>({value})));"
+                    )?;
+                } else {
+                    write!(out, "v{id} = {value};")?;
+                }
+            }
+        }
+        Ok(())
+    }
+}

@@ -1,6 +1,8 @@
 //! Ordered Metal statements. Effects keep their position, while immutable
 //! arithmetic retains typed operands until the last optimization has run.
 mod branch;
+mod flow;
+pub(super) use flow::{Flow, Header, Mask, Predicate};
 mod optimize;
 pub(super) mod ranges;
 use super::*;
@@ -143,6 +145,7 @@ impl Definitions {
 #[derive(Clone)]
 enum Statement {
     Effect(String),
+    Flow(Box<Flow>),
     Record(ranges::Record),
     Snapshot(u32),
     Define {
@@ -153,100 +156,97 @@ enum Statement {
     },
 }
 
-#[derive(Clone)]
-struct Line {
-    indent: usize,
-    statement: Statement,
+impl Statement {
+    fn children_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Block> {
+        let blocks = match self {
+            Self::Flow(flow) => match flow.as_mut() {
+                Flow::If(_, yes, no) => [Some(yes), no.as_mut()],
+                Flow::Tail {
+                    sample, fallback, ..
+                } => [Some(sample), Some(fallback)],
+                Flow::Loop(_, body) => [Some(body), None],
+                _ => [None, None],
+            },
+            _ => [None, None],
+        };
+        blocks.into_iter().flatten()
+    }
 }
 
-#[derive(Default)]
-pub(super) struct Block(Vec<Line>);
+#[derive(Default, Clone)]
+pub(super) struct Block(Vec<Statement>);
 
 impl Block {
     pub(super) fn len(&self) -> usize {
         self.0.len()
     }
 
-    pub(super) fn pure_from(&self, start: usize) -> bool {
-        self.0[start..].iter().all(|line| {
-            matches!(
-                line.statement,
-                Statement::Define { .. } | Statement::Snapshot(_)
-            )
-        })
+    pub(super) fn pure(&self) -> bool {
+        self.0
+            .iter()
+            .all(|s| matches!(s, Statement::Define { .. } | Statement::Snapshot(_)))
     }
 
     pub(super) fn reserve(&mut self, n: usize) {
         self.0.reserve(n);
     }
 
-    pub(super) fn text(&mut self, indent: usize, text: impl std::fmt::Display) {
-        self.0.push(Line {
-            indent,
-            statement: Statement::Effect(text.to_string()),
-        });
+    pub(super) fn text(&mut self, text: impl std::fmt::Display) {
+        self.0.push(Statement::Effect(text.to_string()));
     }
 
-    pub(super) fn snapshot(&mut self, indent: usize, id: u32) {
-        self.0.push(Line {
-            indent,
-            statement: Statement::Snapshot(id),
-        });
+    pub(super) fn flow(&mut self, flow: Flow) {
+        self.0.push(Statement::Flow(Box::new(flow)));
     }
 
-    pub(super) fn define(
-        &mut self,
-        indent: usize,
-        id: u32,
-        ty: Type,
-        width: usize,
-        rhs: Expression,
-    ) {
-        self.0.push(Line {
-            indent,
-            statement: Statement::Define { id, ty, width, rhs },
-        });
+    pub(super) fn snapshot(&mut self, id: u32) {
+        self.0.push(Statement::Snapshot(id));
     }
 
-    pub(super) fn append(&mut self, other: Self) {
-        self.0.extend(other.0);
+    pub(super) fn define(&mut self, id: u32, ty: Type, width: usize, rhs: Expression) {
+        self.0.push(Statement::Define { id, ty, width, rhs });
     }
 
-    pub(super) fn repeat(&mut self, range: std::ops::Range<usize>) {
-        for i in range {
-            let mut line = self.0[i].clone();
-            line.indent += 4;
-            self.0.push(line);
-        }
-    }
-
-    pub(super) fn uses(&self, opcode: Op) -> bool {
-        self.0.iter().any(|line| matches!(&line.statement,
-            Statement::Define {rhs: Expression::Arithmetic {key, ..}, ..} if key.opcode == opcode.to_u32()))
-    }
-
-    pub(super) fn uses_ratio(&self) -> bool {
-        self.0.iter().any(|line| {
-            matches!(
-                &line.statement,
-                Statement::Define {
-                    rhs: Expression::Ratio { .. },
-                    ..
-                }
-            )
+    fn any(&self, test: &impl Fn(&Expression) -> bool) -> bool {
+        self.0.iter().any(|s| match s {
+            Statement::Define { rhs, .. } => test(rhs),
+            Statement::Flow(flow) => match flow.as_ref() {
+                Flow::If(_, yes, no) => yes.any(test) || no.as_ref().is_some_and(|b| b.any(test)),
+                Flow::Tail {
+                    sample, fallback, ..
+                } => sample.any(test) || fallback.any(test),
+                Flow::Loop(_, body) => body.any(test),
+                _ => false,
+            },
+            _ => false,
         })
     }
 
-    pub(super) fn render(self, out: &mut String) -> Result<()> {
+    pub(super) fn uses(&self, opcode: Op) -> bool {
+        self.any(
+            &|rhs| matches!(rhs, Expression::Arithmetic {key, ..} if key.opcode == opcode.to_u32()),
+        )
+    }
+
+    pub(super) fn uses_ratio(&self) -> bool {
+        self.any(&|rhs| matches!(rhs, Expression::Ratio { .. }))
+    }
+
+    pub(super) fn render(&self, out: &mut String) -> Result<()> {
         out.reserve(self.len() * 48);
-        for line in self.0 {
-            write!(out, "{:indent$}", "", indent = line.indent)?;
-            match line.statement {
-                Statement::Effect(text) => out.push_str(&text),
+        self.render_at(out, 4)
+    }
+
+    fn render_at(&self, out: &mut String, indent: usize) -> Result<()> {
+        for statement in &self.0 {
+            write!(out, "{:indent$}", "")?;
+            match statement {
+                Statement::Effect(text) => out.push_str(text),
+                Statement::Flow(flow) => flow.render(out, indent)?,
                 Statement::Record(record) => record.render(out)?,
                 Statement::Snapshot(id) => write!(out, "const uint h{id} = m{id};")?,
                 Statement::Define { id, ty, width, rhs } => {
-                    write!(out, "const {} v{id} = ", ty.vector(width))?;
+                    write!(out, "const {} v{id} = ", ty.vector(*width))?;
                     rhs.render(out)?;
                     out.push(';');
                 }

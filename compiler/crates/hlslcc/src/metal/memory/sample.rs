@@ -32,10 +32,9 @@ impl Emitter {
                 _ => bail!("gradient depends on unproven value"),
             }
         }
-        self.branches[depth].outer.text(
-            4 * (1 + depth + self.loops.len()),
-            format_args!("const float{dim} dx{id} = dfdx({uv}), dy{id} = dfdy({uv});"),
-        );
+        self.branches[depth].outer.text(format_args!(
+            "const float{dim} dx{id} = dfdx({uv}), dy{id} = dfdy({uv});"
+        ));
         write!(uv, ", gradient{dim}d(dx{id}, dy{id})")?;
         Ok(())
     }
@@ -204,7 +203,7 @@ impl Emitter {
             let line = format_args!("const float4 {name} = {sample};");
             if hoist {
                 let outer = &mut self.branches.first_mut().context("missing branch")?.outer;
-                outer.text(4, line);
+                outer.text(line);
             } else {
                 self.definition_line(id, line)?;
             }

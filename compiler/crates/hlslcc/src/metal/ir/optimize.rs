@@ -6,7 +6,7 @@ impl Block {
     pub(in crate::metal) fn optimize(&mut self, stage: Stage, defs: &Definitions, live: &mut Live) {
         match stage {
             Stage::Compute => {
-                self.fold_lookups(defs);
+                self.fold_lookups(defs, &mut lookup::Lookups::default());
                 self.refine_division(Some(defs));
             }
             Stage::Fragment => self.refine_division(None),
@@ -21,12 +21,14 @@ impl Block {
     }
 
     // Both passes need only the original casts and roots. Neither rewrites those.
-    fn fold_lookups(&mut self, defs: &Definitions) {
-        let mut tables = lookup::Lookups::default();
-        for line in &mut self.0 {
+    fn fold_lookups(&mut self, defs: &Definitions, tables: &mut lookup::Lookups) {
+        for statement in &mut self.0 {
+            for block in statement.children_mut() {
+                block.fold_lookups(defs, tables);
+            }
             let Statement::Define {
                 id, ty: Uint, rhs, ..
-            } = &mut line.statement
+            } = statement
             else {
                 continue;
             };
@@ -44,8 +46,11 @@ impl Block {
     }
 
     fn refine_division(&mut self, compute: Option<&Definitions>) {
-        for line in &mut self.0 {
-            let Statement::Define { rhs, .. } = &mut line.statement else {
+        for statement in &mut self.0 {
+            for block in statement.children_mut() {
+                block.refine_division(compute);
+            }
+            let Statement::Define { rhs, .. } = statement else {
                 continue;
             };
             let Expression::Arithmetic { key, in_loop } = rhs else {
@@ -79,16 +84,18 @@ impl Block {
 
     fn eliminate_dead(&mut self, live: &mut Live) {
         // Phi assignments break cycles. All arithmetic inputs precede their uses.
-        // Copies of a peeled iteration share IDs and keep the union of their uses.
-        for line in self.0.iter().rev() {
-            if let Statement::Define { id, rhs, .. } = &line.statement
+        for statement in self.0.iter_mut().rev() {
+            for block in statement.children_mut().rev() {
+                block.eliminate_dead(live);
+            }
+            if let Statement::Define { id, rhs, .. } = statement
                 && live.values[*id as usize]
             {
                 rhs.visit_inputs(|args| live.keep(args));
             }
         }
-        self.0.retain(|line| match &line.statement {
-            Statement::Effect(_) | Statement::Record(_) => true,
+        self.0.retain(|statement| match statement {
+            Statement::Effect(_) | Statement::Record(_) | Statement::Flow(_) => true,
             Statement::Snapshot(id) => live.heads.contains(id),
             Statement::Define { id, .. } => live.values[*id as usize],
         });

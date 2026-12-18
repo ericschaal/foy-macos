@@ -410,6 +410,8 @@ inline T refinedRatio(T x, T d) {
             }
             msl.push_str("};\n");
         }
+        let mut body = String::new();
+        self.prologue.render(&mut body)?;
         for (reg, table) in std::mem::take(&mut self.tables) {
             let local = table
                 .rows
@@ -417,7 +419,7 @@ inline T refinedRatio(T x, T d) {
                 .flatten()
                 .any(|v| matches!(v, Some(Lane::Value { .. })));
             let (dst, indent, qualifier) = if local {
-                (&mut self.prologue, "    ", "const")
+                (&mut body, "    ", "const")
             } else {
                 (&mut msl, "", "constant")
             };
@@ -432,8 +434,7 @@ inline T refinedRatio(T x, T d) {
             }
             writeln!(dst, "{indent}}};")?;
         }
-        let mut body = std::mem::take(&mut self.prologue);
-        std::mem::take(&mut self.body).render(&mut body)?;
+        self.body.render(&mut body)?;
         if self.stage == Stage::Compute {
             let tile = self.dispatch_layout(&mut params);
             let args = params.join(",\n    ");

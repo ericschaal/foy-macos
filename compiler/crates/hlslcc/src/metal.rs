@@ -11,7 +11,7 @@ mod numbering;
 mod plan;
 mod resources;
 
-use ir::{Block, Definitions, Expression, Live};
+use ir::{Block, Definitions, Expression, Flow, Header, Live, Mask, Predicate};
 use numbering::{Available, Mark};
 use resources::{Access, Buffer, Dimension, Storage, Texture};
 use std::rc::Rc;
@@ -57,7 +57,7 @@ struct Branch {
     start: u32,
     first_merge: u32,
     outer: Block,
-    condition: String,
+    condition: Predicate,
     uniform: bool,
     quad_exit: bool,
     before: Changes,
@@ -93,7 +93,7 @@ struct Emitter {
     guarded: BTreeMap<(usize, usize), moves::Guarded>,
     loops: Vec<loops::Loop>,
     merges: u32,
-    prologue: String,
+    prologue: Block,
     body: Block,
     live: Live,
     available: Available,
@@ -279,6 +279,12 @@ impl Emitter {
         })
     }
 
+    fn uint(&mut self, op: &Operand, lane: u8) -> Result<Lane> {
+        let source = self.source(op, &[lane])?;
+        let _ = source.display(Uint)?;
+        Ok(source.lanes[0])
+    }
+
     fn read(&mut self, op: &Operand, lanes: &[u8], ty: Type) -> Result<String> {
         self.source(op, lanes)?.render(ty)
     }
@@ -346,36 +352,25 @@ impl Emitter {
     }
 
     fn line(&mut self, text: impl std::fmt::Display) -> Result<()> {
-        self.body
-            .text(4 * (1 + self.branches.len() + self.loops.len()), text);
+        self.body.text(text);
         Ok(())
     }
 
-    fn destination(&mut self, id: u32) -> (&mut Block, usize) {
-        let depth = self
-            .promote
-            .get(&id)
-            .copied()
-            .unwrap_or(self.branches.len());
-        let indent = 4 * (1 + depth + self.loops.len());
-        let block = if depth < self.branches.len() {
-            &mut self.branches[depth].outer
-        } else {
-            &mut self.body
-        };
-        (block, indent)
+    fn destination(&mut self, id: u32) -> &mut Block {
+        match self.promote.get(&id) {
+            Some(&depth) if depth < self.branches.len() => &mut self.branches[depth].outer,
+            _ => &mut self.body,
+        }
     }
 
     fn definition_line(&mut self, id: u32, line: std::fmt::Arguments<'_>) -> Result<()> {
-        let (block, indent) = self.destination(id);
-        block.text(indent, line);
+        self.destination(id).text(line);
         Ok(())
     }
 
     fn define(&mut self, id: u32, ty: Type, width: usize, rhs: Expression) {
         self.definitions.define(id, &rhs);
-        let (block, indent) = self.destination(id);
-        block.define(indent, id, ty, width, rhs);
+        self.destination(id).define(id, ty, width, rhs);
     }
 
     // min(ftou(x), k) can clamp before conversion for exactly representable

@@ -12,9 +12,9 @@ struct Choice<'a> {
     no: &'a Source,
 }
 
-impl Line {
+impl Statement {
     fn arithmetic(&self) -> Option<(u32, Type, usize, &ValueKey)> {
-        let Statement::Define { id, ty, width, rhs } = &self.statement else {
+        let Statement::Define { id, ty, width, rhs } = self else {
             return None;
         };
         let Expression::Arithmetic {
@@ -56,6 +56,9 @@ impl Block {
         let mut end = self.len();
         let mut moved = Vec::new();
         while end != 0 {
+            for block in self.0[end - 1].children_mut().rev() {
+                block.sink_uniform_choices(live);
+            }
             let mut first = end - 1;
             let mut replacement = None;
             if let Some(choice) = self.0[first].choice() {
@@ -74,7 +77,7 @@ impl Block {
                 }
             }
             for line in &self.0[first..end] {
-                if let Statement::Define { rhs, .. } = &line.statement {
+                if let Statement::Define { rhs, .. } = line {
                     rhs.visit_inputs(|args| live.keep(args));
                 }
             }
@@ -95,7 +98,10 @@ impl Block {
 
     fn sink_group(&self, start: usize, end: usize, live: &mut Live) -> Option<(usize, Self)> {
         let (last, ..) = self.0.get(start.checked_sub(1)?)?.arithmetic()?;
-        let choices: Vec<_> = self.0[start..end].iter().filter_map(Line::choice).collect();
+        let choices: Vec<_> = self.0[start..end]
+            .iter()
+            .filter_map(Statement::choice)
+            .collect();
         // DCE already removed unused values. The last definition determines
         // which arm can own the suffix. Shared inputs stay above the branch.
         let yes = choices.iter().any(|c| {
@@ -140,41 +146,33 @@ impl Block {
         moved_on_true: bool,
     ) -> Self {
         let mut block = Self::default();
-        let indent = self.0[start].indent;
         for c in choices {
-            block.text(indent, format_args!("{} v{};", c.ty.vector(c.width), c.id));
+            block.flow(Flow::Choice {
+                id: c.id,
+                ty: c.ty,
+                width: c.width,
+            });
         }
-        block.text(
-            indent,
-            format_args!("if ({} != 0u) {{", expression(&[choices[0].test], Uint)),
-        );
-        for yes in [true, false] {
-            if !yes {
-                block.text(indent, "} else {");
-            }
+        let arm = |yes| {
+            let mut arm = Self::default();
             if yes == moved_on_true {
-                for mut line in self.0[begin..start].iter().cloned() {
-                    line.indent += 4;
-                    block.0.push(line);
-                }
+                arm.0.extend_from_slice(&self.0[begin..start]);
             }
             for c in choices {
                 let arg = if yes { c.yes } else { c.no };
-                let value = expression(arg.values(), Uint);
-                let name = c.ty.vector(c.width);
-                // Only saturated, unmodified movc has a floating result here.
-                if c.ty == Float {
-                    let result = format_args!(
-                        "v{} = fmin({name}(1.0f), fmax({name}(0.0f), as_type<{name}>({value})));",
-                        c.id
-                    );
-                    block.text(indent + 4, result);
-                } else {
-                    block.text(indent + 4, format_args!("v{} = {value};", c.id));
-                }
+                arm.flow(Flow::Choose {
+                    id: c.id,
+                    ty: c.ty,
+                    values: arg.values().into(),
+                });
             }
-        }
-        block.text(indent, "}");
+            arm
+        };
+        block.flow(Flow::If(
+            Predicate::Test(choices[0].test, true),
+            arm(true),
+            Some(arm(false)),
+        ));
         block
     }
 }

@@ -7,13 +7,12 @@ impl Emitter {
         match (inst.opcode, ops) {
             (Ret, []) | (Retc, [_]) => {
                 let guard = if let [test] = ops {
-                    let cmp = if inst.test_nonzero { "!=" } else { "==" };
-                    let test = self.source(test, &[0])?;
-                    self.divergent_return |= !test.values()[0].uniform();
-                    format!("if ({} {cmp} 0u) ", test.render(Uint)?)
+                    let value = self.uint(test, 0)?;
+                    self.divergent_return |= !value.uniform();
+                    Some(Predicate::Test(value, inst.test_nonzero))
                 } else {
                     ensure!(!self.branches.is_empty(), "unexpected return");
-                    String::new()
+                    None
                 };
                 ensure!(
                     !self.loops.iter().any(|scope| scope.needs_uniform_flow),
@@ -23,52 +22,43 @@ impl Emitter {
                 {
                     self.divergent_return = true;
                 }
-                let value = if self.stage == Stage::Compute {
+                let output = if self.stage == Stage::Compute {
                     self.divergent_return = true;
-                    ""
+                    false
                 } else {
                     self.interface.check_writes()?;
-                    if self.interface.has_outputs() {
-                        " out"
-                    } else {
-                        ""
-                    }
+                    self.interface.has_outputs()
                 };
-                self.line(format_args!("{guard}return{value};"))
+                self.body.flow(Flow::Return { guard, output });
+                Ok(())
             }
             (Discard, [test]) if self.stage == Stage::Fragment => {
-                let cond = self.read(test, &[0], Uint)?;
-                let cmp = if inst.test_nonzero { "!=" } else { "==" };
-                let guard = if self.sampling_tail.is_some() {
-                    "takeTail && "
-                } else {
-                    ""
-                };
-                self.line(format_args!(
-                    "if ({guard}{cond} {cmp} 0u) discard_fragment();"
-                ))
+                let test = Predicate::Test(self.uint(test, 0)?, inst.test_nonzero);
+                self.body.flow(Flow::Discard {
+                    test,
+                    tail: self.sampling_tail.is_some(),
+                });
+                Ok(())
             }
             (If, [test]) | (Case, [test, _]) => {
                 ensure!(self.branches.len() < 64, "excessive nesting");
-                let source = self.source(test, &[0])?;
-                let cond = source.render(Uint)?;
+                let cond = self.uint(test, 0)?;
                 if inst.opcode == If && self.group_index {
                     self.branches_on_low_bit |= self
                         .definitions
-                        .scalar(source.values()[0])
+                        .scalar(cond)
                         .is_some_and(dispatch::tests_low_bit);
                 }
                 let condition = if let [_, label] = ops {
                     ensure!(self.guarded.is_empty(), "unproven switch initialization");
-                    format!("{cond} == {}", self.read(label, &[0], Uint)?)
+                    Predicate::Case(cond, self.uint(label, 0)?)
                 } else {
-                    let cmp = if inst.test_nonzero { "!=" } else { "==" };
-                    format!("{cond} {cmp} 0u")
+                    Predicate::Test(cond, inst.test_nonzero)
                 };
                 let mut before = Changes::new();
                 for (key @ (r, c), guard) in std::mem::take(&mut self.guarded) {
                     let defined = guard
-                        .defined(&self.definitions, source.values()[0], inst.test_nonzero)
+                        .defined(&self.definitions, cond, inst.test_nonzero)
                         .context("unproven conditional initialization")?;
                     if defined {
                         self.temps[r][c] = Some(guard.value);
@@ -83,7 +73,7 @@ impl Emitter {
                     first_merge: self.merges,
                     outer: std::mem::take(&mut self.body),
                     condition,
-                    uniform: source.values()[0].uniform(),
+                    uniform: cond.uniform(),
                     quad_exit: false,
                     before,
                     written: self.interface.written.clone(),
@@ -128,9 +118,9 @@ impl Emitter {
             for ((slot, c), old) in branch.before {
                 self.temps[slot][c] = old;
             }
-            self.line(format_args!("if (quad_any(hit{})) {{", branch.start))?;
-            self.body.append(yes);
-            return self.line("}");
+            self.body
+                .flow(Flow::If(Predicate::AnyHit(branch.start), yes, None));
+            return Ok(());
         }
         if let Some(guard) = self.sampling_tail
             && self.branches.is_empty()
@@ -139,25 +129,14 @@ impl Emitter {
                 first.is_some() && join.live.iter().all(|&m| m == 0),
                 "invalid sampling tail"
             );
-            self.line(format_args!(
-                "const bool takeTail = !({});",
-                branch.condition
-            ))?;
-            if self.interface.has_outputs() {
-                self.line("const Output saved = out;")?;
-            }
-            self.line(match guard {
-                TailGuard::QuadVote => "if (quad_any(takeTail)) {",
-                TailGuard::LoopEntry => "{",
-            })?;
-            self.body.append(no);
-            self.line("}")?;
-            self.line("if (!takeTail) {")?;
-            if self.interface.has_outputs() {
-                self.line("    out = saved;")?;
-            }
-            self.body.append(yes);
-            return self.line("}");
+            self.body.flow(Flow::Tail {
+                skip: branch.condition,
+                guard,
+                save_output: self.interface.has_outputs(),
+                sample: no,
+                fallback: yes,
+            });
+            return Ok(());
         }
         // FXC implements mode selection with a chain of uniform tests and no
         // default. Give the unspecified mode deterministic zero bits.
@@ -177,7 +156,6 @@ impl Emitter {
             };
             (reads(a), reads(b))
         });
-        let indent = 4 * (self.branches.len() + self.loops.len() + 2);
         for (key @ (slot, c), old) in branch.before {
             if let Some(parent) = self.branches.last_mut() {
                 parent.before.entry(key).or_insert(old);
@@ -204,7 +182,8 @@ impl Emitter {
                 (Some(a), Some(b)) if a == b => Some(a),
                 (Some(a), Some(b)) => {
                     self.live.keep(&[a, b]);
-                    let base = Base::Merge(self.merges);
+                    let id = self.merges;
+                    let base = Base::Merge(id);
                     self.merges += 1;
                     let ty = match (a, b) {
                         (Lane::Value { ty, .. }, Lane::Value { ty: other, .. }) if ty == other => {
@@ -212,9 +191,19 @@ impl Emitter {
                         }
                         _ => Uint,
                     };
-                    self.line(format_args!("{} {base};", ty.vector(1)))?;
-                    yes.text(indent, format_args!("{base} = {};", expression(&[a], ty)));
-                    no.text(indent, format_args!("{base} = {};", expression(&[b], ty)));
+                    self.body.flow(Flow::Merge { id, ty });
+                    yes.flow(Flow::Assign {
+                        id,
+                        ty,
+                        value: a,
+                        mask: None,
+                    });
+                    no.flow(Flow::Assign {
+                        id,
+                        ty,
+                        value: b,
+                        mask: None,
+                    });
                     Some(Lane::Value {
                         base,
                         ty,
@@ -224,12 +213,8 @@ impl Emitter {
                 _ => None,
             };
         }
-        self.line(format_args!("if ({}) {{", branch.condition))?;
-        self.body.append(yes);
-        if no.len() != 0 {
-            self.line("} else {")?;
-            self.body.append(no);
-        }
-        self.line("}")
+        let no = (no.len() != 0).then_some(no);
+        self.body.flow(Flow::If(branch.condition, yes, no));
+        Ok(())
     }
 }

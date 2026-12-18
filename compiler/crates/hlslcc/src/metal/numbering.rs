@@ -80,9 +80,7 @@ impl Emitter {
                 self.available.expressions.push(entry.key().clone());
                 entry.insert((id, ty));
                 if early_derivative {
-                    let mut line = Block::default();
-                    line.define(4, id, ty, width, rhs);
-                    line.render(&mut self.prologue)?;
+                    self.prologue.define(id, ty, width, rhs);
                 } else {
                     self.define(id, ty, width, rhs);
                 }

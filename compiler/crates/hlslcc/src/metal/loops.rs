@@ -10,8 +10,8 @@ struct Carried {
     initial: Lane,
 }
 
-struct Header {
-    condition: String,
+struct Guard {
+    condition: Header,
     range: Option<Range>,
 }
 
@@ -19,11 +19,12 @@ pub(super) struct Loop {
     mark: Mark,
     pub(super) depth: usize,
     pub(super) needs_uniform_flow: bool,
-    pub(super) active: Option<String>,
+    pub(super) active: Option<u32>,
     exit: bool,
     written: BTreeMap<u32, u8>,
     lanes: BTreeMap<(usize, usize), Option<Carried>>,
-    body_start: usize,
+    outer: Block,
+    header: Header,
     range: Option<Range>,
     guarded: bool,
     pure_entry: bool,
@@ -34,7 +35,7 @@ impl Emitter {
     // inside the quad-wide branch. Only the lanes that hit commit results.
     pub(super) fn mark_quad_exit(&mut self, tail: &[Instruction]) -> Result<()> {
         let scope = self.loops.last().context("missing loop")?;
-        let Some(active) = &scope.active else {
+        let Some(active) = scope.active else {
             return Ok(());
         };
         if self.branches.len() != scope.depth + 1 {
@@ -48,10 +49,11 @@ impl Emitter {
                     let b = self.branches.last_mut().context("missing branch")?;
                     b.uniform = true;
                     b.quad_exit = true;
-                    b.outer.text(
-                        4 * (scope.depth + 2),
-                        format_args!("const bool hit{} = {active} && ({});", b.start, b.condition),
-                    );
+                    b.outer.flow(Flow::Hit {
+                        id: b.start,
+                        active,
+                        test: b.condition,
+                    });
                     break;
                 }
                 Op::If | Op::Case | Op::Else | Op::EndIf | Op::Break | Op::Breakc | Op::EndLoop => {
@@ -65,7 +67,7 @@ impl Emitter {
 
     // Test the live induction values before snapshotting the next iteration.
     // A carried predicate would also need a write on the zero-trip exit.
-    fn while_condition(&mut self, tail: &[Instruction]) -> Result<Option<Header>> {
+    fn while_condition(&mut self, tail: &[Instruction]) -> Result<Option<Guard>> {
         let [cmp, edge, ..] = tail else {
             return Ok(None);
         };
@@ -100,16 +102,16 @@ impl Emitter {
         plain(test)?;
         let left = self.source(a, &[c])?;
         let right = self.source(b, &[c])?;
-        let condition = crate::alu::comparison(cmp.opcode, &left, &right)?;
+        let _ = crate::alu::comparison(cmp.opcode, &left, &right)?;
         let predicate = if edge.test_nonzero { 0 } else { u32::MAX };
         self.write(dst, &[c], &[Lane::Literal(predicate)])?;
-        let condition = if edge.test_nonzero {
-            format!("!({condition})")
-        } else {
-            condition.to_string()
-        };
         let range = Range::candidate(cmp.opcode, edge.test_nonzero, &left, &right);
-        Ok(Some(Header { condition, range }))
+        let condition = Header::Compare {
+            op: cmp.opcode,
+            operands: Box::new((left, right)),
+            invert: edge.test_nonzero,
+        };
+        Ok(Some(Guard { condition, range }))
     }
 
     pub(super) fn enter_loop(&mut self, id: u32, tail: &[Instruction]) -> Result<bool> {
@@ -123,7 +125,7 @@ impl Emitter {
         let mut needs_uniform_flow = false;
         // In a speculative fragment tail, retired lanes must still participate
         // in quad derivatives, but may never change their saved exit values.
-        let active = self.sampling_tail.map(|_| format!("active{id}"));
+        let active = self.sampling_tail.map(|_| id);
         ensure!(
             active.is_none() || (self.loops.is_empty() && self.derivatives_allowed()),
             "masked loop needs uniform entry"
@@ -191,7 +193,7 @@ impl Emitter {
         ensure!(!header, "loop needs an explicit break");
         let pure_entry = active.is_some()
             && self.branches.len() == 1
-            && self.body.pure_from(0)
+            && self.body.pure()
             && tail
                 .iter()
                 .skip_while(|i| i.opcode != Op::EndLoop)
@@ -208,7 +210,7 @@ impl Emitter {
                 let id = self.merges;
                 self.merges += 1;
                 self.live.keep(&[old]);
-                self.line(format_args!("uint m{id} = {};", expression(&[old], Uint)))?;
+                self.body.flow(Flow::Init { id, value: old });
                 let uniform =
                     needs_uniform_flow && active.is_none() && guard.contains(&key) && old.uniform();
                 slot = Some(Carried {
@@ -230,20 +232,10 @@ impl Emitter {
         } else {
             self.while_condition(tail)?
         };
-        if let Some(name) = &active {
-            self.line(format_args!("bool {name} = takeTail;"))?;
-            self.line("do {")?;
-        } else {
-            self.line(format_args!(
-                "while ({}) {{",
-                condition.as_ref().map_or("true", |h| &h.condition)
-            ))?;
-        }
-        let body_start = self.body.len();
+        let outer = std::mem::take(&mut self.body);
         for (&(r, c), slot) in &lanes {
             if let Some(Carried { id, uniform, .. }) = *slot {
-                self.body
-                    .snapshot(4 * (2 + self.branches.len() + self.loops.len()), id);
+                self.body.snapshot(id);
                 self.temps[r][c] = Some(Lane::Value {
                     base: Base::Head { id, uniform },
                     ty: Uint,
@@ -251,23 +243,25 @@ impl Emitter {
                 });
             }
         }
+        let exit = condition.is_some();
         self.loops.push(Loop {
             mark: self.available.mark(),
             depth: self.branches.len(),
             needs_uniform_flow,
             active,
-            exit: condition.is_some(),
+            exit,
             written: self.interface.written.clone(),
             lanes,
-            body_start,
+            outer,
             range: condition
                 .as_ref()
                 .and_then(|h| h.range)
                 .filter(|_| single_path),
+            header: condition.map_or(Header::Forever, |h| h.condition),
             guarded: false,
             pure_entry,
         });
-        Ok(condition.is_some())
+        Ok(exit)
     }
 
     pub(super) fn loop_edge(&mut self, inst: &Instruction, operands: &[Operand]) -> Result<()> {
@@ -292,30 +286,30 @@ impl Emitter {
             let [test] = operands else {
                 bail!("invalid loop test")
             };
-            let test = self.source(test, &[0])?;
+            let test = self.uint(test, 0)?;
             ensure!(
-                !scope.needs_uniform_flow || scope.active.is_some() || test.values()[0].uniform(),
+                !scope.needs_uniform_flow || scope.active.is_some() || test.uniform(),
                 "varying loop test with derivatives or barriers"
             );
-            let cmp = if inst.test_nonzero { "!=" } else { "==" };
-            Some(format!("{} {cmp} 0u", test.render(Uint)?))
+            Some(Predicate::Test(test, inst.test_nonzero))
         } else {
             ensure!(operands.is_empty(), "unexpected loop operand");
             None
         };
-        let mask = if let Some(name) = &scope.active {
-            Some(if let Some(test) = &test {
-                format!("{name} && ({test})")
+        let mask = scope.active.map(|active| {
+            if let Some(test) = test {
+                Mask::When(active, test)
             } else if let Some(b) = self.branches.last().filter(|b| b.quad_exit) {
-                format!("hit{}", b.start)
+                Mask::Hit(b.start)
             } else {
-                name.clone()
-            })
-        } else {
-            if let Some(test) = &test {
-                self.line(format_args!("if ({test}) {{"))?;
+                Mask::Active(active)
             }
-            None
+        });
+        let mut guarded = Block::default();
+        let edge = if conditional && mask.is_none() {
+            &mut guarded
+        } else {
+            &mut self.body
         };
         let mut version = None;
         for (&(r, c), &slot) in &scope.lanes {
@@ -347,12 +341,12 @@ impl Emitter {
                 // value there only ever needs a write on the retiring edge.
                 if !unchanged && !(end && mask.is_some() && value == initial) {
                     self.live.keep(&[value]);
-                    let rhs = expression(&[value], Uint);
-                    if let Some(mask) = &mask {
-                        self.line(format_args!("    m{id} = {mask} ? {rhs} : m{id};"))?;
-                    } else {
-                        self.line(format_args!("    m{id} = {rhs};"))?;
-                    }
+                    edge.flow(Flow::Assign {
+                        id,
+                        ty: Uint,
+                        value,
+                        mask,
+                    });
                 }
                 outside = Some(Lane::Value {
                     base: Base::Merge(id),
@@ -364,55 +358,36 @@ impl Emitter {
                 self.temps[r][c] = outside;
             }
         }
-        if !end {
-            if let (Some(name), Some(mask)) = (&scope.active, mask) {
-                // The first loop vote already excludes every inactive quad. No
-                // intervening sample or effect may run before that vote.
-                if scope.pure_entry
-                    && !scope.guarded
-                    && self.branches.len() == scope.depth
-                    && self.body.pure_from(scope.body_start)
-                {
-                    self.sampling_tail = Some(TailGuard::LoopEntry);
-                }
-                let retire = test.unwrap_or(mask);
-                self.line(format_args!("    {name} &= !({retire});"))?;
-                if self.branches.len() == scope.depth {
-                    self.line(format_args!("    if (!quad_any({name})) break;"))?;
-                    scope.guarded = true;
-                }
-                self.loops.push(scope);
-                return Ok(());
-            }
-            self.loops.push(scope);
-            let action = if exit { "break;" } else { "continue;" };
-            if conditional {
-                self.line(format_args!("    {action}"))?;
-                self.line("}")
-            } else {
-                self.line(action)
-            }
-        } else {
+        if end {
             // An earlier exit can bypass writes within the loop.
             self.interface.written = scope.written;
             self.available.restore(scope.mark);
-            if let Some(name) = &scope.active {
-                if scope.guarded && scope.needs_uniform_flow {
-                    // Peel one step. Subsequent steps already vote at the
-                    // unconditional exit test, so need no second loop vote.
-                    let step = scope.body_start..self.body.len();
-                    self.line(format_args!("    if (quad_any({name})) while (true) {{"))?;
-                    self.body.repeat(step);
-                    self.line("    }")?;
-                    return self.line("} while (false);");
-                }
-                return self.line(format_args!("}} while (quad_any({name}));"));
-            }
-            self.line("}")?;
-            if let Some(range) = version {
-                self.body.version_loop(scope.body_start, range);
-            }
-            Ok(())
+            let body = std::mem::replace(&mut self.body, scope.outer);
+            let header = match scope.active {
+                Some(active) => Header::Masked {
+                    active,
+                    peel: scope.guarded && scope.needs_uniform_flow,
+                },
+                None => scope.header,
+            };
+            self.body.emit_loop(header, body, version);
+            return Ok(());
         }
+        if let (Some(active), Some(mask)) = (scope.active, mask) {
+            // The first loop vote excludes inactive quads. No earlier effect may execute.
+            let vote = self.branches.len() == scope.depth;
+            if scope.pure_entry && !scope.guarded && vote && self.body.pure() {
+                self.sampling_tail = Some(TailGuard::LoopEntry);
+            }
+            self.body.flow(Flow::Retire { active, mask, vote });
+            scope.guarded |= vote;
+        } else {
+            edge.flow(if exit { Flow::Break } else { Flow::Continue });
+            if let Some(test) = test {
+                self.body.flow(Flow::If(test, guarded, None));
+            }
+        }
+        self.loops.push(scope);
+        Ok(())
     }
 }

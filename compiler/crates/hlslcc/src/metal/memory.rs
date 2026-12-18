@@ -451,15 +451,13 @@ impl Emitter {
                     known
                 } else {
                     let row = Base::Named(id, Symbol::Record);
-                    self.body.record(
-                        4 * (1 + self.branches.len() + self.loops.len()),
-                        ir::ranges::Record {
-                            row,
-                            register,
-                            index: input.values()[0],
-                            buffer: buf,
-                        },
-                    );
+                    self.body.record(ir::ranges::Record {
+                        checked: true,
+                        row,
+                        register,
+                        index: input.values()[0],
+                        buffer: buf,
+                    });
                     self.available.remember(address, row);
                     row
                 };
