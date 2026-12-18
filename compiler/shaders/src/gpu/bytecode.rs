@@ -2,12 +2,13 @@
 use super::*;
 use std::collections::BTreeSet;
 
-fn pixel(ops: &[u32], depth: Option<&'static str>) -> Result<hlslcc::Shader> {
-    use dxbc::chunks::{
-        WritableChunk,
-        signature::{SignatureElement, write_signature},
-    };
-    let output = |name: &'static str| SignatureElement {
+use dxbc::chunks::{
+    WritableChunk,
+    signature::{SignatureElement, write_signature},
+};
+
+fn field(name: &'static str) -> SignatureElement<'static> {
+    SignatureElement {
         semantic_name: name.into(),
         semantic_index: 0,
         system_value: 0,
@@ -17,14 +18,21 @@ fn pixel(ops: &[u32], depth: Option<&'static str>) -> Result<hlslcc::Shader> {
         rw_mask: 0,
         stream: None,
         min_precision: None,
-    };
-    let mut outputs = vec![output("SV_Target")];
+    }
+}
+
+fn pixel(
+    ops: &[u32],
+    inputs: &[SignatureElement<'_>],
+    depth: Option<&'static str>,
+) -> Result<hlslcc::Shader> {
+    let mut outputs = vec![field("SV_Target")];
     if let Some(name) = depth {
         outputs.push(SignatureElement {
             register: u32::MAX,
             mask: 1,
             rw_mask: 14,
-            ..output(name)
+            ..field(name)
         });
     }
     let data = [0x50, ops.len() as u32 + 2]
@@ -33,7 +41,7 @@ fn pixel(ops: &[u32], depth: Option<&'static str>) -> Result<hlslcc::Shader> {
         .flat_map(u32::to_le_bytes)
         .collect();
     hlslcc::translate(&dxbc::build_dxbc(&[
-        write_signature(*b"ISGN", &[]),
+        write_signature(*b"ISGN", inputs),
         write_signature(*b"OSGN", &outputs),
         WritableChunk {
             fourcc: *b"SHEX",
@@ -59,7 +67,7 @@ fn conservative_depth(vertex: &str) -> Result<()> {
             0x01000017, 0x05000036, 0x1020f2, 0, 0x100006, 0,
             0x04000036, register, 0x10000a, 0, 0x0100003e,
         ];
-        let fragment = pixel(&ops, Some(name))?;
+        let fragment = pixel(&ops, &[], Some(name))?;
         for selector in [1, 2, 3] {
             let value = if selector == 2 { 0.5 } else { z }.to_bits();
             verify(
@@ -70,6 +78,55 @@ fn conservative_depth(vertex: &str) -> Result<()> {
                 }),
             )?;
         }
+    }
+    Ok(())
+}
+
+// The split at x = 3 cuts through a quad. At one texel per pixel, bias
+// selects the mip without changing which lanes execute the output write.
+fn biased_mip(vertex: &str) -> Result<()> {
+    let position = SignatureElement {
+        system_value: 1,
+        rw_mask: 3,
+        ..field("SV_Position")
+    };
+    #[rustfmt::skip]
+    let ops = [
+        0x04000059, 0x208e46, 0, 1, 0x0300005a, 0x106000, 0, 0x04001858, 0x107000, 0, 0x5555,
+        0x04002064, 0x101032, 0, 1, 0x03000065, 0x1020f2, 0, 0x02000068, 1,
+        0x07000031, 0x100012, 0, 0x10100a, 0, 0x4001, 3f32.to_bits(),
+        0x0304001f, 0x10000a, 0, // if x < 3
+        0x07000038, 0x100032, 0, 0x101046, 0, 0x4001, 0.125f32.to_bits(),
+        0x0c00004a, 0x1020f2, 0, 0x100046, 0, 0x107e46, 0, 0x106000, 0, 0x20800a, 0, 0,
+        0x01000012, 0x05000036, 0x1020f2, 0, 0x4001, 0, 0x01000015, 0x0100003e,
+    ];
+    let fragment = pixel(&ops, &[position], None)?;
+    let base: Vec<_> = (1..=64).map(|i| (i as f32).to_bits()).collect();
+    let mip: Vec<_> = (65..=80).map(|i| (i as f32).to_bits()).collect();
+    for bias in [0f32, 1.] {
+        let expected: Vec<_> = (0..64)
+            .flat_map(|i| {
+                let (x, y) = (i % 8, i / 8);
+                [if x >= 3 {
+                    0
+                } else if bias == 0. {
+                    base[i]
+                } else {
+                    mip[y / 2 * 4 + x / 2]
+                }; 4]
+            })
+            .collect();
+        verify(
+            &format!("Divergent mip bias {bias}"),
+            &json!({
+                "vertex":vertex, "fragment":fragment.msl,
+                "color":[bias.to_bits(),0,0,0], "samplers":1, "mipSamplers":[0],
+                "textures":{"0":{"size":[8,8,1],"channels":4,
+                    "data":base.iter().flat_map(|&v| [v;4]).collect::<Vec<_>>(),
+                    "mip1":mip.iter().flat_map(|&v| [v;4]).collect::<Vec<_>>() }},
+                "expected":expected,
+            }),
+        )?;
     }
     Ok(())
 }
@@ -89,7 +146,7 @@ fn mixed_depth(vertex: &str) -> Result<()> {
         0x107e46, 0, 0x106000, 1, 0x4001, half, // sample_c_lz
         0x07000000, 0x1020f2, 0, 0x100e46, 0, 0x100e46, 1, 0x0100003e,
     ];
-    let fragment = pixel(&ops, None)?;
+    let fragment = pixel(&ops, &[], None)?;
     for d in [0.25f32, 0.75] {
         let c = if d > 0.5 { 1. } else { 0. };
         let expected = [3. * d + c, d + c, d + c, 2. + d + c];
@@ -607,6 +664,7 @@ fn proton() -> Result<()> {
     let vertex = &shaders["vs_mismatch_min16float.h:3"].msl;
     mixed_depth(vertex)?;
     conservative_depth(vertex)?;
+    biased_mip(vertex)?;
     let half = 0.5f32.to_bits();
     let one = 1f32.to_bits();
     let depths = [0, half, one, one, half, 0];

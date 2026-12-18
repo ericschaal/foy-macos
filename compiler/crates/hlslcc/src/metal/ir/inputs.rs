@@ -156,23 +156,25 @@ impl TextureOp {
                         visit(&[*value]);
                     }
                 }
-                Fetch::Sample(sample) => {
-                    visit(sample.position.values());
-                    for value in [&sample.layer, &sample.clamp].into_iter().flatten() {
-                        visit(value.values());
-                    }
-                    match &sample.sampling {
-                        Sampling::Level(x) | Sampling::Bias(x) | Sampling::Compare(_, x) => {
-                            visit(x.values())
-                        }
-                        Sampling::Gradients(pair) => {
-                            visit(pair.0.values());
-                            visit(pair.1.values());
-                        }
-                        Sampling::Implicit | Sampling::Hoisted | Sampling::Gather(_) => (),
-                    }
-                }
+                Fetch::Sample(sample) => sample.visit_inputs(visit),
             },
+        }
+    }
+}
+
+impl texture::Sample {
+    pub(in crate::metal) fn visit_inputs(&self, mut visit: impl FnMut(&[Lane])) {
+        visit(self.position.values());
+        for value in [&self.layer, &self.clamp].into_iter().flatten() {
+            visit(value.values());
+        }
+        match &self.sampling {
+            Sampling::Level(x) | Sampling::Bias(x) | Sampling::Compare(_, x) => visit(x.values()),
+            Sampling::Gradients(pair) => {
+                visit(pair.0.values());
+                visit(pair.1.values());
+            }
+            Sampling::Implicit | Sampling::Hoisted | Sampling::Gather(_) => (),
         }
     }
 }

@@ -4,16 +4,14 @@ use super::*;
 use ir::texture::{Comparison, Sample as SampleOp, Sampling};
 
 impl Emitter {
-    // Hoist the coordinates' immutable dependencies, including bounds-checked
-    // SRV reads and explicit-LOD samples. Leave the actual sample in its branch.
-    fn gradients(&mut self, id: u32, position: &Source) -> Result<()> {
+    // Trace only pure definitions and immutable reads to uniform control.
+    fn promote_inputs(&mut self, mut work: Vec<Lane>) -> Result<usize> {
         let depth = self
             .branches
             .iter()
             .position(|b| !b.uniform)
             .context("no uniform dominator")?;
         let start = self.branches[depth].start;
-        let mut work = position.values().to_vec();
         while let Some(lane) = work.pop() {
             let Lane::Value { base, .. } = lane else {
                 continue;
@@ -31,11 +29,7 @@ impl Emitter {
                 _ => bail!("gradient depends on unproven value"),
             }
         }
-        self.branches[depth].outer.texture(TextureOp::Gradients {
-            id,
-            position: position.clone(),
-        });
-        Ok(())
+        Ok(depth)
     }
 
     pub(super) fn sample(
@@ -52,13 +46,13 @@ impl Emitter {
         };
         // A read-only texture sample using a direct interpolant can execute
         // before a divergent branch, where the whole quad has valid gradients.
-        let divergent = opcode == Sample
+        let divergent = matches!(opcode, Sample | SampleB)
             && status.is_none()
             && self.stage == Stage::Fragment
             && !self.divergent_return
             && self.loops.iter().all(|scope| scope.active.is_some())
             && !self.derivatives_allowed();
-        let hoist = divergent && coords.reg_type == Reg::Input;
+        let hoist = divergent && opcode == Sample && coords.reg_type == Reg::Input;
         ensure!(
             matches!(opcode, SampleL | SampleD | SampleCLz | Gather4 | Gather4C)
                 || self.derivatives_allowed()
@@ -123,23 +117,15 @@ impl Emitter {
                     matches!(texture.kind, Dimension::D2 | Dimension::D3),
                     "unsupported texture for gradient motion"
                 );
-                self.gradients(id, &position)?;
+                let depth = self.promote_inputs(position.values().to_vec())?;
+                self.branches[depth].outer.texture(TextureOp::Gradients {
+                    id,
+                    position: position.clone(),
+                });
                 Sampling::Hoisted
             }
             (Sample, []) => Sampling::Implicit,
-            (SampleL, [lod]) => {
-                let level = self.source(lod, &[0])?;
-                if status.is_none() && self.stage == Stage::Fragment && !self.derivatives_allowed()
-                {
-                    let mut inputs = position.values().to_vec();
-                    if let Some(layer) = &layer {
-                        inputs.extend(layer.values());
-                    }
-                    inputs.extend(level.values());
-                    self.definitions.immutable_read(id, inputs);
-                }
-                Sampling::Level(level)
-            }
+            (SampleL, [lod]) => Sampling::Level(self.source(lod, &[0])?),
             (SampleB, [bias]) => Sampling::Bias(self.source(bias, &[0])?),
             (SampleD, [x, y]) => {
                 ensure!(texture.kind.planar(), "expected 2D gradients");
@@ -188,15 +174,31 @@ impl Emitter {
                 Some([x, y])
             }
         };
-        let fetch = Fetch::Sample(Box::new(SampleOp {
+        let sample = Box::new(SampleOp {
             slot,
             position,
             layer,
             sampling,
             clamp,
             offset,
-        }));
-        self.fetch(result, tex, Float, fetch, hoist)?;
+        });
+        if matches!(opcode, SampleB | SampleL)
+            && status.is_none()
+            && self.stage == Stage::Fragment
+            && !self.derivatives_allowed()
+        {
+            let mut inputs = Vec::new();
+            sample.visit_inputs(|lanes| inputs.extend_from_slice(lanes));
+            if opcode == SampleB {
+                // Bias and explicit gradients cannot be combined. Issue the read
+                // itself where every lane still contributes to implicit LOD.
+                let depth = self.promote_inputs(inputs)?;
+                self.promote.insert(id, depth);
+            } else {
+                self.definitions.immutable_read(id, inputs);
+            }
+        }
+        self.fetch(result, tex, Float, Fetch::Sample(sample), hoist)?;
         self.texture_result(result, resource, Float)
     }
 }
