@@ -64,8 +64,10 @@ only when the first loop vote already dominates every sample and effect.
 The [march pass](../crates/hlslcc/src/metal/ir/march.rs) splits eligible
 loops into an entry test, a repeated sampling step and hit shading. It peels
 one step, then tests two steps per inner loop, with a vote after **each**
-sample. The inner loop can continue if the whole quad remains in bounds
-and nobody hit. Otherwise it shades hits and checks for surviving rays.
+sample. The inner loop pauses only when a live lane hits or leaves the
+bounds. A retired lane can remain outside the bounds for many steps
+without forcing every later step through the exit path. The exit block
+shades hits and checks for surviving rays.
 When the hit and continuation edges update the same position, the active
 lanes can commit it once. Retired lanes keep their position. A counter may
 advance unconditionally only when the sampling work and final outputs

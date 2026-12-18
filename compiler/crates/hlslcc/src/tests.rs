@@ -388,6 +388,8 @@ fn march_requires_a_shared_position_update_and_an_unobserved_counter() -> Result
     };
     let msl = emit(&[], 0x100aa6)?;
     assert!(msl.contains("bool inRange;") && msl.contains("m0 = active"));
+    assert!(msl.contains(" & !inRange);"));
+    assert_eq!(msl.matches("if (quad_any(retire)) break;").count(), 2);
     // Both failed proofs must keep the original per-lane assignments.
     let changed = [0x05000036, 0x100012, 0, 0x4001, 7];
     for fallback in [emit(&changed, 0x100aa6)?, emit(&[], 0x100556)?] {

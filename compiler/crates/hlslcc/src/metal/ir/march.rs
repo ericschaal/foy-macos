@@ -294,9 +294,14 @@ impl March {
         writeln!(out, "{pad}    bool inRange;\n{pad}    {{")?;
         self.check.render_at(out, indent + 8)?;
         writeln!(out, "{pad}        inRange = !({});\n{pad}    }}", self.stop)?;
-        writeln!(out, "{pad}    live{a} = active{a} && !hit{h} && inRange;")?;
+        // A frozen helper can remain out of range for many more samples.
+        writeln!(
+            out,
+            "{pad}    const bool retire = hit{h} | (active{a} & !inRange);"
+        )?;
+        writeln!(out, "{pad}    live{a} = active{a} && !retire;")?;
         if repeat {
-            writeln!(out, "{pad}    if (!quad_all(!hit{h} && inRange)) break;")?;
+            writeln!(out, "{pad}    if (quad_any(retire)) break;")?;
         }
         writeln!(out, "{pad}}}")?;
         Ok(())
