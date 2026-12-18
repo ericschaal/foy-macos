@@ -314,10 +314,6 @@ impl Emitter {
             _ => bail!("invalid store operands"),
         }
     }
-    fn uints(&mut self, value: &Operand, lanes: &[u8]) -> Result<Box<[Lane]>> {
-        lanes.iter().map(|&i| self.uint(value, i)).collect()
-    }
-
     fn raw(&self, key: &View) -> Result<Buffer> {
         let buf = self.buffers.get(key).context("undeclared raw view")?;
         ensure!(buf.stride == 0, "expected raw view");

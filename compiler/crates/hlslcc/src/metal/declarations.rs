@@ -449,7 +449,7 @@ inline T refinedRatio(T x, T d) {
         }
         self.body.render(&mut body)?;
         if self.stage == Stage::Compute {
-            let tile = self.dispatch_layout(&mut params);
+            let tile = self.dispatch_layout().render(&mut params);
             let args = params.join(",\n    ");
             write!(
                 msl,

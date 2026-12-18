@@ -321,6 +321,24 @@ fn sincos_shares_range_reduction_only_for_matching_lanes() -> Result<()> {
 }
 
 #[test]
+fn paired_integer_results_read_the_same_incoming_lanes() -> Result<()> {
+    let mut decl = DECL.to_vec();
+    decl[DECL.len() - 1] = 2;
+    let mut body = [
+        0x0800004e, 0x100012, 0, 0x100012, 1, 0x2000a, 0x4001, 0, // udiv r0.x, r1.x, tid.x, 0
+        0x0a00008e, 0x100012, 0, 0x100012, 1, 0x2001a, 0x10000a, 0, 0x10000a, 1, // swapc
+    ];
+    let emit = |code: &[u32]| translate(&shader(&[&decl[..], code].concat()));
+    let code = emit(&body)?.msl;
+    assert_eq!(code.matches("uint(0xffffffffu), 0u == 0u").count(), 2);
+    assert!(code.contains("select(quot4, rem4, tid.y != 0u)"));
+    assert!(code.contains("select(rem4, quot4, tid.y != 0u)"));
+    body[12] = 0;
+    assert!(emit(&body).is_err());
+    Ok(())
+}
+
+#[test]
 fn masked_moves_read_old_lanes_and_preserve_float_bits() -> Result<()> {
     let code = shader(
         &[

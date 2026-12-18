@@ -12,7 +12,7 @@ mod plan;
 mod resources;
 
 use ir::buffer::{Array, BufferOp, Fence};
-use ir::{Block, Definitions, Expression, Flow, Header, Live, Mask, Predicate};
+use ir::{Block, Definitions, Expression, Flow, Header, Live, Mask, Pair, Predicate};
 use numbering::{Available, Mark};
 use resources::{Access, Buffer, Dimension, Storage, Texture, View};
 use std::rc::Rc;
@@ -288,8 +288,8 @@ impl Emitter {
         Ok(source.lanes[0])
     }
 
-    fn read(&mut self, op: &Operand, lanes: &[u8], ty: Type) -> Result<String> {
-        self.source(op, lanes)?.render(ty)
+    fn uints(&mut self, value: &Operand, lanes: &[u8]) -> Result<Box<[Lane]>> {
+        lanes.iter().map(|&i| self.uint(value, i)).collect()
     }
 
     fn write(&mut self, dst: &Operand, lanes: &[u8], values: &[Lane]) -> Result<()> {
@@ -329,8 +329,9 @@ impl Emitter {
         }
         if dst.reg_type == Reg::Output || scalar_output(dst.reg_type).is_some() {
             self.live.keep(values);
-            let line = self.interface.write(self.stage, dst, lanes, values)?;
-            return self.line(line);
+            self.body
+                .output(self.interface.write(self.stage, dst, lanes, values)?);
+            return Ok(());
         }
         self.write_temp(dst, lanes, values.iter().copied().map(Some))
     }
@@ -351,11 +352,6 @@ impl Emitter {
             }
             temp[i] = value;
         }
-        Ok(())
-    }
-
-    fn line(&mut self, text: impl std::fmt::Display) -> Result<()> {
-        self.body.text(text);
         Ok(())
     }
 
@@ -500,10 +496,8 @@ impl Emitter {
                     bail!("invalid result mask")
                 };
                 let lanes = channels(mask);
-                let ty = Float.vector(lanes.len());
-                let x = self.read(src, lanes, Float)?;
-                self.line(format_args!("{ty} cos{id};"))?;
-                self.line(format_args!("const {ty} sin{id} = sincos({x}, cos{id});"))?;
+                let x = self.source(src, lanes)?;
+                self.body.pair(id, Pair::SinCos(x));
                 self.result(sin, lanes, Base::Named(id, Symbol::Sin), Float)?;
                 return self.result(cos, lanes, Base::Named(id, Symbol::Cos), Float);
             }
@@ -525,50 +519,32 @@ impl Emitter {
                         bail!("invalid result mask")
                     };
                     let lanes = channels(mask);
-                    let (ty, op, rhs) = match (opcode, &ops[2..]) {
+                    let rhs = match (opcode, &ops[2..]) {
                         (Swapc, [test, a, b]) => {
-                            let (op, x, y) = [(Symbol::Left, a, b), (Symbol::Right, b, a)][which];
-                            (
-                                Uint,
-                                op,
-                                format!(
-                                    "select({}, {}, {} != 0u)",
-                                    self.read(x, lanes, Uint)?,
-                                    self.read(y, lanes, Uint)?,
-                                    self.read(test, lanes, Uint)?
-                                ),
-                            )
+                            let (x, y) = [(a, b), (b, a)][which];
+                            Pair::Swap {
+                                a: self.uints(x, lanes)?,
+                                b: self.uints(y, lanes)?,
+                                test: self.uints(test, lanes)?,
+                                right: which == 1,
+                            }
                         }
                         (Sincos, [input]) => {
-                            let op = [Symbol::Sin, Symbol::Cos][which];
-                            (
-                                Float,
-                                op,
-                                format!("{op}({})", self.read(input, lanes, Float)?),
-                            )
+                            let x = self.source(input, lanes)?;
+                            if which == 0 {
+                                Pair::Sin(x)
+                            } else {
+                                Pair::Cos(x)
+                            }
                         }
-                        (UDiv, [left, right]) => {
-                            let a = self.read(left, lanes, Uint)?;
-                            let b = self.read(right, lanes, Uint)?;
-                            let (op, symbol) =
-                                [(Symbol::Quotient, "/"), (Symbol::Remainder, "%")][which];
-                            let ty = Uint.vector(lanes.len());
-                            // SM5 returns all bits set in both outputs when the divisor is zero.
-                            (
-                                Uint,
-                                op,
-                                format!(
-                                    "select({a} {symbol} max({b}, {ty}(1u)), {ty}(0xffffffffu), {b} == 0u)"
-                                ),
-                            )
-                        }
+                        (UDiv, [left, right]) => Pair::Divide {
+                            a: self.uints(left, lanes)?,
+                            b: self.uints(right, lanes)?,
+                            remainder: which == 1,
+                        },
                         _ => bail!("invalid operands"),
                     };
-                    let base = Base::Named(id, op);
-                    self.line(format_args!(
-                        "const {} {base} = {rhs};",
-                        ty.vector(lanes.len())
-                    ))?;
+                    let (base, ty) = self.body.pair(id, rhs);
                     let values = (0..lanes.len())
                         .map(|i| Lane::Value {
                             base,
@@ -637,14 +613,12 @@ impl Emitter {
                     width: 4,
                 };
             }
-            let call = match (opcode, tail) {
-                (Eval_sampleIndex, [sample]) => {
-                    format!("interpolate_at_sample({})", self.read(sample, &[0], Uint)?)
-                }
-                (Eval_centroid, []) => "interpolate_at_centroid()".into(),
+            let sample = match (opcode, tail) {
+                (Eval_sampleIndex, [sample]) => Some(self.uint(sample, 0)?),
+                (Eval_centroid, []) => None,
                 _ => bail!("invalid interpolation operands"),
             };
-            self.line(format_args!("const float4 v{id} = in.v{slot}.{call};"))?;
+            self.body.interpolate(id, slot, sample);
             return self.write(dst, lanes, &values);
         }
         if let (Mov, [s]) = (opcode, src)

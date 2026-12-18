@@ -3,7 +3,7 @@
 use crate::{
     Slot, Stage,
     decode::word,
-    values::{Base, Lane, Symbol, Type, channel, expression, index, plain},
+    values::{Base, Lane, Symbol, Type, channel, channels, index, operand, plain},
 };
 use anyhow::{Context, Result, bail, ensure};
 use dxbc::{
@@ -17,12 +17,70 @@ const DEPTH: u8 = 1;
 const COVERAGE: u8 = 2;
 const STENCIL: u8 = 4;
 
-pub fn scalar_output(reg: RegisterType) -> Option<(u8, &'static str, Type)> {
+#[derive(Clone, Copy)]
+pub enum Scalar {
+    Depth,
+    Coverage,
+    Stencil,
+}
+
+impl Scalar {
+    fn info(self) -> (u8, &'static str, Type) {
+        match self {
+            Self::Depth => (DEPTH, "depth", Type::Float),
+            Self::Coverage => (COVERAGE, "coverage", Type::Uint),
+            Self::Stencil => (STENCIL, "stencil", Type::Uint),
+        }
+    }
+}
+
+pub fn scalar_output(reg: RegisterType) -> Option<Scalar> {
     match reg {
-        RegisterType::OutputDepth => Some((DEPTH, "depth", Type::Float)),
-        RegisterType::OutputCoverageMask => Some((COVERAGE, "coverage", Type::Uint)),
-        RegisterType::Unknown(41) => Some((STENCIL, "stencil", Type::Uint)),
+        RegisterType::OutputDepth => Some(Scalar::Depth),
+        RegisterType::OutputCoverageMask => Some(Scalar::Coverage),
+        RegisterType::Unknown(41) => Some(Scalar::Stencil),
         _ => None,
+    }
+}
+
+#[derive(Clone)]
+pub enum Output {
+    Scalar(Scalar, Lane),
+    Register {
+        slot: u32,
+        swizzle: u8,
+        ty: Type,
+        values: Box<[Lane]>,
+        clip: Box<[(usize, u8)]>,
+    },
+}
+
+impl Output {
+    pub fn render(&self, out: &mut String) -> Result<()> {
+        match self {
+            Self::Scalar(field, value) => {
+                let (_, name, ty) = field.info();
+                write!(out, "out.{name} = {};", operand(&[*value], ty))?;
+            }
+            Self::Register {
+                slot,
+                swizzle,
+                ty,
+                values,
+                clip,
+            } => {
+                write!(out, "out.o{slot}")?;
+                if *swizzle != 0 {
+                    out.push('.');
+                    out.extend(channels(*swizzle).iter().copied().map(channel));
+                }
+                write!(out, " = {};", operand(values, *ty))?;
+                for &(i, c) in clip {
+                    write!(out, " out.clip[{i}] = out.o{slot}.{};", channel(c))?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -251,7 +309,8 @@ impl Interface {
     }
 
     pub fn output(&mut self, stage: Stage, op: &Operand, sv: Option<&str>) -> Result<()> {
-        if let Some((bit, name, _)) = scalar_output(op.reg_type) {
+        if let Some(field) = scalar_output(op.reg_type) {
+            let (bit, name, _) = field.info();
             plain(op)?;
             ensure!(
                 self.scalars & bit != 0
@@ -350,14 +409,15 @@ impl Interface {
         op: &Operand,
         lanes: &[u8],
         values: &[Lane],
-    ) -> Result<String> {
-        if let Some((bit, name, ty)) = scalar_output(op.reg_type) {
+    ) -> Result<Output> {
+        if let Some(field) = scalar_output(op.reg_type) {
+            let (bit, name, _) = field.info();
             ensure!(
                 self.declared_scalars & bit != 0 && lanes == [0] && op.indices.is_empty(),
                 "undeclared {name}"
             );
             *self.written.entry(u32::MAX).or_default() |= bit;
-            return Ok(format!("out.{name} = {};", expression(values, ty)));
+            return Ok(Output::Scalar(field, values[0]));
         }
         let slot = index(op, RegisterType::Output)?;
         let mask = lanes.iter().fold(0, |bits, c| bits | (1 << c));
@@ -366,23 +426,33 @@ impl Interface {
             "undeclared output"
         );
         *self.written.entry(slot).or_default() |= mask;
-        if self.layer[1] == Some(slot) {
-            return Ok(format!("out.o{slot} = {};", expression(values, Type::Uint)));
-        }
-        let ty = self.signature[1][&slot].1;
-        let mut line = format!("out.o{slot}");
-        if self.output_type(stage, slot) != ty.vector(lanes.len()) {
-            line.push('.');
-            line.extend(lanes.iter().copied().map(channel));
-        }
-        write!(line, " = {};", crate::values::operand(values, ty))?;
+        let layer = self.layer[1] == Some(slot);
+        let ty = if layer {
+            Type::Uint
+        } else {
+            self.signature[1][&slot].1
+        };
+        let swizzle = if layer || self.output_type(stage, slot) == ty.vector(lanes.len()) {
+            0
+        } else {
+            mask
+        };
         // Keep the original varying register available to the following stage.
-        for (i, &(reg, c)) in self.clip.iter().enumerate() {
-            if reg == slot && mask & (1 << c) != 0 {
-                write!(line, " out.clip[{i}] = out.o{slot}.{};", channel(c))?;
-            }
-        }
-        Ok(line)
+        let clip = self
+            .clip
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &(reg, c))| {
+                (!layer && reg == slot && mask & (1 << c) != 0).then_some((i, c))
+            })
+            .collect();
+        Ok(Output::Register {
+            slot,
+            swizzle,
+            ty,
+            values: values.into(),
+            clip,
+        })
     }
 
     pub fn slots(&self, stage: Stage) -> (Vec<Slot>, Vec<Slot>) {

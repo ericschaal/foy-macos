@@ -1,10 +1,11 @@
-//! Ordered Metal statements. Effects keep their position, while immutable
-//! arithmetic retains typed operands until the last optimization has run.
+//! Structured Metal statements. Formatting happens after the final rewrite.
 mod branch;
 pub(super) mod buffer;
 mod flow;
 pub(super) use flow::{Flow, Header, Mask, Predicate};
 mod optimize;
+mod pair;
+pub(super) use pair::Pair;
 pub(super) mod ranges;
 pub(super) mod texture;
 use super::*;
@@ -146,7 +147,13 @@ impl Definitions {
 
 #[derive(Clone)]
 enum Statement {
-    Effect(String),
+    Output(Box<crate::graphics::Output>),
+    Interpolate {
+        id: u32,
+        slot: u32,
+        sample: Option<Lane>,
+    },
+    Pair(u32, Box<Pair>),
     Flow(Box<Flow>),
     Buffer(Box<BufferOp>),
     Texture(Box<texture::TextureOp>),
@@ -195,8 +202,12 @@ impl Block {
         self.0.reserve(n);
     }
 
-    pub(super) fn text(&mut self, text: impl std::fmt::Display) {
-        self.0.push(Statement::Effect(text.to_string()));
+    pub(super) fn output(&mut self, output: crate::graphics::Output) {
+        self.0.push(Statement::Output(Box::new(output)));
+    }
+
+    pub(super) fn interpolate(&mut self, id: u32, slot: u32, sample: Option<Lane>) {
+        self.0.push(Statement::Interpolate { id, slot, sample });
     }
 
     pub(super) fn texture(&mut self, op: texture::TextureOp) {
@@ -253,7 +264,16 @@ impl Block {
         for statement in &self.0 {
             write!(out, "{:indent$}", "")?;
             match statement {
-                Statement::Effect(text) => out.push_str(text),
+                Statement::Output(output) => output.render(out)?,
+                Statement::Pair(id, pair) => pair.render(out, *id, indent)?,
+                Statement::Interpolate { id, slot, sample } => {
+                    write!(out, "const float4 v{id} = in.v{slot}.interpolate_at_")?;
+                    if let Some(index) = sample {
+                        write!(out, "sample({});", crate::values::operand(&[*index], Uint))?;
+                    } else {
+                        out.push_str("centroid();");
+                    }
+                }
                 Statement::Flow(flow) => flow.render(out, indent)?,
                 Statement::Buffer(op) => op.render(out, indent)?,
                 Statement::Texture(op) => op.render(out, indent)?,

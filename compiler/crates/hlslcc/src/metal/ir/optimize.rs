@@ -95,7 +95,9 @@ impl Block {
             }
         }
         self.0.retain(|statement| match statement {
-            Statement::Effect(_)
+            Statement::Output(_)
+            | Statement::Pair(..)
+            | Statement::Interpolate { .. }
             | Statement::Record(_)
             | Statement::Flow(_)
             | Statement::Buffer(_)

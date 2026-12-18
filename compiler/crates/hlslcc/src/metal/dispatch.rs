@@ -19,8 +19,14 @@ pub(super) fn tests_low_bit(key: &ValueKey) -> bool {
         if *v == index && mask & 0x21 == 1)
 }
 
+pub(super) enum Layout {
+    Linear,
+    Volume,
+    Group,
+}
+
 impl Emitter {
-    pub(super) fn dispatch_layout(&self, params: &mut Vec<String>) -> &'static str {
+    pub(super) fn dispatch_layout(&self) -> Layout {
         // Never permute shared storage, read/write textures or explicit local IDs.
         if self.local != 0
             || !self.buffers.is_empty()
@@ -33,7 +39,7 @@ impl Emitter {
                 .values()
                 .any(|t| !matches!(t.access, None | Some(Access::Read)))
         {
-            return "";
+            return Layout::Linear;
         }
 
         if self.threads == Some([4; 3])
@@ -42,13 +48,7 @@ impl Emitter {
             && !self.group_index
             && self.textures.values().all(|t| t.kind == Dimension::D3)
         {
-            // This permutation is its own inverse. Only X and Z can leave the grid.
-            params.push("uint3 grid [[threads_per_grid]]".into());
-            return concat!(
-                "    const uint swapBits = ((tid.x >> 2u) ^ tid.z) & 3u;\n",
-                "    const uint3 tiled = tid ^ uint3(swapBits << 2u, 0u, swapBits);\n",
-                "    if (all(tiled.xz < grid.xz)) tid = tiled;\n",
-            );
+            return Layout::Volume;
         }
 
         if self.threads == Some([8, 8, 1])
@@ -56,16 +56,36 @@ impl Emitter {
             && self.branches_on_low_bit
             && self.textures.values().all(|t| t.kind.planar())
         {
-            // Metal linearizes a full 8x8 group as x + 8*y. Update both views of the ID.
-            params.push("uint3 groupSize [[threads_per_threadgroup]]".into());
-            return concat!(
-                "    if (all(groupSize == uint3(8u, 8u, 1u))) {\n",
-                "        const uint swapBits = (gi ^ (gi >> 5u)) & 1u;\n",
-                "        gi ^= swapBits | (swapBits << 5u);\n",
-                "        tid.xy = (tid.xy & ~7u) | uint2(gi & 7u, gi >> 3u);\n",
-                "    }\n",
-            );
+            return Layout::Group;
         }
-        ""
+        Layout::Linear
+    }
+}
+
+impl Layout {
+    pub(super) fn render(self, params: &mut Vec<String>) -> &'static str {
+        match self {
+            Self::Linear => "",
+            Self::Volume => {
+                // This permutation is its own inverse. Only X and Z can leave the grid.
+                params.push("uint3 grid [[threads_per_grid]]".into());
+                concat!(
+                    "    const uint swapBits = ((tid.x >> 2u) ^ tid.z) & 3u;\n",
+                    "    const uint3 tiled = tid ^ uint3(swapBits << 2u, 0u, swapBits);\n",
+                    "    if (all(tiled.xz < grid.xz)) tid = tiled;\n",
+                )
+            }
+            Self::Group => {
+                // Metal linearizes a full 8x8 group as x + 8*y. Update both views of the ID.
+                params.push("uint3 groupSize [[threads_per_threadgroup]]".into());
+                concat!(
+                    "    if (all(groupSize == uint3(8u, 8u, 1u))) {\n",
+                    "        const uint swapBits = (gi ^ (gi >> 5u)) & 1u;\n",
+                    "        gi ^= swapBits | (swapBits << 5u);\n",
+                    "        tid.xy = (tid.xy & ~7u) | uint2(gi & 7u, gi >> 3u);\n",
+                    "    }\n",
+                )
+            }
+        }
     }
 }
