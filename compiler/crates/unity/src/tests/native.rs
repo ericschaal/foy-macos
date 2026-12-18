@@ -271,7 +271,7 @@ fn converts_a_read_only_installation_without_external_interpreters() -> Result<(
         assert_eq!(report["metal_programs_checked"], 3);
         assert_eq!(report["render_pipelines_linked"], 1);
     }
-    // Reuse only the unchanged compute product from the default build.
+    // Both stage caches must be isolated from the default build.
     let hybrid = run(&[
         "build",
         "Windows",
@@ -282,7 +282,7 @@ fn converts_a_read_only_installation_without_external_interpreters() -> Result<(
         "--cache",
         "cache",
     ])?;
-    assert_eq!(hybrid["cache_hits"], 1);
+    assert_eq!(hybrid["cache_hits"], 0);
     assert_ne!(first["summary"]["plan"], hybrid["summary"]["plan"]);
     assert_eq!(hybrid["render_pipeline_requests"], 1);
     assert_eq!(hybrid["packed_sources_verified"], true);

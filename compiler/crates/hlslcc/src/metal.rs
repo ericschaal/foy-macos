@@ -203,10 +203,16 @@ impl Emitter {
                     );
                     (Array::Table(*slot), table.rows.len() as u32)
                 } else {
-                    (
-                        Array::Constant(*slot),
-                        *self.constants.get(slot).context("undeclared cbuffer")?,
-                    )
+                    let size = *self.constants.get(slot).context("undeclared cbuffer")?;
+                    let array = self
+                        .interface
+                        .unity
+                        .as_ref()
+                        .and_then(|u| u.layout.instances.get(slot))
+                        .map_or(Array::Constant(*slot), |&(_, stride)| {
+                            Array::Instance(*slot, stride)
+                        });
+                    (array, size)
                 };
                 match row {
                     Imm32(row) => {

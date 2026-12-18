@@ -644,6 +644,7 @@ impl Interface {
         let mut prologue = String::new();
         if self.unity.is_some() {
             self.unity_inputs(vertex, &mut params, &mut prologue, code)?;
+            self.unity_instance(vertex, &mut params, &mut prologue)?;
             if vertex {
                 return self.unity_vertex(&params, &prologue, body, code);
             }

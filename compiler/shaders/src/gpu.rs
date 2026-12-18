@@ -336,6 +336,7 @@ fn pair(
         bytecode: Digest::of(code),
         moves: vec![],
         samplers: vec![],
+        instances: vec![],
     };
     let rust = hlslcc::translate(code)?;
     ensure!(rust.stage == expected, "wrong shader stage");

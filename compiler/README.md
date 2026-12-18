@@ -35,10 +35,10 @@ The [compiler map](crates/hlslcc/README.md) explains the pass order,
 value tracking and correctness checks.
 
 The default conversion backend is the bundled C++ worker. To try the
-Rust graphics adapter, add `--backend hybrid` to `plan`, `compile` or
-`build`. This compiles graphics in Rust except for stages using device
-buffers. Those stages and compute kernels use the worker. Other Rust
-errors fail the build. Hybrid graphics cache keys include both executables.
+Rust adapter, add `--backend hybrid` to `plan`, `compile` or
+`build`. This compiles graphics and compute in Rust except for stages
+using device buffers. Those stages use the worker. Other Rust errors
+fail the build. Hybrid cache keys include both executables.
 Keep the original output and choose a separate destination for testing.
 
 ## Inspect and translate a project

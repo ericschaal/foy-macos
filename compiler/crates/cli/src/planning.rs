@@ -53,7 +53,8 @@ impl Prepared {
         let data = paths::windows(&args.source)?;
         let unity = supported_version(&data)?;
         let tools = Toolchain::using(args.tools.as_deref(), backend)?;
-        let (input, code) = unity_serialized::prepare(&data)?;
+        let (input, code) =
+            unity_serialized::prepare_with_instancing(&data, backend == crate::Backend::Hybrid)?;
         let plan = Plan::new(input, tools.identity)?;
         Ok(Self {
             unity,

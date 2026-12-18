@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(in crate::metal) enum Array {
     Constant(u32),
+    Instance(u32, u32),
     Immediate,
     Table(u32),
     Record(u32),
@@ -13,7 +14,7 @@ pub(in crate::metal) enum Array {
 impl std::fmt::Display for Array {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Constant(slot) => write!(out, "b{slot}"),
+            Self::Constant(slot) | Self::Instance(slot, _) => write!(out, "b{slot}"),
             Self::Immediate => out.write_str("i0"),
             Self::Table(slot) => write!(out, "x{slot}"),
             Self::Record(slot) => write!(out, "t{slot}"),
@@ -201,9 +202,18 @@ impl BufferOp {
                     write!(index, " + {offset}u")?;
                 }
                 let vector = ty.vector(4);
+                let guard = if let Array::Instance(_, stride) = array {
+                    // The player supplies the current instance record, never an arbitrary index.
+                    format!(
+                        "unity_instance < {}u && ({index}) - unity_instance * {stride}u < {stride}u",
+                        4096 / stride
+                    )
+                } else {
+                    format!("{index} < {size}u")
+                };
                 write!(
                     out,
-                    "const {vector} {base} = {index} < {size}u ? {array}[{index}] : {vector}(0);"
+                    "const {vector} {base} = {guard} ? {array}[{index}] : {vector}(0);"
                 )?;
             }
             Self::Length { id, view, buffer } => {

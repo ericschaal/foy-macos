@@ -109,6 +109,61 @@ impl Unity {
 }
 
 impl Interface {
+    pub(super) fn unity_instance(
+        &self,
+        vertex: bool,
+        params: &mut Vec<String>,
+        prologue: &mut String,
+    ) -> Result<()> {
+        let Some(unity) = self.unity.as_ref() else {
+            return Ok(());
+        };
+        let has_id = self
+            .builtins
+            .values()
+            .any(|&(_, name)| name == Symbol::InstanceId);
+        if vertex && has_id {
+            params.push("uint sys_base_instance [[base_instance]]".into());
+            prologue.push_str("#if UNITY_SUPPORT_INDIRECT_BUFFERS\n    sys_instance_id -= sys_base_instance;\n#endif\n");
+        }
+        let Some(&(draw, _)) = unity.layout.instances.values().next() else {
+            return Ok(());
+        };
+        ensure!(
+            unity
+                .layout
+                .instances
+                .values()
+                .all(|&(other, _)| other == draw),
+            "conflicting Unity draw buffers"
+        );
+        let id = if vertex {
+            ensure!(has_id, "missing vertex instance ID");
+            "sys_instance_id".to_owned()
+        } else {
+            let f = self
+                .fields(0)
+                .find(|f| f.name.eq_ignore_ascii_case("SV_InstanceID0"))
+                .context("missing fragment instance ID")?;
+            ensure!(
+                f.ty == Type::Uint
+                    && f.width() == 1
+                    && self
+                        .inputs
+                        .get(&f.slot)
+                        .is_some_and(|&mask| mask & f.mask != 0)
+                    && self.interpolation.get(&f.slot) == Some(&"flat"),
+                "expected a flat Unity instance ID"
+            );
+            format!("src.v{}_{}", f.slot, f.mask)
+        };
+        writeln!(
+            prologue,
+            "    const uint unity_instance = {id} + as_type<uint>(b{draw}[0].x);"
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn point_size(&self, stage: Stage) -> bool {
         self.unity.is_some()
             && stage == Stage::Vertex

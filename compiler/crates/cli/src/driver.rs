@@ -55,9 +55,7 @@ impl Compilation {
                         if let Some(product) = cache.get(id, job)? {
                             return Ok((id, product, true));
                         }
-                        let code = source.code.get(job.bytecode)?;
-                        let product =
-                            translation::translate(&source.tools, scratch.path(), job, code)?;
+                        let product = translation::prepared(source, scratch.path(), job)?;
                         product.validate(job)?;
                         Ok((id, cache.store(id, product)?, false))
                     })();

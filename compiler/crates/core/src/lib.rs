@@ -9,7 +9,8 @@ mod product;
 mod verify;
 
 pub use model::{
-    Asset, Digest, InlineSampler, Inventory, Job, Kind, Relocation, ShaderObject, Stage, is_asset,
+    Asset, Digest, InlineSampler, InstanceArray, Inventory, Job, Kind, Relocation, ShaderObject,
+    Stage, is_asset,
 };
 pub use plan::{GRAPHICS_FLAGS, JobId, Placements, Plan, PlanError, Tools};
 pub use product::{

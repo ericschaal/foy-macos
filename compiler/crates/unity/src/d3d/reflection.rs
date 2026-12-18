@@ -147,7 +147,7 @@ impl Container<'_> {
             resources.push(Resource::new(name, 3, 0, 0, *reg));
         }
         resources.extend(d.buffers);
-        self.with_reflection(Reflection {
+        self.with_reflection(&Reflection {
             version: code.version,
             compute: false,
             resources,

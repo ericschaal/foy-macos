@@ -29,6 +29,8 @@ pub type Slot = (&'static str, u32);
 pub struct UnityLayout {
     pub moves: BTreeMap<(u32, u32, u8), u32>,
     pub samplers: BTreeMap<u32, u32>,
+    /// Flexible instance cbuffer to (UnityDrawCallInfo slot, rows per record).
+    pub instances: BTreeMap<u32, (u32, u32)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,9 +75,31 @@ pub fn translate(bytes: &[u8]) -> Result<Shader> {
 /// Emit Unity's named stage interfaces and resource slots. Device buffers
 /// need a view length table the Unity player does not bind.
 pub fn translate_unity_graphics(bytes: &[u8], layout: UnityLayout) -> Result<Option<Shader>> {
+    translate_unity(bytes, layout, false)
+}
+
+/// Keep Unity's original dispatch geometry and bind its inline samplers.
+pub fn translate_unity_compute(
+    bytes: &[u8],
+    samplers: BTreeMap<u32, u32>,
+) -> Result<Option<Shader>> {
+    translate_unity(
+        bytes,
+        UnityLayout {
+            samplers,
+            ..Default::default()
+        },
+        true,
+    )
+}
+
+fn translate_unity(bytes: &[u8], layout: UnityLayout, compute: bool) -> Result<Option<Shader>> {
     use dxbc::shex::InstructionKind as Kind;
     let (stage, program, interface) = decode::decode(bytes, Some(layout))?;
-    anyhow::ensure!(stage != Stage::Compute, "expected a graphics program");
+    anyhow::ensure!(
+        (stage == Stage::Compute) == compute,
+        "unexpected Unity shader stage"
+    );
     if program.instructions.iter().any(|i| {
         matches!(
             i.kind,

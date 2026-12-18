@@ -322,6 +322,24 @@ impl Emitter {
         let unity = self.interface.unity.as_ref();
         let point_size = self.interface.point_size(self.stage);
         if let Some(u) = unity {
+            for (&slot, &(draw, stride)) in &u.layout.instances {
+                // FXC can drop trailing unused rows of the second record.
+                ensure!(
+                    draw != slot
+                        && self.constants.contains_key(&draw)
+                        && (1..=2048).contains(&stride)
+                        && self
+                            .constants
+                            .get(&slot)
+                            .is_some_and(|&n| n > stride && n <= stride * 2)
+                        && !u
+                            .layout
+                            .moves
+                            .keys()
+                            .any(|&(s, _, _)| s == slot || s == draw),
+                    "invalid Unity instance layout b{slot}"
+                );
+            }
             for (&(slot, row, lane), &target) in &u.layout.moves {
                 let size = self
                     .constants
@@ -395,6 +413,9 @@ impl Emitter {
         let mut textures: Vec<_> = self.textures.iter().collect();
         if unity.is_none() {
             textures.sort_by_cached_key(|(key, _)| (key.read_only(), key.to_string()));
+        } else if self.stage == Stage::Compute {
+            // Unity's native compute adapter assigns writable textures first.
+            textures.sort_by_key(|(key, _)| key.read_only());
         }
         for (slot, (name, tex)) in textures.into_iter().enumerate() {
             let (kind, access) = tex.declaration(!name.read_only())?;

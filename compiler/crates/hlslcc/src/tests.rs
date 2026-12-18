@@ -1325,6 +1325,12 @@ fn pointwise_volume_layout_keeps_the_logical_dispatch_contract() -> Result<()> {
     let output = emit(&[], &body)?;
     assert_eq!(output.threads, Some([4; 3]));
     assert_eq!(output.metal_threads, Some([8, 4, 1]));
+    let unity = translate_unity_compute(&shader(&[&decl[..], &body].concat()), BTreeMap::new())?
+        .context("missing volume kernel")?;
+    assert_eq!(unity.threads, Some([4; 3]));
+    assert_eq!(unity.metal_threads, None);
+    assert!(!unity.msl.contains("threads_per_grid"));
+    assert_eq!((unity.bindings["u3"], unity.bindings["t5"]), (0, 1));
     assert!(!output.msl.contains("threads_per_grid"));
     let guarded =
         |op, branch: &[u32]| emit(&[op, 0x2000a], &[branch, &[0x01000015]].concat()).map(|s| s.msl);

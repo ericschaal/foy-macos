@@ -14,14 +14,21 @@ use crate::{
 };
 
 #[derive(Default)]
-pub struct Bytecode(BTreeMap<Digest, Vec<u8>>);
+pub struct Bytecode {
+    programs: BTreeMap<Digest, Vec<u8>>,
+    compute: BTreeMap<Digest, compute::ComputeLayout>,
+}
 
 impl Bytecode {
     pub fn get(&self, hash: Digest) -> Result<&[u8]> {
-        self.0
+        self.programs
             .get(&hash)
             .map(Vec::as_slice)
             .context("missing prepared bytecode")
+    }
+
+    pub fn compute_layout(&self, hash: Digest) -> Result<&compute::ComputeLayout> {
+        self.compute.get(&hash).context("missing compute layout")
     }
 
     fn register(&mut self, input: Input) -> Result<Job> {
@@ -30,9 +37,10 @@ impl Bytecode {
             bytecode,
             moves,
             samplers,
+            instances,
         } = input;
         let hash = Digest::of(&bytecode);
-        match self.0.entry(hash) {
+        match self.programs.entry(hash) {
             Entry::Vacant(slot) => {
                 slot.insert(bytecode);
             }
@@ -45,32 +53,55 @@ impl Bytecode {
             bytecode: hash,
             moves,
             samplers,
+            instances,
         })
     }
 }
 
-fn requests(object: Object) -> Result<(Kind, Vec<Input>)> {
+fn requests(object: Object, store: &mut Bytecode, instancing: bool) -> Result<(Kind, Vec<Job>)> {
     match object {
         Object::Graphics(mut shader) => {
-            let plan = GraphicsPlan::prepare(&mut shader)?;
-            Ok((Kind::Shader, plan.inputs()?))
+            let plan = GraphicsPlan::prepare(&mut shader, instancing)?;
+            let jobs = plan
+                .inputs()?
+                .into_iter()
+                .map(|input| store.register(input))
+                .collect::<Result<_>>()?;
+            Ok((Kind::Shader, jobs))
         }
         Object::Compute(shader) => {
             let inputs = compute::prepare(&shader)?
                 .into_iter()
-                .map(|bytecode| Input {
-                    stage: Stage::Compute,
-                    bytecode,
-                    moves: vec![],
-                    samplers: vec![],
+                .map(|(bytecode, layout)| {
+                    let job = store.register(Input {
+                        stage: Stage::Compute,
+                        bytecode,
+                        moves: vec![],
+                        samplers: vec![],
+                        instances: vec![],
+                    })?;
+                    match store.compute.entry(job.bytecode) {
+                        Entry::Vacant(slot) => {
+                            slot.insert(layout);
+                        }
+                        Entry::Occupied(slot) => ensure!(
+                            slot.get().inline == layout.inline,
+                            "conflicting compute samplers"
+                        ),
+                    }
+                    Ok(job)
                 })
-                .collect();
+                .collect::<Result<_>>()?;
             Ok((Kind::ComputeShader, inputs))
         }
     }
 }
 
 pub fn prepare(data: &Path) -> Result<(Inventory, Bytecode)> {
+    prepare_with_instancing(data, false)
+}
+
+pub fn prepare_with_instancing(data: &Path, instancing: bool) -> Result<(Inventory, Bytecode)> {
     let tpk = Schemas::embedded();
     let mut store = Bytecode::default();
     let mut inventory = Inventory {
@@ -87,11 +118,7 @@ pub fn prepare(data: &Path) -> Result<(Inventory, Bytecode)> {
         let mut objects = Vec::new();
         archive
             .visit(&tpk, |obj, _, shader| {
-                let (kind, inputs) = requests(shader)?;
-                let programs = inputs
-                    .into_iter()
-                    .map(|input| store.register(input))
-                    .collect::<Result<_>>()?;
+                let (kind, programs) = requests(shader, &mut store, instancing)?;
                 objects.push(ShaderObject {
                     path_id: obj.m_PathID,
                     kind,

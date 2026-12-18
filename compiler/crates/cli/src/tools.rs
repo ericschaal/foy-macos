@@ -10,13 +10,23 @@ use anyhow::{Context, Result, bail, ensure};
 use unity_shader_plan::{Digest, Tools};
 use wait_timeout::ChildExt;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum, serde::Serialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    clap::ValueEnum,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Backend {
     /// Original HLSLcc worker for all stages.
     #[default]
     Cpp,
-    /// Rust graphics with the C++ worker for device buffers and compute.
+    /// Rust graphics and compute with the C++ worker for device buffers.
     Hybrid,
 }
 
@@ -86,16 +96,18 @@ impl Toolchain {
     }
 
     fn identity(worker: &Path, backend: Backend) -> Result<Tools> {
-        let compute = hash(worker)?;
-        let graphics = match backend {
-            Backend::Cpp => compute,
-            // Both executables contribute to a hybrid graphics plan. Keep
-            // the unchanged compute cache independent of Rust rebuilds.
+        let native = hash(worker)?;
+        let digest = match backend {
+            Backend::Cpp => native,
+            // Either stage can invoke the native worker for device buffers.
             Backend::Hybrid => {
-                Digest::of_record(&("hybrid", hash(&std::env::current_exe()?)?, compute))?
+                Digest::of_record(&("hybrid", hash(&std::env::current_exe()?)?, native))?
             }
         };
-        Ok(Tools { graphics, compute })
+        Ok(Tools {
+            graphics: digest,
+            compute: digest,
+        })
     }
 
     pub(crate) fn using(folder: Option<&Path>, backend: Backend) -> Result<Self> {
@@ -130,7 +142,7 @@ mod tests {
         let tool = Toolchain::load(Some(dir.path()))?;
         let hybrid = Toolchain::using(Some(dir.path()), Backend::Hybrid)?;
         assert_ne!(tool.identity.graphics, hybrid.identity.graphics);
-        assert_eq!(tool.identity.compute, hybrid.identity.compute);
+        assert_ne!(tool.identity.compute, hybrid.identity.compute);
         hybrid.check()?;
         assert_eq!(tool.identity.graphics, tool.identity.compute);
         tool.check()?;

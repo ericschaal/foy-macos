@@ -94,6 +94,51 @@ fn position_xy() -> SignatureElement<'static> {
     }
 }
 
+// The same two-row declaration can describe a fixed or a flexible Unity array.
+fn instance_bounds() -> Result<()> {
+    let instance = SignatureElement {
+        component_type: 1,
+        mask: 1,
+        rw_mask: 1,
+        ..field("SV_InstanceID")
+    };
+    #[rustfmt::skip]
+    let ops = [
+        0x04000059, 0x208e46, 0, 1, 0x04000859, 0x208e46, 1, 2,
+        0x03000862, 0x101012, 0, 0x03000065, 0x1020f2, 0,
+        0x07000036, 0x1020f2, 0, 0x4208e46, 1, 0x10100a, 0, // mov o0, cb1[v0.x]
+        0x0100003e,
+    ];
+    let code = dxbc::build_dxbc(&[
+        write_signature(*b"ISGN", &[instance]),
+        write_signature(*b"OSGN", &[field("SV_Target")]),
+        program(0x50, &ops),
+    ]);
+    let vertex = r#"#include <metal_stdlib>
+using namespace metal;
+struct V { float4 position [[position]]; uint id [[user(SV_InstanceID0)]]; };
+vertex V xlatMtlMain(uint i [[vertex_id]]) {
+    float2 xy = float2((i << 1) & 2, i & 2) * 2.0f - 1.0f;
+    return { float4(xy, 0.5f, 1.0f), 2u };
+}"#;
+    let mut buffer = vec![1f32.to_bits(); 16];
+    buffer[8..12].fill(0.5f32.to_bits());
+    for (flexible, start, want) in [(false, 0, 0.), (true, 0, 0.5), (true, 1, 0.)] {
+        let mut layout = hlslcc::UnityLayout::default();
+        if flexible {
+            layout.instances.insert(1, (0, 1));
+        }
+        let shader =
+            hlslcc::translate_unity_graphics(&code, layout)?.context("missing fragment")?;
+        verify(
+            &format!("Unity array flexible={flexible} start={start}"),
+            &json!({"vertex":vertex,"fragment":shader.msl,"color":[start,0,0,0],
+                "fragmentBuffers":{"1":buffer}, "expected":vec![f32::to_bits(want);256]}),
+        )?;
+    }
+    Ok(())
+}
+
 // Instance data and rasterizer state occupy different lanes in one DXBC input.
 // The rasterizer supplies the face, so the vertex must only supply the varying.
 fn packed_face() -> Result<()> {
@@ -540,6 +585,7 @@ fn structured_buffers() -> Result<()> {
 #[test]
 #[ignore = "requires the vkd3d 1.19 source tree and Metal"]
 fn conformance() -> Result<()> {
+    instance_bounds()?;
     structured_buffers()?;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.build/vkd3d-1.19/tests/d3d12.c");
     // The pinned file lets us identify each embedded DWORD array by source line.

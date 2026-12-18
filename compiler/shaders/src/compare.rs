@@ -154,6 +154,7 @@ pub fn run(dir: &Path, cases: &[Value]) -> Result<()> {
             bytecode: hash,
             moves: vec![],
             samplers: vec![],
+            instances: vec![],
         };
         let mut row = json!({"id":id, "jobs":1, "rust":case["metal"]});
         match translate_dxbc(&tools, dir, &job, &code) {

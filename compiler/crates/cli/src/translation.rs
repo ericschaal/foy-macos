@@ -71,9 +71,16 @@ fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
             .map(|m| ((m.0.into(), m.1.into(), m.2), m.3.into()))
             .collect(),
         samplers: job.samplers.iter().map(|s| (s.0.into(), s.1)).collect(),
+        instances: job
+            .instances
+            .iter()
+            .map(|a| (a.0.into(), (a.1.into(), a.2.into())))
+            .collect(),
     };
     ensure!(
-        layout.moves.len() == job.moves.len() && layout.samplers.len() == job.samplers.len(),
+        layout.moves.len() == job.moves.len()
+            && layout.samplers.len() == job.samplers.len()
+            && layout.instances.len() == job.instances.len(),
         "duplicate Unity graphics layout entries"
     );
     let Some(shader) = hlslcc::translate_unity_graphics(code, layout)? else {
@@ -107,13 +114,35 @@ fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
     }))
 }
 
-pub fn translate(tool: &Toolchain, work: &Path, job: &Job, code: &[u8]) -> Result<Product> {
-    if tool.backend == crate::Backend::Hybrid
-        && job.stage != Stage::Compute
-        && let Some(product) = rust_graphics(job, code)?
-    {
-        return Ok(product);
+pub(crate) fn prepared(
+    source: &crate::planning::Prepared,
+    work: &Path,
+    job: &Job,
+) -> Result<Product> {
+    let code = source.code.get(job.bytecode)?;
+    if source.tools.backend == crate::Backend::Hybrid {
+        let product = if job.stage == Stage::Compute {
+            let layout = source.code.compute_layout(job.bytecode)?;
+            hlslcc::translate_unity_compute(code, layout.inline.clone())?
+                .map(|s| {
+                    ensure!(
+                        s.metal_threads.is_none() && s.atomic_textures.is_empty(),
+                        "unsupported Unity dispatch or texture requirements"
+                    );
+                    layout.bind(s.msl, s.bindings, &s.constants)
+                })
+                .transpose()?
+        } else {
+            rust_graphics(job, code)?
+        };
+        if let Some(product) = product {
+            return Ok(product);
+        }
     }
+    translate(&source.tools, work, job, code)
+}
+
+pub fn translate(tool: &Toolchain, work: &Path, job: &Job, code: &[u8]) -> Result<Product> {
     let folder = TempDir::new_in(work)?;
     let input = folder.path().join("input.dxbc");
     File::create_new(&input)?.write_all(code)?;

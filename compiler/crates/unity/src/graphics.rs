@@ -3,7 +3,7 @@ mod pack;
 use anyhow::{Context, Result, ensure};
 use indexmap::IndexMap;
 use std::collections::BTreeMap;
-use unity_shader_plan::{InlineSampler, Relocation, Stage};
+use unity_shader_plan::{InlineSampler, InstanceArray, Relocation, Stage};
 
 use crate::{
     blob::{self, D3D11, Table},
@@ -26,6 +26,7 @@ pub struct Input {
     pub bytecode: Vec<u8>,
     pub moves: Vec<Relocation>,
     pub samplers: Vec<InlineSampler>,
+    pub instances: Vec<InstanceArray>,
 }
 
 #[derive(Default)]
@@ -107,11 +108,11 @@ pub struct GraphicsPlan {
 }
 
 impl GraphicsPlan {
-    pub fn prepare(shader: &mut Shader) -> Result<Self> {
+    pub fn prepare(shader: &mut Shader, instancing: bool) -> Result<Self> {
         ensure!(shader.platforms == [D3D11], "expected one D3D11 renderer");
         let mut table = Table::read(shader, D3D11)?;
         let selection = passes::select(shader, &table)?;
-        let layout = layout::prepare(shader, &mut table, &selection)?;
+        let layout = layout::prepare(shader, &mut table, &selection, instancing)?;
         let variants = Variants::gather(shader, &table, &selection)?;
         ensure!(
             !variants.stages.is_empty()
@@ -168,6 +169,10 @@ impl GraphicsPlan {
                     bytecode,
                     moves,
                     samplers: samplers.clone(),
+                    instances: relocate
+                        .and_then(|id| self.layout.instances.get(&id))
+                        .cloned()
+                        .unwrap_or_default(),
                 })
             })
             .collect()

@@ -164,7 +164,7 @@ fn asset(
             .collect::<Result<Vec<_>>>()?;
         match &mut object {
             Object::Graphics(shader) => {
-                GraphicsPlan::prepare(shader)?.pack(shader, &selected, color_tag)?
+                GraphicsPlan::prepare(shader, false)?.pack(shader, &selected, color_tag)?
             }
             Object::Compute(shader) => compute::pack(shader, &selected)?,
         }
