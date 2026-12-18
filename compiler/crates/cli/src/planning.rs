@@ -46,9 +46,13 @@ pub fn supported_version(data: &Path) -> Result<String> {
 
 impl Prepared {
     pub fn read(args: &Source) -> Result<Self> {
+        Self::using(args, crate::Backend::Cpp)
+    }
+
+    pub fn using(args: &Source, backend: crate::Backend) -> Result<Self> {
         let data = paths::windows(&args.source)?;
         let unity = supported_version(&data)?;
-        let tools = Toolchain::load(args.tools.as_deref())?;
+        let tools = Toolchain::using(args.tools.as_deref(), backend)?;
         let (input, code) = unity_serialized::prepare(&data)?;
         let plan = Plan::new(input, tools.identity)?;
         Ok(Self {

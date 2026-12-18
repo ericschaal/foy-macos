@@ -8,11 +8,20 @@ struct Pair {
     fragment: PathBuf,
 }
 
-fn packed(root: &Path, shaders: &[Shader]) -> Result<Vec<Pair>> {
+fn packed(root: &Path, shaders: &[Shader], backend: &str) -> Result<Vec<Pair>> {
     installation(root, shaders, None)?;
     let result = invoke(
         root,
-        &["build", "Windows", "-o", "pack", "--cache", "cache"],
+        &[
+            "build",
+            "Windows",
+            "-o",
+            "pack",
+            "--cache",
+            "cache",
+            "--backend",
+            backend,
+        ],
     )?;
     assert_eq!(result["render_pipeline_requests"], shaders.len());
     let source = |key: &Digest| root.join(format!("{key}.metal"));
@@ -96,6 +105,13 @@ fn sample(state: i32, uv_lod: [f32; 3]) -> Result<Shader> {
 #[test]
 #[ignore = "make test-native or test-gpu"]
 fn packed_inline_samplers() -> Result<()> {
+    for backend in ["cpp", "hybrid"] {
+        inline_samplers(backend)?;
+    }
+    Ok(())
+}
+
+fn inline_samplers(backend: &str) -> Result<()> {
     // The test texture has a 2x2 red/green ramp and a solid blue mip.
     let clamp = (1 << 2) | (1 << 4) | (1 << 6);
     #[rustfmt::skip]
@@ -113,8 +129,12 @@ fn packed_inline_samplers() -> Result<()> {
         .map(|&(_, state, uv, _)| sample(state, uv))
         .collect::<Result<Vec<_>>>()?;
     let temp = tempfile::tempdir()?;
-    let pairs = packed(&temp.path().canonicalize()?, &shaders)?;
+    let pairs = packed(&temp.path().canonicalize()?, &shaders, backend)?;
     assert!(pairs.iter().all(|pair| pair.vertex == pairs[0].vertex));
+    if backend == "hybrid" {
+        assert!(fs::read_to_string(&pairs[0].vertex)?.contains("packVertex("));
+        assert!(fs::read_to_string(&pairs[0].fragment)?.contains("constexpr sampler s3("));
+    }
     if env::var_os("UNITY_MAC_TEST_GPU").is_some() {
         let mut paths = vec![pairs[0].vertex.as_path()];
         paths.extend(pairs.iter().map(|pair| pair.fragment.as_path()));
@@ -180,8 +200,15 @@ fn storage() -> Result<[Shader; 2]> {
 #[test]
 #[ignore = "make test-native or test-gpu"]
 fn packed_point_storage() -> Result<()> {
+    for backend in ["cpp", "hybrid"] {
+        point_storage(backend)?;
+    }
+    Ok(())
+}
+
+fn point_storage(backend: &str) -> Result<()> {
     let temp = tempfile::tempdir()?;
-    let pairs = packed(&temp.path().canonicalize()?, &storage()?)?;
+    let pairs = packed(&temp.path().canonicalize()?, &storage()?, backend)?;
     for (pair, mode, words) in [(&pairs[0], "read", 0), (&pairs[1], "write", 64)] {
         assert!(!fs::read_to_string(&pair.vertex)?.contains("buffer("));
         if env::var_os("UNITY_MAC_TEST_GPU").is_some() {

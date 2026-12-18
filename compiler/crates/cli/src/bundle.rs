@@ -159,6 +159,15 @@ impl Pack {
 }
 
 pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Result<Pack> {
+    build_with_backend(options, output, profile, crate::Backend::Cpp)
+}
+
+pub fn build_with_backend(
+    options: &Compilation,
+    output: &Path,
+    profile: Option<&Path>,
+    backend: crate::Backend,
+) -> Result<Pack> {
     let data = paths::windows(&options.input.source)?;
     available(output)?;
     let output = paths::output(output, &options.cache_root()?, &data)?;
@@ -171,7 +180,7 @@ pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Re
     let working = tempfile::Builder::new()
         .prefix(".unity-build-")
         .tempdir_in(parent)?;
-    let prepared = Prepared::read(&options.input)?;
+    let prepared = Prepared::using(&options.input, backend)?;
     let profile = profile
         .map(|path| Profile::load(path, &prepared.unity))
         .transpose()?;

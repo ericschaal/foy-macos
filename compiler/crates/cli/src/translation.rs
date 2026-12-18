@@ -1,5 +1,5 @@
-//! HLSLcc runs in a separate process. Keep source and reflection from one
-//! invocation together and drain diagnostics without blocking on pipe capacity.
+//! Keep source and reflection from one translation together. Drain native
+//! diagnostics without blocking on pipe capacity.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs::File,
@@ -9,7 +9,9 @@ use std::{
     time::Duration,
 };
 use tempfile::{TempDir, tempfile_in};
-use unity_shader_plan::{GRAPHICS_FLAGS, Job, Product, Reflection, Relocation, Stage};
+use unity_shader_plan::{
+    GRAPHICS_FLAGS, GraphicsReflection, Job, Product, Reflection, Relocation, Stage,
+};
 
 use crate::tools::{self, Toolchain};
 
@@ -61,7 +63,57 @@ fn decode(bytes: &[u8], stage: Stage) -> Result<Product> {
     })
 }
 
+fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
+    let layout = hlslcc::UnityLayout {
+        moves: job
+            .moves
+            .iter()
+            .map(|m| ((m.0.into(), m.1.into(), m.2), m.3.into()))
+            .collect(),
+        samplers: job.samplers.iter().map(|s| (s.0.into(), s.1)).collect(),
+    };
+    ensure!(
+        layout.moves.len() == job.moves.len() && layout.samplers.len() == job.samplers.len(),
+        "duplicate Unity graphics layout entries"
+    );
+    let Some(shader) = hlslcc::translate_unity_graphics(code, layout)? else {
+        return Ok(None);
+    };
+    ensure!(
+        matches!(
+            (job.stage, shader.stage),
+            (Stage::Vertex, hlslcc::Stage::Vertex) | (Stage::Fragment, hlslcc::Stage::Fragment)
+        ),
+        "graphics stage disagrees with bytecode"
+    );
+    let mut bindings = Vec::new();
+    for (name, slot) in shader.bindings {
+        let kind = match name.as_bytes().first() {
+            Some(b't') => 0,
+            Some(b'b') => 1,
+            Some(b'u') => 3,
+            Some(b's') => 4,
+            _ => bail!("unexpected graphics binding {name}"),
+        };
+        bindings.push((kind, name[1..].parse()?, slot.try_into()?));
+    }
+    bindings.sort_unstable();
+    Ok(Some(Product {
+        msl: shader.msl,
+        reflection: Reflection::Graphics(GraphicsReflection {
+            bindings,
+            point_size: shader.point_size,
+        }),
+    }))
+}
+
 pub fn translate(tool: &Toolchain, work: &Path, job: &Job, code: &[u8]) -> Result<Product> {
+    if tool.backend == crate::Backend::Hybrid
+        && job.stage != Stage::Compute
+        && let Some(product) = rust_graphics(job, code)?
+    {
+        return Ok(product);
+    }
     let folder = TempDir::new_in(work)?;
     let input = folder.path().join("input.dxbc");
     File::create_new(&input)?.write_all(code)?;

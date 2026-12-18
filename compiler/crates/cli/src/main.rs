@@ -3,7 +3,7 @@ use std::{path::PathBuf, process::ExitCode};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-use unity_mac::{bundle, driver, gpu, paths, planning};
+use unity_mac::{Backend, bundle, driver, gpu, paths, planning};
 
 #[derive(Debug, Parser)]
 #[command(version, about = "Compile Unity Mono shader assets for Apple silicon")]
@@ -16,6 +16,8 @@ struct Cli {
 enum Action {
     /// Build and read back a new Metal asset overlay. Does not launch Unity.
     Build {
+        #[arg(long, value_enum, default_value = "cpp")]
+        backend: Backend,
         #[command(flatten)]
         options: driver::Compilation,
         /// A new output directory outside the Windows installation.
@@ -43,6 +45,8 @@ enum Action {
     },
     /// Translate all shaders and optionally compare their sources to a Mac build.
     Compile {
+        #[arg(long, value_enum, default_value = "cpp")]
+        backend: Backend,
         #[command(flatten)]
         options: driver::Compilation,
         /// A known-good Mac app or unpacked Metal asset folder.
@@ -51,6 +55,8 @@ enum Action {
     },
     /// Resolve render passes, bindings and cache identities without translating.
     Plan {
+        #[arg(long, value_enum, default_value = "cpp")]
+        backend: Backend,
         #[command(flatten)]
         input: planning::Source,
         /// Emit the complete plan, including every placement and job digest.
@@ -75,11 +81,13 @@ enum Action {
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Action::Build {
+            backend,
             options,
             output,
             profile,
         } => {
-            let report = bundle::build(&options, &output, profile.as_deref())?;
+            let report =
+                bundle::build_with_backend(&options, &output, profile.as_deref(), backend)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
         Action::Verify {
@@ -93,8 +101,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let report = bundle::verify(&pack, source.as_deref(), against.as_deref(), check)?;
             println!("{report}");
         }
-        Action::Compile { options, against } => {
-            let prepared = planning::Prepared::read(&options.input)?;
+        Action::Compile {
+            backend,
+            options,
+            against,
+        } => {
+            let prepared = planning::Prepared::using(&options.input, backend)?;
             let compiled = options.compile(&prepared)?;
             if let Some(other) = &against {
                 compiled
@@ -109,8 +121,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }))?
             );
         }
-        Action::Plan { input, full } => {
-            let prepared = planning::Prepared::read(&input)?;
+        Action::Plan {
+            backend,
+            input,
+            full,
+        } => {
+            let prepared = planning::Prepared::using(&input, backend)?;
             if full {
                 serde_json::to_writer(std::io::stdout().lock(), &prepared.plan)?;
                 println!();

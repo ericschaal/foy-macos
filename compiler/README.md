@@ -33,8 +33,13 @@ can also check shipped DXBC from a Unity Data directory, including
 IL2CPP players and local UnityFS bundles, without starting the game.
 The [compiler map](crates/hlslcc/README.md) explains the pass order,
 value tracking and correctness checks.
-These commands are independent of project conversion.
-`unity-mac` continues to use the bundled `unity-hlslcc` worker.
+
+The default conversion backend is the bundled C++ worker. To try the
+Rust graphics adapter, add `--backend hybrid` to `plan`, `compile` or
+`build`. This compiles graphics in Rust except for stages using device
+buffers. Those stages and compute kernels use the worker. Other Rust
+errors fail the build. Hybrid graphics cache keys include both executables.
+Keep the original output and choose a separate destination for testing.
 
 ## Inspect and translate a project
 
@@ -48,6 +53,8 @@ tool=target/release/unity-mac
 "$tool" plan "$game"
 "$tool" build "$game" --output target/first.shaderpack
 "$tool" verify target/first.shaderpack --source "$game" --gpu
+"$tool" build "$game" --backend hybrid --output target/hybrid.shaderpack
+"$tool" verify target/hybrid.shaderpack --source "$game" --gpu
 ```
 
 The schema generator uses Unity 2022.3.7 and the reader checks actual type
@@ -71,7 +78,9 @@ example](crates/packager/src/lib.rs). The caller owns title-specific policy.
    The cache holds the selected files only. Existing installer archives in
    `<cache>/runtime/` remain untouched.
 2. Point `Compilation.input.tools` to the built helpers. Use `bundle::build`
-   to create a checked shader pack. A profile is optional.
+   to create a checked shader pack. For the hybrid path use
+   `bundle::build_with_backend` with `ShaderBackend::Hybrid`.
+   A profile is optional.
 3. Stage the bundle in an empty private directory with `Bundle::stage`.
    The caller supplies any rebuilt managed DLLs under `Resources/Data/Managed`,
    compatible macOS native libraries under `PlugIns` and notices under

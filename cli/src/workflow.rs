@@ -21,6 +21,9 @@ use crate::{
 
 #[derive(Args)]
 pub struct Conversion {
+    /// Select the shader translator. Hybrid uses Rust for graphics without device buffers.
+    #[arg(long, value_enum, default_value = "cpp")]
+    shader_backend: unity_packager::ShaderBackend,
     /// Embed the settings panel in the game executable and show it on Finder launch.
     #[arg(long, conflicts_with = "no_launcher")]
     launcher: bool,
@@ -124,6 +127,7 @@ pub fn convert(
         offline,
         memory,
         jobs: opts.jobs,
+        shader_backend: opts.shader_backend,
         launcher,
         settings,
     };

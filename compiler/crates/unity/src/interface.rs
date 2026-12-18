@@ -82,7 +82,7 @@ impl Parser {
         Ok(Self {
             resource_marker: Regex::new(r"\[\[\s*(?:texture|buffer|sampler)\s*\(")?,
             resource: Regex::new(
-                r"\b(cb|buf|tex|uav|sampler_s)(\d+)\s*\[\[\s*(buffer|texture|sampler)\s*\(\s*(\d+)\s*\)",
+                r"\b(cb|buf|tex|uav|sampler_s|b|t|u|s)(\d+)\s*\[\[\s*(buffer|texture|sampler)\s*\(\s*(\d+)\s*\)",
             )?,
             varying: Regex::new(r"(\w+)\s+\w+\s*\[\[\s*user\(\s*(\w+)\s*\)")?,
             attribute: Regex::new(r"(\w+)\s+\w+\s*\[\[\s*attribute\((\d+)\)")?,
@@ -102,11 +102,11 @@ impl Parser {
                 "overlapping Metal {space}({slot})"
             );
             let kind = match (&row[1], space) {
-                ("tex", "texture") => TEXTURE,
-                ("cb", "buffer") => CONSTANT,
+                ("tex" | "t", "texture") => TEXTURE,
+                ("cb" | "b", "buffer") => CONSTANT,
                 ("buf", "buffer") => BUFFER,
-                ("sampler_s", "sampler") => SAMPLER,
-                ("uav", "buffer" | "texture") => {
+                ("sampler_s" | "s", "sampler") => SAMPLER,
+                ("uav" | "u", "buffer" | "texture") => {
                     ensure!(
                         !vertex && register == slot && slot < 8,
                         "invalid random-write slot {slot}"
@@ -177,6 +177,14 @@ mod tests {
             BTreeSet::from([(SAMPLER, 1)])
         );
         let source = "cb1 [[ buffer(0) ]] tex1 [[ texture(0) ]] sampler_s2 [[ sampler(1) ]]";
+        assert_eq!(
+            parser.bindings(source, false)?,
+            parser.bindings(
+                "b1 [[buffer(0)]] t1 [[texture(0)]] s2 [[sampler(1)]]",
+                false
+            )?
+        );
+        assert!(parser.bindings("b1 [[texture(0)]]", false).is_err());
         assert_eq!(
             parser.bindings(source, false)?,
             BTreeSet::from([(CONSTANT, 0), (TEXTURE, 0), (SAMPLER, 1)])

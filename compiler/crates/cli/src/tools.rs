@@ -10,9 +10,20 @@ use anyhow::{Context, Result, bail, ensure};
 use unity_shader_plan::{Digest, Tools};
 use wait_timeout::ChildExt;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    /// Original HLSLcc worker for all stages.
+    #[default]
+    Cpp,
+    /// Rust graphics with the C++ worker for device buffers and compute.
+    Hybrid,
+}
+
 pub struct Toolchain {
     pub worker: PathBuf,
     pub identity: Tools,
+    pub(crate) backend: Backend,
 }
 
 fn hash(binary: &Path) -> Result<Digest> {
@@ -71,25 +82,37 @@ pub fn run(command: &mut Command, budget: Duration) -> Result<ExitStatus> {
 
 impl Toolchain {
     pub fn load(folder: Option<&Path>) -> Result<Self> {
+        Self::using(folder, Backend::Cpp)
+    }
+
+    fn identity(worker: &Path, backend: Backend) -> Result<Tools> {
+        let compute = hash(worker)?;
+        let graphics = match backend {
+            Backend::Cpp => compute,
+            // Both executables contribute to a hybrid graphics plan. Keep
+            // the unchanged compute cache independent of Rust rebuilds.
+            Backend::Hybrid => {
+                Digest::of_record(&("hybrid", hash(&std::env::current_exe()?)?, compute))?
+            }
+        };
+        Ok(Tools { graphics, compute })
+    }
+
+    pub(crate) fn using(folder: Option<&Path>, backend: Backend) -> Result<Self> {
         let root = directory(folder)?;
         let worker = root.join("unity-hlslcc");
-        let digest = hash(&worker)?;
-        // Existing receipts identify the backend per stage. Both stages now
-        // use the same executable. Prior receipts remain independently readable.
-        let identity = Tools {
-            graphics: digest,
-            compute: digest,
-        };
+        let identity = Self::identity(&worker, backend)?;
         Ok(Self {
             worker: worker.canonicalize()?,
             identity,
+            backend,
         })
     }
 
     pub fn check(&self) -> Result<()> {
         ensure!(
-            hash(&self.worker)? == self.identity.graphics,
-            "native translator changed during the build"
+            Self::identity(&self.worker, self.backend)? == self.identity,
+            "translator changed during the build"
         );
         Ok(())
     }
@@ -105,10 +128,15 @@ mod tests {
         let path = dir.path().join("unity-hlslcc");
         std::fs::write(&path, "first")?;
         let tool = Toolchain::load(Some(dir.path()))?;
+        let hybrid = Toolchain::using(Some(dir.path()), Backend::Hybrid)?;
+        assert_ne!(tool.identity.graphics, hybrid.identity.graphics);
+        assert_eq!(tool.identity.compute, hybrid.identity.compute);
+        hybrid.check()?;
         assert_eq!(tool.identity.graphics, tool.identity.compute);
         tool.check()?;
         std::fs::write(&path, "changed")?;
         assert!(tool.check().is_err());
+        assert!(hybrid.check().is_err());
         Ok(())
     }
 

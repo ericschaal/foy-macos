@@ -67,6 +67,7 @@ pub struct Build<'a> {
     pub cache: &'a Path,
     pub source: &'a Installation,
     pub jobs: NonZeroUsize,
+    pub shader_backend: unity_packager::ShaderBackend,
     pub offline: bool,
     pub memory: Memory,
     pub launcher: bool,
@@ -84,10 +85,11 @@ impl Build<'_> {
             cache: Some(self.cache.join("unity-mac/cache")),
         };
         let shader_profile = self.profile.packages.shader_profile(self.root)?;
-        bundle::build(
+        bundle::build_with_backend(
             &options,
             &work.join("metal.shaderpack"),
             shader_profile.as_deref(),
+            self.shader_backend,
         )
     }
 
@@ -193,6 +195,7 @@ impl Build<'_> {
             (
                 "graphics".into(),
                 json!({
+                    "backend": self.shader_backend,
                     "files": shaders, "summary": pack.summary, "cache_hits": pack.cache_hits,
                     "render_pipeline_requests":pack.render_pipeline_requests,
                     "unmatched_fragment_variants":pack.unmatched_fragment_variants,
@@ -327,6 +330,7 @@ mod tests {
             cache: &cache,
             source: &source,
             jobs: NonZeroUsize::new(4).context("jobs")?,
+            shader_backend: unity_packager::ShaderBackend::Cpp,
             offline: true,
             launcher: profile.runtime,
             memory: Memory::Game,
