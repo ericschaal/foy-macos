@@ -1,0 +1,196 @@
+//! Local-only replays. Use the actual stage pairs in the serialized passes.
+//! Inputs and expected pixels are synthetic. No player data is checked in.
+use super::*;
+use unity_serialized::corpus::{self, Payload};
+
+fn image(side: usize, layers: usize) -> Vec<u32> {
+    (0..side * side * layers)
+        .flat_map(|i| {
+            let x = (1 + i % side) as f32;
+            let y = (1 + i / side) as f32;
+            [x, y, x + y, 0.5].map(f32::to_bits)
+        })
+        .collect()
+}
+
+fn depth(side: usize) -> Vec<u32> {
+    (0..side * side)
+        .map(|i| (((i * 13 + 1) % 64) as f32 / 64.).to_bits())
+        .collect()
+}
+
+#[test]
+#[ignore = "requires a local Windows player and Metal"]
+fn windows_player() -> Result<()> {
+    let data = PathBuf::from(
+        env::var_os("PLAYER_DATA").context("set PLAYER_DATA to SonsOfTheForest_Data")?,
+    );
+    const VS: &str = "639c0f6220c4202538c4ac47e07b6c1c689f68996e82ec1dfcea2cb8a63714bc";
+    const PS: &str = "4ad01a3abd712bfd80013fb4b27afcfa3a28a094c99f162c324360e98fe2f19e";
+    const EXPOSE: &str = "dcb6e2b041f91007b4e5f188081fcd0c70c22b22239b326bb9b5eaaeddfff71c";
+    const WAVES: &str = "0fd0eabb4b78e6b232491818a61478bc2374c1c55a7c92b6b095032e3a47620a";
+    let mut shaders = BTreeMap::new();
+    let inventory = corpus::scan(&crate::player::files(&data)?, |payload| {
+        if let Payload::Dxbc(Some(_), bytes) = payload {
+            let digest = Digest::of(bytes);
+            let id = digest.to_string();
+            if [VS, PS, EXPOSE, WAVES].contains(&id.as_str()) && !shaders.contains_key(&id) {
+                shaders.insert(id, (digest, hlslcc::translate(bytes)?));
+            }
+        }
+        Ok(())
+    })?;
+    ensure!(
+        shaders.len() == 4,
+        "missing pinned shaders in this Windows build"
+    );
+    ensure!(
+        inventory.pairs.contains(&(shaders[VS].0, shaders[PS].0)),
+        "missing HDRP stage pair"
+    );
+
+    let mut wave = gerstner(16);
+    wave["kernel"] = json!(shaders[WAVES].1);
+    verify("Player Gerstner", &wave)?;
+
+    // Expose two array slices. Read back the entire UAV, then sample the
+    // selected slice directly on the GPU and compare color and depth.
+    let side = 16;
+    let input = image(side, 2);
+    let exposed: Vec<_> = input
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            if i % 4 == 3 {
+                v
+            } else {
+                (f32::from_bits(v) * 1.5).to_bits()
+            }
+        })
+        .collect();
+    let mut params = vec![0; 400];
+    params[397] = 0.75f32.to_bits();
+    let z = depth(side);
+    let mut output = texture([side, side, 2], 4, exposed.clone());
+    output["read"] = json!(true);
+    let prepare = json!({"kernel":shaders[EXPOSE].1, "groups":[2,2,2], "buffers":[params],
+        "textures":{
+            "t0":{"size":[1,1,1],"channels":1,"data":[2f32.to_bits()]},
+            "t1":{"size":[side,side,2],"channels":4,"data":input}, "u0":output,
+        }
+    });
+    for (slice, values) in exposed.chunks_exact(4 * side * side).enumerate() {
+        let flip = slice == 1;
+        let transform = if flip {
+            [1., -1., 0., 1.]
+        } else {
+            [1., 1., 0., 0.]
+        };
+        let expected = |src: &[u32], width: usize| {
+            if flip {
+                src.chunks_exact(width)
+                    .rev()
+                    .flatten()
+                    .copied()
+                    .collect::<Vec<_>>()
+            } else {
+                src.to_vec()
+            }
+        };
+        verify(
+            &format!("HDRP exposure to color and depth slice {slice}"),
+            &json!({
+                "prepare":prepare, "side":side, "vertex":shaders[VS].1.msl, "fragment":shaders[PS].1.msl,
+                "buffers":[transform.map(f32::to_bits)], "color":([0;8]), "samplers":2,
+                "textures":{"0":{"source":"u0","slice":slice},"1":{"size":[side,side,1],"channels":1,"data":z}},
+                "depth":expected(&z,side),"expected":expected(values,side*4)
+            }),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a local Fountain of Youth shader pack and Metal"]
+fn packed_player() -> Result<()> {
+    let data = PathBuf::from(
+        env::var_os("PLAYER_PACK")
+            .context("set PLAYER_PACK to the shaderpack or converted Data directory")?,
+    )
+    .canonicalize()?;
+    let mut programs = BTreeMap::new();
+    let snapshot = unity_serialized::snapshot(
+        &data,
+        Some("UnityPortIdenticalColorTargets"),
+        |stage, key, src| {
+            if stage != unity_shader_plan::Stage::Compute {
+                programs
+                    .entry(key)
+                    .or_insert(std::str::from_utf8(src)?.to_owned());
+            }
+            Ok(())
+        },
+    )?;
+    let (object, camera) = transforms();
+    let input = image(8, 1);
+    let z = depth(8);
+    let one = 1f32.to_bits();
+    let mut post = vec![0; 33 * 4];
+    post[26 * 4] = one;
+    let mut counts = BTreeMap::new();
+    for req in snapshot.pipelines.requests()? {
+        let mut job = match req.0 {
+            "Unlit/Color" => {
+                let mut color = [0; 12];
+                color[8..].copy_from_slice(&[0.125, 0.5, 0.25, 0.].map(f32::to_bits));
+                json!({"buffers":[object,camera],"color":color,
+                    "expected":([color[8],color[9],color[10],one].repeat(64))})
+            }
+            "Hidden/BlitCopyWithDepth" => {
+                let mut params = [0; 16];
+                params[8..10].fill(one);
+                params[12..].copy_from_slice(&[0.5, 2., 0.25, 1.].map(f32::to_bits));
+                let expected = input
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &v)| (f32::from_bits(v) * [0.5, 2., 0.25, 1.][i % 4]).to_bits())
+                    .collect::<Vec<_>>();
+                json!({"buffers":[params,object,camera],"uv":true,"color":params,"samplers":2,
+                    "textures":{"0":{"size":[8,8,1],"channels":1,"data":z},"1":{"size":[8,8,1],"channels":4,"data":input}},
+                    "expected":expected, "depth":z})
+            }
+            "Crest/Copy Depth Buffer Into Cache" => {
+                let expected = z
+                    .iter()
+                    .flat_map(|&v| [(6. - 4. * f32::from_bits(v)).to_bits(), 0, 0, one])
+                    .collect::<Vec<_>>();
+                json!({"uv":true,"buffers":[object,camera],"color":([10.,2.,0.,0.,1.,2.,0.,0.].map(f32::to_bits)),
+                    "textures":{"0":{"size":[8,8,1],"channels":1,"data":z}},"samplers":1,"expected":expected})
+            }
+            "Hidden/PostProcessing/Copy" => {
+                json!({"buffers":[post],"input":input,"expected":input})
+            }
+            "Hidden/PostProcessing/TemporalAntialiasing" => {
+                // Zero history weight and no sharpening preserve the current image.
+                let blank = json!({"size":[8,8,1],"channels":4,"data":vec![0;256]});
+                json!({"buffers":[post],"color":post,"input":input,"samplers":3,
+                    "textures":{"1":blank,"2":blank,"3":blank},"expected":input,
+                    "sameColor":req.color_count()==2})
+            }
+            _ => continue,
+        };
+        let (vs, fs) = req.programs();
+        job["vertex"] = json!(programs[&vs]);
+        job["fragment"] = json!(programs[&fs]);
+        let n = counts.entry(req.0).or_insert(0);
+        *n += 1;
+        verify(&format!("Packed {} {n}", req.0), &job)?;
+    }
+    ensure!(
+        counts.len() == 5
+            && counts["Hidden/PostProcessing/TemporalAntialiasing"] == 4
+            && counts["Hidden/PostProcessing/Copy"] == 2,
+        "unexpected packed variants {counts:?}"
+    );
+    Ok(())
+}

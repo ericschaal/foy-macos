@@ -116,6 +116,16 @@ pub struct Pipelines {
 #[derive(serde::Serialize)]
 pub struct Request<'a>(pub &'a str, Digest, Digest, &'a Slots, Slots, bool);
 
+impl Request<'_> {
+    pub fn programs(&self) -> Pair {
+        (self.1, self.2)
+    }
+
+    pub fn color_count(&self) -> usize {
+        self.4.len()
+    }
+}
+
 struct Tables<'a> {
     d3d: &'a Table,
     metal: &'a Table,

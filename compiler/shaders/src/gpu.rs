@@ -9,6 +9,7 @@ use std::{
 
 mod bytecode;
 mod fxc;
+mod player;
 mod preview;
 
 const SENTINEL: u32 = 0xdead_beef;

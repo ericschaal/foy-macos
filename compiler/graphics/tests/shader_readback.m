@@ -2,6 +2,7 @@
 // results are raw 32-bit words so comparisons include every channel and slice.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import "../metal_entry.h"
 
 static MTLSize sizeOfGrid(NSArray *v) {
     return MTLSizeMake([v[0] unsignedIntValue], [v[1] unsignedIntValue], [v[2] unsignedIntValue]);
@@ -24,7 +25,7 @@ static id<MTLFunction> compile(id<MTLDevice> device, NSString *source, NSString 
     }
     options.fastMathEnabled = NO;
     id<MTLLibrary> lib = [device newLibraryWithSource:source options:options error:error];
-    return [lib newFunctionWithName:entry];
+    return entry ? [lib newFunctionWithName:entry] : nil;
 }
 
 typedef void (^Encode)(id<MTLCommandBuffer>, NSUInteger);
@@ -107,15 +108,17 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     BOOL hasDepth = slices || test[@"depth"];
     if (side > 4096 || (slices && side != 8)) return NO;
     MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
-    p.vertexFunction = compile(device, test[@"vertex"], @"xlatMtlMain", NO, error);
+    p.vertexFunction = compile(device, test[@"vertex"], graphicsEntry(test[@"vertex"]), NO, error);
     if (!p.vertexFunction) return NO;
-    p.fragmentFunction = compile(device, test[@"fragment"], @"xlatMtlMain", NO, error);
+    p.fragmentFunction = compile(device, test[@"fragment"], graphicsEntry(test[@"fragment"]), NO, error);
     if (!p.fragmentFunction) return NO;
     MTLPixelFormat format = [test[@"uint"] boolValue] ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRGBA32Float;
     NSUInteger channels = [test[@"channels"] unsignedIntValue] ?: 4;
     if (channels == 2) format = MTLPixelFormatRG32Float;
     else if (channels != 4) return NO;
     p.colorAttachments[0].pixelFormat = format;
+    BOOL sameColor = [test[@"sameColor"] boolValue];
+    if (sameColor) p.colorAttachments[1].pixelFormat = format;
     if (hasDepth) p.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
     MTLVertexDescriptor *layout = [MTLVertexDescriptor new];
     NSMutableArray<NSData *> *attributes = [NSMutableArray array];
@@ -142,6 +145,13 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     pass.colorAttachments[0].loadAction = MTLLoadActionClear;
     pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 1, 1, 1);
     pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    if (sameColor) {
+        pass.colorAttachments[1].texture = texture(resources, @"history", device, d);
+        if (!pass.colorAttachments[1].texture) return NO;
+        pass.colorAttachments[1].loadAction = MTLLoadActionClear;
+        pass.colorAttachments[1].clearColor = MTLClearColorMake(1, 0, 1, 0);
+        pass.colorAttachments[1].storeAction = MTLStoreActionStore;
+    }
 
     id<MTLCommandBuffer> cmd = [queue commandBuffer];
     id<MTLTexture> multisampled = nil;
@@ -191,7 +201,19 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
         if (!textures[@0]) return NO;
     }
     for (NSString *key in test[@"textures"]) {
-        id<MTLTexture> t = upload(resources, key, device, test[@"textures"][key], nil);
+        NSDictionary *input = test[@"textures"][key];
+        id<MTLTexture> t;
+        if (input[@"source"]) {
+            id<MTLTexture> array = (id<MTLTexture>)resources[input[@"source"]];
+            NSUInteger slice = [input[@"slice"] unsignedIntegerValue];
+            if (!test[@"prepare"] || ![array conformsToProtocol:@protocol(MTLTexture)] ||
+                array.textureType != MTLTextureType2DArray || slice >= array.arrayLength ||
+                !(array.usage & MTLTextureUsageShaderRead)) return NO;
+            t = [array newTextureViewWithPixelFormat:array.pixelFormat textureType:MTLTextureType2D
+                                            levels:NSMakeRange(0, 1) slices:NSMakeRange(slice, 1)];
+        } else {
+            t = upload(resources, key, device, input, nil);
+        }
         if (!t) return NO;
         textures[@(key.integerValue)] = t;
     }
@@ -247,6 +269,15 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     const uint32_t *pixels = readback.bytes;
     NSData *expected = words(test[@"expected"]);
     if (expected.length != readback.length) return NO;
+    if (sameColor) {
+        NSMutableData *second = [NSMutableData dataWithLength:readback.length];
+        [pass.colorAttachments[1].texture getBytes:second.mutableBytes bytesPerRow:side*channels*4
+                                       fromRegion:MTLRegionMake2D(0,0,side,side) mipmapLevel:0];
+        if (![second isEqualToData:expected]) {
+            NSLog(@"Second color attachment differs from CPU reference");
+            return mismatch(error);
+        }
+    }
     if (hasDepth) {
         NSMutableData *z = [NSMutableData dataWithLength:side*side*4];
         [pass.depthAttachment.texture getBytes:z.mutableBytes bytesPerRow:side*4 fromRegion:MTLRegionMake2D(0,0,side,side) mipmapLevel:0];
@@ -443,6 +474,14 @@ int main(int argc, const char **argv) {
         Encode encode[2] = {nil, nil};
         Resources *resources = [NSMutableDictionary dictionary];
         NSMutableArray *shapes = [NSMutableArray array];
+        if (test[@"prepare"]) {
+            Encode preparation = nil;
+            if (test[@"kernel"] || test[@"batch"] || test[@"reference"]) return 2;
+            if (!dispatch(queue, test[@"prepare"], resources, shapes, &preparation, &error)) {
+                NSLog(@"Compute preparation failed: %@", error);
+                return 1;
+            }
+        }
         for (NSUInteger i = 0; i < (test[@"reference"] ? 2 : 1); ++i) {
             NSMutableDictionary *job = [test mutableCopy];
             if (i) {

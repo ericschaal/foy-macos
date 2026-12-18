@@ -157,6 +157,27 @@ independently of managed assemblies. It cannot recover original HLSL or
 download missing remote bundles. Keep player files out of the public
 source library.
 
+### Replay local player programs
+
+The [optional GPU tests](src/gpu/player.rs) use local programs and synthetic
+inputs. They never start a game. Run them from the compiler workspace.
+
+```sh
+make test-player PLAYER_DATA="/path/to/SonsOfTheForest_Data"
+make test-pack PLAYER_PACK="/path/to/Survival Fountain of Youth.app/Contents/Resources/Data"
+```
+
+`test-player` pins four DXBC digests from Windows build 20228174. It
+checks the actual HDRP vertex and fragment pairing, dispatches Gerstner
+waves and passes an exposure kernel's output to a color and depth draw.
+The two slices use opposite vertical orientations.
+
+`test-pack` reads Metal back from a converted app or a shader pack built
+with the post-processing profile. It checks Crest depth, color and depth
+blitting, both copy variants, temporal anti-aliasing with one and two
+targets, and unlit color. Run once per backend. Each pass must match the
+CPU reference including every requested attachment.
+
 ## Survey and compare
 
 ```sh

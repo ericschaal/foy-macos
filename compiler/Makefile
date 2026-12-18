@@ -31,6 +31,14 @@ test-shaders: configure
 	SHADER_READBACK="$(CURDIR)/target/release/shader_readback" \
 		cargo test --locked --release -p shader-library gpu::corpus_readback -- --ignored --nocapture
 
+.PHONY: test-player test-pack
+test-player: PLAYER_TEST = windows_player
+test-pack: PLAYER_TEST = packed_player
+test-player test-pack: configure
+	cmake --build target/native --target shader_readback
+	SHADER_READBACK="$(CURDIR)/target/release/shader_readback" \
+		cargo test --locked --release -p shader-library gpu::player::$(PLAYER_TEST) -- --ignored --nocapture
+
 test-bytecode: BYTECODE_TEST = conformance
 test-proton: BYTECODE_TEST = proton
 test-texture-atomics: BYTECODE_TEST = texture_atomics
