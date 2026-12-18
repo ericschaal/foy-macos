@@ -346,6 +346,41 @@ all 1,290 FXC inputs and all 615 eligible test inputs. Both
 composite extracts in raw and structured buffer feedback tests. This
 measures SPIR-V validity only. There was no Vulkan GPU timing comparison.
 
+## Local Unity players
+
+The [read-only survey](README.md#survey-a-local-unity-player) scans loose
+serialized files and UnityFS bundles. Counts below describe the two
+installations tested on 18 December 2026. No game code or assets are
+needed for the public regression tests.
+
+The Windows build of **Sons of the Forest** (build 20228174, Unity
+2022.2.16f1) contained 14,146 DXBC records across the player and its
+bundles. Of 5,318 distinct inputs, 48 were geometry or tessellation
+stages. Four empty compute entries contained no bytecode. Among the
+remaining 5,270 vertex, fragment and compute inputs, only two were
+already in the public test set.
+
+| Windows input | Distinct | Rust translated | Rejected |
+| --- | ---: | ---: | ---: |
+| Vertex | 961 | 909 | 52 |
+| Fragment | 3,585 | 3,397 | 188 |
+| Compute | 724 | 611 | 113 |
+| Total | 5,270 | 4,917 | 353 |
+
+Rust rose from 4,482 to 4,917 accepted inputs (85.0% to 93.3%). In
+order, shared depth views added 182, grouped switch labels 50,
+conservative depth outputs 17, operand decoding 27 and uniform placement
+of biased samples 159. The M5 Pro compiled all 4,594 distinct generated
+Metal sources, including compute pipeline checks. Remaining diagnostics
+include 94 derivatives outside uniform flow and 68 centroid position
+inputs. [Metal's fragment input rules](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=148)
+restrict the built-in position to pixel-center sampling.
+
+The macOS build of **Big Ambitions** (Unity 2022.3.62f2) provided 25,240
+Metal records with 7,877 distinct payloads and no DXBC. It is useful for
+studying which features ship in a Mac player. It contributes no translator
+inputs. Neither survey tests game rendering, frame rate or C++ parity.
+
 ## Binary32 rounding
 
 The [Metal emitter](../crates/hlslcc/src/metal/declarations.rs) computes

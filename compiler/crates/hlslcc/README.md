@@ -20,11 +20,18 @@ need an adapter and independent player validation before that could change.
 | Optimize | Rewrite typed expressions and remove dead definitions while preserving observable operations. | [statements](src/metal/ir.rs), [pass order](src/metal/ir/optimize.rs) |
 | Emit | Choose bindings, dispatch layout and stage signatures. Render the remaining statements and return reflection with the source. | [declarations](src/metal/declarations.rs), [dispatch](src/metal/dispatch.rs), [arithmetic](src/alu.rs) |
 
-The [driver](src/metal.rs) repeats lowering only if a divergent sample needs
-earlier coordinate calculations. Both runs share the frozen plan so instruction
-IDs still name the same values. The [sampler](src/metal/memory/sample.rs)
-can move a chain of proven immutable inputs. It rejects a coordinate that
-depends on a branch-local merge it cannot move.
+The [decoder](src/decode.rs) checks the re-encoded bytes. It recognizes
+empty modifiers and declared minimum precision at direct operands only.
+Labels sharing a switch body become one condition in the plan. A label
+after executable code without a terminating break or return still fails.
+
+The [driver](src/metal.rs) repeats lowering when a sample or its inputs need
+to move ahead of a divergent branch. Both runs share the frozen plan so
+instruction IDs still name the same values. The [sampler](src/metal/memory/sample.rs)
+can move a chain of immutable definitions. For ordinary samples it can
+compute gradients early. For a biased sample the whole read must move,
+including the array slice and the bias, to retain Metal's implicit mip
+selection. A branch-local merge on any required input blocks the move.
 
 ## Three questions about a value
 

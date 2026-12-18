@@ -104,12 +104,14 @@ to `.build/proton/` and checks its SHA-256. The
 [test](src/gpu/bytecode.rs) extracts the tests directory to temporary
 storage and deduplicates precompiled SM4.0, SM4.1 and SM5.0 vertex and
 pixel shaders and SM5.0 compute shaders. It checks all accepted shaders
-with Metal, links three stage pairs and runs 50 GPU readbacks. These
+with Metal, links three stage pairs and runs 58 GPU readbacks. These
 include partial sparse mappings, individual samples, early returns,
 short buffer views, switches, mixed-type varyings, atomics, memory barriers,
-coverage masks and clip distances. Two additional synthetic cases in that
-total exercise ordinary reads, sampling, gathering and comparison on the
-same depth texture. This target runs without a Unity
+coverage masks and clip distances. Of the 58 checks, 48 use the pinned
+test shaders and ten add synthetic fragment programs. Two read and compare
+the same depth texture, six check shared switch labels and conservative
+depth outputs, and two check mip bias across a split quad.
+This target runs without a Unity
 installation, Wine, FXC, Vulkan or Proton.
 It uses the Rust translator alone. See the [independent comparison](RESULTS.md#valve-proton-and-vkd3d-proton)
 for the separate C++ and SPIR-V experiments.
@@ -321,7 +323,9 @@ binding contract is independent of the Unity player ABI.
 * Bind `bN` at Metal buffer N using the original 16-byte DXBC register rows.
   `constants` reports minimum byte lengths. Use `bindings` for all resources.
   Texture, sampler and buffer indices are separate namespaces. Depth samplers
-  need a compare function supplied by the caller.
+  need a compare function supplied by the caller. A view used for both
+  comparison and ordinary reads requires a depth texture. The compiler
+  resolves all reads after seeing every use of that view.
 * For structured views, `strides` maps each D3D register to bytes per record.
   Buffer slots 14 through 28 hold the views. When `sizes` appears in the
   binding map, bind 29 unsigned 32-bit view lengths at buffer 29. Index the
@@ -333,9 +337,13 @@ binding contract is independent of the Unity player ABI.
 * For a partially assigned graphics temporary in a draw-wide conditional
   with no default, the compiler uses zero on the unspecified path. Unused
   vertex varyings can similarly retain their zero initializer. Position,
-  layer, depth and fragment outputs still require definite writes.
+  layer, depth and fragment outputs still require definite writes. A
+  conservative depth signature must match the declared and written depth
+  register, including the direction of the bound.
 * In divergent fragment flow, the compiler can move immutable coordinate
   dependencies before a branch and pass explicit gradients to the sample.
+  For a biased sample it can move the entire immutable read before the
+  branch if all inputs, including the bias and slice, are available there.
   It can also evaluate derivatives of stage inputs before an early return.
   A read-only terminal branch can instead run across a quad. In a masked
   loop each lane retains its own exit state. Unsupported control flow still
