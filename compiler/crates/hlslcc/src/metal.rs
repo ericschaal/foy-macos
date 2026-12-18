@@ -7,10 +7,12 @@ mod lookup;
 mod loops;
 mod memory;
 mod moves;
+mod numbering;
 mod plan;
 mod resources;
 
 use ir::{Block, Definitions, Expression, Live};
+use numbering::{Available, Mark};
 use resources::{Access, Buffer, Dimension, Storage, Texture};
 use std::rc::Rc;
 
@@ -51,6 +53,7 @@ struct Table {
 }
 
 struct Branch {
+    mark: Mark,
     start: u32,
     first_merge: u32,
     outer: Block,
@@ -93,12 +96,11 @@ struct Emitter {
     prologue: String,
     body: Block,
     live: Live,
-    available: BTreeMap<Rc<ValueKey>, (u32, Type)>,
+    available: Available,
     definitions: Definitions,
     promote: BTreeMap<u32, usize>,
     tables: BTreeMap<u32, Table>,
     immediate: Vec<[u32; 4]>,
-    indexed: HashMap<(char, u32, u32, Lane), Base>,
     loads: u32,
 }
 
@@ -222,7 +224,7 @@ impl Emitter {
                         };
                         let lane = self.source(address, &[0])?.lanes[0];
                         let key = (prefix, *slot, offset, lane);
-                        if let Some(&known) = self.indexed.get(&key) {
+                        if let Some(&known) = self.available.row(&key) {
                             known
                         } else {
                             let base = Base::Named(self.loads, Symbol::BufferRow);
@@ -233,7 +235,7 @@ impl Emitter {
                             }
                             let vector = ty.vector(4);
                             self.line(format_args!("const {vector} {base} = {index} < {size}u ? {prefix}{slot}[{index}] : {vector}(0);"))?;
-                            self.indexed.insert(key, base);
+                            self.available.remember(key, base);
                             base
                         }
                     }
@@ -721,59 +723,6 @@ impl Emitter {
             lanes,
             args.into_boxed_slice(),
             early_derivative,
-        )
-    }
-
-    fn number(
-        &mut self,
-        id: u32,
-        inst: &Instruction,
-        dst: &Operand,
-        lanes: &[u8],
-        args: Box<[Source]>,
-        early_derivative: bool,
-    ) -> Result<()> {
-        let opcode = inst.opcode;
-        let width = lanes.len();
-        let key = ValueKey {
-            opcode: opcode.to_u32(),
-            saturate: inst.saturate,
-            width: width as u8,
-            args,
-        };
-        let uniform = key
-            .args
-            .iter()
-            .all(|s| s.values().iter().all(Lane::uniform));
-        let (id, ty) = match self.available.entry(Rc::new(key)) {
-            Entry::Occupied(entry) => *entry.get(),
-            Entry::Vacant(entry) => {
-                let ty = arithmetic(opcode, &entry.key().args, width, None)?;
-                let ty = if inst.saturate { Float } else { ty };
-                let rhs = Expression::Arithmetic {
-                    key: entry.key().clone(),
-                    in_loop: !self.loops.is_empty(),
-                };
-                entry.insert((id, ty));
-                if early_derivative {
-                    let mut line = Block::default();
-                    line.define(4, id, ty, width, rhs);
-                    line.render(&mut self.prologue)?;
-                } else {
-                    self.define(id, ty, width, rhs);
-                }
-                (id, ty)
-            }
-        };
-        self.result(
-            dst,
-            lanes,
-            Base::Result {
-                id,
-                uniform,
-                width: width as u8,
-            },
-            ty,
         )
     }
 

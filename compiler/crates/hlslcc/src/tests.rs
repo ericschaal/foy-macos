@@ -647,6 +647,18 @@ fn structured_reads_share_a_checked_record_only_in_scope() -> Result<()> {
     assert!(same.contains("sizes[14] / 12u") && same.contains("array<uint, 3>{}"));
     let branch = [&[0x0304001f, 0x4001, 1][..], &pair, &[0x01000015], &pair].concat();
     assert_eq!(emit(&branch)?.msl.matches("t0[tid.x]").count(), 2);
+    let dominating = [&pair[..], &branch].concat();
+    assert_eq!(emit(&dominating)?.msl.matches("t0[tid.x]").count(), 1);
+    let sibling = [
+        &branch[..3],
+        &pair,
+        &[0x01000012],
+        &pair,
+        &[0x01000015],
+        &pair,
+    ]
+    .concat();
+    assert_eq!(emit(&sibling)?.msl.matches("t0[tid.x]").count(), 3);
     assert!(emit(&[load(0), load(12)].concat()).is_err());
     Ok(())
 }
@@ -1053,8 +1065,36 @@ fn reuses_pure_expressions_only_in_scope() -> Result<()> {
         .concat(),
     );
     let result = translate(&code)?;
-    assert_eq!(result.msl.matches("tid.x & 3u").count(), 2);
+    assert_eq!(result.msl.matches("tid.x & 3u").count(), 1);
     assert_eq!(result.msl.matches("u3.write(").count(), 3);
+    // A definition in one arm is unavailable in the sibling and after the join.
+    let code = shader(
+        &[
+            DECL,
+            &begin,
+            &mask,
+            &store,
+            &[0x01000012],
+            &mask,
+            &store,
+            &end,
+            &mask,
+            &store,
+        ]
+        .concat(),
+    );
+    assert_eq!(translate(&code)?.msl.matches("tid.x & 3u").count(), 3);
+    let enter = [0x01000030];
+    let exit = [0x01000002, 0x01000016];
+    let code = shader(&[DECL, &enter, &mask, &store, &exit, &mask, &store].concat());
+    assert_eq!(translate(&code)?.msl.matches("tid.x & 3u").count(), 2);
+    let code = shader(
+        &[
+            DECL, &mask, &store, &enter, &mask, &store, &exit, &mask, &store,
+        ]
+        .concat(),
+    );
+    assert_eq!(translate(&code)?.msl.matches("tid.x & 3u").count(), 1);
     Ok(())
 }
 

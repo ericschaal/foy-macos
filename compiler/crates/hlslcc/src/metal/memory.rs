@@ -447,7 +447,7 @@ impl Emitter {
             let row = if self.reads_records(&key, buf) {
                 let register = index(resource, Reg::Resource)?;
                 let address = ('t', register, 0, input.values()[0]);
-                let row = if let Some(&known) = self.indexed.get(&address) {
+                let row = if let Some(&known) = self.available.row(&address) {
                     known
                 } else {
                     let row = Base::Named(id, Symbol::Record);
@@ -460,7 +460,7 @@ impl Emitter {
                             buffer: buf,
                         },
                     );
-                    self.indexed.insert(address, row);
+                    self.available.remember(address, row);
                     row
                 };
                 Some(row)

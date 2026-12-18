@@ -79,6 +79,7 @@ impl Emitter {
                 }
                 self.branches.push(Branch {
                     start: id,
+                    mark: self.available.mark(),
                     first_merge: self.merges,
                     outer: std::mem::take(&mut self.body),
                     condition,
@@ -101,8 +102,7 @@ impl Emitter {
                     self.temps[r][c] = old;
                 }
                 branch.then_arm = Some((std::mem::take(&mut self.body), values));
-                self.available.clear();
-                self.indexed.clear();
+                self.available.restore(branch.mark);
                 Ok(())
             }
 
@@ -112,9 +112,8 @@ impl Emitter {
 
     pub(super) fn merge(&mut self, join: &crate::liveness::Join) -> Result<()> {
         self.guarded.clear();
-        self.available.clear();
-        self.indexed.clear();
         let branch = self.branches.pop().context("unexpected endif")?;
+        self.available.restore(branch.mark);
         self.interface.merge_writes(
             &branch.written,
             self.stage == Stage::Vertex && branch.uniform,

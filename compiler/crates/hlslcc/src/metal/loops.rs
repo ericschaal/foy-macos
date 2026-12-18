@@ -16,6 +16,7 @@ struct Header {
 }
 
 pub(super) struct Loop {
+    mark: Mark,
     pub(super) depth: usize,
     pub(super) needs_uniform_flow: bool,
     pub(super) active: Option<String>,
@@ -251,6 +252,7 @@ impl Emitter {
             }
         }
         self.loops.push(Loop {
+            mark: self.available.mark(),
             depth: self.branches.len(),
             needs_uniform_flow,
             active,
@@ -393,8 +395,7 @@ impl Emitter {
         } else {
             // An earlier exit can bypass writes within the loop.
             self.interface.written = scope.written;
-            self.available.clear();
-            self.indexed.clear();
+            self.available.restore(scope.mark);
             if let Some(name) = &scope.active {
                 if scope.guarded && scope.needs_uniform_flow {
                     // Peel one step. Subsequent steps already vote at the
