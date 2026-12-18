@@ -34,6 +34,21 @@ impl Source {
         &self.lanes[..self.size as usize]
     }
 
+    // SM5 shift counts and bit-field immediates use only their low five bits.
+    fn immediate_count(&self) -> Option<u32> {
+        let Lane::Literal(n) = self.lanes[0] else {
+            return None;
+        };
+        if self.abs || self.negate {
+            return None;
+        }
+        let count = n & 31;
+        self.values()
+            .iter()
+            .all(|v| matches!(v, Lane::Literal(m) if m & 31 == count))
+            .then_some(count)
+    }
+
     // SM5 signed integer arithmetic wraps, including negation of INT_MIN.
     fn integer(&self) -> Result<impl std::fmt::Display> {
         ensure!(!self.abs, "unsupported integer absolute value");
@@ -74,6 +89,13 @@ impl Source {
             }
         }))
     }
+}
+
+// Metal takes one count and offset for the entire vector. Bound the field
+// explicitly when DXBC requests a range extending past the high bit.
+fn bit_field(n: &Source, off: &Source) -> Option<(u32, u32)> {
+    let off = off.immediate_count()?;
+    Some((off, n.immediate_count()?.min(32 - off)))
 }
 
 pub fn comparison(opcode: Opcode, a: &Source, b: &Source) -> Result<impl Display> {
@@ -154,10 +176,6 @@ pub fn arithmetic(
             Uint,
             format_args!("{} * {} + {}", a.integer()?, b.integer()?, c.integer()?),
         ),
-        (Ishr, [a, b]) => emit(
-            Int,
-            format_args!("{} >> ({} & 31u)", read(a, Int)?, read(b, Uint)?),
-        ),
         (Bfrev, [a]) => emit(Uint, format_args!("reverse_bits({})", read(a, Uint)?)),
         (Countbits, [a]) => emit(Uint, format_args!("popcount({})", read(a, Uint)?)),
         (FirstbitHi | FirstbitLo | FirstbitShi, [a]) => {
@@ -181,22 +199,39 @@ pub fn arithmetic(
             ),
         ),
         (Bfi, [n, off, insert, base]) => {
+            let insert = read(insert, Uint)?;
+            let base = read(base, Uint)?;
+            if let Some((offset, count)) = bit_field(n, off) {
+                if count == 0 {
+                    return emit(Uint, format_args!("{base}"));
+                }
+                return emit(
+                    Uint,
+                    format_args!("insert_bits({base}, {insert}, {offset}u, {count}u)"),
+                );
+            }
             let n = read(n, Uint)?;
             let off = read(off, Uint)?;
             let mask = format!("((({uint}(1u) << ({n} & 31u)) - 1u) << ({off} & 31u))");
             emit(
                 Uint,
-                format_args!(
-                    "(({} << ({off} & 31u)) & {mask}) | ({} & ~{mask})",
-                    read(insert, Uint)?,
-                    read(base, Uint)?
-                ),
+                format_args!("(({insert} << ({off} & 31u)) & {mask}) | ({base} & ~{mask})"),
             )
         }
         (Ubfe | Ibfe, [n, off, src]) => {
+            let bits = read(src, Uint)?;
+            if let Some((offset, count)) = bit_field(n, off) {
+                if count == 0 {
+                    return emit(Uint, format_args!("{uint}(0u)"));
+                }
+                let ty = if opcode == Ibfe { Int } else { Uint };
+                return emit(
+                    ty,
+                    format_args!("extract_bits({}, {offset}u, {count}u)", read(src, ty)?),
+                );
+            }
             let n = read(n, Uint)?;
             let off = read(off, Uint)?;
-            let bits = read(src, Uint)?;
             let field = format!("(({bits} >> ({off} & 31u)) & (({uint}(1u) << ({n} & 31u)) - 1u))");
             if opcode == Ibfe {
                 // Sign-extend at the last available bit. A zero width yields zero.
@@ -299,12 +334,15 @@ pub fn arithmetic(
             Uint,
             format_args!("0u - {uint}({})", comparison(opcode, a, b)?),
         ),
-        (Ishl | Ushr, [a, b]) => {
+        (Ishl | Ishr | Ushr, [a, b]) => {
             let op = if opcode == Ishl { "<<" } else { ">>" };
-            emit(
-                Uint,
-                format_args!("{} {op} ({} & 31u)", read(a, Uint)?, read(b, Uint)?),
-            )
+            let ty = if opcode == Ishr { Int } else { Uint };
+            let value = read(a, ty)?;
+            if let Some(n) = b.immediate_count() {
+                emit(ty, format_args!("{value} {op} {n}u"))
+            } else {
+                emit(ty, format_args!("{value} {op} ({} & 31u)", read(b, Uint)?))
+            }
         }
         (op, [a, b]) => {
             let (ty, operator) = match op {

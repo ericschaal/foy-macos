@@ -265,6 +265,28 @@ fn first_loop_vote_must_dominate_every_implicit_sample() -> Result<()> {
 }
 
 #[test]
+fn bit_fields_mask_counts_and_stop_at_the_last_bit() -> Result<()> {
+    let store = [0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 0];
+    let emit = |code: &[u32]| translate(&shader(&[DECL, code, &store].concat())).map(|s| s.msl);
+    let mut field = [
+        0x0a00008c, 0x100012, 0, 0x4001, 38, 0x4001, 62, 0x2001a, 0x4001, 3,
+    ];
+    assert!(emit(&field)?.contains("insert_bits(3u, tid.y, 30u, 2u)"));
+    field[0] = 0x0800008a;
+    assert!(emit(&field[..8])?.contains("extract_bits(tid.y, 30u, 2u)"));
+    field[0] = 0x0800008b;
+    assert!(emit(&field[..8])?.contains("extract_bits(as_type<int>(tid.y), 30u, 2u)"));
+    field[4] = 32;
+    assert!(!emit(&field[..8])?.contains("extract_bits("));
+    let mut shift = [0x06000055, 0x100012, 0, 0x2001a, 0x4001, 63];
+    assert!(emit(&shift)?.contains("tid.y >> 31u"));
+    shift[4] = 0x2000a;
+    shift[0] = 0x05000055;
+    assert!(emit(&shift[..5])?.contains("tid.y >> (tid.x & 31u)"));
+    Ok(())
+}
+
+#[test]
 fn sincos_shares_range_reduction_only_for_matching_lanes() -> Result<()> {
     let mut decl = DECL.to_vec();
     decl[DECL.len() - 1] = 2; // dcl_temps 2
