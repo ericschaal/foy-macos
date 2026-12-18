@@ -40,7 +40,7 @@ impl Emitter {
             && self.grid == 7
             && self.group == 0
             && !self.group_index
-            && self.textures.values().all(|t| t.kind == "texture3d")
+            && self.textures.values().all(|t| t.kind == Dimension::D3)
         {
             // This permutation is its own inverse. Only X and Z can leave the grid.
             params.push("uint3 grid [[threads_per_grid]]".into());
@@ -54,10 +54,7 @@ impl Emitter {
         if self.threads == Some([8, 8, 1])
             && self.grid & 3 == 3
             && self.branches_on_low_bit
-            && self
-                .textures
-                .values()
-                .all(|t| matches!(t.kind, "texture2d" | "texture2d_array"))
+            && self.textures.values().all(|t| t.kind.planar())
         {
             // Metal linearizes a full 8x8 group as x + 8*y. Update both views of the ID.
             params.push("uint3 groupSize [[threads_per_threadgroup]]".into());

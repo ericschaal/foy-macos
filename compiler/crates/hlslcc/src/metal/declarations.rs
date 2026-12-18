@@ -261,13 +261,13 @@ impl Emitter {
                 if let Kind::DclResource { sample_count, .. } = &inst.kind {
                     ensure!(
                         *sample_count == 0
-                            || (texture.multisampled() && matches!(sample_count, 1 | 2 | 4 | 8)),
+                            || (texture.kind.multisampled()
+                                && matches!(sample_count, 1 | 2 | 4 | 8)),
                         "invalid sample count"
                     );
                 }
                 ensure!(
-                    reg == Reg::Resource
-                        || (!texture.kind.starts_with("texturecube") && !texture.multisampled()),
+                    reg == Reg::Resource || (!texture.kind.cube() && !texture.kind.multisampled()),
                     "invalid UAV texture"
                 );
                 ensure!(
@@ -341,23 +341,7 @@ impl Emitter {
         let mut slot = 0;
         for prefix in ['u', 't'] {
             for (name, tex) in self.textures.iter().filter(|(k, _)| k.starts_with(prefix)) {
-                let (kind, access) = match tex.access {
-                    Some(Access::Compare) => {
-                        let depth = match tex.kind {
-                            "texture2d" => "depth2d",
-                            "texture2d_array" => "depth2d_array",
-                            "texturecube" => "depthcube",
-                            "texturecube_array" => "depthcube_array",
-                            _ => bail!("invalid comparison texture"),
-                        };
-                        (depth, "sample")
-                    }
-                    Some(Access::ReadWrite) => (tex.kind, "read_write"),
-                    Some(Access::Sample) => (tex.kind, "sample"),
-                    None if prefix == 'u' => (tex.kind, "write"),
-                    None if tex.kind.starts_with("texturecube") => (tex.kind, "sample"),
-                    _ => (tex.kind, "read"),
-                };
+                let (kind, access) = tex.declaration(prefix == 'u')?;
                 ensure!(slot < 128, "texture limit exceeded");
                 bindings.insert(name.clone(), slot);
                 params.push(format!(

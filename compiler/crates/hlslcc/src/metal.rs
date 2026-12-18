@@ -8,8 +8,10 @@ mod loops;
 mod memory;
 mod moves;
 mod plan;
+mod resources;
 
 use ir::{Block, Definitions, Expression, Live};
+use resources::{Access, Buffer, Dimension, Storage, Texture};
 use std::rc::Rc;
 
 use crate::{
@@ -32,149 +34,6 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry},
     fmt::Write,
 };
-
-#[derive(Clone, Copy)]
-struct Texture {
-    kind: &'static str,
-    ty: Type,
-    format: ReturnType,
-    access: Option<Access>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Access {
-    Read,
-    ReadWrite,
-    Sample,
-    Compare,
-}
-
-impl Texture {
-    fn new(dimension: &'static str, types: &[ReturnType; 4]) -> Result<Self> {
-        let kind = match dimension {
-            "buffer" => "texture_buffer",
-            "texture2d" | "texture3d" | "texturecube" => dimension,
-            "texture2darray" => "texture2d_array",
-            "texturecubearray" => "texturecube_array",
-            "texture2dms" => "texture2d_ms",
-            "texture2dmsarray" => "texture2d_ms_array",
-            _ => bail!("unsupported texture dimension {dimension}"),
-        };
-        ensure!(
-            types.iter().all(|&t| t == types[0]),
-            "mixed texture return types"
-        );
-        let ty = match types[0] {
-            ReturnType::Float | ReturnType::Unorm | ReturnType::Snorm => Float,
-            ReturnType::Uint => Uint,
-            ReturnType::Sint => Type::Int,
-            _ => bail!("unsupported texture type"),
-        };
-        Ok(Self {
-            kind,
-            ty,
-            format: types[0],
-            access: None,
-        })
-    }
-
-    fn use_as(&mut self, access: Access) -> Result<Self> {
-        ensure!(
-            !self.multisampled() || access == Access::Read,
-            "invalid MSAA access"
-        );
-        self.access = Some(match (self.access, access) {
-            (None, mode) => mode,
-            (Some(old), mode) if old == mode => mode,
-            (Some(Access::Read), Access::Sample) | (Some(Access::Sample), Access::Read) => {
-                Access::Sample
-            }
-            _ => bail!("incompatible texture access modes"),
-        });
-        Ok(*self)
-    }
-
-    fn multisampled(self) -> bool {
-        matches!(self.kind, "texture2d_ms" | "texture2d_ms_array")
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Storage {
-    Device(u32),
-    Threadgroup(u32),
-}
-
-#[derive(Clone, Copy)]
-struct Buffer {
-    storage: Storage,
-    stride: u32,
-    atomic: bool,
-}
-impl Buffer {
-    fn record_type(self) -> String {
-        format!("array<uint, {}>", self.stride / 4)
-    }
-
-    fn bytes(self) -> String {
-        match self.storage {
-            Storage::Device(slot) => format!("sizes[{slot}]"),
-            Storage::Threadgroup(bytes) => format!("{bytes}u"),
-        }
-    }
-
-    fn read(self, addr: String) -> String {
-        if self.atomic {
-            format!("atomic_load_explicit(&{addr}, memory_order_relaxed)")
-        } else {
-            addr
-        }
-    }
-
-    fn write(self, addr: &str, value: &str) -> String {
-        if self.atomic {
-            format!("atomic_store_explicit(&{addr}, {value}, memory_order_relaxed);")
-        } else {
-            format!("{addr} = {value};")
-        }
-    }
-
-    fn element_count(self) -> String {
-        if self.stride == 0 {
-            self.bytes()
-        } else {
-            format!("{} / {}u", self.bytes(), self.stride)
-        }
-    }
-
-    fn word_offset(self, offset: &Operand) -> Result<u32> {
-        plain(offset)?;
-        let [bytes] = offset.immediate_values.as_slice() else {
-            bail!("dynamic structured offset")
-        };
-        ensure!(
-            offset.reg_type == Reg::Immediate32 && bytes % 4 == 0 && *bytes < self.stride,
-            "invalid structured offset"
-        );
-        Ok(bytes / 4)
-    }
-
-    fn dynamic_address(self, record: &str, offset: &str, count: u32) -> Result<(String, String)> {
-        let stride = self.stride;
-        let limit = stride
-            .checked_sub(4 * count)
-            .context("store crosses record")?
-            + 4;
-        // Check before adding the offset so a wrap cannot address another record.
-        Ok((
-            format!(
-                "{record} < {} && {offset} < {limit}u && ({offset} & 3u) == 0u",
-                self.element_count()
-            ),
-            format!("{record} * {}u + {offset} / 4u", stride / 4),
-        ))
-    }
-}
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct ValueKey {

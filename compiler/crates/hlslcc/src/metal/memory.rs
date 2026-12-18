@@ -1,6 +1,14 @@
 //! Guard texture reads and structured views before issuing memory operations.
 use super::*;
-use crate::values::channel;
+mod sample;
+
+#[derive(Clone, Copy)]
+struct TextureResult<'a> {
+    id: u32,
+    dst: &'a Operand,
+    lanes: &'a [u8],
+    status: Option<&'a Operand>,
+}
 
 fn view(resource: &Operand) -> Result<String> {
     plain(resource)?;
@@ -31,41 +39,6 @@ pub(super) fn atomic_target(op: Op) -> Option<usize> {
 }
 
 impl Emitter {
-    // Hoist the coordinates' immutable dependencies, including bounds-checked
-    // SRV reads and explicit-LOD samples. Leave the actual sample in its branch.
-    fn gradients(&mut self, id: u32, coords: &Operand, uv: &mut String, dim: usize) -> Result<()> {
-        let depth = self
-            .branches
-            .iter()
-            .position(|b| !b.uniform)
-            .context("no uniform dominator")?;
-        let start = self.branches[depth].start;
-        let mut work = self.source(coords, &[0, 1, 2][..dim])?.values().to_vec();
-        while let Some(lane) = work.pop() {
-            let Lane::Value { base, .. } = lane else {
-                continue;
-            };
-            match base {
-                Base::Input(..) | Base::Constant(..) | Base::Builtin(_) => (),
-                Base::Merge(n) if n < self.branches[depth].first_merge => (),
-                Base::Head { id, .. } if id < self.branches[depth].first_merge => (),
-                Base::Result { id, .. } => {
-                    if id < start || self.promote.insert(id, depth).is_some() {
-                        continue;
-                    }
-                    self.definitions.extend_inputs(id, &mut work)?;
-                }
-                _ => bail!("gradient depends on unproven value"),
-            }
-        }
-        self.branches[depth].outer.text(
-            4 * (1 + depth + self.loops.len()),
-            format_args!("const float{dim} dx{id} = dfdx({uv}), dy{id} = dfdy({uv});"),
-        );
-        write!(uv, ", gradient{dim}d(dx{id}, dy{id})")?;
-        Ok(())
-    }
-
     // SM5 indexable operations can repeat the dimension, stride and four
     // return types. Reject disagreement with the actual declaration.
     fn check_resource(&self, inst: &Instruction, src: &[Operand]) -> Result<()> {
@@ -91,18 +64,7 @@ impl Emitter {
                 .textures
                 .get(&key)
                 .context("undeclared extended resource")?;
-            let dim = match tex.kind {
-                "texture_buffer" => 1,
-                "texture2d" => 3,
-                "texture2d_ms" => 4,
-                "texture3d" => 5,
-                "texturecube" => 6,
-                "texture2d_array" => 8,
-                "texture2d_ms_array" => 9,
-                "texturecube_array" => 10,
-                _ => bail!("invalid resource dimension"),
-            };
-            (dim, tex.format.to_u32() * 0x1111)
+            (tex.kind as u32, tex.format.to_u32() * 0x1111)
         };
         ensure!(
             inst.resource_dim
@@ -115,12 +77,17 @@ impl Emitter {
         Ok(())
     }
 
-    fn coordinates(&mut self, op: &Operand, kind: &str, offset: Option<[i8; 3]>) -> Result<String> {
-        if kind == "texture_buffer" {
+    fn coordinates(
+        &mut self,
+        op: &Operand,
+        kind: Dimension,
+        offset: Option<[i8; 3]>,
+    ) -> Result<String> {
+        if kind == Dimension::Buffer {
             ensure!(offset.is_none(), "offset on typed buffer");
             return self.read(op, &[0], Uint);
         }
-        if kind == "texture3d" {
+        if kind == Dimension::D3 {
             let xyz = self.read(op, &[0, 1, 2], Uint)?;
             return Ok(match offset {
                 Some([x, y, z]) => format!("({xyz} + uint3(int3({x}, {y}, {z})))"),
@@ -133,8 +100,8 @@ impl Emitter {
             xy = format!("({xy} + uint2(int2({x}, {y})))");
         }
         match kind {
-            "texture2d" | "texture2d_ms" => Ok(xy),
-            "texture2d_array" | "texture2d_ms_array" => {
+            Dimension::D2 | Dimension::D2Ms => Ok(xy),
+            Dimension::D2Array | Dimension::D2MsArray => {
                 Ok(format!("{xy}, {}", self.read(op, &[2], Uint)?))
             }
             _ => bail!("invalid texture coordinates"),
@@ -143,12 +110,11 @@ impl Emitter {
 
     fn texture_result(
         &mut self,
-        dst: &Operand,
-        lanes: &[u8],
+        result: TextureResult<'_>,
         resource: &Operand,
-        id: u32,
         ty: Type,
     ) -> Result<()> {
+        let TextureResult { id, dst, lanes, .. } = result;
         let mut values = [Lane::Literal(0); 4];
         for (value, &lane) in values.iter_mut().zip(lanes) {
             *value = Lane::Value {
@@ -168,13 +134,13 @@ impl Emitter {
     // of the returned color, including for a mapped black texel.
     fn texture_access(
         &mut self,
-        id: u32,
-        status: Option<&Operand>,
+        result: TextureResult<'_>,
         tex: &str,
         method: &str,
         args: &str,
     ) -> Result<String> {
-        let Some(flag) = status else {
+        let id = result.id;
+        let Some(flag) = result.status else {
             return Ok(format!("{tex}.{method}({args})"));
         };
         let Select::Mask(mask @ (1 | 2 | 4 | 8)) = flag.components else {
@@ -386,8 +352,12 @@ impl Emitter {
         } else {
             (inst.opcode, None, src)
         };
-        let width = lanes.len();
-        let name = format!("v{id}");
+        let result = TextureResult {
+            id,
+            dst,
+            lanes,
+            status,
+        };
         self.check_resource(inst, src)?;
         if inst.tex_offsets.is_some() {
             ensure!(
@@ -407,6 +377,14 @@ impl Emitter {
                 "unexpected texture offset"
             );
         }
+        if matches!(
+            opcode,
+            Sample | SampleL | SampleB | SampleD | SampleC | SampleCLz | Gather4 | Gather4C
+        ) {
+            return self.sample(result, opcode, inst.tex_offsets, src);
+        }
+        let width = lanes.len();
+        let name = format!("v{id}");
         if let (BufInfo, [resource]) = (opcode, src) {
             let key = view(resource)?;
             let count = if let Some(buf) = self.buffers.get(&key) {
@@ -415,7 +393,7 @@ impl Emitter {
                 ensure!(
                     self.textures
                         .get(&key)
-                        .is_some_and(|tex| tex.kind == "texture_buffer"),
+                        .is_some_and(|tex| tex.kind == Dimension::Buffer),
                     "expected a buffer"
                 );
                 format!("{key}.get_width()")
@@ -423,7 +401,7 @@ impl Emitter {
             self.line(format_args!(
                 "const uint4 {name} = uint4({count}, 0u, 0u, 0u);"
             ))?;
-            return self.texture_result(dst, lanes, resource, id, Uint);
+            return self.texture_result(result, resource, Uint);
         }
         if let (LdRaw, [address, resource]) = (opcode, src) {
             let key = view(resource)?;
@@ -521,198 +499,6 @@ impl Emitter {
                 Uint,
             );
         }
-        if matches!(
-            opcode,
-            Sample | SampleL | SampleB | SampleD | SampleC | SampleCLz | Gather4 | Gather4C
-        ) {
-            let [coords, resource, sampler, tail @ ..] = src else {
-                bail!("missing sampling operand")
-            };
-            // A read-only texture sample using a direct interpolant can execute
-            // before a divergent branch, where the whole quad has valid gradients.
-            let divergent = opcode == Sample
-                && status.is_none()
-                && self.stage == Stage::Fragment
-                && !self.divergent_return
-                && self.loops.iter().all(|scope| scope.active.is_some())
-                && !self.derivatives_allowed();
-            let hoist = divergent && coords.reg_type == Reg::Input;
-            ensure!(
-                matches!(opcode, SampleL | SampleD | SampleCLz | Gather4 | Gather4C)
-                    || self.derivatives_allowed()
-                    || divergent,
-                "implicit derivatives require uniform fragment flow"
-            );
-            plain(resource)?;
-            plain(sampler)?;
-            let slot = index(sampler, Reg::Sampler)?;
-            let tex = format!("t{}", index(resource, Reg::Resource)?);
-            let compare = matches!(opcode, SampleC | SampleCLz | Gather4C);
-            let access = if compare {
-                Access::Compare
-            } else {
-                Access::Sample
-            };
-            let texture = self
-                .textures
-                .get_mut(&tex)
-                .context("undeclared texture")?
-                .use_as(access)?;
-            ensure!(
-                status.is_none() || texture.kind == "texture2d",
-                "expected sparse 2D texture"
-            );
-            ensure!(
-                self.samplers.get(&slot) == Some(&compare)
-                    && texture.ty == Float
-                    && texture.kind != "texture_buffer",
-                "expected compatible float texture and sampler"
-            );
-            let mut uv = match texture.kind {
-                "texture2d" => self.read(coords, &[0, 1], Float)?,
-                "texture2d_array" | "texturecube_array" => {
-                    let dims = if texture.kind == "texture2d_array" {
-                        2
-                    } else {
-                        3
-                    };
-                    let xy = self.read(coords, &[0, 1, 2][..dims], Float)?;
-                    let layer = self.read(coords, &[dims as u8], Float)?;
-                    format!(
-                        "{xy}, uint(clamp(rint({layer}), 0.0f, float({tex}.get_array_size() - 1u)))"
-                    )
-                }
-                _ => self.read(coords, &[0, 1, 2], Float)?,
-            };
-            // FXC can pad sparse samples with one unused zero-component word.
-            let tail = match (opcode, tail) {
-                (Sample | SampleB | SampleL | SampleD, [args @ .., pad])
-                    if status.is_some()
-                        && pad.components == Select::ZeroComponent
-                        && matches!(pad.reg_type, Reg::Temp | Reg::Output)
-                        && pad.indices.is_empty()
-                        && !pad.abs
-                        && !pad.negate =>
-                {
-                    args
-                }
-                _ => tail,
-            };
-            let (tail, clamp) = if status.is_some() && matches!(opcode, Sample | SampleB | SampleD)
-            {
-                let (lod, rest) = tail.split_last().context("missing LOD clamp")?;
-                (rest, Some(self.read(lod, &[0], Float)?))
-            } else {
-                (tail, None)
-            };
-            match (opcode, tail) {
-                (Sample, []) if divergent && !hoist => {
-                    let dim = match texture.kind {
-                        "texture2d" => 2,
-                        "texture3d" => 3,
-                        _ => bail!("unsupported texture for gradient motion"),
-                    };
-                    self.gradients(id, coords, &mut uv, dim)?;
-                }
-                (Sample | Gather4, []) => (),
-                (SampleL, [lod]) => {
-                    let level = self.source(lod, &[0])?;
-                    write!(uv, ", level({})", level.render(Float)?)?;
-                    if status.is_none()
-                        && self.stage == Stage::Fragment
-                        && !self.derivatives_allowed()
-                    {
-                        let dims = match texture.kind {
-                            "texture2d" => 2,
-                            "texturecube_array" => 4,
-                            _ => 3,
-                        };
-                        let mut inputs = self
-                            .source(coords, &[0, 1, 2, 3][..dims])?
-                            .values()
-                            .to_vec();
-                        inputs.extend(level.values());
-                        self.definitions.immutable_read(id, inputs);
-                    }
-                }
-                (SampleB, [bias]) => write!(uv, ", bias({})", self.read(bias, &[0], Float)?)?,
-                (SampleD, [x, y]) => {
-                    ensure!(
-                        matches!(texture.kind, "texture2d" | "texture2d_array"),
-                        "expected 2D gradients"
-                    );
-                    write!(
-                        uv,
-                        ", gradient2d({}, {})",
-                        self.read(x, &[0, 1], Float)?,
-                        self.read(y, &[0, 1], Float)?
-                    )?;
-                }
-                (SampleC | SampleCLz | Gather4C, [reference]) => {
-                    let reference = self.read(reference, &[0], Float)?;
-                    write!(uv, ", {reference}")?;
-                    if opcode == SampleCLz {
-                        uv.push_str(", level(0.0f)");
-                    }
-                    if let Some([x, y, z]) = inst.tex_offsets {
-                        ensure!(
-                            z == 0 && !texture.kind.starts_with("texturecube"),
-                            "invalid compare offset"
-                        );
-                        write!(uv, ", int2({x}, {y})")?;
-                    }
-                    let method = if opcode == Gather4C {
-                        ensure!(
-                            sampler.components == Select::Scalar(0),
-                            "expected depth gather"
-                        );
-                        "gather_compare"
-                    } else {
-                        "sample_compare"
-                    };
-                    self.line(format_args!(
-                        "const float4 {name} = float4({tex}.{method}(s{slot}, {uv}));"
-                    ))?;
-                    return self.texture_result(dst, lanes, resource, id, Float);
-                }
-                _ => bail!("invalid sampling operands"),
-            }
-            if opcode == Gather4 {
-                ensure!(
-                    matches!(texture.kind, "texture2d" | "texture2d_array"),
-                    "expected 2D gather"
-                );
-                let Select::Scalar(i) = sampler.components else {
-                    bail!("missing gather channel")
-                };
-                let [x, y, z] = inst.tex_offsets.unwrap_or_default();
-                ensure!(z == 0, "invalid gather offset");
-                let args = format!("s{slot}, {uv}, int2({x}, {y}), component::{}", channel(i));
-                let gather = self.texture_access(id, status, &tex, "gather", &args)?;
-                self.line(format_args!("const float4 {name} = {gather};"))?;
-            } else {
-                if let Some(min) = clamp {
-                    write!(uv, ", min_lod_clamp({min})")?;
-                }
-                if let Some([x, y, z]) = inst.tex_offsets {
-                    ensure!(
-                        z == 0 && matches!(texture.kind, "texture2d" | "texture2d_array"),
-                        "invalid sample offset"
-                    );
-                    write!(uv, ", int2({x}, {y})")?;
-                }
-                let sample =
-                    self.texture_access(id, status, &tex, "sample", &format!("s{slot}, {uv}"))?;
-                let line = format_args!("const float4 {name} = {sample};");
-                if hoist {
-                    let outer = &mut self.branches.first_mut().context("missing branch")?.outer;
-                    outer.text(4, line);
-                } else {
-                    self.definition_line(id, line)?;
-                }
-            }
-            return self.texture_result(dst, lanes, resource, id, Float);
-        }
         if let (SampleInfo, [resource]) = (opcode, src) {
             plain(resource)?;
             let prefix = if resource.reg_type == Reg::Rasterizer {
@@ -724,7 +510,9 @@ impl Emitter {
             } else {
                 let tex = format!("t{}", index(resource, Reg::Resource)?);
                 ensure!(
-                    self.textures.get(&tex).is_some_and(|t| t.multisampled()),
+                    self.textures
+                        .get(&tex)
+                        .is_some_and(|t| t.kind.multisampled()),
                     "expected multisample resource"
                 );
                 format!("{tex}.")
@@ -738,23 +526,23 @@ impl Emitter {
             self.line(format_args!(
                 "const {v} {name} = {v}({prefix}get_num_samples(), 0, 0, 0);"
             ))?;
-            return self.texture_result(dst, lanes, resource, id, ty);
+            return self.texture_result(result, resource, ty);
         }
         if let (Resinfo, [level, resource]) = (opcode, src) {
             let tex = view(resource)?;
             let texture = *self.textures.get(&tex).context("undeclared texture")?;
-            ensure!(texture.kind != "texture_buffer", "resinfo on buffer");
+            ensure!(texture.kind != Dimension::Buffer, "resinfo on buffer");
             let level = self.read(level, &[0], Uint)?;
-            let (levels, mip) = if texture.multisampled() || resource.reg_type == Reg::Uav {
+            let (levels, mip) = if texture.kind.multisampled() || resource.reg_type == Reg::Uav {
                 ("1u".to_owned(), "")
             } else {
                 (format!("{tex}.get_num_mip_levels()"), level.as_str())
             };
             let z = match texture.kind {
-                "texture2d_array" | "texturecube_array" | "texture2d_ms_array" => {
+                Dimension::D2Array | Dimension::CubeArray | Dimension::D2MsArray => {
                     format!("{tex}.get_array_size()")
                 }
-                "texture3d" => format!("{tex}.get_depth({mip})"),
+                Dimension::D3 => format!("{tex}.get_depth({mip})"),
                 _ => "0u".to_owned(),
             };
             let xyz = format!(
@@ -773,7 +561,7 @@ impl Emitter {
                 dimensions
             };
             self.line(format_args!("const {v} {name} = {rhs};"))?;
-            return self.texture_result(dst, lanes, resource, id, ty);
+            return self.texture_result(result, resource, ty);
         }
         if let (Ld | LdUavTyped | LdMs, [coords, resource, tail @ ..]) = (opcode, src) {
             plain(resource)?;
@@ -791,12 +579,12 @@ impl Emitter {
                 .context("undeclared texture")?
                 .use_as(access)?;
             ensure!(
-                status.is_none() || texture.kind == "texture2d",
+                status.is_none() || texture.kind == Dimension::D2,
                 "expected sparse 2D texture"
             );
             ensure!(
-                !texture.kind.starts_with("texturecube")
-                    && (opcode == LdMs) == texture.multisampled()
+                !texture.kind.cube()
+                    && (opcode == LdMs) == texture.kind.multisampled()
                     && tail.len() == usize::from(opcode == LdMs),
                 "invalid load"
             );
@@ -805,13 +593,13 @@ impl Emitter {
             let mut args = self.coordinates(coords, texture.kind, inst.tex_offsets)?;
             if let [sample] = tail {
                 write!(args, ", {}", self.read(sample, &[0], Uint)?)?;
-            } else if !uav && texture.kind != "texture_buffer" {
+            } else if !uav && texture.kind != Dimension::Buffer {
                 write!(args, ", {}", self.read(coords, &[3], Uint)?)?;
             }
-            let read = self.texture_access(id, status, &tex, "read", &args)?;
+            let read = self.texture_access(result, &tex, "read", &args)?;
             let ty = texture.ty.vector(4);
             self.line(format_args!("const {ty} {name} = {read};"))?;
-            return self.texture_result(dst, lanes, resource, id, texture.ty);
+            return self.texture_result(result, resource, texture.ty);
         }
         bail!("invalid load operands")
     }
