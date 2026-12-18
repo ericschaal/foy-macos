@@ -171,8 +171,8 @@ fn verify(id: &str, data: &Value) -> Result<()> {
     let mut command = Command::new(probe);
     command.arg(test.path());
     verify_instrumented(id, &mut command, true)?;
-    // Shader instrumentation can hide fast-math reassociation in vertex transforms.
-    if data["fastVertexMath"] == true {
+    // Shader instrumentation can change fast-math reassociation in either stage.
+    if data["fastVertexMath"] == true || data["fastFragmentMath"] == true {
         verify_instrumented(id, &mut command, false)?;
     }
     Ok(())

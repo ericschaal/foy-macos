@@ -113,7 +113,8 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     p.vertexFunction = compile(device, test[@"vertex"], graphicsEntry(test[@"vertex"]),
                                NO, [test[@"fastVertexMath"] boolValue], error);
     if (!p.vertexFunction) return NO;
-    p.fragmentFunction = compile(device, test[@"fragment"], graphicsEntry(test[@"fragment"]), NO, NO, error);
+    p.fragmentFunction = compile(device, test[@"fragment"], graphicsEntry(test[@"fragment"]),
+                                 NO, [test[@"fastFragmentMath"] boolValue], error);
     if (!p.fragmentFunction) return NO;
     MTLPixelFormat format = [test[@"uint"] boolValue] ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRGBA32Float;
     NSUInteger channels = [test[@"channels"] unsignedIntValue] ?: 4;

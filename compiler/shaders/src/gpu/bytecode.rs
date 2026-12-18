@@ -119,29 +119,47 @@ fn vertex_mad() -> Vec<u8> {
     ])
 }
 
+fn fragment_mad() -> Vec<u8> {
+    #[rustfmt::skip]
+    let ops = [
+        0x04000059, 0x208e46, 0, 2, 0x03000065, 0x1020f2, 0, 0x02000068, 1,
+        0x0c000032, 0x100012, 0, 0x20800a, 0, 0, 0x20801a, 0, 0, 0x20800a, 0, 1,
+        0x0b000032, 0x1020f2, 0, 0x20802a, 0, 0, 0x20803a, 0, 0, 0x10000a, 0,
+        0x0100003e,
+    ];
+    dxbc::build_dxbc(&[
+        write_signature(*b"ISGN", &[]),
+        write_signature(*b"OSGN", &[field("SV_Target")]),
+        program(0x50, &ops),
+    ])
+}
+
 #[test]
-fn unity_vertex_mad_rounds_once() -> Result<()> {
-    let code = vertex_mad();
-    let unity =
-        hlslcc::translate_unity_graphics(&code, Default::default())?.context("missing vertex")?;
-    assert_eq!(unity.msl.matches("fma(").count(), 2);
-    assert!(!hlslcc::translate(&code)?.msl.contains("fma("));
+fn unity_graphics_mad_rounds_once() -> Result<()> {
+    for code in [vertex_mad(), fragment_mad()] {
+        let unity = hlslcc::translate_unity_graphics(&code, Default::default())?
+            .context("missing stage")?;
+        assert_eq!(unity.msl.matches("fma(").count(), 2, "{:?}", unity.stage);
+        assert!(!hlslcc::translate(&code)?.msl.contains("fma("));
+    }
     Ok(())
 }
 
 // The first MAD rounds -2048.5² to -4196352. Only a fused second MAD
-// recovers the 0.25 depth needed to match a built-in Unity pass.
-fn unity_vertex_depth() -> Result<()> {
-    let shader = hlslcc::translate_unity_graphics(&vertex_mad(), Default::default())?
+// recovers 0.25 in both the depth and color attachments.
+fn unity_graphics_mad() -> Result<()> {
+    let vertex = hlslcc::translate_unity_graphics(&vertex_mad(), Default::default())?
         .context("missing vertex")?;
+    let fragment = hlslcc::translate_unity_graphics(&fragment_mad(), Default::default())?
+        .context("missing fragment")?;
     let cb = [2048.5f32, -2048.5, 2048.5, 2048.5, 0., 0., 0., 0.].map(f32::to_bits);
     for fast in [false, true] {
         verify(
-            &format!("Unity vertex MAD depth fast math={fast}"),
+            &format!("Unity MAD depth and color fast math={fast}"),
             &json!({
-                "vertex":shader.msl, "fastVertexMath":fast, "buffers":[cb],
-                "fragment":WHITE_FRAGMENT,
-                "expected":vec![1f32.to_bits();256], "depth":vec![0.25f32.to_bits();64]
+                "vertex":vertex.msl, "fastVertexMath":fast, "buffers":[cb],
+                "fragment":fragment.msl, "fastFragmentMath":fast, "color":cb,
+                "expected":vec![0.25f32.to_bits();256], "depth":vec![0.25f32.to_bits();64]
             }),
         )?;
     }
@@ -639,7 +657,7 @@ fn structured_buffers() -> Result<()> {
 #[test]
 #[ignore = "requires the vkd3d 1.19 source tree and Metal"]
 fn conformance() -> Result<()> {
-    unity_vertex_depth()?;
+    unity_graphics_mad()?;
     instance_bounds()?;
     structured_buffers()?;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.build/vkd3d-1.19/tests/d3d12.c");

@@ -61,10 +61,10 @@ impl Emitter {
         let key = ValueKey {
             opcode: opcode.to_u32(),
             saturate: inst.saturate,
-            // Unity's built-in vertex transforms use fma. Matching their rounding
-            // keeps depth equal across passes even when Metal enables fast math.
+            // Unity uses fma in both graphics stages. Fast math can otherwise
+            // reassociate a MAD chain and change depth or fragment color.
             fused_mad: opcode == Op::Mad
-                && self.stage == Stage::Vertex
+                && self.stage != Stage::Compute
                 && self.interface.unity.is_some(),
             width: width as u8,
             args,
