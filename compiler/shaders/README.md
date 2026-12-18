@@ -267,12 +267,13 @@ outline still gets its own timing and correctness check. The report also
 shows the 12 workloads left after excluding both foveation kernels, and
 the four ray marching, volume interpolation and wave workloads.
 
-`make bench-fxc-controls` checks 19 additional inputs separately. It varies
+`make bench-fxc-controls` checks 21 additional inputs separately. It varies
 volume dimensions, slice decoding, wave phase, the number of records per
-slice and the positions of hits and misses. `MixedColor` also exercises an
-unequal color ramp on the same field as `Mixed`. `Changing` varies the
-distance along all three axes before half the rays hit a surface. Set
-`FXC_SURVEY` to the same directory for the main and control runs.
+slice and the positions of hits and misses. The same mixed field uses
+neutral and colored ramps with the original transform (`Mixed`,
+`MixedColorFull`) and with the X normal removed (`MixedZ`, `MixedColor`).
+`Changing` varies the distance along all three axes before half the rays
+hit a surface. Set `FXC_SURVEY` to the same directory for the main and control runs.
 `make bench-shaders` runs the two vkd3d foveation kernels separately.
 A Rust mismatch fails the run. A C++ mismatch is reported and excluded from
 timing. Every timed shader must match the CPU result on its full workload.

@@ -115,6 +115,9 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
             Volume::Hit,
             Volume::Miss,
             Volume::Changing,
+            Volume::MixedZ,
+            Volume::MixedColor,
+            Volume::MixedColorFull,
         ] {
             matched &= compare(
                 "Preview3DSDF-L28",
@@ -123,12 +126,6 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
             )?
             .is_some();
         }
-        matched &= compare(
-            "Preview3DSDF-L28",
-            "Preview3DSDF-MixedColor",
-            preview::colored_hits(true, 256),
-        )?
-        .is_some();
         ensure!(matched, "incomplete control comparison");
         return tools.check();
     }
@@ -172,6 +169,11 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
             (Volume::Sdf, "mixed quad"),
             (Volume::Stepped, "multiple steps"),
             (Volume::Changing, "changing step lengths"),
+            (Volume::Mixed, "mixed hits"),
+            (Volume::MixedZ, "mixed hits without X"),
+            (Volume::MixedColor, "mixed color without X"),
+            (Volume::MixedColorFull, "mixed color"),
+            (Volume::HitColor, "immediate colored hits"),
         ] {
             let mut data = preview::volume(mode, 8);
             draw("Preview3DSDF-L28", &mut data)?;
@@ -180,11 +182,6 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
         let mut ramp = preview::mip_ramp(false);
         draw("Preview3DSDF-L28", &mut ramp)?;
         verify("Preview3DSDF mip ramp", &ramp)?;
-        for mixed in [true, false] {
-            let mut data = preview::colored_hits(mixed, 8);
-            draw("Preview3DSDF-L28", &mut data)?;
-            verify(&format!("Preview3DSDF colored ramp mixed={mixed}"), &data)?;
-        }
         // Keep the triangle full-screen but shrink the ray box between pixel centers.
         let mut outside = preview::volume(Volume::Hit, 8);
         for i in 12..15 {

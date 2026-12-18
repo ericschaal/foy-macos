@@ -34,6 +34,10 @@ pub(super) enum Volume {
     Sdf,
     Stepped,
     Mixed,
+    MixedZ,
+    MixedColor,
+    MixedColorFull,
+    HitColor,
     Changing,
     Long,
     Far,
@@ -85,38 +89,6 @@ pub(super) fn mip_ramp(stepped: bool) -> Value {
     data
 }
 
-pub(super) fn colored_hits(mixed: bool, side: usize) -> Value {
-    let mut data = volume(if mixed { Volume::Mixed } else { Volume::Hit }, side);
-    let ramp = [0.25f32, 0.5, 0.75, 1.];
-    data["textures"]["0"]["data"] = json!(ramp.map(f32::to_bits));
-    // Keep only the Z component of the gradient. For immediate hits,
-    // rotate it into X so the blend weight becomes one instead of zero.
-    let frame = &mut data["fragmentBuffers"]["3"];
-    frame[52] = json!(0);
-    if !mixed {
-        frame[54] = json!(1f32.to_bits());
-        frame[62] = json!(0);
-    }
-    data["buffers"][2] = frame.clone();
-    let mut hit = ramp;
-    if !mixed {
-        for c in &mut hit[..3] {
-            *c += 0.1 - *c;
-        }
-    }
-    let row: Vec<_> = (0..side)
-        .flat_map(|x| {
-            if mixed && x >= side / 2 {
-                [0; 4]
-            } else {
-                hit.map(f32::to_bits)
-            }
-        })
-        .collect();
-    data["expected"] = json!(row.repeat(side));
-    data
-}
-
 pub(super) fn volume(mode: Volume, side: usize) -> Value {
     let sdf = mode != Volume::Slices;
     let (object, mut frame) = transforms();
@@ -128,9 +100,32 @@ pub(super) fn volume(mode: Volume, side: usize) -> Value {
     let mut params = [0f32; 32];
     params[12..15].fill(2.);
     params[16..19].copy_from_slice(&[0.5, 0.5, 0.375]);
-    let ramp = [0.1f32, 0.1, 0.1, 1.];
     let slice = [0.25f32, 0.5, 0.75, 1.];
+    let neutral = [0.1, 0.1, 0.1, 1.];
+    // Cross both ramps with both transforms on exactly the same field.
+    // The mixed surface faces X. Removing X makes the clamped rim weight zero.
+    if matches!(mode, Volume::MixedZ | Volume::MixedColor | Volume::HitColor) {
+        frame[52] = 0;
+    }
+    let (mode, mut ramp, rim) = match mode {
+        Volume::MixedZ => (Volume::Mixed, neutral, false),
+        Volume::MixedColor => (Volume::Mixed, slice, false),
+        Volume::MixedColorFull => (Volume::Mixed, slice, true),
+        Volume::HitColor => {
+            // Rotate the immediate surface's Z gradient into X.
+            frame[54] = 1f32.to_bits();
+            frame[62] = 0;
+            (Volume::Hit, slice, true)
+        }
+        other => (other, neutral, false),
+    };
     let mut colors = ramp.map(f32::to_bits).to_vec();
+    if rim {
+        // At weight one the subtraction still rounds before the final add.
+        for c in &mut ramp[..3] {
+            *c += 0.1 - *c;
+        }
+    }
     if mode == Volume::Stepped {
         // Isolate the Z normal so the ramp distinguishes early and late hits exactly.
         frame[52] = 0;
