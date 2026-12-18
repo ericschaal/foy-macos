@@ -122,6 +122,12 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
             )?
             .is_some();
         }
+        matched &= compare(
+            "Preview3DSDF-L28",
+            "Preview3DSDF-MixedColor",
+            preview::colored_hits(true, 256),
+        )?
+        .is_some();
         ensure!(matched, "incomplete control comparison");
         return tools.check();
     }

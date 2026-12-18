@@ -16,6 +16,9 @@ impl Block {
         if stage == Stage::Fragment && (self.uses(Op::Movc) || self.uses(Op::Mad)) {
             self.sink_branches(defs, &mut Live::new(defs.0.len()));
         }
+        if stage == Stage::Fragment {
+            self.schedule_march();
+        }
     }
 
     // Both passes need only the original casts and roots. Neither rewrites those.

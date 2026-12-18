@@ -70,6 +70,10 @@ starts after the last rewrite.
   changes these facts must rebuild them or consume the rewritten expressions.
   [Uniform branch sinking](src/metal/ir/branch.rs) runs after dead-code
   removal so it can test exclusive uses.
+* The [blend pass](src/metal/ir/blend.rs) isolates expensive weights using
+  the same backward walk. The [march schedule](src/metal/ir/march.rs)
+  runs last. It checks which step results reach the exit block and which
+  loop values can be observed after the last iteration.
 * Keep barriers, atomics, mutable reads and implicit derivatives in their
   original execution scopes unless the pass can prove the move safe.
   The volume layout checks access modes, every coordinate and nested

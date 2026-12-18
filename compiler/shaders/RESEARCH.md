@@ -61,6 +61,24 @@ gradients to loop entry would lose the changing ray position. The
 [loop lowerer](../crates/hlslcc/src/metal/loops.rs) removes an outer vote
 only when the first loop vote already dominates every sample and effect.
 
+The [march pass](../crates/hlslcc/src/metal/ir/march.rs) splits eligible
+loops into an entry test, a repeated sampling step and hit shading. It peels
+one step, then tests two steps per inner loop, with a vote after **each**
+sample. The inner loop can continue if the whole quad remains in bounds
+and nobody hit. Otherwise it shades hits and checks for surviving rays.
+When the hit and continuation edges update the same position, the active
+lanes can commit it once. Retired lanes keep their position. A counter may
+advance unconditionally only when the sampling work and final outputs
+cannot observe it. Other loops retain the original masked schedule.
+
+The [blend pass](../crates/hlslcc/src/metal/ir/blend.rs) recognizes
+`x + saturate(w) * (c - x)` with a normal finite literal endpoint. When
+all bits of `x` match `c`, the difference is exactly zero and the clamped
+weight is finite. If every pixel in a quad agrees, the blend returns `x`
+directly. The pass moves only exclusive work and requires at least two
+immutable samples to justify the vote. The unequal-color control keeps
+this optimization's fallback cost visible.
+
 Following the data-dependent testing approach in [ShaDiv, PLDI 2025](https://daoyuan14.github.io/papers/PLDI25_ShaDiv.pdf),
 the [mip ramp](src/gpu/preview.rs) uses two constant colors with nearest
 mip filtering. At the near plane of an 8 × 8 image, the middle four quads

@@ -4,6 +4,7 @@ mod branch;
 pub(super) mod buffer;
 mod flow;
 mod inputs;
+mod march;
 pub(super) use flow::{Flow, Header, Mask, Predicate};
 mod optimize;
 mod pair;
@@ -173,14 +174,15 @@ impl Statement {
     fn children_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Block> {
         let blocks = match self {
             Self::Flow(flow) => match flow.as_mut() {
-                Flow::If(_, yes, no) => [Some(yes), no.as_mut()],
+                Flow::If(_, yes, no) => [Some(yes), no.as_mut(), None],
+                Flow::March(m) => [Some(&mut m.check), Some(&mut m.step), Some(&mut m.shade)],
                 Flow::Tail {
                     sample, fallback, ..
-                } => [Some(sample), Some(fallback)],
-                Flow::Loop(_, body) | Flow::Blend { body, .. } => [Some(body), None],
-                _ => [None, None],
+                } => [Some(sample), Some(fallback), None],
+                Flow::Loop(_, body) | Flow::Blend { body, .. } => [Some(body), None, None],
+                _ => [None, None, None],
             },
-            _ => [None, None],
+            _ => [None, None, None],
         };
         blocks.into_iter().flatten()
     }
@@ -242,6 +244,7 @@ impl Block {
                 } => sample.any(test) || fallback.any(test),
                 Flow::Loop(_, body) | Flow::Blend { body, .. } => body.any(test),
                 Flow::Set { rhs, .. } => test(rhs),
+                Flow::March(m) => m.check.any(test) || m.step.any(test) || m.shade.any(test),
                 _ => false,
             },
             _ => false,

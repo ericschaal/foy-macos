@@ -303,6 +303,39 @@ fn blend_guard_needs_a_finite_weight_normal_endpoint_and_exclusive_reads() -> Re
 }
 
 #[test]
+fn march_requires_a_shared_position_update_and_an_unobserved_counter() -> Result<()> {
+    let head = [
+        0x0300005a, 0x106000, 0, // s0
+        0x04001858, 0x107000, 0, 0x5555, // t0
+        0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x02000068, 3, 0x0304001f, 0x10100a, 0,
+        0x05000036, 0x1020f2, 0, 0x4001, 0, 0x01000012, 0x05000036, 0x1000f2, 0, 0x4001, 0,
+        0x01000030, // zero position, counter and output
+        0x07000020, 0x100012, 1, 0x10001a, 0, 0x4001, 8, 0x03040003, 0x10000a, 1, 0x07000000,
+        0x100032, 2, 0x100006, 0, 0x101046, 0, 0x09000045, 0x1000f2, 1, 0x100046, 2, 0x107e46, 0,
+        0x106000, 0, 0x07000000, 0x100012, 0, 0x10000a, 0, 0x10000a, 1, // advance r0.x
+        0x0304001f, 0x10000a, 1, 0x09000045, 0x100042, 0, 0x100006, 0, 0x107e46, 0, 0x106000,
+        0, // shade hit
+    ];
+    let emit = |hit: &[u32], output| {
+        let tail = [
+            0x01000002, 0x01000015, 0x0700001e, 0x100022, 0, 0x10001a, 0, 0x4001,
+            1, // advance counter
+            0x01000016, 0x05000036, 0x1020f2, 0, output, 0, 0x01000015,
+        ];
+        translate(&pixel_shader(&[&head[..], hit, &tail].concat())).map(|s| s.msl)
+    };
+    let msl = emit(&[], 0x100aa6)?;
+    assert!(msl.contains("bool inRange;") && msl.contains("m0 = active"));
+    // Both failed proofs must keep the original per-lane assignments.
+    let changed = [0x05000036, 0x100012, 0, 0x4001, 7];
+    for fallback in [emit(&changed, 0x100aa6)?, emit(&[], 0x100556)?] {
+        assert!(!fallback.contains("bool inRange;"));
+        assert!(fallback.contains("m1 = active"));
+    }
+    Ok(())
+}
+
+#[test]
 fn first_loop_vote_must_dominate_every_implicit_sample() -> Result<()> {
     let entry = [
         0x0300005a, 0x106000, 0, // s0

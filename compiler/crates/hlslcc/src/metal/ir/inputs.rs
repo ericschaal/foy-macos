@@ -54,6 +54,10 @@ impl Flow {
                 visit(endpoint);
             }
             Self::Set { rhs, .. } => rhs.visit_inputs(visit),
+            Self::March(m) => {
+                m.stop.visit_inputs(&mut visit);
+                m.test.visit_inputs(visit);
+            }
             Self::If(test, ..)
             | Self::Hit { test, .. }
             | Self::Discard { test, .. }

@@ -82,6 +82,7 @@ pub(in crate::metal) enum Flow {
         rhs: Expression,
     },
     Loop(Header, Block),
+    March(Box<march::March>),
     Tail {
         skip: Predicate,
         guard: TailGuard,
@@ -166,6 +167,7 @@ impl Flow {
                 rhs.render(out)?;
                 out.push(';');
             }
+            Self::March(m) => m.render(out, indent)?,
             Self::If(condition, yes, no) => {
                 writeln!(out, "if ({condition}) {{")?;
                 yes.render_at(out, indent + 4)?;
