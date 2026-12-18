@@ -40,6 +40,38 @@ pub(super) enum Volume {
     Miss,
 }
 
+pub(super) fn mip_ramp(stepped: bool) -> Value {
+    let mut data = volume(
+        if stepped {
+            Volume::Stepped
+        } else {
+            Volume::Hit
+        },
+        8,
+    );
+    let fine = [0.25f32, 0.5, 0.75, 1.].map(f32::to_bits);
+    let coarse = [0.75f32, 0.5, 0.25, 1.].map(f32::to_bits);
+    data["textures"]["0"] = json!({"size":[432,1,1], "channels":4,
+        "data":fine.repeat(432), "mip1":coarse.repeat(216)});
+    data["mipSamplers"] = json!([1]);
+    // At the near plane the inner four quads span <1 texel, the others >1.68.
+    // A later hit in column 3 sees its neighbor's retired near-plane coordinate.
+    let mut expected = Vec::new();
+    for y in 0..8 {
+        for x in 0..8 {
+            expected.extend(if stepped && x >= 4 {
+                [0; 4]
+            } else if (2..6).contains(&x) && (2..6).contains(&y) && !(stepped && x == 3) {
+                fine
+            } else {
+                coarse
+            });
+        }
+    }
+    data["expected"] = json!(expected);
+    data
+}
+
 pub(super) fn volume(mode: Volume, side: usize) -> Value {
     let sdf = mode != Volume::Slices;
     let (object, mut frame) = transforms();

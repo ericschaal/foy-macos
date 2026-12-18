@@ -139,6 +139,18 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
             draw("Preview3DSDF-L28", &mut data)?;
             verify(&format!("Preview3DSDF {case}"), &data)?;
         }
+        let mut ramp = preview::mip_ramp(false);
+        draw("Preview3DSDF-L28", &mut ramp)?;
+        verify("Preview3DSDF mip ramp", &ramp)?;
+        // Keep the triangle full-screen but shrink the ray box between pixel centers.
+        let mut outside = preview::volume(Volume::Hit, 8);
+        for i in 12..15 {
+            outside["fragmentBuffers"]["0"][i] = json!((1f32 / 1024.).to_bits());
+        }
+        outside["expected"] = json!(vec![1f32.to_bits(); 8 * 8 * 4]);
+        outside["depth"] = json!(vec![0; 8 * 8]);
+        draw("Preview3DSDF-L28", &mut outside)?;
+        verify("Preview3DSDF outside box", &outside)?;
     }
     const OUTLINE: &str = "SceneViewSelected-L234";
     let suite = [
@@ -253,6 +265,14 @@ fn varying_waves(side: usize) -> Value {
 fn readback() -> Result<()> {
     let survey = Survey::load()?;
     crest::check(&survey)?;
+    // D3D11.3 §16.8 does not specify these divergent implicit gradients.
+    // Test Rust's per-step quad behavior independently of the C++ backend.
+    let mut stepped = preview::mip_ramp(true);
+    for stage in ["vertex", "fragment"] {
+        let code = survey.input(&format!("Preview3DSDF-L28-{stage}"))?;
+        stepped[stage] = Value::String(hlslcc::translate(&code)?.msl);
+    }
+    verify("Preview3DSDF stepped mip ramp (Rust)", &stepped)?;
     for (array, suffix) in [(true, "Array"), (false, "NoArray")] {
         let id = format!("Internal-CreateFoveatedShadingRateTexture{suffix}-0");
         let kernel = hlslcc::translate(&survey.input(&id)?)?;

@@ -51,6 +51,11 @@ static id<MTLTexture> upload(Resources *resources, NSString *key, id<MTLDevice> 
         d.textureType = MTLTextureType2DArray;
         d.arrayLength = size.depth;
     }
+    NSArray *mip = input[@"mip1"];
+    if (mip) {
+        if (d.textureType != MTLTextureType2D || MAX(size.width, size.height) < 2) return nil;
+        d.mipmapLevelCount = 2;
+    }
     d.usage = [key hasPrefix:@"u"] ? MTLTextureUsageShaderWrite : MTLTextureUsageShaderRead;
     if ([input[@"read"] boolValue]) d.usage |= MTLTextureUsageShaderRead;
     d.storageMode = MTLStorageModeShared;
@@ -63,6 +68,13 @@ static id<MTLTexture> upload(Resources *resources, NSString *key, id<MTLDevice> 
     for (NSUInteger i = 0; i < slices; ++i)
         [tex replaceRegion:region mipmapLevel:0 slice:i withBytes:(const char *)data.bytes + i * image
                bytesPerRow:row bytesPerImage:image];
+    if (mip) {
+        NSUInteger width = MAX(1, size.width / 2), height = MAX(1, size.height / 2);
+        NSData *level = words(mip);
+        if (level.length != width * height * channels * 4) return nil;
+        [tex replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:1
+                 withBytes:level.bytes bytesPerRow:width * channels * 4];
+    }
     return tex;
 }
 
@@ -172,6 +184,7 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     for (NSUInteger i = 0; i < nSamplers; ++i) {
         MTLSamplerDescriptor *s = [MTLSamplerDescriptor new];
         if ([test[@"comparison"] containsObject:@(i)]) s.compareFunction = MTLCompareFunctionLess;
+        if ([test[@"mipSamplers"] containsObject:@(i)]) s.mipFilter = MTLSamplerMipFilterNearest;
         [samplers addObject:[device newSamplerStateWithDescriptor:s]];
     }
     BOOL quad = [test[@"quad"] boolValue];
