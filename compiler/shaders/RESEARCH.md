@@ -100,6 +100,23 @@ out of the compiler. See [Apple's M5 profiling guide](https://developer.apple.co
 for the counters needed to distinguish register pressure from memory stalls.
 Elapsed GPU time alone cannot make that distinction.
 
+The additional `MixedColor` and `Changing` controls caught two costs. In
+five exploratory paired rounds, disabling the equal-endpoint guard saved
+4.5% on `MixedColor` but cost about 8% on `Mixed` and 19% on the standard
+preview. Starting one, two or three normal reads ahead of the guard did
+not recover the color regression consistently. A single three-way quad
+reduction helped `Changing` but lost the small lead on `Mixed`. Predicting
+several steps and checking each sampled value worked on constant fields
+but wasted reads when the step varied. The compiler retains the per-step
+check and the original implicit mip selection.
+
+For biased samples outside a loop, replacing implicit LOD with explicit
+gradients would lose the bias. The [sampler](../crates/hlslcc/src/metal/memory/sample.rs)
+instead checks whether it can evaluate the full immutable sample before a
+divergent branch. The [GPU fixture](src/gpu/bytecode.rs) splits a quad at
+column three. With one texel per pixel, biases zero and one must select
+different mip images while leaving the other side of the branch untouched.
+
 ## Locality and divergence
 
 The [dispatch pass](../crates/hlslcc/src/metal/dispatch.rs) changes the
