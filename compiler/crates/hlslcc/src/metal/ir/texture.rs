@@ -15,6 +15,7 @@ pub(in crate::metal) enum Coordinates {
         xyz: [Lane; 3],
         offset: Option<[i8; 3]>,
     },
+    MaskedGrid(Predicate),
 }
 
 impl std::fmt::Display for Coordinates {
@@ -39,6 +40,9 @@ impl std::fmt::Display for Coordinates {
                     Some([x, y, z]) => write!(out, "({position} + uint3(int3({x}, {y}, {z})))"),
                     None => write!(out, "{position}"),
                 }
+            }
+            Self::MaskedGrid(test) => {
+                write!(out, "uint3({test} ? tid.x : 0xffffffffu, tid.y, tid.z)")
             }
         }
     }
@@ -277,6 +281,57 @@ impl TextureOp {
 }
 
 impl Block {
+    // MSL §6.13 ignores out-of-bounds texture writes. Predicate just the
+    // destination of a short pointwise arm. Every speculative read is a
+    // bound SRV load at mip zero with defined out-of-bounds results.
+    pub(in crate::metal) fn predicate_volume_store(&mut self) {
+        let Some(Statement::Flow(flow)) = self.0.last_mut() else {
+            return;
+        };
+        let Flow::If(test, body, None) = flow.as_mut() else {
+            return;
+        };
+        if !matches!(*test, Predicate::Test(value, _) if !value.uniform()) {
+            return;
+        };
+        let Some((Statement::Texture(store), work)) = body.0.split_last_mut() else {
+            return;
+        };
+        let TextureOp::Write { coords, .. } = store.as_mut() else {
+            return;
+        };
+        let mut reads = 0;
+        for s in work.iter() {
+            match s {
+                Statement::Texture(t)
+                    if matches!(
+                        t.as_ref(),
+                        TextureOp::Read {
+                            view: View::Resource(_),
+                            fetch: Fetch::Load(_, Subresource::Mip(Lane::Literal(0))),
+                            ..
+                        }
+                    ) =>
+                {
+                    reads += 1;
+                }
+                Statement::Define {
+                    ty: Float,
+                    rhs: Expression::Arithmetic { key, .. },
+                    ..
+                } if matches!(Op::from_u32(key.opcode), Op::Add | Op::Mul | Op::Mad) => (),
+                _ => return,
+            }
+        }
+        // Budget for two inputs and a lerp, including separate multiply and add.
+        if (1..=2).contains(&reads) && work.len() - reads <= 3 {
+            *coords = Coordinates::MaskedGrid(*test);
+            let arm = std::mem::take(&mut body.0);
+            self.0.pop();
+            self.0.extend(arm);
+        }
+    }
+
     // The host can regroup independent texels without remapping IDs in the
     // kernel. Reject every group-sensitive operation, including barriers.
     pub(in crate::metal) fn pointwise_volume(&self) -> bool {

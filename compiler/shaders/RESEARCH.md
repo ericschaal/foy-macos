@@ -102,7 +102,7 @@ Elapsed GPU time alone cannot make that distinction.
 
 The [dispatch pass](../crates/hlslcc/src/metal/dispatch.rs) changes the
 order of independent texture operations while preserving each logical ID.
-It excludes explicit local IDs, buffer accesses and read/write textures.
+It excludes explicit local IDs, buffers, barriers and read/write textures.
 
 * For pointwise 3D loads and stores at the unmodified grid ID, the compiler
   now recommends physical 8 × 4 × 1 groups. Each group covers a rectangle in
@@ -110,6 +110,15 @@ It excludes explicit local IDs, buffer accesses and read/write textures.
   dispatch grid survives in reflection. The shader works with either group
   shape. See [Apple's grid sizing guidance](https://developer.apple.com/documentation/metal/calculating-threadgroup-and-grid-sizes)
   and the [coordinate proof](../crates/hlslcc/src/metal/ir/texture.rs).
+* For a short terminal branch with one pointwise 3D write, the compiler
+  can move the original predicate to the write's X coordinate. Inactive
+  threads use `0xffffffffu`, outside every 3D texture. This relies on
+  [Metal §6.13](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=239).
+  Out-of-range texture writes are ignored, and out-of-range reads return
+  defined format defaults. The pass allows one or two bound, read-only
+  mip-zero loads and at most three float add, multiply or multiply-add
+  instructions. It leaves uniform branches, other effects and other mip
+  levels alone. Extra reads can cost time on heavily padded grids.
 * For other eligible 4 × 4 × 4 volume groups, swapping X bits 2–3 with Z bits 0–1
   forms a 16 × 4 slab. The operation is its own inverse. A thread stays
   put if its partner would fall outside the grid. Full-slab shortcuts,

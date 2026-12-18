@@ -311,6 +311,7 @@ impl Emitter {
         );
         ensure!(self.branches.is_empty(), "unclosed conditional");
         ensure!(self.loops.is_empty(), "unclosed loop");
+        let layout = self.schedule_dispatch();
         let mut bindings = BTreeMap::new();
         let mut params = Vec::new();
         for slot in self.constants.keys() {
@@ -448,7 +449,6 @@ inline T refinedRatio(T x, T d) {
             writeln!(dst, "{indent}}};")?;
         }
         self.body.render(&mut body)?;
-        let layout = self.dispatch_layout();
         if self.stage == Stage::Compute {
             let tile = layout.render(&mut params);
             let args = params.join(",\n    ");

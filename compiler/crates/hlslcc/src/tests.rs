@@ -892,6 +892,24 @@ fn pointwise_volume_layout_keeps_the_logical_dispatch_contract() -> Result<()> {
     assert_eq!(output.threads, Some([4; 3]));
     assert_eq!(output.metal_threads, Some([8, 4, 1]));
     assert!(!output.msl.contains("threads_per_grid"));
+    let guarded =
+        |op, branch: &[u32]| emit(&[op, 0x2000a], &[branch, &[0x01000015]].concat()).map(|s| s.msl);
+    for (op, test) in [(0x0204001f, "tid.x != 0u"), (0x0200001f, "tid.x == 0u")] {
+        let msl = guarded(op, &body)?;
+        assert!(msl.contains(&format!("{test} ? tid.x : 0xffffffffu")));
+        assert!(!msl.contains("if ("));
+    }
+    let mut two_writes = body.to_vec();
+    two_writes.extend(&body[16..]);
+    assert!(guarded(0x0204001f, &two_writes)?.contains("if ("));
+    let mut mip = body;
+    mip[8] = 1;
+    assert!(guarded(0x0204001f, &mip)?.contains("if ("));
+    let uniform = emit(
+        &[0x0304001f, 0x4001, 0],
+        &[&body[..], &[0x01000015]].concat(),
+    )?;
+    assert!(uniform.msl.contains("if ("));
     for input in [0x21072, 0x22072, 0x24012] {
         assert_eq!(emit(&[0x0200005f, input], &body)?.metal_threads, None);
     }
@@ -908,6 +926,7 @@ fn pointwise_volume_layout_keeps_the_logical_dispatch_contract() -> Result<()> {
         let mut swizzled = body;
         swizzled[index] = 0x20216; // tid.yxz
         assert_eq!(emit(&[], &swizzled)?.metal_threads, None);
+        assert!(guarded(0x0204001f, &swizzled)?.contains("if (tid.x"));
     }
     Ok(())
 }

@@ -135,6 +135,7 @@ impl Coordinates {
                 visit(layer.as_slice());
             }
             Self::D3 { xyz, .. } => visit(xyz),
+            Self::MaskedGrid(test) => test.visit_inputs(visit),
         }
     }
 }

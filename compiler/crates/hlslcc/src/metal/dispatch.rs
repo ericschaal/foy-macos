@@ -28,7 +28,7 @@ pub(super) enum Layout {
 }
 
 impl Emitter {
-    pub(super) fn dispatch_layout(&self) -> Layout {
+    pub(super) fn schedule_dispatch(&mut self) -> Layout {
         // Never permute shared storage, read/write textures or explicit local IDs.
         if self.local != 0
             || !self.buffers.is_empty()
@@ -52,6 +52,7 @@ impl Emitter {
             && self.textures.values().all(|t| t.kind == Dimension::D3)
         {
             return if self.body.pointwise_volume() {
+                self.body.predicate_volume_store();
                 Layout::PointwiseVolume
             } else {
                 Layout::Volume
