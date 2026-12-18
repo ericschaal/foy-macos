@@ -1,4 +1,4 @@
-//! Local-only replays. Use the actual stage pairs in the serialized passes.
+//! Local-only replays of packed stage pairs and isolated vertex transforms.
 //! Inputs and expected pixels are synthetic. No player data is checked in.
 use super::*;
 use unity_serialized::corpus::{self, Payload};
@@ -188,6 +188,40 @@ fn vegetation(name: &str, vertex: &str, fragment: &str, base: u32, start: u32) -
     )
 }
 
+// At 2^23 the ULP is one. Adding the world offset rounds the three
+// vertices' depths to 0, 1, 1 relative to the camera. Reassociation
+// across the object and camera transforms can flatten the entire plane.
+fn title_depth(name: &str, vertex: &str, wind: bool) -> Result<()> {
+    let (mut object, mut camera) = transforms();
+    object.resize(64, 0);
+    let offset = 8_388_608_f32;
+    for i in [2, 6] {
+        object[i] = (1f32 / 32.).to_bits();
+        object[i + 16] = (-1f32 / 32.).to_bits();
+    }
+    object[14] = offset.to_bits();
+    object[30] = (-offset).to_bits();
+    camera[17 * 4 + 14] = (-offset).to_bits();
+    let z: Vec<_> = (0..64)
+        .map(|i| ((i % 8 + 8 - i / 8) as f32 / 16.).to_bits())
+        .collect();
+    let one = 1f32.to_bits();
+    let mut params = vec![0; 64];
+    params[47] = one;
+    params[57] = one;
+    let mut job = json!({
+        "vertex":vertex, "fragment":WHITE_FRAGMENT, "fastVertexMath":true,
+        "attributes":vec![vec![one;16];4],
+        "buffers":[params, vec![0;44], vec![0;40], camera, vec![0;4], object, vec![0;56]],
+        "depth":z, "expected":vec![one;256]
+    });
+    if wind {
+        job["samplers"] = json!(1);
+        job["vertexTextures"] = json!([{"size":[1,1,1],"channels":4,"data":[0,0,0,0]}]);
+    }
+    verify(&format!("Packed {name} depth"), &job)
+}
+
 #[test]
 #[ignore = "requires a local Fountain of Youth shader pack and Metal"]
 fn packed_player() -> Result<()> {
@@ -217,18 +251,20 @@ fn packed_player() -> Result<()> {
     post[26 * 4] = one;
     let mut counts = BTreeMap::new();
     // The compiled digests differ by backend. Pin the source placements in 27436499.
-    let trees = snapshot
-        .programs
-        .get("resources.assets")
-        .and_then(|o| o.get(&8624))
-        .filter(|v| v.len() == 1992)
-        .context("missing SpeedTree8 shader table")?;
-    let grass = snapshot
-        .programs
-        .get("sharedassets6.assets")
-        .and_then(|o| o.get(&1163))
-        .filter(|v| v.len() == 600)
-        .context("missing grass shader table")?;
+    let table = |file: &str, id, count| {
+        snapshot
+            .programs
+            .get(file)
+            .and_then(|o| o.get(&id))
+            .filter(|v| v.len() == count)
+            .with_context(|| format!("expected {count} programs at {file} #{id}"))
+    };
+    let wood = table("sharedassets0.assets", 914, 1031)?;
+    let palms = table("resources.assets", 8696, 900)?;
+    title_depth("StandardDoubleSided", &programs[&wood[97]], false)?;
+    title_depth("Islander/Vegetation V2", &programs[&palms[37]], true)?;
+    let trees = table("resources.assets", 8624, 1992)?;
+    let grass = table("sharedassets6.assets", 1163, 600)?;
     let mut shadows = BTreeMap::from([
         ("Nature/SpeedTree8", (trees[1697], trees[1824])),
         ("Islander/Vegetation Leafy Grass", (grass[570], grass[594])),

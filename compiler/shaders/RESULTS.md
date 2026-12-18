@@ -309,11 +309,11 @@ and passed 18 compute and 17 graphics readbacks. The independent vkd3d
 Rust. Its 27 selected GPU readbacks all passed.
 
 At `5c13dc8` Rust accepted 2,990 of 3,078 public bytecodes, retaining
-every previous success. The public suites passed 219 readbacks on the
+every previous success. The public suites passed 220 readbacks on the
 M5 Pro. These comprised 80 FXC cases, 62 Proton checks, 35 source
-regressions, 38 bytecode checks and four texture atomic cases. The
-bytecode suite includes 11 synthetic cases alongside the 27 from
-`d3d12.c`. Four native GPU tests and 16 [local player
+regressions, 39 bytecode checks and four texture atomic cases. The
+bytecode suite includes 12 synthetic readbacks alongside the 27 from
+`d3d12.c`. Four native GPU tests and 20 [local player
 readbacks](README.md#replay-local-player-programs) passed separately.
 
 The vkd3d non-array foveation input produced 7 instead of 11 for the
@@ -438,6 +438,14 @@ from Unity's built-in shader. The wood pass left 2,958 magenta pixels
 in a replay of the two draws. Using `fma` for Unity vertex `mad` removed
 all of them. The [synthetic regression](src/gpu/bytecode.rs) checks the
 depth attachment with fast math both on and off.
+
+In a separate offscreen comparison we varied the object and camera
+transforms, draw offsets and wind inputs over 128 draws per vertex shader.
+With fast math enabled and shader instrumentation off, the old hybrid
+disagreed with C++ on depth in 103 wood draws and 115 vegetation draws.
+The corrected hybrid matched all 256. Instrumentation hid the difference
+on the old wood shader. The [packed regression](src/gpu/player.rs)
+therefore checks both variants with and without shader instrumentation.
 
 Each build ran twice at 1152 × 720 with instancing enabled. We captured
 36 consecutive title frames per run. Palm columns give the mean absolute

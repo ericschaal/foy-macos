@@ -93,7 +93,7 @@ with the FXC tests.
 `make test-bytecode` separately reads the pinned vkd3d 1.19
 `tests/d3d12.c` from the local source tree below. It checks the file hash,
 extracts independent SM4 and SM5 bytecode, checks each accepted program
-on Metal and runs 27 GPU readbacks. Eleven additional synthetic checks
+on Metal and runs 27 GPU readbacks. Twelve additional synthetic readbacks
 exercise table loops, runtime field offsets, contended append and consume
 counters, 32-bit wraparound, fixed and flexible Unity instance arrays, and
 vertex depth with Metal fast math both on and off. No HLSL frontend runs
@@ -180,8 +180,14 @@ blitting, both copy variants, temporal anti-aliasing with one and two
 targets, and unlit color. For build 27436499 it also draws eight SpeedTree8
 and Leafy Grass instances with different transforms and LOD fades. A second
 draw combines a nonzero Metal base instance with a Unity draw offset. The
-grass vertices sample a wind map and a 3D interaction volume. Run once per
-backend. Each pass must match the CPU reference for every attachment.
+grass vertices sample a wind map and a 3D interaction volume.
+
+The title-scene check isolates the packed StandardDoubleSided and
+Vegetation V2 vertex shaders. A known slope must survive the object and
+camera transforms. Fast-math depth tests run twice because Metal shader
+validation can hide a rounding difference. Both runs keep API validation
+enabled. Run once per backend. Each pass must match the CPU reference for
+every attachment.
 
 ## Survey and compare
 

@@ -94,9 +94,7 @@ fn position_xy() -> SignatureElement<'static> {
     }
 }
 
-// The first MAD rounds -2048.5² to -4196352. Only a fused second MAD
-// recovers the 0.25 depth needed to match a built-in Unity pass.
-fn unity_vertex_depth() -> Result<()> {
+fn vertex_mad() -> Vec<u8> {
     let input = SignatureElement {
         rw_mask: 15,
         ..field("POSITION")
@@ -114,21 +112,35 @@ fn unity_vertex_depth() -> Result<()> {
         0x0b000032, 0x102042, 0, 0x20802a, 0, 0, 0x20803a, 0, 0, 0x10000a, 0,
         0x0100003e,
     ];
-    let code = dxbc::build_dxbc(&[
+    dxbc::build_dxbc(&[
         write_signature(*b"ISGN", &[input]),
         write_signature(*b"OSGN", &[position]),
         program(0x10050, &ops),
-    ]);
-    let shader =
+    ])
+}
+
+#[test]
+fn unity_vertex_mad_rounds_once() -> Result<()> {
+    let code = vertex_mad();
+    let unity =
         hlslcc::translate_unity_graphics(&code, Default::default())?.context("missing vertex")?;
+    assert_eq!(unity.msl.matches("fma(").count(), 2);
     assert!(!hlslcc::translate(&code)?.msl.contains("fma("));
+    Ok(())
+}
+
+// The first MAD rounds -2048.5² to -4196352. Only a fused second MAD
+// recovers the 0.25 depth needed to match a built-in Unity pass.
+fn unity_vertex_depth() -> Result<()> {
+    let shader = hlslcc::translate_unity_graphics(&vertex_mad(), Default::default())?
+        .context("missing vertex")?;
     let cb = [2048.5f32, -2048.5, 2048.5, 2048.5, 0., 0., 0., 0.].map(f32::to_bits);
     for fast in [false, true] {
         verify(
             &format!("Unity vertex MAD depth fast math={fast}"),
             &json!({
                 "vertex":shader.msl, "fastVertexMath":fast, "buffers":[cb],
-                "fragment":"#include <metal_stdlib>\nusing namespace metal; fragment float4 xlatMtlMain(){return float4(1);}",
+                "fragment":WHITE_FRAGMENT,
                 "expected":vec![1f32.to_bits();256], "depth":vec![0.25f32.to_bits();64]
             }),
         )?;

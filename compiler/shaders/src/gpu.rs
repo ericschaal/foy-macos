@@ -13,6 +13,8 @@ mod player;
 mod preview;
 
 const SENTINEL: u32 = 0xdead_beef;
+const WHITE_FRAGMENT: &str = "#include <metal_stdlib>\nusing namespace metal;
+fragment float4 xlatMtlMain() { return float4(1); }";
 
 fn texture(size: [usize; 3], channels: usize, expected: Vec<u32>) -> Value {
     assert_eq!(size.iter().product::<usize>() * channels, expected.len());
@@ -166,7 +168,14 @@ fn fixture(data: &Value) -> Result<tempfile::NamedTempFile> {
 fn verify(id: &str, data: &Value) -> Result<()> {
     let probe = env::var_os("SHADER_READBACK").context("missing Metal probe")?;
     let test = fixture(data)?;
-    verify_instrumented(id, Command::new(probe).arg(test.path()), true)
+    let mut command = Command::new(probe);
+    command.arg(test.path());
+    verify_instrumented(id, &mut command, true)?;
+    // Shader instrumentation can hide fast-math reassociation in vertex transforms.
+    if data["fastVertexMath"] == true {
+        verify_instrumented(id, &mut command, false)?;
+    }
+    Ok(())
 }
 
 fn verify_instrumented(id: &str, command: &mut Command, instrument: bool) -> Result<()> {
