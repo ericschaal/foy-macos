@@ -218,6 +218,14 @@ fn sampling_tail(body: &mut Vec<Instruction>) -> Option<usize> {
     let mut sample = false;
     let mut split = None;
     for (i, inst) in body[..=end].iter().enumerate().rev() {
+        // The fallback restores outputs only. A speculative table store would leak into it.
+        if inst
+            .operands()
+            .iter()
+            .any(|op| op.reg_type == Reg::IndexableTemp && matches!(op.components, Select::Mask(_)))
+        {
+            return None;
+        }
         match inst.opcode {
             EndIf => depth += 1,
             If | Case | Else if depth == 1 => {

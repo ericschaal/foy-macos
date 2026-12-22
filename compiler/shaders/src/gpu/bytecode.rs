@@ -735,6 +735,36 @@ fn congruent_array_arms_readback(vertex: &str) -> Result<()> {
     Ok(())
 }
 
+// Pixel 3 shares a quad with a sampling lane. It must see its own original row.
+fn split_table_readback(vertex: &str) -> Result<()> {
+    #[rustfmt::skip]
+    let ops = [
+        0x0300005a, 0x106000, 0, 0x04001858, 0x107000, 0, 0x5555, // s0, t0
+        0x04002064, 0x101032, 0, 1, 0x03000065, 0x1020f2, 0, 0x02000068, 1,
+        0x04000069, 0, 2, 1, // dcl_indexableTemp x0[2], 1
+        0x06000036, 0x203012, 0, 0, 0x4001, 1f32.to_bits(),
+        0x0700001d, 0x100012, 0, 0x10100a, 0, 0x4001, 3f32.to_bits(), // position.x >= 3
+        0x0304001f, 0x10000a, 0,
+        0x06000036, 0x1020f2, 0, 0x203006, 0, 0, // return x0[0].xxxx
+        0x01000012, // else
+        0x06000036, 0x203012, 0, 0, 0x4001, 2f32.to_bits(),
+        0x09000045, 0x1020f2, 0, 0x101046, 0, 0x107e46, 0, 0x106000, 0,
+        0x01000015, 0x0100003e,
+    ];
+    let fragment = pixel(&ops, &[position_xy()], None)?;
+    let expected: Vec<_> = (0..64)
+        .flat_map(|i| [if i % 8 < 3 { 0.5f32 } else { 1.0 }.to_bits(); 4])
+        .collect();
+    verify(
+        "Local table across a split sampling quad",
+        &json!({
+            "vertex":vertex, "fragment":fragment.msl, "samplers":1,
+            "textures":{"0":{"size":[2,2,1],"channels":4,"data":vec![0.5f32.to_bits();16]}},
+            "expected":expected,
+        }),
+    )
+}
+
 fn mutable_table_readback() -> Result<()> {
     // Encode the dynamic row, final loop value and trip count in each output.
     #[rustfmt::skip]
@@ -1496,6 +1526,7 @@ fn proton() -> Result<()> {
     array_layer_readback(vertex)?;
     congruent_array_arms_readback(vertex)?;
     mutable_table_readback()?;
+    split_table_readback(vertex)?;
     let half = 0.5f32.to_bits();
     let one = 1f32.to_bits();
     let depths = [0, half, one, one, half, 0];

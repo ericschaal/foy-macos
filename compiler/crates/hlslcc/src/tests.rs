@@ -569,6 +569,11 @@ fn terminal_output_copies_keep_sampling_on_the_correct_arm() -> Result<()> {
         assert!(hit.contains(".sample(") && !miss.contains(".sample("));
         assert!(miss.contains("float4(0.0f)"));
     }
+    let table = [0x04000069, 0, 2, 1]; // dcl_indexableTemp x0[2], 1
+    let write = [0x06000036, 0x203012, 0, 0, 0x4001, 7]; // x0[0].x = 7
+    let code = emit(&[&table, &init, &test, &write])?;
+    assert!(!code.msl.contains("quad_any(takeTail)"));
+    assert!(code.msl.contains("x0[0u].x = 7u;"));
     Ok(())
 }
 
@@ -1631,6 +1636,27 @@ fn switch_arms_read_the_original_selector_and_merge_their_results() -> Result<()
     body[11] = 2;
     body[8] = 0x0100003a; // nop instead of break
     assert!(emit(&body).is_err());
+    Ok(())
+}
+
+#[test]
+fn switch_case_writes_require_a_mutable_table() -> Result<()> {
+    #[rustfmt::skip]
+    let body = [
+        0x04000069, 0, 2, 1, // dcl_indexableTemp x0[2], 1
+        0x04000036, 0x100012, 0, 0x2000a, // r0.x = tid.x
+        0x0300004c, 0x10000a, 0, // switch r0.x
+        0x03000006, 0x4001, 0, // case 0
+        0x06000036, 0x203012, 0, 0, 0x4001, 7, // x0[0].x = 7
+        0x06000036, 0x100012, 0, 0x20300a, 0, 0, // r0.x = x0[0].x
+        0x01000002, 0x0100000a, // break, default
+        0x05000036, 0x100012, 0, 0x4001, 2, // r0.x = 2
+        0x01000002, 0x01000017, // break, endswitch
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 0,
+    ];
+    let msl = translate(&shader(&[DECL, &body].concat()))?.msl;
+    let (_, case) = msl.split_once("if (tid.x == 0u)").context("missing case")?;
+    assert!(case.contains("x0[0u].x = 7u;"));
     Ok(())
 }
 

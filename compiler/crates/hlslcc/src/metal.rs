@@ -893,7 +893,7 @@ fn lower(
         let mut written_lanes: BTreeMap<(u32, u32), u8> = BTreeMap::new();
         for inst in body {
             match inst.opcode {
-                Op::If | Op::Loop => depth += 1,
+                Op::If | Op::Case | Op::Loop => depth += 1,
                 Op::EndIf | Op::EndLoop => depth = depth.saturating_sub(1),
                 _ => (),
             }
