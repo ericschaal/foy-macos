@@ -354,7 +354,7 @@ impl TextureOp {
 impl Block {
     // At material boundaries, several projections of a texture array can
     // select the same layer. Keep the comparison local to each fragment.
-    pub(super) fn reuse_array_samples(&mut self) {
+    pub(super) fn reuse_array_samples(&mut self, folded: bool) {
         let mut available = BTreeMap::new();
         let mut hits = BTreeMap::new();
         for (i, statement) in self.0.iter().enumerate() {
@@ -384,6 +384,10 @@ impl Block {
                 continue;
             }
             let key = (*view, sample.slot, &sample.position, lod, sample.offset);
+            // After blend folding, retaining several projections changed fast-math rounding on M5 Pro.
+            if folded && !available.contains_key(&key) {
+                available.clear();
+            }
             let b = layer.lanes[0];
             let first = available.entry(key).or_insert((i, *id, b));
             let (at, original, a) = *first;

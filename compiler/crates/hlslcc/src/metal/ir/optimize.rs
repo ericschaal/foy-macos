@@ -40,9 +40,8 @@ impl Block {
         }
         if stage == Stage::Fragment {
             self.schedule_march();
-            if !self.fold_array_arms(defs) {
-                self.reuse_array_samples();
-            }
+            let folded = self.fold_array_arms(defs);
+            self.reuse_array_samples(folded);
         }
     }
 

@@ -594,7 +594,7 @@ fn array_layer_readback(vertex: &str) -> Result<()> {
 // Three triplanar-style arms whose UVs depend on a level-0 LUT lookup of each
 // layer. Congruence proves bits(L0) == bits(Lk) => bits(result0) == bits(resultk)
 // and folds each arm behind a layer check with nested L1 == L2 reuse.
-fn congruent_array_arms(last_lod: u32, split_deriv: bool) -> Result<String> {
+fn congruent_array_arms(last_lod: u32, before_combine: &[u32]) -> Result<String> {
     #[rustfmt::skip]
     let mut ops = vec![
         0x04000059, 0x208e46, 0, 1, // dcl_constantbuffer cb0[1]
@@ -651,11 +651,7 @@ fn congruent_array_arms(last_lod: u32, split_deriv: bool) -> Result<String> {
             0x09000032, 0x1000f2, out_reg, 0x4001, 1f32.to_bits(), 0x100e46, 8, 0x100e46, out_reg,
         ]);
     }
-    if split_deriv {
-        // An intervening derivative between the group and its consumer blocks folding.
-        ops.extend([0x0500000b, 0x100012, 8, 0x10000a, 0]); // deriv_rtx r8.x, r0.x
-        ops.extend([0x07000000, 0x1000f2, 5, 0x100e46, 5, 0x100006, 8]); // add r5, r5, r8.xxxx
-    }
+    ops.extend_from_slice(before_combine);
     // Combine r5 + 2*r6 + 4*r7 -> o0
     #[rustfmt::skip]
     ops.extend([
@@ -668,18 +664,48 @@ fn congruent_array_arms(last_lod: u32, split_deriv: bool) -> Result<String> {
 
 #[test]
 fn congruent_array_arms_fold_blended_results_and_respect_derivatives() -> Result<()> {
-    let folded = congruent_array_arms(0, false)?;
+    let folded = congruent_array_arms(0, &[])?;
     assert_eq!(folded.matches(" ? t0.sample(").count(), 0);
     assert_eq!(folded.matches("if (as_type<uint>(").count(), 3); // !=, !=, nested ==
-    let mismatch_lod = congruent_array_arms(1f32.to_bits(), false)?;
+    let mismatch_lod = congruent_array_arms(1f32.to_bits(), &[])?;
     assert_eq!(mismatch_lod.matches("if (as_type<uint>(").count(), 1); // only corner 1 folds
-    let guarded = congruent_array_arms(0, true)?;
+    let derivative = [
+        0x0500000b, 0x100012, 8, 0x10000a, 0, // deriv_rtx r8.x, r0.x
+        0x07000000, 0x1000f2, 5, 0x100e46, 5, 0x100006, 8, // add r5, r5, r8.xxxx
+    ];
+    let guarded = congruent_array_arms(0, &derivative)?;
     assert_eq!(guarded.matches("if (as_type<uint>(").count(), 0);
     Ok(())
 }
 
-fn congruent_array_arms_readback(vertex: &str) -> Result<()> {
-    let fragment = congruent_array_arms(0, false)?;
+fn extra_projections(interleaved: bool) -> Vec<u32> {
+    let mut ops = Vec::new();
+    for i in 0..6 {
+        let coord = [0x100246, 0x100216, 0x100206][if interleaved { i / 2 } else { i % 3 }];
+        let layer = [0x10000a, 0x10001a][if interleaved { i % 2 } else { i / 3 }];
+        #[rustfmt::skip]
+        ops.extend([
+            0x05000036, 0x100042, 0, layer, 1, // r0.z = r1.x or r1.y
+            0x0b000048, 0x1000f2, 8, coord, 0, 0x107e46, 0, 0x106000, 0, 0x4001, 0,
+            0x07000000, 0x1000f2, 5, 0x100e46, 5, 0x100e46, 8, // r5 += r8
+        ]);
+    }
+    ops
+}
+
+#[test]
+fn folded_arms_leave_independent_projections_eligible_for_reuse() -> Result<()> {
+    // Interleaving needs one live projection. Grouping by layer would retain three.
+    for (interleaved, expected) in [(true, 3), (false, 0)] {
+        let msl = congruent_array_arms(0, &extra_projections(interleaved))?;
+        assert_eq!(msl.matches("if (as_type<uint>(").count(), 3);
+        assert_eq!(msl.matches(" ? t0.sample(").count(), expected);
+    }
+    Ok(())
+}
+
+fn congruent_array_arms_readback(vertex: &str, extra: &[u32]) -> Result<()> {
+    let fragment = congruent_array_arms(0, extra)?;
     // LUT t1 (4x1): scale factors 1.0, 0.5, 0.25, 1.0 so scaled UVs stay exact
     // on 8x8 texel centers without rounding ambiguity.
     let scales = [1.0f32, 0.5, 0.25, 1.0];
@@ -714,13 +740,24 @@ fn congruent_array_arms_readback(vertex: &str) -> Result<()> {
                         + 2.0 * sample_t0(v, u, layer, ch)
                         + sample_t0(u, u, layer, ch)
                 };
-                (arm(layers[0]) + 2.0 * arm(layers[1]) + 4.0 * arm(layers[2])).to_bits()
+                let mut color = arm(layers[0]) + 2.0 * arm(layers[1]) + 4.0 * arm(layers[2]);
+                if !extra.is_empty() {
+                    for &layer in &layers[..2] {
+                        color += sample_t0(base_u, base_v, layer, ch)
+                            + sample_t0(base_v, base_u, layer, ch)
+                            + sample_t0(base_u, base_u, layer, ch);
+                    }
+                }
+                color.to_bits()
             })
         })
         .collect();
     for fast in [false, true] {
         verify(
-            &format!("Congruent array arm folding (fast={fast})"),
+            &format!(
+                "Congruent array arm folding (extra={}, fast={fast})",
+                !extra.is_empty()
+            ),
             &json!({
                 "vertex":vertex, "fragment":fragment, "fastFragmentMath":fast,
                 "color":[1f32.to_bits(),0,0,0], "samplers":1,
@@ -1524,7 +1561,8 @@ fn proton() -> Result<()> {
     split_derivatives(vertex)?;
     biased_mip(vertex)?;
     array_layer_readback(vertex)?;
-    congruent_array_arms_readback(vertex)?;
+    congruent_array_arms_readback(vertex, &[])?;
+    congruent_array_arms_readback(vertex, &extra_projections(true))?;
     mutable_table_readback()?;
     split_table_readback(vertex)?;
     let half = 0.5f32.to_bits();
