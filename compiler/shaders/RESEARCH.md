@@ -26,6 +26,14 @@ statements slowed down four multi-target programs on patchy terrain. The
 16-statement limit left those programs unchanged. Expanding the window
 to 32 or 50 statements still gave regressions.
 
+When [blend folding](../crates/hlslcc/src/metal/ir/array.rs) has already
+introduced layer checks, the texel pass keeps one projection available
+at a time. This still lets successive pairs of reads reuse each projection.
+Keeping three projections available together changed one color channel by
+one unit in the last place in the uniform island terrain test on the M5 Pro
+with fast math and shader validation off. The regression test exercises
+both [orders of the six reads](src/gpu/bytecode.rs).
+
 ## Loop versioning for structured reads
 
 [LLVM's range-check elimination](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Transforms/Scalar/InductiveRangeCheckElimination.cpp)

@@ -44,6 +44,13 @@ literal addresses in a small counted loop when the counter starts at zero,
 advances by one and has no other writes. Only tables whose references all
 resolve to declared rows become ordinary registers.
 
+For tables that stay in memory, a store inside a switch, branch or loop
+makes the table mutable. A loop test must reload a mutable row on each
+iteration. A terminal sampling arm that writes a table cannot run for
+neighboring pixels that take the other arm. For a two-result instruction
+such as `udiv r0.x, x0[r0.x].x, 7, 3`, the index reads the incoming
+`r0.x`. Both liveness and result writes must preserve that value.
+
 The [driver](src/metal.rs) repeats lowering when a sample or derivative needs
 to move ahead of a divergent branch. Both runs share the frozen plan so
 instruction IDs still name the same values. The [control-flow analysis](src/metal/control.rs)
@@ -60,9 +67,10 @@ selection. A branch-local merge on any required input blocks the move.
   or dependencies of an eligible read by instruction ID. This information
   survives a control-flow join.
 * **Can this instruction reuse it?** [Value numbering](src/metal/numbering.rs)
-  records the available expressions and immutable rows on entry to a branch
-  or loop. Restoring that position discards local results. A calculation
-  before the branch can serve both arms and code after the join.
+  records the available expressions and indexed rows on entry to a branch
+  or loop. Restoring that position discards local results, including rows
+  first read by an exit test. A store invalidates earlier reads of its
+  table by advancing the table version.
 * **Does anything still use it?** The optimizer walks the rewritten expressions
   backward from live values. Outputs, memory operations, control predicates
   and merge assignments keep their inputs. The [input visitor](src/metal/ir/inputs.rs)
@@ -102,10 +110,12 @@ starts after the last rewrite.
   the same backward walk. The [march schedule](src/metal/ir/march.rs)
   checks which step results reach the exit block and which loop values
   can be observed after the last iteration.
-* The final [array sample pass](src/metal/ir/texture.rs) compares explicit
-  mip reads in straight-line fragment code. Matching projections can reuse
-  a prior texel when the layer bits agree. A different sampler, texture,
-  position, mip level or texel offset prevents reuse.
+* [Array arm folding](src/metal/ir/array.rs) checks whether matching layer
+  bits imply matching blend results. Each proof caches successful lane pairs
+  by remaining depth so repeated inputs to a dot product share work.
+  [Texel reuse](src/metal/ir/texture.rs) then checks independent explicit
+  mip reads. A different sampler, texture, position, mip level or texel
+  offset prevents reuse.
 * Keep barriers, atomics, mutable reads and implicit derivatives in their
   original execution scopes unless the pass can prove the move safe.
   The volume layout checks access modes, every coordinate and nested
