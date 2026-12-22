@@ -501,6 +501,23 @@ all 92,479,488 output words matched the preceding Rust version exactly.
 This second comparison checks for changes relative to Rust. The table
 above uses C++ as its reference.
 
+We then added a tenth case, `Terrain Distinct`. Both control channels
+select different layers at every corner of a cell, including wrapped
+edges. The alternating case can reuse samples at some pixels. Five more
+runs with the same compiler preserved the original nine fixture hashes.
+Rust used 13.93% less time than C++ on the new case (range 13.63–13.96%
+less). The original nine averaged 6.85% less time in those runs and all
+ten averaged 7.58% less, using the same geometric mean as above.
+
+To isolate the cost of the new branch, a separate local test compared
+the 70 changed programs with their previous Rust versions. It restricted
+the UVs to the interior of a control map with distinct neighbors.
+A diagnostic shader confirmed zero matches in 7,168,000 pixels.
+All 43,417,600 output words agreed. In one timing run, 61 programs got
+faster and nine got slower. After repeating those nine with three more
+seeds, four still showed median slowdowns of 0.6–1.0%. The optimization
+can cost time even when C++ is slower on the benchmark shader.
+
 ## Binary32 rounding
 
 The [Metal emitter](../crates/hlslcc/src/metal/declarations.rs) computes

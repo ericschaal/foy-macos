@@ -97,8 +97,16 @@ fn ambient(side: usize, sky: bool) -> Value {
         "textures":{"0":{"size":[side,side,1],"channels":1,"data":z},"1":jitter,"2":pattern(2,1)}})
 }
 
+#[derive(Debug, PartialEq)]
+enum Layers {
+    Uniform,
+    Patches,
+    Alternating,
+    Distinct,
+}
+
 enum Surface {
-    Terrain(usize),
+    Terrain(Layers),
     Grass(usize),
 }
 
@@ -140,13 +148,18 @@ fn surface(kind: Surface) -> Value {
             job["textures"]["0"] = rgba(64, 64, 1, |x, y| {
                 // Two material indices and a blend weight per control texel.
                 let layer = match variant {
-                    0 => 0,
-                    1 => x / 4 + y / 5,
-                    _ => x + 2 * y,
+                    Layers::Uniform => 0,
+                    Layers::Patches => x / 4 + y / 5,
+                    Layers::Alternating | Layers::Distinct => x + 2 * y,
+                };
+                let second = if variant == Layers::Distinct {
+                    layer
+                } else {
+                    layer / 2
                 };
                 [
                     (layer % 4) as f32 / 255.,
-                    ((layer / 2 + 2) % 4) as f32 / 255.,
+                    ((second + 2) % 4) as f32 / 255.,
                     0.1 + ((x + y) % 8) as f32 / 16.,
                     1.,
                 ]
@@ -157,7 +170,12 @@ fn surface(kind: Surface) -> Value {
                 job["textures"][i.to_string()] = pattern(i, 4);
             }
             job["linearSamplers"] = json!([0, 1, 2, 3, 4, 8]);
-            job["repeatSamplers"] = json!([3, 4, 8]);
+            // Wrap the control map so edge pixels also have distinct neighbors.
+            job["repeatSamplers"] = if variant == Layers::Distinct {
+                json!([3, 4, 5, 8])
+            } else {
+                json!([3, 4, 8])
+            };
         }
         Surface::Grass(mask) => {
             job["samplers"] = json!(7);
@@ -184,6 +202,28 @@ fn surface(kind: Surface) -> Value {
         );
     }
     job
+}
+
+#[test]
+fn distinct_layers_never_repeat_in_a_control_cell() {
+    let job = surface(Surface::Terrain(Layers::Distinct));
+    let repeat = job["repeatSamplers"].as_array().unwrap();
+    assert!(repeat.contains(&json!(5)));
+    let data = &job["textures"]["0"]["data"];
+    for channel in 0..2 {
+        let layer = |x: usize, y: usize| {
+            let i = (64 * (y % 64) + x % 64) * 4 + channel;
+            (f32::from_bits(data[i].as_u64().unwrap() as u32) * 255.).round() as u32
+        };
+        for y in 0..64 {
+            for x in 0..64 {
+                let mut cell =
+                    [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)].map(|(x, y)| layer(x, y));
+                cell.sort_unstable();
+                assert_eq!(cell, [0, 1, 2, 3]);
+            }
+        }
+    }
 }
 
 #[test]
@@ -240,9 +280,10 @@ fn timing() -> Result<()> {
             24,
         )?;
     }
-    for (variant, name) in ["Uniform", "Patches", "Alternating"].iter().enumerate() {
+    use Layers::*;
+    for variant in [Uniform, Patches, Alternating, Distinct] {
         run(
-            &format!("Terrain {name}"),
+            &format!("Terrain {variant:?}"),
             TERRAIN,
             surface(Surface::Terrain(variant)),
             12,

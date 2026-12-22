@@ -199,9 +199,14 @@ every attachment.
 
 `bench-islands` takes the **Windows** data directory from build 27436499.
 It translates four [pinned fragment shaders](src/gpu/player/islands.rs)
-with both backends. It runs nine 320 × 320 cases covering cubemap blur,
-ambient occlusion with and without sky, three terrain layer patterns and
+with both backends. It runs ten 320 × 320 cases covering cubemap blur,
+ambient occlusion with and without sky, four terrain layer patterns and
 three grass masks. Mask percentages describe the input before filtering.
+
+The alternating terrain still lets some pixels reuse one material.
+`Terrain Distinct` wraps the control texture and assigns all four indices
+to every 2 × 2 cell in each channel. It measures the cost when every
+neighbor needs a separate sample.
 
 The test enables Metal fast math for the fragments. It checks every RGBA32F
 word with shader validation on and off, rejects constant or nonfinite
