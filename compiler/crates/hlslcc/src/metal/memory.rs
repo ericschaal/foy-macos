@@ -132,7 +132,20 @@ impl Emitter {
                 component: Some(component(resource, lane)?),
             };
         }
-        self.write(dst, lanes, &values[..lanes.len()])
+        // Resolve the texel's table address before its index can be replaced by residency.
+        self.write(dst, lanes, &values[..lanes.len()])?;
+        if let Some(flag) = result.status {
+            let Select::Mask(mask @ (1 | 2 | 4 | 8)) = flag.components else {
+                bail!("expected a scalar texture status")
+            };
+            self.result(
+                flag,
+                channels(mask),
+                Base::Named(id, Symbol::Residency),
+                Uint,
+            )?;
+        }
+        Ok(())
     }
 
     // Both destinations observe one texture operation. Residency is independent
@@ -146,17 +159,6 @@ impl Emitter {
         hoist: bool,
     ) -> Result<()> {
         let id = result.id;
-        if let Some(flag) = result.status {
-            let Select::Mask(mask @ (1 | 2 | 4 | 8)) = flag.components else {
-                bail!("expected a scalar texture status")
-            };
-            self.result(
-                flag,
-                channels(mask),
-                Base::Named(id, Symbol::Residency),
-                Uint,
-            )?;
-        }
         let block = if hoist {
             &mut self.branches.first_mut().context("missing branch")?.outer
         } else {

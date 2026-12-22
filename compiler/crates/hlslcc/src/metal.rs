@@ -616,8 +616,10 @@ impl Emitter {
                 let lanes = channels(mask);
                 let x = self.source(src, lanes)?;
                 self.pair(id, Pair::SinCos(x));
-                self.result(sin, lanes, Base::Named(id, Symbol::Sin), Float)?;
-                return self.result(cos, lanes, Base::Named(id, Symbol::Cos), Float);
+                return self.write_pair(&mut [
+                    (sin, lanes, Base::Named(id, Symbol::Sin), Float),
+                    (cos, lanes, Base::Named(id, Symbol::Cos), Float),
+                ]);
             }
             (Sincos | UDiv | Swapc, [first, second, ..]) => {
                 if opcode == Swapc {
@@ -663,20 +665,9 @@ impl Emitter {
                         _ => bail!("invalid operands"),
                     };
                     let (base, ty) = self.pair(id, rhs);
-                    let values = (0..lanes.len())
-                        .map(|i| Lane::Value {
-                            base,
-                            ty,
-                            component: (lanes.len() > 1).then_some(i as u8),
-                        })
-                        .collect::<Vec<_>>();
-                    results.push((dst, lanes, values));
+                    results.push((dst, lanes, base, ty));
                 }
-                ensure!(!results.is_empty(), "missing destination");
-                for (dst, lanes, values) in results {
-                    self.write(dst, lanes, &values)?;
-                }
-                return Ok(());
+                return self.write_pair(&mut results);
             }
             (Discard | If | Case | Else | Ret | Retc, _) => return self.control(id, inst, ops),
             (StoreStructured | StoreRaw | StoreUavTyped, _) => {
@@ -830,6 +821,21 @@ impl Emitter {
             args.into_boxed_slice(),
             early_derivative,
         )
+    }
+
+    fn write_pair(&mut self, results: &mut [(&Operand, &[u8], Base, Type)]) -> Result<()> {
+        ensure!(!results.is_empty(), "missing destination");
+        // A table address may use the other destination's incoming temporary.
+        if let [(first, ..), (second, ..)] = results
+            && first.reg_type == Reg::Temp
+            && second.reg_type == Reg::IndexableTemp
+        {
+            results.swap(0, 1);
+        }
+        for &(dst, lanes, base, ty) in results.iter() {
+            self.result(dst, lanes, base, ty)?;
+        }
+        Ok(())
     }
 
     fn result(&mut self, dst: &Operand, lanes: &[u8], base: Base, ty: Type) -> Result<()> {

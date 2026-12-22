@@ -125,9 +125,13 @@ pub fn analyze(code: &[Instruction]) -> Result<Liveness> {
             }
             _ => (),
         }
-        // DXBC lists destination masks first, so an aliased source re-adds
-        // its old lanes after the write kills them. Overestimate unused swizzles.
-        for op in inst.operands() {
+        // A first destination's table index is a source even if the second
+        // destination overwrites it. Process that read after the register kill.
+        let (table, rest) = match inst.operands() {
+            [dst, rest @ ..] if dst.reg_type == RegisterType::IndexableTemp => (Some(dst), rest),
+            ops => (None, ops),
+        };
+        for op in rest.iter().chain(table) {
             let op = match op.indices.as_slice() {
                 [Imm32(_), Relative(addr) | RelativePlusImm(_, addr)]
                 | [Relative(addr) | RelativePlusImm(_, addr)] => addr.as_ref(),

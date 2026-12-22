@@ -761,6 +761,50 @@ fn paired_integer_results_read_the_same_incoming_lanes() -> Result<()> {
 }
 
 #[test]
+fn paired_results_use_the_incoming_table_address() -> Result<()> {
+    let table = [0x04000069, 0, 2, 2]; // dcl_indexableTemp x0[2], 2
+    let index = [0x04000036, 0x100012, 0, 0x2000a]; // r0.x = tid.x
+    let emit = |body: &[u32]| translate(&shader(&[DECL, &table, body].concat()));
+    // Both results can write r0.x and x0[r0.x] in the same instruction.
+    #[rustfmt::skip]
+    let pairs: &[&[u32]] = &[
+        &[0x0b00004e, 0x100012, 0, 0x4203012, 0, 0x10000a, 0, 0x4001, 7, 0x4001, 3], // udiv
+        &[0x0c00008e, 0x100012, 0, 0x4203012, 0, 0x10000a, 0, 0x2000a, 0x4001, 7, 0x4001, 3], // swapc
+        &[0x0900004d, 0x100012, 0, 0x4203012, 0, 0x10000a, 0, 0x4001, 0], // sincos
+        &[0x0900004d, 0x100012, 0, 0x4203022, 0, 0x10000a, 0, 0x4001, 0], // split sin and cos
+    ];
+    for &pair in pairs {
+        let msl = emit(&[&index, pair].concat())?.msl;
+        assert!(msl.contains("if (tid.x < 2u) x0[tid.x]."), "{msl}");
+    }
+    // A sparse read returns the texel to x0[r0.x] and the residency flag to r0.x.
+    let texture = [0x04001858, 0x107001, 5, 0x5555];
+    let load = [
+        0x0b0000df, 0x4203012, 0, 0x10000a, 0, 0x100012, 0, 0x4001, 0, 0x107e46, 5,
+    ];
+    let msl = emit(&[&texture[..], &index, &load].concat())?.msl;
+    assert!(msl.contains("if (tid.x < 2u) x0[tid.x].x"));
+    Ok(())
+}
+
+#[test]
+fn first_result_address_is_live_across_the_preceding_join() -> Result<()> {
+    #[rustfmt::skip]
+    let body = [
+        0x04000069, 0, 2, 1, // dcl_indexableTemp x0[2], 1
+        0x0204001f, 0x2000a, // if_nz tid.x
+        0x05000036, 0x100012, 0, 0x4001, 1, // r0.x = 1
+        0x01000012, // else
+        0x05000036, 0x100012, 0, 0x4001, 0, // r0.x = 0
+        0x01000015, // endif
+        0x0b00004e, 0x4203012, 0, 0x10000a, 0, 0x100012, 0, 0x4001, 7, 0x4001, 3, // udiv x0[r0.x], r0.x, 7, 3
+    ];
+    let msl = translate(&shader(&[DECL, &body].concat()))?.msl;
+    assert!(msl.contains("= quot"));
+    Ok(())
+}
+
+#[test]
 fn masked_moves_read_old_lanes_and_preserve_float_bits() -> Result<()> {
     let code = shader(
         &[
