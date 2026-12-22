@@ -662,19 +662,28 @@ fn congruent_array_arms(last_lod: u32, before_combine: &[u32]) -> Result<String>
     Ok(pixel(&ops, &[position_xy()], None)?.msl)
 }
 
+// A layer comparison can feed a named predicate. Exclude per-texel reuse selects.
+fn blend_layer_checks(msl: &str) -> usize {
+    msl.lines()
+        .filter(|line| !line.contains(".sample("))
+        .filter(|line| line.contains(") != as_type<uint>(") || line.contains(") == as_type<uint>("))
+        .count()
+}
+
 #[test]
 fn congruent_array_arms_fold_blended_results_and_respect_derivatives() -> Result<()> {
     let folded = congruent_array_arms(0, &[])?;
     assert_eq!(folded.matches(" ? t0.sample(").count(), 0);
-    assert_eq!(folded.matches("if (as_type<uint>(").count(), 3); // !=, !=, nested ==
+    assert!(folded.contains("if ("));
+    assert_eq!(blend_layer_checks(&folded), 3);
     let mismatch_lod = congruent_array_arms(1f32.to_bits(), &[])?;
-    assert_eq!(mismatch_lod.matches("if (as_type<uint>(").count(), 1); // only corner 1 folds
+    assert_eq!(blend_layer_checks(&mismatch_lod), 1); // only corner 1 folds
     let derivative = [
         0x0500000b, 0x100012, 8, 0x10000a, 0, // deriv_rtx r8.x, r0.x
         0x07000000, 0x1000f2, 5, 0x100e46, 5, 0x100006, 8, // add r5, r5, r8.xxxx
     ];
     let guarded = congruent_array_arms(0, &derivative)?;
-    assert_eq!(guarded.matches("if (as_type<uint>(").count(), 0);
+    assert_eq!(blend_layer_checks(&guarded), 0);
     Ok(())
 }
 
@@ -698,7 +707,8 @@ fn folded_arms_leave_independent_projections_eligible_for_reuse() -> Result<()> 
     // Interleaving needs one live projection. Grouping by layer would retain three.
     for (interleaved, expected) in [(true, 3), (false, 0)] {
         let msl = congruent_array_arms(0, &extra_projections(interleaved))?;
-        assert_eq!(msl.matches("if (as_type<uint>(").count(), 3);
+        assert!(msl.contains("if ("));
+        assert_eq!(blend_layer_checks(&msl), 3);
         assert_eq!(msl.matches(" ? t0.sample(").count(), expected);
     }
     Ok(())
