@@ -40,7 +40,9 @@ impl Block {
         }
         if stage == Stage::Fragment {
             self.schedule_march();
-            self.reuse_array_samples();
+            if !self.fold_array_arms(defs) {
+                self.reuse_array_samples();
+            }
         }
     }
 

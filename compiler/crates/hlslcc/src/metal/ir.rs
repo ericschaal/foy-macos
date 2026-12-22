@@ -1,4 +1,5 @@
 //! Structured Metal statements. Formatting happens after the final rewrite.
+mod array;
 mod blend;
 mod branch;
 pub(super) mod buffer;
@@ -60,8 +61,8 @@ impl Expression {
                     write!(
                         out,
                         "refinedRatio<{bounded}>({}, {})",
-                        key.args[0].render(Float)?,
-                        key.args[1].render(Float)?
+                        key.args[0].display(Float)?,
+                        key.args[1].display(Float)?
                     )?;
                 } else {
                     arithmetic(op, &key.args, width, key.fused_mad, Some(out))?;
@@ -74,7 +75,7 @@ impl Expression {
                 }
             }
             Self::NormalScale(length) => {
-                let d = expression(&[*length], Float);
+                let d = crate::values::operand(std::slice::from_ref(length), Float);
                 write!(out, "rsqrt({d} == 0.0f ? 1.0f : {d})")?;
             }
             Self::Clamped(cast) => {
@@ -90,9 +91,9 @@ impl Expression {
                     out,
                     "{}(fmin(fmax({}, {}(0.0f)), {}))",
                     Uint.vector(width),
-                    src.render(Float)?,
+                    src.display(Float)?,
                     Float.vector(width),
-                    expression(&limits[..width], Float)
+                    crate::values::operand(&limits[..width], Float)
                 )?;
             }
             Self::Select(select) => select.render(out)?,
@@ -315,8 +316,14 @@ impl Block {
     }
 
     fn render_at(&self, out: &mut String, indent: usize) -> Result<()> {
+        const SPACES: &str = "                                ";
         for statement in &self.0 {
-            write!(out, "{:indent$}", "")?;
+            let mut rem = indent;
+            while rem > 0 {
+                let n = rem.min(SPACES.len());
+                out.push_str(&SPACES[..n]);
+                rem -= n;
+            }
             match statement {
                 Statement::Output(output) => output.render(out)?,
                 Statement::Pair(id, pair) => pair.render(out, *id, indent)?,

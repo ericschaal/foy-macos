@@ -35,11 +35,11 @@ use dxbc::shex::{
     Program, RegisterType as Reg, ReturnType,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt::Write,
 };
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(PartialEq, Eq, Hash)]
 struct ValueKey {
     opcode: u32,
     saturate: bool,
@@ -53,6 +53,8 @@ type Changes = BTreeMap<(usize, usize), Option<Lane>>;
 struct Table {
     components: u32,
     rows: Vec<[Option<Lane>; 4]>,
+    mutable: bool,
+    version: u32,
 }
 
 struct Branch {
@@ -111,6 +113,7 @@ struct Emitter {
     definitions: Definitions,
     promote: BTreeMap<Producer, usize>,
     tables: BTreeMap<u32, Table>,
+    mutable_tables: BTreeSet<u32>,
     immediate: Vec<[u32; 4]>,
     row_indices: Vec<Row>,
 }
@@ -137,6 +140,36 @@ impl Emitter {
 
     fn uniform_flow(&self) -> bool {
         !self.divergent_return && self.branches.iter().all(|branch| branch.uniform)
+    }
+
+    pub(super) fn bump_mutable_tables(&mut self) {
+        for table in self.tables.values_mut() {
+            if table.mutable {
+                table.version += 1;
+            }
+        }
+    }
+
+    fn relative_index(&mut self, row: &dxbc::shex::OperandIndex) -> Result<(Lane, u32)> {
+        let (offset, address) = match row {
+            Relative(address) => (0, address),
+            RelativePlusImm(n, address) => (*n, address),
+            _ => bail!("invalid relative index"),
+        };
+        plain(address)?;
+        ensure!(
+            matches!(
+                address.reg_type,
+                Reg::Temp
+                    | Reg::Input
+                    | Reg::ThreadID
+                    | Reg::ThreadGroupID
+                    | Reg::ThreadIDInGroup
+                    | Reg::ThreadIDInGroupFlattened
+            ) && matches!(address.components, Select::Scalar(_)),
+            "invalid relative index"
+        );
+        Ok((self.source(address, &[0])?.lanes[0], offset))
     }
 
     fn lane(&mut self, op: &Operand, i: u8) -> Result<Lane> {
@@ -191,6 +224,45 @@ impl Emitter {
                     (Array::Immediate, self.immediate.len() as u32)
                 } else if op.reg_type == Reg::IndexableTemp {
                     let table = self.tables.get(slot).context("undeclared table")?;
+                    ensure!(u32::from(c) < table.components, "invalid table component");
+                    if table.mutable {
+                        let size = table.rows.len() as u32;
+                        let array = Array::MutableTable(*slot, table.version);
+                        let (lane, offset) = match row {
+                            Imm32(i) => {
+                                ensure!(*i < size, "invalid table index");
+                                (Lane::Literal(*i), 0)
+                            }
+                            Relative(_) | RelativePlusImm(..) => self.relative_index(row)?,
+                            _ => bail!("invalid row"),
+                        };
+                        let key = Row {
+                            array,
+                            offset,
+                            lane,
+                        };
+                        let base = if let Some(&known) = self.available.row(&key) {
+                            known
+                        } else {
+                            let id = self.row_indices.len() as u32;
+                            let base = Base::Named(id, Symbol::BufferRow);
+                            self.row_indices.push(key);
+                            self.body.buffer(BufferOp::Indexed {
+                                base,
+                                row: key,
+                                size,
+                                ty,
+                            });
+                            let scoped = !self.branches.is_empty() || !self.loops.is_empty();
+                            self.available.remember(key, base, scoped);
+                            base
+                        };
+                        return Ok(Lane::Value {
+                            ty,
+                            base,
+                            component: Some(c),
+                        });
+                    }
                     if let Imm32(i) = row {
                         return table
                             .rows
@@ -232,7 +304,7 @@ impl Emitter {
                         }
                         Base::Constant(*slot, *row)
                     }
-                    Relative(address) | RelativePlusImm(_, address) => {
+                    Relative(_) | RelativePlusImm(..) => {
                         if op.reg_type == Reg::ConstantBuffer
                             && let Some(u) = &self.interface.unity
                         {
@@ -241,25 +313,7 @@ impl Emitter {
                                 "dynamic indexing of relocated constants"
                             );
                         }
-                        plain(address)?;
-                        ensure!(
-                            matches!(
-                                address.reg_type,
-                                Reg::Temp
-                                    | Reg::Input
-                                    | Reg::ThreadID
-                                    | Reg::ThreadGroupID
-                                    | Reg::ThreadIDInGroup
-                                    | Reg::ThreadIDInGroupFlattened
-                            ) && matches!(address.components, Select::Scalar(_)),
-                            "invalid relative index"
-                        );
-                        let offset = if let RelativePlusImm(n, _) = row {
-                            *n
-                        } else {
-                            0
-                        };
-                        let lane = self.source(address, &[0])?.lanes[0];
+                        let (lane, offset) = self.relative_index(row)?;
                         let key = Row {
                             array,
                             offset,
@@ -278,7 +332,8 @@ impl Emitter {
                                     size,
                                     ty,
                                 });
-                            self.available.remember(key, base);
+                            let scoped = !self.branches.is_empty() || !self.loops.is_empty();
+                            self.available.remember(key, base, scoped);
                             base
                         }
                     }
@@ -329,12 +384,51 @@ impl Emitter {
     fn write(&mut self, dst: &Operand, lanes: &[u8], values: &[Lane]) -> Result<()> {
         plain(dst)?;
         if dst.reg_type == Reg::IndexableTemp {
+            let [Imm32(slot), row] = dst.indices.as_slice() else {
+                bail!("invalid table index")
+            };
+            let (mutable, size, components) = {
+                let table = self.tables.get(slot).context("undeclared table")?;
+                (table.mutable, table.rows.len() as u32, table.components)
+            };
+            for &c in lanes {
+                ensure!(u32::from(c) < components, "invalid table component");
+            }
+            if mutable {
+                let target = match row {
+                    Imm32(index) => {
+                        ensure!(*index < size, "invalid table index");
+                        ir::buffer::TableRow::Static(*index)
+                    }
+                    Relative(_) | RelativePlusImm(..) => {
+                        let (lane, offset) = self.relative_index(row)?;
+                        ir::buffer::TableRow::Dynamic { lane, offset }
+                    }
+                    _ => bail!("invalid table index"),
+                };
+                let mut mask = [0u8; 4];
+                for (i, &c) in lanes.iter().enumerate() {
+                    mask[i] = c;
+                }
+                self.body.buffer(BufferOp::TableStore {
+                    slot: *slot,
+                    size,
+                    row: target,
+                    lanes: mask,
+                    len: lanes.len() as u8,
+                    values: values.into(),
+                });
+                if let Some(table) = self.tables.get_mut(slot) {
+                    table.version += 1;
+                }
+                return Ok(());
+            }
             // Only immutable entry values can initialize an unconditional lookup table.
             ensure!(
                 self.branches.is_empty() && self.loops.is_empty(),
                 "conditional table write"
             );
-            let [Imm32(slot), Imm32(index)] = dst.indices.as_slice() else {
+            let Imm32(index) = row else {
                 bail!("dynamic table write")
             };
             let table = self.tables.get_mut(slot).context("undeclared table")?;
@@ -355,7 +449,7 @@ impl Emitter {
                     "nonconstant table entry"
                 );
                 ensure!(
-                    u32::from(c) < table.components && row[c as usize].replace(value).is_none(),
+                    row[c as usize].replace(value).is_none(),
                     "invalid or repeated table write"
                 );
             }
@@ -740,25 +834,30 @@ impl Emitter {
 
     fn result(&mut self, dst: &Operand, lanes: &[u8], base: Base, ty: Type) -> Result<()> {
         let width = lanes.len();
-        let values = (0..width).map(|i| Lane::Value {
-            base,
-            ty,
-            component: (width > 1).then_some(i as u8),
-        });
+        let mut values = [Lane::Literal(0); 4];
+        for (i, slot) in values.iter_mut().take(width).enumerate() {
+            *slot = Lane::Value {
+                base,
+                ty,
+                component: (width > 1).then_some(i as u8),
+            };
+        }
         if dst.reg_type == Reg::Temp {
             plain(dst)?;
-            return self.write_temp(dst, lanes, values.map(Some));
+            return self.write_temp(dst, lanes, values[..width].iter().copied().map(Some));
         }
-        self.write(dst, lanes, &values.collect::<Vec<_>>())
+        self.write(dst, lanes, &values[..width])
     }
 }
 
 pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shader> {
     let plan = plan::Plan::new(stage, program)?;
-    let mut emitter = lower(&plan, interface.clone(), BTreeMap::new())?;
+    let retry_interface = (stage == Stage::Fragment).then(|| interface.clone());
+    let mut emitter = lower(&plan, interface, BTreeMap::new())?;
     // Only re-emit if a gradient required moving earlier pure operations.
     if !emitter.promote.is_empty() {
-        emitter = lower(&plan, interface, emitter.promote)?;
+        let retry = retry_interface.context("unexpected gradient promotion outside fragment")?;
+        emitter = lower(&plan, retry, emitter.promote)?;
     }
     if emitter
         .textures
@@ -784,15 +883,70 @@ fn lower(
     promote: BTreeMap<Producer, usize>,
 ) -> Result<Emitter> {
     let body = &plan.body;
+    let mut mutable_tables = BTreeSet::new();
+    if body
+        .iter()
+        .any(|i| matches!(i.kind, Kind::DclIndexableTemp { .. }))
+    {
+        let mut depth = 0usize;
+        let mut read_tables = BTreeSet::new();
+        let mut written_lanes: BTreeMap<(u32, u32), u8> = BTreeMap::new();
+        for inst in body {
+            match inst.opcode {
+                Op::If | Op::Loop => depth += 1,
+                Op::EndIf | Op::EndLoop => depth = depth.saturating_sub(1),
+                _ => (),
+            }
+            if let Kind::Generic { operands } = &inst.kind {
+                for (idx, op) in operands.iter().enumerate() {
+                    if op.reg_type != Reg::IndexableTemp {
+                        continue;
+                    }
+                    let Some(&Imm32(slot)) = op.indices.first() else {
+                        continue;
+                    };
+                    if let Select::Mask(bits) = op.components {
+                        let const_mov = idx == 0
+                            && inst.opcode == Op::Mov
+                            && !inst.saturate
+                            && operands.get(1).is_some_and(|src| {
+                                !src.abs
+                                    && !src.negate
+                                    && matches!(
+                                        src.reg_type,
+                                        Reg::Immediate32 | Reg::ConstantBuffer
+                                    )
+                                    && src.indices.iter().all(|i| matches!(i, Imm32(_)))
+                            });
+                        if depth > 0 || read_tables.contains(&slot) || !const_mov {
+                            mutable_tables.insert(slot);
+                        } else if let [Imm32(_), Imm32(row)] = op.indices.as_slice() {
+                            let seen = written_lanes.entry((slot, *row)).or_insert(0);
+                            if *seen & bits != 0 {
+                                mutable_tables.insert(slot);
+                            }
+                            *seen |= bits;
+                        } else {
+                            mutable_tables.insert(slot);
+                        }
+                    } else {
+                        read_tables.insert(slot);
+                    }
+                }
+            }
+        }
+    }
     let mut emitter = Emitter {
         stage: plan.stage,
         interface,
         promote,
+        mutable_tables,
         definitions: Definitions::new(body.len()),
         ..Default::default()
     };
     let mut started = false;
     emitter.body.reserve(body.len());
+    emitter.available.reserve(body.len());
     for inst in body {
         if let Some(target) = memory::atomic_target(inst.opcode) {
             let dst = inst

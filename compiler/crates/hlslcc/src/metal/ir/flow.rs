@@ -6,6 +6,7 @@ use ranges::Range;
 #[derive(Clone)]
 pub(in crate::metal) enum Predicate {
     Test(Lane, bool),
+    CompareBits(Box<(Lane, Lane, bool)>),
     Case(Lane, Box<[u32]>),
     AnyHit(u32),
     InBounds(Range, Buffer),
@@ -18,6 +19,16 @@ impl std::fmt::Display for Predicate {
             Self::Test(value, nonzero) => {
                 let op = if nonzero { "!=" } else { "==" };
                 write!(out, "{} {op} 0u", operand(&[value], Uint))
+            }
+            Self::CompareBits(ref cmp) => {
+                let (left, right, equal) = **cmp;
+                let op = if equal { "==" } else { "!=" };
+                write!(
+                    out,
+                    "{} {op} {}",
+                    operand(&[left], Uint),
+                    operand(&[right], Uint)
+                )
             }
             Self::Case(value, ref labels) => {
                 let selector = operand(std::slice::from_ref(&value), Uint);
@@ -91,6 +102,18 @@ pub(in crate::metal) enum Flow {
     Set {
         id: u32,
         rhs: Expression,
+    },
+    InitResult {
+        id: u32,
+        ty: Type,
+        width: usize,
+        from: u32,
+    },
+    CopyResult {
+        id: u32,
+        ty: Type,
+        width: usize,
+        from: u32,
     },
     Loop(Header, Block),
     March(Box<march::March>),
@@ -178,6 +201,13 @@ impl Flow {
                 rhs.render(out)?;
                 out.push(';');
             }
+            Self::InitResult {
+                id,
+                ty,
+                width,
+                from,
+            } => write!(out, "{} v{id} = v{from};", ty.vector(*width))?,
+            Self::CopyResult { id, from, .. } => write!(out, "v{id} = v{from};")?,
             Self::March(m) => m.render(out, indent)?,
             Self::If(condition, yes, no) => {
                 writeln!(out, "if ({condition}) {{")?;

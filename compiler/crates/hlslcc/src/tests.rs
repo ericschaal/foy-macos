@@ -1151,14 +1151,18 @@ fn scalarize_only_proven_table_loops_and_keep_exit_values() -> Result<()> {
     let code = emit(&init, &[], &step, &read)?.msl;
     assert!(!code.contains("x0[") && !code.contains("while ("));
     // Both changes disprove the trip count. A stale copy of the loop test
-    // must not be used to promote an unrelated array index.
+    // must not be used to promote an unrelated array index; fall back to a
+    // mutable local array and preserve the original loop.
     let mut invalid = init;
     invalid[8] = 1;
-    assert!(emit(&invalid, &[], &step, &read).is_err());
+    let unscalarized = emit(&invalid, &[], &step, &read)?.msl;
+    assert!(unscalarized.contains("uint4 x0[4] = {};") && unscalarized.contains("while ("));
     let mut stride = step;
     stride[6] = 2;
-    assert!(emit(&init, &[], &stride, &read).is_err());
-    assert!(emit(&init, &init[4..9], &step, &read).is_err());
+    let strided = emit(&init, &[], &stride, &read)?.msl;
+    assert!(strided.contains("uint4 x0[4] = {};") && strided.contains("while ("));
+    let reset = emit(&init, &init[4..9], &step, &read)?.msl;
+    assert!(reset.contains("uint4 x0[4] = {};") && reset.contains("while ("));
     let mut bad = read;
     bad[5] = 4;
     assert!(emit(&init, &[], &step, &bad).is_err());
@@ -2005,5 +2009,35 @@ fn masked_dot_reads_xyz_even_when_writing_w() -> Result<()> {
             .msl
             .contains("dot(float3(1.0f, 2.0f, 3.0f), float3(5.0f, 6.0f, 7.0f))")
     );
+    Ok(())
+}
+
+#[test]
+fn mutable_tables_check_dynamic_bounds_and_invalidate_across_branches() -> Result<()> {
+    // dcl_indexableTemp x0[4], 4; conditional write to x0[0].x, dynamic write
+    // to x0[tid.x].y, then read x0[0].xy and store to u3[tid.x].
+    #[rustfmt::skip]
+    let body = [
+        0x04000069, 0, 4, 4, // dcl_indexableTemp x0[4], 4
+        0x0204001f, 0x2000a, // if_nz tid.x
+        0x06000036, 0x203012, 0, 0, 0x4001, 7, // mov x0[0].x, 7
+        0x01000015, // endif
+        0x06000036, 0x4203022, 0, 0x2000a, 0x4001, 9, // mov x0[tid.x].y, 9
+        0x06000036, 0x100032, 0, 0x203046, 0, 0, // mov r0.xy, x0[0].xy
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100046, 0, // store_uav_typed u3, tid.xy, r0.xyxx
+    ];
+    let out = translate(&shader(&[DECL, &body].concat()))?;
+    assert!(out.msl.contains("uint4 x0[4] = {};"));
+    assert!(out.msl.contains("x0[0u].x = 7u;"));
+    assert!(out.msl.contains("if (tid.x < 4u) x0[tid.x].y = 9u;"));
+    assert!(out.msl.contains("= x0[0u];"));
+
+    // Dynamic read out-of-bounds is guarded; static out-of-bounds is rejected.
+    #[rustfmt::skip]
+    let bad_static = [
+        0x04000069, 0, 2, 4,
+        0x06000036, 0x203012, 0, 2, 0x4001, 1, // x0[2].x out of bounds for size 2
+    ];
+    assert!(translate(&shader(&[DECL, &bad_static].concat())).is_err());
     Ok(())
 }

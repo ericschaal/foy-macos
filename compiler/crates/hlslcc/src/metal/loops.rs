@@ -243,6 +243,7 @@ impl Emitter {
             }
         }
         let exit = condition.is_some();
+        self.bump_mutable_tables();
         self.loops.push(Loop {
             mark: self.available.mark(),
             depth: self.branches.len(),
@@ -360,6 +361,7 @@ impl Emitter {
             // An earlier exit can bypass writes within the loop.
             self.interface.written = scope.written;
             self.available.restore(scope.mark);
+            self.bump_mutable_tables();
             let body = std::mem::replace(&mut self.body, scope.outer);
             let header = match scope.active {
                 Some(active) => Header::Masked {

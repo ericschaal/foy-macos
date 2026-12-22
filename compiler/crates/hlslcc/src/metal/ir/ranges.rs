@@ -14,7 +14,7 @@ pub(in crate::metal) struct Record {
 
 impl Record {
     pub(super) fn render(self, out: &mut String) -> Result<()> {
-        let i = expression(&[self.index], Uint);
+        let i = crate::values::operand(std::slice::from_ref(&self.index), Uint);
         if !self.checked {
             write!(out, "const auto {} = t{}[{i}];", self.row, self.register)?;
             return Ok(());

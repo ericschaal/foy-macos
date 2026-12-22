@@ -39,6 +39,7 @@ impl Predicate {
     fn visit_inputs(&self, mut visit: impl FnMut(&[Lane])) {
         match self {
             Self::Test(value, _) | Self::Case(value, _) => visit(&[*value]),
+            Self::CompareBits(cmp) => visit(&[cmp.0, cmp.1]),
             Self::InBounds(range, _) => visit(&[range.end]),
             Self::AnyHit(_) => (),
         }
@@ -53,6 +54,20 @@ impl Flow {
                 visit(endpoint);
             }
             Self::Set { rhs, .. } => rhs.visit_inputs(visit),
+            Self::InitResult {
+                ty, width, from, ..
+            }
+            | Self::CopyResult {
+                ty, width, from, ..
+            } => visit(&[Lane::Value {
+                base: Base::Result {
+                    id: *from,
+                    uniform: false,
+                    width: *width as u8,
+                },
+                component: None,
+                ty: *ty,
+            }]),
             Self::March(m) => {
                 m.stop.visit_inputs(&mut visit);
                 m.test.visit_inputs(visit);
@@ -108,6 +123,12 @@ impl BufferOp {
         match self {
             Self::Load { address, .. } => address.visit_inputs(visit),
             Self::Indexed { row, .. } => visit(&[row.lane]),
+            Self::TableStore { row, values, .. } => {
+                if let buffer::TableRow::Dynamic { lane, .. } = row {
+                    visit(&[*lane]);
+                }
+                visit(values);
+            }
             Self::Store { address, values } => {
                 address.visit_inputs(&mut visit);
                 visit(values);

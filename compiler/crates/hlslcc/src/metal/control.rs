@@ -26,10 +26,17 @@ impl Emitter {
                 Base::Merge(n) if n < self.branches[depth].first_merge => (),
                 Base::Head { id, .. } if id < self.branches[depth].first_merge => (),
                 Base::Named(row, Symbol::BufferRow) => {
-                    if row >= self.branches[depth].first_row
-                        && self.promote.insert(Producer::Indexed(row), depth).is_none()
-                    {
-                        work.push(self.row_indices[row as usize].lane);
+                    if row >= self.branches[depth].first_row {
+                        ensure!(
+                            !matches!(
+                                self.row_indices[row as usize].array,
+                                Array::MutableTable(..)
+                            ),
+                            "gradient depends on branch-local read"
+                        );
+                        if self.promote.insert(Producer::Indexed(row), depth).is_none() {
+                            work.push(self.row_indices[row as usize].lane);
+                        }
                     }
                 }
                 Base::Result { id, .. }
@@ -134,6 +141,7 @@ impl Emitter {
                         before.insert(key, Some(guard.value));
                     }
                 }
+                self.bump_mutable_tables();
                 self.branches.push(Branch {
                     start: id,
                     mark: self.available.mark(),
@@ -161,6 +169,7 @@ impl Emitter {
                 }
                 branch.then_arm = Some((std::mem::take(&mut self.body), values));
                 self.available.restore(branch.mark);
+                self.bump_mutable_tables();
                 Ok(())
             }
 
@@ -172,6 +181,7 @@ impl Emitter {
         self.guarded.clear();
         let branch = self.branches.pop().context("unexpected endif")?;
         self.available.restore(branch.mark);
+        self.bump_mutable_tables();
         self.interface.merge_writes(
             &branch.written,
             self.stage == Stage::Vertex && branch.uniform,

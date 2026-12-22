@@ -115,6 +115,8 @@ impl Emitter {
                 let table = Table {
                     components: *components,
                     rows: vec![[None; 4]; *size as usize],
+                    mutable: self.mutable_tables.contains(reg),
+                    version: 0,
                 };
                 ensure!(self.tables.insert(*reg, table).is_none(), "duplicate table");
             }
@@ -497,8 +499,17 @@ inline T refinedRatio(T x, T d) {
             msl.push_str("};\n");
         }
         let mut body = String::new();
+        let tables = std::mem::take(&mut self.tables);
+        for (&reg, table) in &tables {
+            if table.mutable {
+                writeln!(body, "    uint4 x{reg}[{}] = {{}};", table.rows.len())?;
+            }
+        }
         self.prologue.render(&mut body)?;
-        for (reg, table) in std::mem::take(&mut self.tables) {
+        for (reg, table) in tables {
+            if table.mutable {
+                continue;
+            }
             let local = table
                 .rows
                 .iter()
@@ -515,12 +526,20 @@ inline T refinedRatio(T x, T d) {
                 table.rows.len()
             )?;
             for row in table.rows {
-                let [x, y, z, w] = row.map(|v| expression(&[v.unwrap_or(Lane::Literal(0))], Uint));
-                writeln!(dst, "{indent}    uint4({x}, {y}, {z}, {w}),")?;
+                let lanes = row.map(|v| v.unwrap_or(Lane::Literal(0)));
+                writeln!(
+                    dst,
+                    "{indent}    uint4({}, {}, {}, {}),",
+                    crate::values::operand(&lanes[0..1], Uint),
+                    crate::values::operand(&lanes[1..2], Uint),
+                    crate::values::operand(&lanes[2..3], Uint),
+                    crate::values::operand(&lanes[3..4], Uint)
+                )?;
             }
             writeln!(dst, "{indent}}};")?;
         }
         self.body.render(&mut body)?;
+        msl.reserve(body.len() + 512);
         if self.stage == Stage::Compute {
             let tile = layout.render(&mut params);
             let args = params.join(",\n    ");

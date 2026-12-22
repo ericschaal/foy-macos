@@ -62,18 +62,19 @@ pub(super) struct Selection {
 
 impl Selection {
     pub(super) fn render(&self, out: &mut String) -> Result<()> {
+        use crate::values::operand;
         for (i, test) in self.tests.iter().enumerate() {
             if test.is_some() {
-                write!(out, "select({}, ", expression(&self.entries[i..=i], Uint))?;
+                write!(out, "select({}, ", operand(&self.entries[i..=i], Uint))?;
             }
         }
-        out.push_str(&expression(&self.entries[3..], Uint));
+        write!(out, "{}", operand(&self.entries[3..], Uint))?;
         for &(x, cutoff) in self.tests.iter().rev().flatten() {
             write!(
                 out,
                 ", {} >= {})",
-                expression(&[x], Float),
-                expression(&[cutoff], Float)
+                operand(&[x], Float),
+                operand(&[cutoff], Float)
             )?;
         }
         Ok(())

@@ -523,7 +523,8 @@ impl Emitter {
                         index: input,
                         buffer: buf,
                     });
-                    self.available.remember(address, row);
+                    let scoped = !self.branches.is_empty() || !self.loops.is_empty();
+                    self.available.remember(address, row, scoped);
                     row
                 };
                 Some(row)

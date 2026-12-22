@@ -8,6 +8,7 @@ pub(in crate::metal) enum Array {
     Instance(u32, u32),
     Immediate,
     Table(u32),
+    MutableTable(u32, u32),
     Record(u32),
 }
 
@@ -16,7 +17,7 @@ impl std::fmt::Display for Array {
         match self {
             Self::Constant(slot) | Self::Instance(slot, _) => write!(out, "b{slot}"),
             Self::Immediate => out.write_str("i0"),
-            Self::Table(slot) => write!(out, "x{slot}"),
+            Self::Table(slot) | Self::MutableTable(slot, _) => write!(out, "x{slot}"),
             Self::Record(slot) => write!(out, "t{slot}"),
         }
     }
@@ -117,6 +118,12 @@ impl Address {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::metal) enum TableRow {
+    Static(u32),
+    Dynamic { lane: Lane, offset: u32 },
+}
+
 #[derive(Clone)]
 pub(in crate::metal) enum BufferOp {
     Shared {
@@ -135,6 +142,14 @@ pub(in crate::metal) enum BufferOp {
         row: Row,
         size: u32,
         ty: Type,
+    },
+    TableStore {
+        slot: u32,
+        size: u32,
+        row: TableRow,
+        lanes: [u8; 4],
+        len: u8,
+        values: Box<[Lane]>,
     },
     Length {
         id: u32,
@@ -205,11 +220,19 @@ impl BufferOp {
                 size,
                 ty,
             } => {
+                let vector = ty.vector(4);
+                if matches!(array, Array::MutableTable(..))
+                    && let Lane::Literal(i) = lane
+                    && let Some(n) = i.checked_add(offset)
+                    && n < size
+                {
+                    write!(out, "const {vector} {base} = {array}[{n}u];")?;
+                    return Ok(());
+                }
                 let mut index = expression(&[lane], Uint);
                 if offset != 0 {
                     write!(index, " + {offset}u")?;
                 }
-                let vector = ty.vector(4);
                 let guard = if let Array::Instance(_, stride) = array {
                     // The player supplies the current instance record, never an arbitrary index.
                     format!(
@@ -223,6 +246,39 @@ impl BufferOp {
                     out,
                     "const {vector} {base} = {guard} ? {array}[{index}] : {vector}(0);"
                 )?;
+            }
+            Self::TableStore {
+                slot,
+                size,
+                row,
+                lanes,
+                len,
+                ref values,
+            } => {
+                let len = usize::from(len);
+                let mut swizzle = String::with_capacity(5);
+                if lanes[..len] != [0, 1, 2, 3][..len] || len != 4 {
+                    swizzle.push('.');
+                    for &c in &lanes[..len] {
+                        swizzle.push(crate::values::channel(c));
+                    }
+                }
+                let val = crate::values::operand(values, Uint);
+                match row {
+                    TableRow::Static(i) => write!(out, "x{slot}[{i}u]{swizzle} = {val};")?,
+                    TableRow::Dynamic { lane, offset } => {
+                        let lane = [lane];
+                        let idx = crate::values::operand(&lane, Uint);
+                        if offset == 0 {
+                            write!(out, "if ({idx} < {size}u) x{slot}[{idx}]{swizzle} = {val};")?;
+                        } else {
+                            write!(
+                                out,
+                                "if ({idx} + {offset}u < {size}u) x{slot}[{idx} + {offset}u]{swizzle} = {val};"
+                            )?;
+                        }
+                    }
+                }
             }
             Self::Length { id, view, buffer } => {
                 let count =

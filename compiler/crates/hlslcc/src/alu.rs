@@ -29,6 +29,16 @@ pub struct Source {
     pub negate: bool,
 }
 
+impl std::hash::Hash for Source {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let header =
+            u32::from(self.size) | (u32::from(self.abs) << 8) | (u32::from(self.negate) << 9);
+        state.write_u32(header);
+        self.values().hash(state);
+    }
+}
+
 impl Source {
     pub fn values(&self) -> &[Lane] {
         &self.lanes[..self.size as usize]

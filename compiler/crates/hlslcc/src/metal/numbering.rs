@@ -2,6 +2,42 @@
 //! forget only definitions introduced since entering the branch or loop.
 use super::*;
 
+use std::hash::{BuildHasherDefault, Hasher};
+
+#[derive(Default)]
+struct FastHash(u64);
+
+impl Hasher for FastHash {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, i: u8) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, i: u32) {
+        self.0 = (self.0.rotate_left(5) ^ u64::from(i)).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, i: usize) {
+        self.0 = (self.0.rotate_left(5) ^ i as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHash>>;
+
 #[derive(Clone, Copy)]
 pub(super) struct Mark {
     expressions: usize,
@@ -10,13 +46,17 @@ pub(super) struct Mark {
 
 #[derive(Default)]
 pub(super) struct Available {
-    values: BTreeMap<Rc<ValueKey>, (u32, Type)>,
-    rows: HashMap<Row, Base>,
+    values: FastMap<Rc<ValueKey>, (u32, Type)>,
+    rows: FastMap<Row, Base>,
     expressions: Vec<Rc<ValueKey>>,
     reads: Vec<Row>,
 }
 
 impl Available {
+    pub(super) fn reserve(&mut self, n: usize) {
+        self.values.reserve(n / 2);
+    }
+
     pub(super) fn mark(&self) -> Mark {
         Mark {
             expressions: self.expressions.len(),
@@ -37,10 +77,12 @@ impl Available {
         self.rows.get(address)
     }
 
-    pub(super) fn remember(&mut self, address: Row, base: Base) {
+    pub(super) fn remember(&mut self, address: Row, base: Base, scoped: bool) {
         let old = self.rows.insert(address, base);
         debug_assert!(old.is_none());
-        self.reads.push(address);
+        if scoped {
+            self.reads.push(address);
+        }
     }
 }
 
@@ -72,21 +114,18 @@ impl Emitter {
             .iter()
             .all(|s| s.values().iter().all(Lane::uniform));
         let (id, ty) = match self.available.values.entry(Rc::new(key)) {
-            Entry::Occupied(entry) => *entry.get(),
-            Entry::Vacant(entry) => {
-                let ty = arithmetic(
-                    opcode,
-                    &entry.key().args,
-                    width,
-                    entry.key().fused_mad,
-                    None,
-                )?;
+            std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let key = entry.key();
+                let ty = arithmetic(opcode, &key.args, width, key.fused_mad, None)?;
                 let ty = if inst.saturate { Float } else { ty };
                 let rhs = Expression::Arithmetic {
-                    key: entry.key().clone(),
+                    key: key.clone(),
                     in_loop: !self.loops.is_empty(),
                 };
-                self.available.expressions.push(entry.key().clone());
+                if !self.branches.is_empty() || !self.loops.is_empty() {
+                    self.available.expressions.push(key.clone());
+                }
                 entry.insert((id, ty));
                 if early_derivative {
                     self.prologue.define(id, ty, width, rhs);

@@ -591,6 +591,202 @@ fn array_layer_readback(vertex: &str) -> Result<()> {
     )
 }
 
+// Three triplanar-style arms whose UVs depend on a level-0 LUT lookup of each
+// layer. Congruence proves bits(L0) == bits(Lk) => bits(result0) == bits(resultk)
+// and folds each arm behind a layer check with nested L1 == L2 reuse.
+fn congruent_array_arms(last_lod: u32, split_deriv: bool) -> Result<String> {
+    #[rustfmt::skip]
+    let mut ops = vec![
+        0x04000059, 0x208e46, 0, 1, // dcl_constantbuffer cb0[1]
+        0x0300005a, 0x106000, 0, // dcl_sampler s0
+        0x04004058, 0x107000, 0, 0x5555, // dcl_resource_texture2darray t0
+        0x04001858, 0x107000, 1, 0x5555, // dcl_resource_texture2d t1 (LUT)
+        0x04002064, 0x101032, 0, 1, // dcl_input_ps_sv linearNoperspective v0.xy, position
+        0x03000065, 0x1020f2, 0, // dcl_output o0.xyzw
+        0x02000068, 9, // dcl_temps 9
+        // r0.xy = v0.xy * 0.125 (base UV)
+        0x07000038, 0x100032, 0, 0x101046, 0, 0x4001, 0.125f32.to_bits(),
+        // r1.xy = floor(v0.xy * 0.375) -> layers L0 = r1.x, L1 = r1.y; L2 = cb0[0].x
+        0x07000038, 0x100032, 1, 0x101046, 0, 0x4001, 0.375f32.to_bits(),
+        0x05000041, 0x100032, 1, 0x100046, 1,
+        0x06000036, 0x100042, 1, 0x20800a, 0, 0, // r1.z = cb0[0].x (L2)
+    ];
+    // For each corner k in 0..3: LUT u = layer * 0.25 + 0.125, scale = t1.sample(s0, (u, 0.5), 0).x,
+    // scaled uv in r2/r3/r4.xy = r0.xy * scale.
+    let layer_swizzles = [0x10000a_u32, 0x10001a, 0x10002a]; // r1.x, r1.y, r1.z
+    for (k, &lsw) in layer_swizzles.iter().enumerate() {
+        let reg = (k + 2) as u32;
+        #[rustfmt::skip]
+        ops.extend([
+            // r{reg}.x = mad(layer, 0.25, 0.125)
+            0x09000032, 0x100012, reg, lsw, 1, 0x4001, 0.25f32.to_bits(), 0x4001, 0.125f32.to_bits(),
+            // r{reg}.y = 0.5
+            0x05000036, 0x100022, reg, 0x4001, 0.5f32.to_bits(),
+            // r{reg}.xyzw = sample_l t1, s0, r{reg}.xy, 0
+            0x0b000048, 0x1000f2, reg, 0x100046, reg, 0x107e46, 1, 0x106000, 0, 0x4001, 0,
+            // r{reg}.xy = r0.xy * r{reg}.xx
+            0x07000038, 0x100032, reg, 0x100046, 0, 0x100006, reg,
+            // r{reg}.z = layer
+            0x05000036, 0x100042, reg, lsw, 1,
+        ]);
+    }
+    // Emit 3 congruent triplanar arms into r5, r6, r7 (each: 3 sample_l + 3 blend ops).
+    for k in 0..3u32 {
+        let uv_reg = k + 2;
+        let out_reg = k + 5;
+        let lod = if k == 2 { last_lod } else { 0 };
+        #[rustfmt::skip]
+        ops.extend([
+            // r8 = t0.sample(s0, (uv.x, uv.y), layer, lod)
+            0x0b000048, 0x1000f2, 8, 0x100246, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, lod,
+            // r{out} = t0.sample(s0, (uv.y, uv.x), layer, lod)
+            0x0b000048, 0x1000f2, out_reg, 0x100216, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, lod,
+            // r{out} = r{out} * 2.0
+            0x07000038, 0x1000f2, out_reg, 0x100e46, out_reg, 0x4001, 2f32.to_bits(),
+            // r{out} = mad(4.0, r8, r{out})
+            0x09000032, 0x1000f2, out_reg, 0x4001, 4f32.to_bits(), 0x100e46, 8, 0x100e46, out_reg,
+            // r8 = t0.sample(s0, (uv.x, uv.x), layer, lod)
+            0x0b000048, 0x1000f2, 8, 0x100206, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, lod,
+            // r{out} = mad(1.0, r8, r{out})
+            0x09000032, 0x1000f2, out_reg, 0x4001, 1f32.to_bits(), 0x100e46, 8, 0x100e46, out_reg,
+        ]);
+    }
+    if split_deriv {
+        // An intervening derivative between the group and its consumer blocks folding.
+        ops.extend([0x0500000b, 0x100012, 8, 0x10000a, 0]); // deriv_rtx r8.x, r0.x
+        ops.extend([0x07000000, 0x1000f2, 5, 0x100e46, 5, 0x100006, 8]); // add r5, r5, r8.xxxx
+    }
+    // Combine r5 + 2*r6 + 4*r7 -> o0
+    #[rustfmt::skip]
+    ops.extend([
+        0x09000032, 0x1000f2, 5, 0x4001, 2f32.to_bits(), 0x100e46, 6, 0x100e46, 5,
+        0x09000032, 0x1020f2, 0, 0x4001, 4f32.to_bits(), 0x100e46, 7, 0x100e46, 5,
+        0x0100003e,
+    ]);
+    Ok(pixel(&ops, &[position_xy()], None)?.msl)
+}
+
+#[test]
+fn congruent_array_arms_fold_blended_results_and_respect_derivatives() -> Result<()> {
+    let folded = congruent_array_arms(0, false)?;
+    assert_eq!(folded.matches(" ? t0.sample(").count(), 0);
+    assert_eq!(folded.matches("if (as_type<uint>(").count(), 3); // !=, !=, nested ==
+    let mismatch_lod = congruent_array_arms(1f32.to_bits(), false)?;
+    assert_eq!(mismatch_lod.matches("if (as_type<uint>(").count(), 1); // only corner 1 folds
+    let guarded = congruent_array_arms(0, true)?;
+    assert_eq!(guarded.matches("if (as_type<uint>(").count(), 0);
+    Ok(())
+}
+
+fn congruent_array_arms_readback(vertex: &str) -> Result<()> {
+    let fragment = congruent_array_arms(0, false)?;
+    // LUT t1 (4x1): scale factors 1.0, 0.5, 0.25, 1.0 so scaled UVs stay exact
+    // on 8x8 texel centers without rounding ambiguity.
+    let scales = [1.0f32, 0.5, 0.25, 1.0];
+    let lut: Vec<_> = scales
+        .iter()
+        .flat_map(|&s| [s.to_bits(), 0, 0, 0])
+        .collect();
+    let data: Vec<_> = (1..=768).map(|i| (i as f32).to_bits()).collect();
+    let sample_t0 = |u: f32, v: f32, layer: usize, ch: usize| -> f32 {
+        let tx = ((u * 8.0).floor() as isize).clamp(0, 7) as usize;
+        let ty = ((v * 8.0).floor() as isize).clamp(0, 7) as usize;
+        ((64 * layer + 8 * ty + tx) * 4 + ch + 1) as f32
+    };
+    let expected: Vec<_> = (0..64)
+        .flat_map(|i| {
+            let (x, y) = (i % 8, i / 8);
+            let px = x as f32 + 0.5;
+            let py = y as f32 + 0.5;
+            let layers = [
+                (px * 0.375).floor() as usize,
+                (py * 0.375).floor() as usize,
+                1usize,
+            ];
+            let base_u = px * 0.125;
+            let base_v = py * 0.125;
+            [0, 1, 2, 3].map(|ch| {
+                let arm = |layer: usize| {
+                    let s = scales[layer];
+                    let u = base_u * s;
+                    let v = base_v * s;
+                    4.0 * sample_t0(u, v, layer, ch)
+                        + 2.0 * sample_t0(v, u, layer, ch)
+                        + sample_t0(u, u, layer, ch)
+                };
+                (arm(layers[0]) + 2.0 * arm(layers[1]) + 4.0 * arm(layers[2])).to_bits()
+            })
+        })
+        .collect();
+    for fast in [false, true] {
+        verify(
+            &format!("Congruent array arm folding (fast={fast})"),
+            &json!({
+                "vertex":vertex, "fragment":fragment, "fastFragmentMath":fast,
+                "color":[1f32.to_bits(),0,0,0], "samplers":1,
+                "textures":{
+                    "0":{"size":[8,8,3],"channels":4,"data":data},
+                    "1":{"size":[4,1,1],"channels":4,"data":lut},
+                },
+                "expected":expected,
+            }),
+        )?;
+    }
+    Ok(())
+}
+
+fn mutable_table_readback() -> Result<()> {
+    // 8 threads in 1 group; x0[4] written conditionally, dynamically (out-of-bounds
+    // for tid.x >= 4 must be ignored), and in a loop; store final x0[tid.x & 3].x
+    // + 100 * x0[0].y to u0[tid.x].
+    #[rustfmt::skip]
+    let ops = [
+        0x0400009b, 8, 1, 1, // dcl_thread_group 8, 1, 1
+        0x0200005f, 0x20012, // dcl_input vThreadID.x
+        0x0400009e, 0x11e000, 0, 4, // dcl_uav_structured u0, 4
+        0x02000068, 3, // dcl_temps 3
+        0x04000069, 0, 4, 4, // dcl_indexableTemp x0[4], 4
+        // and r0.x, tid.x, 1
+        0x06000001, 0x100012, 0, 0x20006, 0x4001, 1,
+        // if_nz r0.x: x0[0].y = 3 else: x0[0].y = 5
+        0x0304001f, 0x10000a, 0,
+        0x06000036, 0x203022, 0, 0, 0x4001, 3,
+        0x01000012,
+        0x06000036, 0x203022, 0, 0, 0x4001, 5,
+        0x01000015,
+        // Dynamic write: x0[tid.x].x = tid.x + 10 (ignored when tid.x >= 4)
+        0x0600001e, 0x100012, 1, 0x20006, 0x4001, 10,
+        0x06000036, 0x4203012, 0, 0x2000a, 0x100006, 1,
+        // Read r1.x = x0[tid.x & 3].x; r1.y = x0[0].y
+        0x06000001, 0x100012, 2, 0x20006, 0x4001, 3,
+        0x07000036, 0x100012, 1, 0x4203006, 0, 0x10000a, 2,
+        0x06000036, 0x100022, 1, 0x203556, 0, 0,
+        // r1.z = r1.y * 100 + r1.x
+        0x09000023, 0x100042, 1, 0x100556, 1, 0x4001, 100, 0x100006, 1,
+        // store_structured u0, tid.x, 0, r1.zzzz
+        0x080000a8, 0x11e012, 0, 0x2000a, 0x4001, 0, 0x100aa6, 1,
+        0x0100003e,
+    ];
+    let dxbc = dxbc::build_dxbc(&[program(0x00050050, &ops)]);
+    let kernel = hlslcc::translate(&dxbc)?;
+    assert!(kernel.msl.contains("uint4 x0[4] = {};"));
+    let expected: Vec<u32> = (0..8u32)
+        .map(|tid| {
+            let y = if tid & 1 != 0 { 3 } else { 5 };
+            let x = if tid < 4 { tid + 10 } else { 0 };
+            x + 100 * y
+        })
+        .collect();
+    verify(
+        "Mutable local indexable temporary",
+        &json!({
+            "kernel": kernel,
+            "groups": [1, 1, 1],
+            "records": {"u0": {"bytes": 32, "data": vec![SENTINEL; 8], "expected": expected}}
+        }),
+    )
+}
+
 // Exercise all four return shapes in one binding. The last access determines
 // that the earlier ordinary loads and samples came from a depth view.
 fn mixed_depth(vertex: &str) -> Result<()> {
@@ -1289,6 +1485,8 @@ fn proton() -> Result<()> {
     split_derivatives(vertex)?;
     biased_mip(vertex)?;
     array_layer_readback(vertex)?;
+    congruent_array_arms_readback(vertex)?;
+    mutable_table_readback()?;
     let half = 0.5f32.to_bits();
     let one = 1f32.to_bits();
     let depths = [0, half, one, one, half, 0];
