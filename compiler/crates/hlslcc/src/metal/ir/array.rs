@@ -155,22 +155,14 @@ fn is_componentwise(op: Op) -> bool {
     )
 }
 
-fn sources_congruent(
-    a: &Source,
-    b: &Source,
-    la: Lane,
-    lb: Lane,
-    defs: &Definitions,
-    reads: &HashMap<u32, (View, &Sample)>,
-    depth: u8,
-) -> bool {
+fn matching_sources(a: &Source, b: &Source, mut lanes: impl FnMut(Lane, Lane) -> bool) -> bool {
     a.size == b.size
         && a.abs == b.abs
         && a.negate == b.negate
         && a.values()
             .iter()
             .zip(b.values())
-            .all(|(&x, &y)| congruent(x, y, la, lb, defs, reads, depth))
+            .all(|(&x, &y)| lanes(x, y))
 }
 
 // Prove bit-equality of `a` and `b` whenever `bits(la) == bits(lb)`, tracing
@@ -184,12 +176,44 @@ fn congruent(
     reads: &HashMap<u32, (View, &Sample)>,
     depth: u8,
 ) -> bool {
-    if a == b || (a == la && b == lb) || (a == lb && b == la) {
+    prove_lanes(a, b, [la, lb], defs, reads, depth, &mut BTreeSet::new())
+}
+
+fn prove_lanes(
+    a: Lane,
+    b: Lane,
+    layers: [Lane; 2],
+    defs: &Definitions,
+    reads: &HashMap<u32, (View, &Sample)>,
+    depth: u8,
+    proven: &mut BTreeSet<(Lane, Lane, u8)>,
+) -> bool {
+    if a == b || [a, b] == layers || [b, a] == layers {
         return true;
     }
     if depth == 0 {
         return false;
     }
+    // Swizzles can revisit the same pair eight times per dot. Keep the depth limit per path.
+    if proven.contains(&(a, b, depth)) {
+        return true;
+    }
+    let ok = matching_definitions(a, b, defs, reads, |x, y| {
+        prove_lanes(x, y, layers, defs, reads, depth - 1, proven)
+    });
+    if ok {
+        proven.insert((a, b, depth));
+    }
+    ok
+}
+
+fn matching_definitions(
+    a: Lane,
+    b: Lane,
+    defs: &Definitions,
+    reads: &HashMap<u32, (View, &Sample)>,
+    mut lane_ok: impl FnMut(Lane, Lane) -> bool,
+) -> bool {
     let (
         Lane::Value {
             base: Base::Result { id: id_a, .. },
@@ -226,7 +250,7 @@ fn congruent(
                     && xa.negate == xb.negate
                     && ia < usize::from(xa.size)
                     && ib < usize::from(xb.size)
-                    && congruent(xa.lanes[ia], xb.lanes[ib], la, lb, defs, reads, depth - 1)
+                    && lane_ok(xa.lanes[ia], xb.lanes[ib])
             });
         }
         return ka.width == kb.width
@@ -235,7 +259,7 @@ fn congruent(
                 .args
                 .iter()
                 .zip(&kb.args)
-                .all(|(xa, xb)| sources_congruent(xa, xb, la, lb, defs, reads, depth - 1));
+                .all(|(xa, xb)| matching_sources(xa, xb, &mut lane_ok));
     }
     if let (Some(&(va, sa)), Some(&(vb, sb))) = (reads.get(&id_a), reads.get(&id_b)) {
         if comp_a != comp_b || va != vb || sa.slot != sb.slot || sa.offset != sb.offset {
@@ -246,14 +270,67 @@ fn congruent(
         };
         let layer_ok = match (&sa.layer, &sb.layer) {
             (None, None) => true,
-            (Some(xa), Some(xb)) => sources_congruent(xa, xb, la, lb, defs, reads, depth - 1),
+            (Some(xa), Some(xb)) => matching_sources(xa, xb, &mut lane_ok),
             _ => false,
         };
         return layer_ok
-            && sources_congruent(&sa.position, &sb.position, la, lb, defs, reads, depth - 1)
-            && sources_congruent(lod_a, lod_b, la, lb, defs, reads, depth - 1);
+            && matching_sources(&sa.position, &sb.position, &mut lane_ok)
+            && matching_sources(lod_a, lod_b, lane_ok);
     }
     false
+}
+
+#[test]
+fn repeated_dot_inputs_need_one_comparison_per_level() {
+    let depth = MAX_CONGRUENCE_DEPTH;
+    let layers = [0, 1].map(|c| Lane::Value {
+        base: Base::Input(0, false),
+        ty: Float,
+        component: Some(c),
+    });
+    let mut defs = Definitions::new(2 * usize::from(depth));
+    let mut pair = layers;
+    for level in 0..depth {
+        for (i, lane) in pair.iter_mut().enumerate() {
+            let id = 2 * u32::from(level) + i as u32;
+            let arg = Source {
+                size: 4,
+                lanes: [*lane; 4],
+                abs: false,
+                negate: false,
+            };
+            let key = Rc::new(ValueKey {
+                opcode: Op::Dp4.to_u32(),
+                saturate: false,
+                fused_mad: false,
+                width: 1,
+                args: Box::new([arg.clone(), arg]),
+            });
+            defs.define(
+                id,
+                &Expression::Arithmetic {
+                    key,
+                    in_loop: false,
+                },
+            );
+            *lane = Lane::Value {
+                base: Base::Result {
+                    id,
+                    uniform: false,
+                    width: 1,
+                },
+                ty: Float,
+                component: None,
+            };
+        }
+    }
+    let reads = HashMap::new();
+    let mut proven = BTreeSet::new();
+    let [a, b] = pair;
+    let mut compare = |limit| prove_lanes(a, b, layers, &defs, &reads, limit, &mut proven);
+    assert!(compare(depth));
+    assert!(!compare(depth - 1));
+    assert_eq!(proven.len(), usize::from(depth));
 }
 
 fn stmt_def_id(statement: &Statement) -> Option<u32> {
@@ -379,16 +456,7 @@ fn arms_congruent(
         }
         congruent(x, y, a.layer, b.layer, defs, reads, MAX_CONGRUENCE_DEPTH)
     };
-    let source_ok = |sa: &Source, sb: &Source| -> bool {
-        sa.size == sb.size
-            && sa.abs == sb.abs
-            && sa.negate == sb.negate
-            && sa
-                .values()
-                .iter()
-                .zip(sb.values())
-                .all(|(&x, &y)| lane_ok(x, y))
-    };
+    let source_ok = |sa: &Source, sb: &Source| matching_sources(sa, sb, lane_ok);
     for m in 0..len {
         let sa = &stmts[a.start + m];
         let sb = &stmts[b.start + m];
