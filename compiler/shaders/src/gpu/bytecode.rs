@@ -736,9 +736,7 @@ fn congruent_array_arms_readback(vertex: &str) -> Result<()> {
 }
 
 fn mutable_table_readback() -> Result<()> {
-    // 8 threads in 1 group; x0[4] written conditionally, dynamically (out-of-bounds
-    // for tid.x >= 4 must be ignored), and in a loop; store final x0[tid.x & 3].x
-    // + 100 * x0[0].y to u0[tid.x].
+    // Encode the dynamic row, final loop value and trip count in each output.
     #[rustfmt::skip]
     let ops = [
         0x0400009b, 8, 1, 1, // dcl_thread_group 8, 1, 1
@@ -757,12 +755,23 @@ fn mutable_table_readback() -> Result<()> {
         // Dynamic write: x0[tid.x].x = tid.x + 10 (ignored when tid.x >= 4)
         0x0600001e, 0x100012, 1, 0x20006, 0x4001, 10,
         0x06000036, 0x4203012, 0, 0x2000a, 0x100006, 1,
+        // Increment x0[0].y to 7. A separate counter bounds even a stale table read.
+        0x05000036, 0x100012, 0, 0x4001, 0, // r0.x = 0
+        0x01000030, // loop
+        0x08000021, 0x100022, 0, 0x20301a, 0, 0, 0x4001, 7, // ige r0.y, x0[0].y, 7
+        0x03040003, 0x10001a, 0, // breakc_nz r0.y
+        0x0900001e, 0x203022, 0, 0, 0x20301a, 0, 0, 0x4001, 1, // x0[0].y++
+        0x0700001e, 0x100012, 0, 0x10000a, 0, 0x4001, 1, // r0.x++
+        0x07000021, 0x100022, 0, 0x10000a, 0, 0x4001, 6, // ige r0.y, r0.x, 6
+        0x03040003, 0x10001a, 0, // breakc_nz r0.y
+        0x01000016, // endloop
         // Read r1.x = x0[tid.x & 3].x; r1.y = x0[0].y
         0x06000001, 0x100012, 2, 0x20006, 0x4001, 3,
         0x07000036, 0x100012, 1, 0x4203006, 0, 0x10000a, 2,
         0x06000036, 0x100022, 1, 0x203556, 0, 0,
-        // r1.z = r1.y * 100 + r1.x
+        // r1.z = r0.x * 1000 + r1.y * 100 + r1.x
         0x09000023, 0x100042, 1, 0x100556, 1, 0x4001, 100, 0x100006, 1,
+        0x09000023, 0x100042, 1, 0x100006, 0, 0x4001, 1000, 0x100aa6, 1,
         // store_structured u0, tid.x, 0, r1.zzzz
         0x080000a8, 0x11e012, 0, 0x2000a, 0x4001, 0, 0x100aa6, 1,
         0x0100003e,
@@ -772,9 +781,9 @@ fn mutable_table_readback() -> Result<()> {
     assert!(kernel.msl.contains("uint4 x0[4] = {};"));
     let expected: Vec<u32> = (0..8u32)
         .map(|tid| {
-            let y = if tid & 1 != 0 { 3 } else { 5 };
+            let iterations = if tid & 1 != 0 { 4 } else { 2 };
             let x = if tid < 4 { tid + 10 } else { 0 };
-            x + 100 * y
+            x + 100 * 7 + 1000 * iterations
         })
         .collect();
     verify(

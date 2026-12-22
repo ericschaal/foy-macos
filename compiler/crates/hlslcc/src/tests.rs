@@ -1786,6 +1786,46 @@ fn loop_test_reads_the_updated_counter_and_preserves_a_carried_predicate() -> Re
 }
 
 #[test]
+fn loop_test_reloads_a_mutable_row_on_each_iteration() -> Result<()> {
+    #[rustfmt::skip]
+    let body = [
+        0x04000069, 0, 2, 1, // dcl_indexableTemp x0[2], 1
+        0x06000036, 0x203012, 0, 0, 0x4001, 0, // x0[0].x = 0
+        0x01000030, // loop
+        0x08000021, 0x100012, 0, 0x20300a, 0, 0, 0x4001, 3, // ige r0.x, x0[0].x, 3
+        0x03040003, 0x10000a, 0, // breakc_nz r0.x
+        0x0900001e, 0x203012, 0, 0, 0x20300a, 0, 0, 0x4001, 1, // x0[0].x++
+        0x01000016, // endloop
+        0x06000036, 0x100012, 0, 0x20300a, 0, 0,
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 0,
+    ];
+    let msl = translate(&shader(&[DECL, &body].concat()))?.msl;
+    let (entry, loop_body) = msl
+        .split_once("while (true)")
+        .context("missing loop test")?;
+    let (test, _) = loop_body.split_once("break;").context("missing exit")?;
+    assert!(!entry.contains("= x0[0u]") && test.contains("= x0[0u]"));
+    Ok(())
+}
+
+#[test]
+fn loop_edge_reads_stay_in_scope() -> Result<()> {
+    #[rustfmt::skip]
+    let body = [
+        0x04000859, 0x208e46, 0, 8, // cb0[8], dynamic
+        0x04000036, 0x100022, 0, 0x2000a, // r0.y = tid.x
+        0x01000030, // loop
+        0x05040003, 0x420800a, 0, 0x10001a, 0, // breakc_nz cb0[r0.y].x
+        0x01000002, 0x01000016, // break, endloop
+        0x07000036, 0x100012, 0, 0x420800a, 0, 0x10001a, 0, // r0.x = cb0[r0.y].x
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 0,
+    ];
+    let msl = translate(&shader(&[DECL, &body].concat()))?.msl;
+    assert_eq!(msl.matches("b0[tid.x]").count(), 2);
+    Ok(())
+}
+
+#[test]
 fn only_version_unit_stride_loops_indexed_by_a_stable_range() -> Result<()> {
     let mut decl = DECL.to_vec();
     decl[DECL.len() - 1] = 2; // dcl_temps 2

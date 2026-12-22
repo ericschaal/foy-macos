@@ -92,10 +92,12 @@ impl Emitter {
             || dst.indices != test.indices
             || component(test, 0)? != c
             || self.temps[index(dst, Reg::Temp)? as usize][usize::from(c)].is_some()
-            || a.indices
-                .iter()
-                .chain(&b.indices)
-                .any(|i| !matches!(i, Imm32(_)))
+            // Header operands are lowered in the preheader. Mutable reads must stay in the loop.
+            || [a, b].iter().any(|op| {
+                op.indices.iter().any(|i| !matches!(i, Imm32(_)))
+                    || (op.reg_type == Reg::IndexableTemp
+                        && matches!(op.indices.first(), Some(Imm32(slot)) if self.mutable_tables.contains(slot)))
+            })
         {
             return Ok(None);
         }
@@ -266,10 +268,17 @@ impl Emitter {
 
     pub(super) fn loop_edge(&mut self, inst: &Instruction, operands: &[Operand]) -> Result<()> {
         self.guarded.clear();
-        let mut scope = self.loops.pop().context("unexpected loop edge")?;
         let exit = matches!(inst.opcode, Op::Break | Op::Breakc);
         let end = inst.opcode == Op::EndLoop;
         let conditional = matches!(inst.opcode, Op::Breakc | Op::Continuec);
+        // A row first read by the test belongs to this loop's value-numbering scope.
+        let test = match (conditional, operands) {
+            (true, [test]) => Some(self.uint(test, 0)?),
+            (true, _) => bail!("invalid loop test"),
+            (false, []) => None,
+            (false, _) => bail!("unexpected loop operand"),
+        };
+        let mut scope = self.loops.pop().context("unexpected loop edge")?;
         if !end {
             ensure!(
                 !scope.needs_uniform_flow || scope.active.is_some() || self.uniform_flow(),
@@ -282,20 +291,13 @@ impl Emitter {
                 "unbalanced loop"
             );
         }
-        let test = if conditional {
-            let [test] = operands else {
-                bail!("invalid loop test")
-            };
-            let test = self.uint(test, 0)?;
+        if let Some(test) = test {
             ensure!(
                 !scope.needs_uniform_flow || scope.active.is_some() || test.uniform(),
                 "varying loop test with derivatives or barriers"
             );
-            Some(Predicate::Test(test, inst.test_nonzero))
-        } else {
-            ensure!(operands.is_empty(), "unexpected loop operand");
-            None
-        };
+        }
+        let test = test.map(|v| Predicate::Test(v, inst.test_nonzero));
         let mask = scope.active.map(|active| {
             if let Some(test) = &test {
                 Mask::When(active, test.clone())
