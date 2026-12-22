@@ -208,8 +208,9 @@ word with shader validation on and off, rejects constant or nonfinite
 images, then checks again before timing on the same allocations. Each
 `GPU_RESULT` contains 21 paired ABBA/BAAB blocks after warmup. A negative
 percentage means less GPU time for Rust. Run on an idle GPU. This measures
-individual passes with synthetic inputs. Both backends could share a bug,
-so keep the independent CPU checks and island scene tests.
+individual passes with synthetic inputs. See the [M5 Pro results](RESULTS.md#island-fragment-performance).
+Both backends could share a bug, so keep the independent CPU checks
+and island scene tests.
 
 `make test-proton` also runs a [synthetic array texture test](src/gpu/bytecode.rs)
 without any game assets. It samples three projections across three layers.

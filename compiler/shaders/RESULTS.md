@@ -462,6 +462,45 @@ These are local observations of the title scene. Each diagnostic player
 quit there without starting a game or loading a save. The measurements
 do not establish gameplay performance or parity in other scenes.
 
+#### Island fragment performance
+
+On 22 December 2026, [`make bench-islands`](README.md) translated four fragment
+programs from build 27436499 with C++ and Rust. Each ran on a 320 × 320
+target on the M5 Pro with synthetic textures and Metal fast math.
+Every RGBA32F word matched C++ with shader validation on and off.
+
+The table gives Rust GPU time relative to C++. Negative values favor Rust.
+Each cell is the median of five runs. Each run takes the median of 21
+ABBA/BAAB blocks, using the geometric mean of the two ratios per block.
+
+| Input | Before layer reuse (`34e32a4`) | With layer reuse (`d0cf8d0`) |
+| --- | ---: | ---: |
+| Uniform terrain | −6.45% | −22.81% |
+| Terrain patches | −8.96% | −20.37% |
+| Alternating terrain | −10.26% | −14.62% |
+| Cubemap blur | +0.01% | +0.32% |
+| Ambient occlusion, opaque | −0.01% | −0.04% |
+| Ambient occlusion, horizon | −0.04% | +0.03% |
+| Grass mask 25% | +0.34% | −0.10% |
+| Grass mask 50% | −0.84% | −0.15% |
+| Grass mask 100% | +0.83% | −1.28% |
+| Geometric mean of nine cases | −2.91% | −7.04% |
+
+Only the Rust terrain source changed. All 315 paired terrain blocks
+favored Rust after the change. The geometric mean for the other six cases
+was within 0.3% of C++. The nine cases weight each input equally, so the
+mean cannot predict frame rate. These inputs also informed the choice
+of [reuse distance](RESEARCH.md#repeated-texture-array-reads).
+
+Comparing the two packed hybrid builds at all 52,083 placements found
+changes in 70 distinct fragment programs at 112 placements, all used by
+MegaSplat terrain. No vertex or compute programs changed. In a separate
+local check, 58 of those fragment programs wrote one color attachment
+and 12 wrote four. Across six synthetic input and validation settings,
+all 92,479,488 output words matched the preceding Rust version exactly.
+This second comparison checks for changes relative to Rust. The table
+above uses C++ as its reference.
+
 ## Binary32 rounding
 
 The [Metal emitter](../crates/hlslcc/src/metal/declarations.rs) computes
