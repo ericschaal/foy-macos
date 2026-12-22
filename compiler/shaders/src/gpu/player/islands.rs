@@ -205,15 +205,16 @@ fn surface(kind: Surface) -> Value {
 }
 
 #[test]
-fn distinct_layers_never_repeat_in_a_control_cell() {
-    let job = surface(Surface::Terrain(Layers::Distinct));
-    let repeat = job["repeatSamplers"].as_array().unwrap();
-    assert!(repeat.contains(&json!(5)));
-    let data = &job["textures"]["0"]["data"];
+fn distinct_layers_never_repeat_in_a_control_cell() -> Result<()> {
+    let mut job = surface(Surface::Terrain(Layers::Distinct));
+    let repeat: Vec<u32> = serde_json::from_value(job["repeatSamplers"].take())?;
+    assert!(repeat.contains(&5));
+    let data: Vec<u32> = serde_json::from_value(job["textures"]["0"]["data"].take())?;
+    assert_eq!(data.len(), 64 * 64 * 4);
     for channel in 0..2 {
         let layer = |x: usize, y: usize| {
             let i = (64 * (y % 64) + x % 64) * 4 + channel;
-            (f32::from_bits(data[i].as_u64().unwrap() as u32) * 255.).round() as u32
+            (f32::from_bits(data[i]) * 255.).round() as u32
         };
         for y in 0..64 {
             for x in 0..64 {
@@ -224,6 +225,7 @@ fn distinct_layers_never_repeat_in_a_control_cell() {
             }
         }
     }
+    Ok(())
 }
 
 #[test]
