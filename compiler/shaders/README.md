@@ -211,6 +211,13 @@ percentage means less GPU time for Rust. Run on an idle GPU. This measures
 individual passes with synthetic inputs. Both backends could share a bug,
 so keep the independent CPU checks and island scene tests.
 
+`make test-proton` also runs a [synthetic array texture test](src/gpu/bytecode.rs)
+without any game assets. It samples three projections across three layers.
+The boundaries split pixel quads so neighboring fragments can disagree on
+which samples to reuse. A weighted sum makes the order of the reads matter.
+The test checks every channel against a CPU reference with Metal shader
+validation enabled and disabled.
+
 ## Survey and compare
 
 ```sh

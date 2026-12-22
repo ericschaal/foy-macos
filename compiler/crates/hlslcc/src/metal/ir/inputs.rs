@@ -147,6 +147,16 @@ impl TextureOp {
             Self::Gradients { position, .. } => visit(position.values()),
             Self::Dimensions { level, .. } => visit(&[*level]),
             Self::SampleCount { .. } => (),
+            Self::ReuseLayer {
+                sample,
+                layers,
+                previous,
+                ..
+            } => {
+                visit(layers);
+                visit(previous);
+                sample.visit_inputs(visit);
+            }
             Self::Atomic { coords, value, .. } => {
                 coords.visit_inputs(&mut visit);
                 visit(&[*value]);

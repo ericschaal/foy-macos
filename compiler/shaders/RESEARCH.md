@@ -6,6 +6,26 @@ while the compiler still knows what a value means, which code can observe
 it and when it is safe to move. The [compiler map](../crates/hlslcc/README.md)
 explains where each analysis belongs.
 
+## Repeated texture array reads
+
+Terrain shaders can sample several layers of a texture array with the same
+projections. On a continuous patch of ground the indices often agree.
+The [fragment pass](../crates/hlslcc/src/metal/ir/texture.rs) compares
+the layer bits per pixel and selects either an earlier texel or the
+original sample. It preserves the order of the blend arithmetic.
+
+The pass considers read-only, nonsparse samples with explicit mip levels.
+Texture, sampler, position, level and offset must match. It clears the
+available samples at control flow and memory effects. Implicit mip levels
+need neighboring pixels and stay outside conditional reads.
+
+One pair of layer indices must account for at least three reads. The pass
+chooses the base layer from the largest such group, breaking ties in
+program order. On the M5 Pro, keeping earlier texels live across 17
+statements slowed down four multi-target programs on patchy terrain. The
+16-statement limit left those programs unchanged. Expanding the window
+to 32 or 50 statements still gave regressions.
+
 ## Loop versioning for structured reads
 
 [LLVM's range-check elimination](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Transforms/Scalar/InductiveRangeCheckElimination.cpp)

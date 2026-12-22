@@ -161,6 +161,13 @@ pub(in crate::metal) enum TextureOp {
         fetch: Fetch,
         sparse: bool,
     },
+    ReuseLayer {
+        id: u32,
+        view: View,
+        sample: Box<Sample>,
+        layers: [Lane; 2],
+        previous: [Lane; 4],
+    },
     Write {
         view: View,
         ty: Type,
@@ -199,6 +206,22 @@ impl TextureOp {
                     "const float{} dx{id} = dfdx({uv}), dy{id} = dfdy({uv});",
                     position.size
                 )?;
+            }
+            Self::ReuseLayer {
+                id,
+                view,
+                ref sample,
+                layers: [a, b],
+                ref previous,
+            } => {
+                write!(
+                    out,
+                    "const float4 v{id} = {} != {} ? {view}.",
+                    operand(&[a], Uint),
+                    operand(&[b], Uint)
+                )?;
+                sample.render(out, id, view)?;
+                write!(out, " : {};", operand(previous, Float))?;
             }
             Self::Read {
                 id,
@@ -329,6 +352,83 @@ impl TextureOp {
 }
 
 impl Block {
+    // At material boundaries, several projections of a texture array can
+    // select the same layer. Keep the comparison local to each fragment.
+    pub(super) fn reuse_array_samples(&mut self) {
+        let mut available = BTreeMap::new();
+        let mut hits = BTreeMap::new();
+        for (i, statement) in self.0.iter().enumerate() {
+            if matches!(statement, Statement::Define { .. }) {
+                continue;
+            }
+            let Statement::Texture(op) = statement else {
+                available.clear();
+                continue;
+            };
+            let TextureOp::Read {
+                id,
+                view: view @ View::Resource(_),
+                texel: Texel::Vector(Float),
+                fetch: Fetch::Sample(sample),
+                sparse: false,
+            } = op.as_ref()
+            else {
+                available.clear();
+                continue;
+            };
+            // Only explicit levels are independent of neighboring fragments.
+            let (Sampling::Level(lod), Some(layer)) = (&sample.sampling, &sample.layer) else {
+                continue;
+            };
+            if layer.abs || layer.negate || sample.clamp.is_some() {
+                continue;
+            }
+            let key = (*view, sample.slot, &sample.position, lod, sample.offset);
+            let b = layer.lanes[0];
+            let first = available.entry(key).or_insert((i, *id, b));
+            let (at, original, a) = *first;
+            // Extending float4 lifetimes past 16 statements slowed down
+            // several multi-target terrain shaders on the M5 Pro.
+            if i - at > 16 {
+                *first = (i, *id, b);
+            } else if a != b && !matches!((a, b), (Lane::Literal(_), Lane::Literal(_))) {
+                let base = Base::Result {
+                    id: original,
+                    uniform: false,
+                    width: 4,
+                };
+                let reuse = TextureOp::ReuseLayer {
+                    id: *id,
+                    view: *view,
+                    sample: sample.clone(),
+                    layers: [a, b],
+                    previous: [0, 1, 2, 3].map(|c| Lane::Value {
+                        base,
+                        component: Some(c),
+                        ty: Float,
+                    }),
+                };
+                hits.entry((a, b)).or_insert_with(Vec::new).push((i, reuse));
+            }
+        }
+        // Keep only the most reused base layer to limit live texels. A
+        // comparison must save at least three reads to amortize the branch.
+        let Some((&(base, _), _)) = hits
+            .iter()
+            .max_by_key(|(_, uses)| (uses.len(), std::cmp::Reverse(uses[0].0)))
+        else {
+            return;
+        };
+        for ((a, _), uses) in hits {
+            if a != base || uses.len() < 3 {
+                continue;
+            }
+            for (i, reuse) in uses {
+                self.0[i] = Statement::Texture(Box::new(reuse));
+            }
+        }
+    }
+
     // A comparison can follow an ordinary read of the same view. Only
     // resolve the scalar result after every use of the binding is known.
     pub(in crate::metal) fn resolve_depth_reads(

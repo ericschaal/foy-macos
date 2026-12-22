@@ -518,6 +518,79 @@ fn biased_mip(vertex: &str) -> Result<()> {
     Ok(())
 }
 
+// Sample three projections at each of three independently selected layers.
+// Boundaries at pixels 3 and 5 split quads. Double the running sum so
+// swapping two reads changes the answer without any floating-point error.
+fn array_layers(last_lod: u32) -> Result<String> {
+    #[rustfmt::skip]
+    let mut ops = vec![
+        0x04000059, 0x208e46, 0, 1, 0x0300005a, 0x106000, 0, 0x04004058, 0x107000, 0, 0x5555,
+        0x04002064, 0x101032, 0, 1, 0x03000065, 0x1020f2, 0, 0x02000068, 4,
+        0x07000038, 0x100032, 0, 0x101046, 0, 0x4001, 0.125f32.to_bits(),
+        0x07000038, 0x100032, 1, 0x101046, 0, 0x4001, 0.375f32.to_bits(),
+        0x05000041, 0x100032, 1, 0x100046, 1,
+        0x05000036, 0x1000f2, 2, 0x4001, 0,
+    ];
+    for layer in [0x10000a, 0x10001a, 0x20800a] {
+        if layer == 0x20800a {
+            ops.extend([0x06000036, 0x100042, 0, layer, 0, 0]); // cb0[0].x
+        } else {
+            ops.extend([0x05000036, 0x100042, 0, layer, 1]); // floor(position.xy * 3 / 8)
+        }
+        for coord in [0x100246, 0x100216, 0x100206] {
+            let lod = if layer == 0x20800a { last_lod } else { 0 };
+            #[rustfmt::skip]
+            ops.extend([
+                0x0b000048, 0x1000f2, 3, coord, 0, 0x107e46, 0, 0x106000, 0, 0x4001, lod,
+                0x09000032, 0x1000f2, 2, 0x100e46, 2, 0x4001, 2f32.to_bits(), 0x100e46, 3,
+            ]);
+        }
+    }
+    ops.extend([0x05000036, 0x1020f2, 0, 0x100e46, 2, 0x0100003e]);
+    Ok(pixel(&ops, &[position_xy()], None)?.msl)
+}
+
+#[test]
+fn matching_array_layers_require_matching_levels() -> Result<()> {
+    assert_eq!(array_layers(0)?.matches(" ? t0.sample(").count(), 6);
+    assert_eq!(
+        array_layers(1f32.to_bits())?
+            .matches(" ? t0.sample(")
+            .count(),
+        3
+    );
+    Ok(())
+}
+
+fn array_layer_readback(vertex: &str) -> Result<()> {
+    let fragment = array_layers(0)?;
+    let data: Vec<_> = (1..=768).map(|i| (i as f32).to_bits()).collect();
+    let expected: Vec<_> = (0..64)
+        .flat_map(|i| {
+            let (x, y) = (i % 8, i / 8);
+            let layers = [(3 * x + 1) / 8, (3 * y + 1) / 8, 1];
+            [1, 2, 3, 4].map(|channel| {
+                let mut sum = 0;
+                for layer in layers {
+                    for pixel in [8 * y + x, 8 * x + y, 8 * x + x] {
+                        sum = 2 * sum + (64 * layer + pixel) * 4 + channel;
+                    }
+                }
+                (sum as f32).to_bits()
+            })
+        })
+        .collect();
+    verify(
+        "Array layer reuse",
+        &json!({
+            "vertex":vertex, "fragment":fragment, "fastFragmentMath":true,
+            "color":[1f32.to_bits(),0,0,0], "samplers":1,
+            "textures":{"0":{"size":[8,8,3],"channels":4,"data":data}},
+            "expected":expected,
+        }),
+    )
+}
+
 // Exercise all four return shapes in one binding. The last access determines
 // that the earlier ordinary loads and samples came from a depth view.
 fn mixed_depth(vertex: &str) -> Result<()> {
@@ -1215,6 +1288,7 @@ fn proton() -> Result<()> {
     indexed_derivative(vertex)?;
     split_derivatives(vertex)?;
     biased_mip(vertex)?;
+    array_layer_readback(vertex)?;
     let half = 0.5f32.to_bits();
     let one = 1f32.to_bits();
     let depths = [0, half, one, one, half, 0];

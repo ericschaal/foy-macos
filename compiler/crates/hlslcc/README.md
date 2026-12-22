@@ -100,8 +100,12 @@ starts after the last rewrite.
   removal so it can test exclusive uses.
 * The [blend pass](src/metal/ir/blend.rs) isolates expensive weights using
   the same backward walk. The [march schedule](src/metal/ir/march.rs)
-  runs last. It checks which step results reach the exit block and which
-  loop values can be observed after the last iteration.
+  checks which step results reach the exit block and which loop values
+  can be observed after the last iteration.
+* The final [array sample pass](src/metal/ir/texture.rs) compares explicit
+  mip reads in straight-line fragment code. Matching projections can reuse
+  a prior texel when the layer bits agree. A different sampler, texture,
+  position, mip level or texel offset prevents reuse.
 * Keep barriers, atomics, mutable reads and implicit derivatives in their
   original execution scopes unless the pass can prove the move safe.
   The volume layout checks access modes, every coordinate and nested
