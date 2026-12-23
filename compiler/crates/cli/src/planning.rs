@@ -11,7 +11,7 @@ use unity_shader_plan::{Digest, Plan, Stage};
 pub struct Source {
     /// Windows installation, executable or a *_Data folder.
     pub source: PathBuf,
-    /// Folder containing the unity-hlslcc translator.
+    /// Folder containing the unity-hlslcc worker for C++ and hybrid builds.
     #[arg(long)]
     pub tools: Option<PathBuf>,
 }
@@ -53,8 +53,7 @@ impl Prepared {
         let data = paths::windows(&args.source)?;
         let unity = supported_version(&data)?;
         let tools = Toolchain::using(args.tools.as_deref(), backend)?;
-        let (input, code) =
-            unity_serialized::prepare_with_instancing(&data, backend == crate::Backend::Hybrid)?;
+        let (input, code) = unity_serialized::prepare_with_instancing(&data, backend.uses_rust())?;
         let plan = Plan::new(input, tools.identity)?;
         Ok(Self {
             unity,

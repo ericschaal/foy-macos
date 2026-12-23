@@ -120,7 +120,7 @@ pub(crate) fn prepared(
     job: &Job,
 ) -> Result<Product> {
     let code = source.code.get(job.bytecode)?;
-    if source.tools.backend == crate::Backend::Hybrid {
+    if source.tools.backend.uses_rust() {
         let product = if job.stage == Stage::Compute {
             let layout = source.code.compute_layout(job.bytecode)?;
             hlslcc::translate_unity_compute(code, layout.inline.clone())?
@@ -138,15 +138,19 @@ pub(crate) fn prepared(
         if let Some(product) = product {
             return Ok(product);
         }
+        ensure!(
+            source.tools.backend == crate::Backend::Hybrid,
+            "unsupported Rust shader layout"
+        );
     }
     translate(&source.tools, work, job, code)
 }
 
 pub fn translate(tool: &Toolchain, work: &Path, job: &Job, code: &[u8]) -> Result<Product> {
+    let mut command = Command::new(tool.worker()?);
     let folder = TempDir::new_in(work)?;
     let input = folder.path().join("input.dxbc");
     File::create_new(&input)?.write_all(code)?;
-    let mut command = Command::new(&tool.worker);
     match job.stage {
         Stage::Compute => {
             command.arg("compute").arg(input);

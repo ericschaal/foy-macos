@@ -125,7 +125,7 @@ pub(super) fn link(dir: &Path, linker: &Path) -> Result<BTreeSet<String>> {
 
 pub fn run(dir: &Path, cases: &[Value]) -> Result<()> {
     let tools = Toolchain::load(None)?;
-    let checker = tools.worker.with_file_name("check");
+    let checker = tools.worker()?.with_file_name("check");
     let rust = check(dir, &checker)?;
     let reference = dir.join("reference");
     let msl = reference.join("msl");

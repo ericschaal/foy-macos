@@ -85,10 +85,8 @@ impl Manifest {
         if let Some(profile) = &self.profile {
             profile.validate(Some(&unity))?;
         }
-        let (inventory, _) = unity_serialized::prepare_with_instancing(
-            &data,
-            self.backend == crate::Backend::Hybrid,
-        )?;
+        let (inventory, _) =
+            unity_serialized::prepare_with_instancing(&data, self.backend.uses_rust())?;
         let plan = Plan::new(inventory, self.tools)?;
         ensure!(
             plan.files().keys().eq(self.windows.keys()),

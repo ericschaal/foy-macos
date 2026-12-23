@@ -1,4 +1,4 @@
-//! Resolve explicitly built native translators. Do not search the game or PATH.
+//! Identify only the compilers a build can invoke. Never search the game or PATH.
 use std::{
     fs::File,
     path::{Path, PathBuf},
@@ -28,10 +28,18 @@ pub enum Backend {
     Cpp,
     /// Rust graphics and compute with the C++ worker for device buffers.
     Hybrid,
+    /// Translate every stage in Rust. Never load the C++ worker.
+    Rust,
+}
+
+impl Backend {
+    pub(crate) fn uses_rust(self) -> bool {
+        matches!(self, Self::Rust | Self::Hybrid)
+    }
 }
 
 pub struct Toolchain {
-    pub worker: PathBuf,
+    worker: Option<PathBuf>,
     pub identity: Tools,
     pub(crate) backend: Backend,
 }
@@ -95,14 +103,20 @@ impl Toolchain {
         Self::using(folder, Backend::Cpp)
     }
 
-    fn identity(worker: &Path, backend: Backend) -> Result<Tools> {
-        let native = hash(worker)?;
+    pub fn worker(&self) -> Result<&Path> {
+        self.worker
+            .as_deref()
+            .context("Rust-only build has no C++ worker")
+    }
+
+    fn identity(worker: Option<&Path>, backend: Backend) -> Result<Tools> {
+        let native = || hash(worker.context("missing C++ worker")?);
         let digest = match backend {
-            Backend::Cpp => native,
-            // Either stage can invoke the native worker for device buffers.
+            Backend::Cpp => native()?,
             Backend::Hybrid => {
-                Digest::of_record(&("hybrid", hash(&std::env::current_exe()?)?, native))?
+                Digest::of_record(&("hybrid", hash(&std::env::current_exe()?)?, native()?))?
             }
+            Backend::Rust => Digest::of_record(&("rust", hash(&std::env::current_exe()?)?))?,
         };
         Ok(Tools {
             graphics: digest,
@@ -111,11 +125,12 @@ impl Toolchain {
     }
 
     pub(crate) fn using(folder: Option<&Path>, backend: Backend) -> Result<Self> {
-        let root = directory(folder)?;
-        let worker = root.join("unity-hlslcc");
-        let identity = Self::identity(&worker, backend)?;
+        let worker = (backend != Backend::Rust)
+            .then(|| directory(folder).map(|p| p.join("unity-hlslcc")))
+            .transpose()?;
+        let identity = Self::identity(worker.as_deref(), backend)?;
         Ok(Self {
-            worker: worker.canonicalize()?,
+            worker: worker.map(|p| p.canonicalize()).transpose()?,
             identity,
             backend,
         })
@@ -123,7 +138,7 @@ impl Toolchain {
 
     pub fn check(&self) -> Result<()> {
         ensure!(
-            Self::identity(&self.worker, self.backend)? == self.identity,
+            Self::identity(self.worker.as_deref(), self.backend)? == self.identity,
             "translator changed during the build"
         );
         Ok(())
@@ -138,9 +153,13 @@ mod tests {
     fn both_stages_share_one_verified_worker() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("unity-hlslcc");
+        let rust = Toolchain::using(Some(dir.path()), Backend::Rust)?;
+        assert!(rust.worker().is_err());
         std::fs::write(&path, "first")?;
         let tool = Toolchain::load(Some(dir.path()))?;
         let hybrid = Toolchain::using(Some(dir.path()), Backend::Hybrid)?;
+        assert_ne!(rust.identity, hybrid.identity);
+        assert_ne!(rust.identity, tool.identity);
         assert_ne!(tool.identity.graphics, hybrid.identity.graphics);
         assert_ne!(tool.identity.compute, hybrid.identity.compute);
         hybrid.check()?;
@@ -149,6 +168,7 @@ mod tests {
         std::fs::write(&path, "changed")?;
         assert!(tool.check().is_err());
         assert!(hybrid.check().is_err());
+        rust.check()?;
         Ok(())
     }
 

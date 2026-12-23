@@ -297,6 +297,26 @@ fn converts_a_read_only_installation_without_external_interpreters() -> Result<(
         "cache",
     ])?;
     assert_eq!(cached["cache_hits"], 3);
+    // Rust must be independent of both native jobs and the worker's location.
+    let rust = run(&[
+        "build",
+        "Windows",
+        "--backend",
+        "rust",
+        "--tools",
+        "absent",
+        "-o",
+        "rust",
+        "--cache",
+        "cache",
+    ])?;
+    assert_eq!(rust["cache_hits"], 0);
+    assert_ne!(rust["summary"]["plan"], hybrid["summary"]["plan"]);
+    assert_eq!(rust["packed_sources_verified"], true);
+    assert_eq!(
+        run(&["verify", "rust", "--source", "Windows"])?["verified"],
+        true
+    );
     assert_eq!(fs::read(&asset)?, bytes);
     assert!(asset.metadata()?.permissions().readonly());
     Ok(())
