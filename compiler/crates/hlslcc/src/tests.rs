@@ -1288,16 +1288,21 @@ fn structured_counters_get_distinct_bindings_and_require_a_scalar_result() -> Re
 #[test]
 fn structured_reads_share_a_checked_record_only_in_scope() -> Result<()> {
     let resource = [0x040000a2, 0x107000, 0, 12]; // structured t0, stride 12
-    let load = |offset| {
+    let load = |slot, offset| {
         [
-            0x080000a7, 0x100012, 0, 0x2000a, 0x4001, offset, 0x107006, 0,
+            0x080000a7, 0x100012, 0, 0x2000a, 0x4001, offset, 0x107006, slot,
         ]
     };
     let emit = |body: &[u32]| translate(&shader(&[DECL, &resource, body].concat()));
-    let pair = [load(0), load(8)].concat();
+    let pair = [load(0, 0), load(0, 8)].concat();
     let same = emit(&pair)?.msl;
     assert_eq!(same.matches("t0[tid.x]").count(), 1);
     assert!(same.contains("sizes[14] / 12u") && same.contains("array<uint, 3>{}"));
+    let second = [0x040000a2, 0x107000, 1, 12];
+    let separate = emit(&[&second[..], &load(0, 0), &load(1, 0), &load(0, 8)].concat())?.msl;
+    for view in ["t0[tid.x]", "t1[tid.x]"] {
+        assert_eq!(separate.matches(view).count(), 1);
+    }
     let branch = [&[0x0304001f, 0x4001, 1][..], &pair, &[0x01000015], &pair].concat();
     assert_eq!(emit(&branch)?.msl.matches("t0[tid.x]").count(), 2);
     let dominating = [&pair[..], &branch].concat();
@@ -1312,7 +1317,7 @@ fn structured_reads_share_a_checked_record_only_in_scope() -> Result<()> {
     ]
     .concat();
     assert_eq!(emit(&sibling)?.msl.matches("t0[tid.x]").count(), 3);
-    assert!(emit(&[load(0), load(12)].concat()).is_err());
+    assert!(emit(&[load(0, 0), load(0, 12)].concat()).is_err());
     Ok(())
 }
 

@@ -489,37 +489,8 @@ impl Emitter {
             if let Offset::Bytes { value, .. } = offset {
                 uniform &= value.uniform();
             }
-            // Share the bounds check and the record across loads of its fields.
-            let row = if self.reads_records(key, buf) {
-                let register = index(resource, Reg::Resource)?;
-                let address = Row {
-                    array: Array::Record(register),
-                    offset: 0,
-                    lane: input,
-                };
-                let row = if let Some(&known) = self.available.row(&address) {
-                    known
-                } else {
-                    let row = Base::Named(id, Symbol::Record);
-                    self.body.record(ir::ranges::Record {
-                        checked: true,
-                        row,
-                        register,
-                        index: input,
-                        buffer: buf,
-                    });
-                    let scoped = !self.branches.is_empty() || !self.loops.is_empty();
-                    self.available.remember(address, row, scoped);
-                    row
-                };
-                Some(row)
-            } else {
-                None
-            };
-            if resource.reg_type == Reg::Resource
-                && self.stage == Stage::Fragment
-                && !self.derivatives_allowed()
-            {
+            let row = self.record_row(id, key, buf, input);
+            if key.read_only() && self.stage == Stage::Fragment && !self.derivatives_allowed() {
                 let mut inputs = vec![input];
                 if let Offset::Bytes { value, .. } = offset {
                     inputs.push(value);

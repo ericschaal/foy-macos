@@ -382,7 +382,7 @@ impl Emitter {
             let Storage::Device(slot) = buf.storage else {
                 continue;
             };
-            let ty = if self.reads_records(key, *buf) {
+            let ty = if self.record_register(key, *buf).is_some() {
                 format!("const {}", buf.record_type())
             } else if key.read_only() {
                 "const uint".into()

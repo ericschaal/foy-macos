@@ -72,42 +72,74 @@ impl Available {
             self.rows.remove(&address);
         }
     }
-
-    pub(super) fn row(&self, address: &Row) -> Option<&Base> {
-        self.rows.get(address)
-    }
-
-    pub(super) fn remember(&mut self, address: Row, base: Base, scoped: bool) {
-        let old = self.rows.insert(address, base);
-        debug_assert!(old.is_none());
-        if scoped {
-            self.reads.push(address);
-        }
-    }
 }
 
 impl Emitter {
-    pub(super) fn indexed_row(&mut self, row: Row, size: u32, ty: Type) -> Base {
-        if let Some(&known) = self.available.row(&row) {
+    fn cached_row(&mut self, address: Row, define: impl FnOnce(&mut Self) -> Base) -> Base {
+        if let Some(&known) = self.available.rows.get(&address) {
             return known;
         }
-        let id = self.row_indices.len() as u32;
-        self.row_indices.push(row);
-        let base = Base::Named(id, Symbol::BufferRow);
-        let block = if matches!(row.array, Array::MutableTable(..)) {
-            &mut self.body
-        } else {
-            self.destination(Producer::Indexed(id))
-        };
-        block.buffer(BufferOp::Indexed {
-            base,
-            row,
-            size,
-            ty,
-        });
-        let scoped = !self.branches.is_empty() || !self.loops.is_empty();
-        self.available.remember(row, base, scoped);
+        let base = define(self);
+        let old = self.available.rows.insert(address, base);
+        debug_assert!(old.is_none());
+        if !self.branches.is_empty() || !self.loops.is_empty() {
+            self.available.reads.push(address);
+        }
         base
+    }
+
+    pub(super) fn indexed_row(&mut self, row: Row, size: u32, ty: Type) -> Base {
+        self.cached_row(row, |emitter| {
+            let id = emitter.row_indices.len() as u32;
+            emitter.row_indices.push(row);
+            let base = Base::Named(id, Symbol::BufferRow);
+            let block = if matches!(row.array, Array::MutableTable(..)) {
+                &mut emitter.body
+            } else {
+                emitter.destination(Producer::Indexed(id))
+            };
+            block.buffer(BufferOp::Indexed {
+                base,
+                row,
+                size,
+                ty,
+            });
+            base
+        })
+    }
+
+    // Keep multiword read-only records four-byte aligned, including odd strides.
+    pub(super) fn record_register(&self, view: View, buffer: Buffer) -> Option<u32> {
+        match view {
+            View::Resource(slot) if self.stage == Stage::Compute && buffer.stride > 4 => Some(slot),
+            _ => None,
+        }
+    }
+
+    pub(super) fn record_row(
+        &mut self,
+        id: u32,
+        view: View,
+        buffer: Buffer,
+        index: Lane,
+    ) -> Option<Base> {
+        let register = self.record_register(view, buffer)?;
+        let address = Row {
+            array: Array::Record(register),
+            offset: 0,
+            lane: index,
+        };
+        Some(self.cached_row(address, |emitter| {
+            let row = Base::Named(id, Symbol::Record);
+            emitter.body.record(ir::ranges::Record {
+                checked: true,
+                row,
+                register,
+                index,
+                buffer,
+            });
+            row
+        }))
     }
 
     pub(super) fn number(

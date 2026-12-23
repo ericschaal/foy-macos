@@ -146,11 +146,6 @@ struct Emitter {
 }
 
 impl Emitter {
-    // Keep multiword read-only records four-byte aligned, including odd strides.
-    fn reads_records(&self, key: View, buf: Buffer) -> bool {
-        self.stage == Stage::Compute && key.read_only() && buf.stride > 4
-    }
-
     // Both layouts are four raw 32-bit lanes. Graphics constants are mostly
     // floats, so use the floating view there and bitcast only integer uses.
     fn constant_type(&self) -> Type {
