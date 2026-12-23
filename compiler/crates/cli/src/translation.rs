@@ -72,7 +72,7 @@ pub(crate) fn prepared(
         }
         ensure!(
             source.tools.backend == crate::Backend::Hybrid,
-            "unsupported Rust shader layout"
+            "Rust translation needs buffer view lengths for byte-address access"
         );
     }
     translate(&source.tools, work, job, source.code.get(job.bytecode)?)

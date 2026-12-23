@@ -105,7 +105,7 @@ fn sample(state: i32, uv_lod: [f32; 3]) -> Result<Shader> {
 #[test]
 #[ignore = "make test-native or test-gpu"]
 fn packed_inline_samplers() -> Result<()> {
-    for backend in ["cpp", "hybrid"] {
+    for backend in ["cpp", "hybrid", "rust"] {
         inline_samplers(backend)?;
     }
     Ok(())
@@ -131,7 +131,7 @@ fn inline_samplers(backend: &str) -> Result<()> {
     let temp = tempfile::tempdir()?;
     let pairs = packed(&temp.path().canonicalize()?, &shaders, backend)?;
     assert!(pairs.iter().all(|pair| pair.vertex == pairs[0].vertex));
-    if backend == "hybrid" {
+    if backend != "cpp" {
         assert!(fs::read_to_string(&pairs[0].vertex)?.contains("packVertex("));
         assert!(fs::read_to_string(&pairs[0].fragment)?.contains("constexpr sampler s3("));
     }
@@ -149,6 +149,61 @@ fn inline_samplers(backend: &str) -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "make test-native builds the CLI and the fallback worker"]
+fn strict_rust_never_reuses_a_cached_native_fallback() -> Result<()> {
+    #[rustfmt::skip]
+    let load = [
+        0x0100086a,
+        0x030000a1, 0x107000, 1, // dcl_resource_raw t1
+        0x03000065, 0x1020f2, 0,
+        0x070000a5, 0x1020f2, 0, 0x4001, 0, 0x107e46, 1, // ld_raw o0, 0, t1
+    ];
+    let mut params = Parameters::default();
+    params.bindings.push(Binding {
+        name: "Bytes".into(),
+        kind: BUFFER,
+        index: 1,
+        ..Default::default()
+    });
+    let shader = graphics("Raw", VERTEX, &load, [Parameters::default(), params])?;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    installation(&root, &[shader], None)?;
+    let compile = [
+        "compile",
+        "Windows",
+        "--cache",
+        "cache",
+        "--backend",
+        "hybrid",
+    ];
+    assert_eq!(invoke(&root, &compile)?["cache_hits"], 0);
+    assert_eq!(invoke(&root, &compile)?["cache_hits"], 2);
+    let output = Command::new(cli()?)
+        .current_dir(&root)
+        .args([
+            "build",
+            "Windows",
+            "--cache",
+            "cache",
+            "--backend",
+            "rust",
+            "--tools",
+            "absent",
+            "-o",
+            "strict",
+        ])
+        .output()?;
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && error.contains("buffer view lengths"),
+        "{error}"
+    );
+    assert!(!root.join("strict").try_exists()?);
     Ok(())
 }
 
