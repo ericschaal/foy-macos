@@ -135,13 +135,7 @@ impl Block {
 // Integer casts bound every nonzero magnitude to [1, 2^32]. Only a broadcast
 // unsigned divisor guarantees a positive zero for the zero-scale case.
 fn integer_ratio(defs: &Definitions, x: &Source, d: &Source) -> bool {
-    let cast = |lane: &Lane| match lane {
-        Lane::Value {
-            base: Base::Result { id, .. },
-            ..
-        } => defs.arithmetic(*id).map(|k| k.opcode),
-        _ => None,
-    };
+    let cast = |lane: &Lane| defs.arithmetic(lane.result_id()?).map(|k| k.opcode);
     let divisor = &d.values()[0];
     divisor.uniform()
         && cast(divisor) == Some(Op::Utof)

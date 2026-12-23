@@ -1,7 +1,6 @@
 //! Guard a costly blend weight when the endpoints are identical. Keep the
 //! original expression for the whole quad if any pixel needs the weight.
 use super::*;
-use texture::{Fetch, Sampling, TextureOp};
 
 fn vector_id(src: &Source) -> Option<u32> {
     let Lane::Value {
@@ -11,21 +10,16 @@ fn vector_id(src: &Source) -> Option<u32> {
     else {
         return None;
     };
-    (src.size == width && src.values().iter().enumerate().all(|(i,lane)| {
-        matches!(lane, Lane::Value {base: Base::Result {id:n,..},component,..} if *n == id && *component == (width>1).then_some(i as u8))
-    })).then_some(id)
+    let ordered = src.values().iter().enumerate().all(|(i, lane)| {
+        let component = (width > 1).then_some(i as u8);
+        lane.result_id() == Some(id)
+            && matches!(lane, Lane::Value { component: c, .. } if *c == component)
+    });
+    (src.size == width && ordered).then_some(id)
 }
 
 fn gather(ids: &mut BTreeSet<u32>, lanes: &[Lane]) {
-    for lane in lanes {
-        if let Lane::Value {
-            base: Base::Result { id, .. },
-            ..
-        } = lane
-        {
-            ids.insert(*id);
-        }
-    }
+    ids.extend(lanes.iter().copied().filter_map(Lane::result_id));
 }
 
 impl Statement {
@@ -42,18 +36,7 @@ impl Statement {
                 rhs: Expression::Ratio { .. },
                 ..
             } => Some((*id, false)),
-            Self::Texture(op) => match op.as_ref() {
-                TextureOp::Read {
-                    id,
-                    view: View::Resource(_),
-                    fetch: Fetch::Sample(sample),
-                    sparse: false,
-                    ..
-                } if matches!(sample.sampling, Sampling::Implicit | Sampling::Level(_)) => {
-                    Some((*id, true))
-                }
-                _ => None,
-            },
+            Self::Texture(_) => self.simple_sample_id().map(|id| (id, true)),
             _ => None,
         }
     }

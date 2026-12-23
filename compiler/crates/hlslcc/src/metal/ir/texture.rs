@@ -351,6 +351,30 @@ impl TextureOp {
     }
 }
 
+impl Statement {
+    pub(super) fn resource_sample(&self) -> Option<(u32, View, Texel, &Sample)> {
+        let Statement::Texture(op) = self else {
+            return None;
+        };
+        let TextureOp::Read {
+            id,
+            view: view @ View::Resource(_),
+            texel,
+            fetch: Fetch::Sample(sample),
+            sparse: false,
+        } = op.as_ref()
+        else {
+            return None;
+        };
+        Some((*id, *view, *texel, sample))
+    }
+
+    pub(super) fn simple_sample_id(&self) -> Option<u32> {
+        let (id, _, _, sample) = self.resource_sample()?;
+        matches!(sample.sampling, Sampling::Implicit | Sampling::Level(_)).then_some(id)
+    }
+}
+
 impl Block {
     // At material boundaries, several projections of a texture array can
     // select the same layer. Keep the comparison local to each fragment.
@@ -361,18 +385,7 @@ impl Block {
             if matches!(statement, Statement::Define { .. }) {
                 continue;
             }
-            let Statement::Texture(op) = statement else {
-                available.clear();
-                continue;
-            };
-            let TextureOp::Read {
-                id,
-                view: view @ View::Resource(_),
-                texel: Texel::Vector(Float),
-                fetch: Fetch::Sample(sample),
-                sparse: false,
-            } = op.as_ref()
-            else {
+            let Some((id, view, Texel::Vector(Float), sample)) = statement.resource_sample() else {
                 available.clear();
                 continue;
             };
@@ -383,18 +396,18 @@ impl Block {
             if layer.abs || layer.negate || sample.clamp.is_some() {
                 continue;
             }
-            let key = (*view, sample.slot, &sample.position, lod, sample.offset);
+            let key = (view, sample.slot, &sample.position, lod, sample.offset);
             // After blend folding, retaining several projections changed fast-math rounding on M5 Pro.
             if folded && !available.contains_key(&key) {
                 available.clear();
             }
             let b = layer.lanes[0];
-            let first = available.entry(key).or_insert((i, *id, b));
+            let first = available.entry(key).or_insert((i, id, b));
             let (at, original, a) = *first;
             // Extending float4 lifetimes past 16 statements slowed down
             // several multi-target terrain shaders on the M5 Pro.
             if i - at > 16 {
-                *first = (i, *id, b);
+                *first = (i, id, b);
             } else if a != b && !matches!((a, b), (Lane::Literal(_), Lane::Literal(_))) {
                 let base = Base::Result {
                     id: original,
@@ -402,9 +415,9 @@ impl Block {
                     width: 4,
                 };
                 let reuse = TextureOp::ReuseLayer {
-                    id: *id,
-                    view: *view,
-                    sample: sample.clone(),
+                    id,
+                    view,
+                    sample: Box::new(sample.clone()),
                     layers: [a, b],
                     previous: [0, 1, 2, 3].map(|c| Lane::Value {
                         base,

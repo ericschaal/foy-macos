@@ -2,7 +2,7 @@
 //! The inner loop can continue on a single quad vote when no lane hits
 //! or crosses a bound. All four lanes still sample at the same step.
 use super::*;
-use texture::{Fetch, Sampling, TextureOp};
+use texture::TextureOp;
 
 #[derive(Clone)]
 pub(in crate::metal) struct March {
@@ -29,12 +29,6 @@ fn arithmetic(s: &Statement) -> bool {
         if !crate::alu::derivative(key.opcode))
 }
 
-fn sample(s: &Statement) -> bool {
-    matches!(s, Statement::Texture(t) if matches!(t.as_ref(),
-        TextureOp::Read {view:View::Resource(_), sparse:false, fetch: Fetch::Sample(op),..}
-        if matches!(op.sampling, Sampling::Implicit | Sampling::Level(_))))
-}
-
 #[derive(Default)]
 struct Uses {
     heads: BTreeSet<u32>,
@@ -44,7 +38,7 @@ struct Uses {
 
 impl Uses {
     fn read(&mut self, s: &Statement) {
-        s.visit_inputs(|lanes| {
+        s.visit_all_inputs(&mut |lanes| {
             for lane in lanes {
                 if let Lane::Value { base, .. } = lane {
                     match *base {
@@ -126,8 +120,10 @@ impl March {
         if [a, b, c] != [active; 3]
             || *id != hit
             || !matches!(flow(retire)?, Flow::Retire {active:a,mask:Mask::Hit(h),vote:false} if *h==hit && *a==active)
-            || work.iter().filter(|s| sample(s)).count() != 1
-            || work.iter().any(|s| !arithmetic(s) && !sample(s))
+            || work.iter().filter_map(Statement::simple_sample_id).count() != 1
+            || work
+                .iter()
+                .any(|s| !arithmetic(s) && s.simple_sample_id().is_none())
         {
             return None;
         }
@@ -153,12 +149,8 @@ impl March {
                 }) if *h == hit => {
                     hit_writes.insert(*id, (i, *value));
                 }
-                Some(Flow::Blend { body, .. }) => {
-                    for inner in &body.0 {
-                        uses.read(inner);
-                    }
-                }
-                None if arithmetic(s) || sample(s) => (),
+                Some(Flow::Blend { .. }) => (),
+                None if arithmetic(s) || s.simple_sample_id().is_some() => (),
                 _ => return None,
             }
         }

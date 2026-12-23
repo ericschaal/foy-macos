@@ -125,6 +125,16 @@ pub enum Lane {
 }
 
 impl Lane {
+    pub fn result_id(self) -> Option<u32> {
+        match self {
+            Self::Value {
+                base: Base::Result { id, .. },
+                ..
+            } => Some(id),
+            _ => None,
+        }
+    }
+
     // Fragment derivatives need agreement within one primitive's quad.
     // Compute barriers need the whole workgroup. Flat inputs and face
     // orientation occur only in fragment programs.

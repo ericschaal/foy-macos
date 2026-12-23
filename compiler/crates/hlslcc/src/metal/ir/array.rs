@@ -123,21 +123,11 @@ fn array_read(statement: &Statement) -> Option<(u32, View, &Sample, Lane)> {
 }
 
 fn explicit_read(statement: &Statement) -> Option<(u32, View, &Sample)> {
-    let Statement::Texture(op) = statement else {
-        return None;
-    };
-    let TextureOp::Read {
-        id,
-        view: view @ View::Resource(_),
-        texel: Texel::Vector(Float),
-        fetch: Fetch::Sample(sample),
-        sparse: false,
-    } = op.as_ref()
-    else {
+    let (id, view, Texel::Vector(Float), sample) = statement.resource_sample()? else {
         return None;
     };
     (matches!(sample.sampling, Sampling::Level(_)) && sample.clamp.is_none())
-        .then_some((*id, *view, sample))
+        .then_some((id, view, sample))
 }
 
 fn arm_arithmetic(statement: &Statement) -> Option<(u32, usize, &ValueKey)> {
@@ -150,7 +140,7 @@ fn converts_float_bits(key: &ValueKey) -> bool {
         && key.args[0]
             .values()
             .iter()
-            .any(|lane| matches!(lane, Lane::Value { ty: Float, .. }) && result_id(*lane).is_some())
+            .any(|lane| matches!(lane, Lane::Value { ty: Float, .. }) && lane.result_id().is_some())
 }
 
 fn is_derivative(statement: &Statement) -> bool {
@@ -406,23 +396,13 @@ struct Uses {
     last: usize,
 }
 
-fn result_id(lane: Lane) -> Option<u32> {
-    match lane {
-        Lane::Value {
-            base: Base::Result { id, .. },
-            ..
-        } => Some(id),
-        _ => None,
-    }
-}
-
 fn reads_any(stmt: &Statement, ids: &[u32]) -> bool {
     let mut found = false;
     stmt.visit_inputs(|lanes| {
         found |= lanes
             .iter()
             .copied()
-            .filter_map(result_id)
+            .filter_map(Lane::result_id)
             .any(|id| ids.contains(&id));
     });
     found
@@ -536,7 +516,7 @@ fn select_source(
 ) -> Option<()> {
     let mut mask = 0;
     for (i, (&x, &y)) in a.values().iter().zip(b.values()).enumerate() {
-        if x != y && !result_id(x).is_some_and(|id| locals.contains(&id)) {
+        if x != y && !x.result_id().is_some_and(|id| locals.contains(&id)) {
             mask |= 1 << i;
         }
     }
@@ -604,7 +584,7 @@ impl<'a> ArrayAnalysis<'a> {
             deriv_prefix[i + 1] = deriv_prefix[i] + usize::from(is_derivative(stmt));
             stmt.visit_all_inputs(&mut |lanes| {
                 for lane in lanes {
-                    if let Some(id) = result_id(*lane) {
+                    if let Some(id) = lane.result_id() {
                         let usage = &mut uses[id as usize];
                         usage.last = i;
                         usage.first = usage.first.min(i);
@@ -654,7 +634,7 @@ impl<'a> ArrayAnalysis<'a> {
                         base: Base::Result { id: other, width: w, .. }, component: c, ty: t,
                     } if other == mapped && w == width && c == component && t == ty);
                 }
-                if let Some(id) = result_id(y)
+                if let Some(id) = y.result_id()
                     && ids.iter().any(|&(_, local)| local == id)
                 {
                     return false;
@@ -806,7 +786,7 @@ impl<'a> ArrayAnalysis<'a> {
                 .iter()
                 .flat_map(Source::values)
                 .copied()
-                .filter_map(result_id)
+                .filter_map(Lane::result_id)
                 .filter_map(|id| self.defs.arithmetic(id))
                 .any(converts_float_bits)
     }

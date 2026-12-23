@@ -90,12 +90,9 @@ impl Block {
             .collect();
         // DCE already removed unused values. The last definition determines
         // which arm can own the suffix. Shared inputs stay above the branch.
-        let yes = choices.iter().any(|c| {
-            c.yes
-                .values()
-                .iter()
-                .any(|v| matches!(v,Lane::Value {base:Base::Result{id,..},..} if *id==last))
-        });
+        let yes = choices
+            .iter()
+            .any(|c| c.yes.values().iter().any(|v| v.result_id() == Some(last)));
         live.keep(&[choices[0].test]);
         for c in &choices {
             live.keep(if yes { c.no.values() } else { c.yes.values() });
