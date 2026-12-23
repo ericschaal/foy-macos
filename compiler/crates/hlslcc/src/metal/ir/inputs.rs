@@ -72,6 +72,7 @@ impl Flow {
                 m.stop.visit_inputs(&mut visit);
                 m.test.visit_inputs(visit);
             }
+            Self::Fold3Way(f) => f.visit_inputs(visit),
             Self::If(test, ..)
             | Self::Hit { test, .. }
             | Self::Discard { test, .. }

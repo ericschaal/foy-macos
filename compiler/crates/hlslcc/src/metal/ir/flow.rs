@@ -117,6 +117,7 @@ pub(in crate::metal) enum Flow {
     },
     Loop(Header, Block),
     March(Box<march::March>),
+    Fold3Way(Box<array::Fold3Way>),
     Tail {
         skip: Predicate,
         guard: TailGuard,
@@ -209,6 +210,7 @@ impl Flow {
             } => write!(out, "{} v{id} = v{from};", ty.vector(*width))?,
             Self::CopyResult { id, from, .. } => write!(out, "v{id} = v{from};")?,
             Self::March(m) => m.render(out, indent)?,
+            Self::Fold3Way(f) => f.render(out, indent)?,
             Self::If(condition, yes, no) => {
                 writeln!(out, "if ({condition}) {{")?;
                 yes.render_at(out, indent + 4)?;

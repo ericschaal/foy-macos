@@ -216,6 +216,7 @@ impl Statement {
             Self::Flow(flow) => match flow.as_mut() {
                 Flow::If(_, yes, no) => [Some(yes), no.as_mut(), None],
                 Flow::March(m) => [Some(&mut m.check), Some(&mut m.step), Some(&mut m.shade)],
+                Flow::Fold3Way(f) => [Some(&mut f.arm0), Some(&mut f.both), None],
                 Flow::Tail {
                     sample, fallback, ..
                 } => [Some(sample), Some(fallback), None],
@@ -289,6 +290,7 @@ impl Block {
                 } => sample.any(test) || fallback.any(test),
                 Flow::Loop(_, body) | Flow::Blend { body, .. } => body.any(test),
                 Flow::March(m) => m.check.any(test) || m.step.any(test) || m.shade.any(test),
+                Flow::Fold3Way(f) => f.arm0.any(test) || f.both.any(test),
                 _ => false,
             }
         })

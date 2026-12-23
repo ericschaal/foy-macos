@@ -675,6 +675,11 @@ fn congruent_array_arms_fold_blended_results_and_respect_derivatives() -> Result
     let folded = congruent_array_arms(0, &[])?;
     assert_eq!(folded.matches(" ? t0.sample(").count(), 0);
     assert!(folded.contains("if ("));
+    assert!(folded.contains(" | d02_"));
+    assert!(folded.contains(" & d02_"));
+    assert!(folded.contains("} else {"));
+    assert!(folded.contains(" ? "));
+    assert!(!folded.contains("if (as_type<uint>("));
     assert_eq!(blend_layer_checks(&folded), 3);
     let mismatch_lod = congruent_array_arms(1f32.to_bits(), &[])?;
     assert_eq!(blend_layer_checks(&mismatch_lod), 1); // only corner 1 folds
@@ -684,6 +689,208 @@ fn congruent_array_arms_fold_blended_results_and_respect_derivatives() -> Result
     ];
     let guarded = congruent_array_arms(0, &derivative)?;
     assert_eq!(blend_layer_checks(&guarded), 0);
+    Ok(())
+}
+
+// Two consecutive 3-arm texture-array groups separated by a derivative LOD block
+// and combined pairwise per corner. Same-texture independent pairs fuse into one
+// macro 3-way region with the derivative block hoisted above the branch.
+fn paired_array_arms(second_tex: u32, gap_depends_on_a: bool, escape_a: bool) -> Result<String> {
+    #[rustfmt::skip]
+    let mut ops = vec![
+        0x04000059, 0x208e46, 0, 1, // dcl_constantbuffer cb0[1]
+        0x0300005a, 0x106000, 0, // dcl_sampler s0
+        0x04004058, 0x107000, 0, 0x5555, // dcl_resource_texture2darray t0
+        0x04001858, 0x107000, 1, 0x5555, // dcl_resource_texture2d t1 (LUT)
+        0x04004058, 0x107000, 2, 0x5555, // dcl_resource_texture2darray t2
+        0x04002064, 0x101032, 0, 1, // dcl_input_ps_sv linearNoperspective v0.xy, position
+        0x03000065, 0x1020f2, 0, // dcl_output o0.xyzw
+        0x02000068, 15, // dcl_temps 15
+        // r0.xy = v0.xy * 0.125 (base UV)
+        0x07000038, 0x100032, 0, 0x101046, 0, 0x4001, 0.125f32.to_bits(),
+        // r1.xy = floor(v0.xy * 0.375) -> layers L0 = r1.x, L1 = r1.y; L2 = cb0[0].x
+        0x07000038, 0x100032, 1, 0x101046, 0, 0x4001, 0.375f32.to_bits(),
+        0x05000041, 0x100032, 1, 0x100046, 1,
+        0x06000036, 0x100042, 1, 0x20800a, 0, 0, // r1.z = cb0[0].x (L2)
+    ];
+    let layer_swizzles = [0x10000a_u32, 0x10001a, 0x10002a]; // r1.x, r1.y, r1.z
+    for (k, &lsw) in layer_swizzles.iter().enumerate() {
+        let reg = (k + 2) as u32;
+        #[rustfmt::skip]
+        ops.extend([
+            0x09000032, 0x100012, reg, lsw, 1, 0x4001, 0.25f32.to_bits(), 0x4001, 0.125f32.to_bits(),
+            0x05000036, 0x100022, reg, 0x4001, 0.5f32.to_bits(),
+            0x0b000048, 0x1000f2, reg, 0x100046, reg, 0x107e46, 1, 0x106000, 0, 0x4001, 0,
+            0x07000038, 0x100032, reg, 0x100046, 0, 0x100006, reg,
+            0x05000036, 0x100042, reg, lsw, 1,
+        ]);
+    }
+    // Group A (near): 3 congruent triplanar arms on t0 into r5, r6, r7 at lod 0.
+    for k in 0..3u32 {
+        let uv_reg = k + 2;
+        let out_reg = k + 5;
+        #[rustfmt::skip]
+        ops.extend([
+            0x0b000048, 0x1000f2, 8, 0x100246, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, 0,
+            0x0b000048, 0x1000f2, out_reg, 0x100216, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, 0,
+            0x07000038, 0x1000f2, out_reg, 0x100e46, out_reg, 0x4001, 2f32.to_bits(),
+            0x09000032, 0x1000f2, out_reg, 0x4001, 4f32.to_bits(), 0x100e46, 8, 0x100e46, out_reg,
+            0x0b000048, 0x1000f2, 8, 0x100206, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, 0,
+            0x09000032, 0x1000f2, out_reg, 0x4001, 1f32.to_bits(), 0x100e46, 8, 0x100e46, out_reg,
+        ]);
+    }
+    // Intervening derivative LOD gap for Group B (in r8.x).
+    #[rustfmt::skip]
+    ops.extend([
+        0x0500000b, 0x100012, 8, 0x10000a, 0, // deriv_rtx r8.x, r0.x
+    ]);
+    if gap_depends_on_a {
+        #[rustfmt::skip]
+        ops.extend([
+            0x07000000, 0x100012, 8, 0x10000a, 8, 0x10000a, 5, // add r8.x, r8.x, r5.x
+        ]);
+    }
+    // Group B (far): 3 congruent triplanar arms on t{second_tex} into r9, r10, r11 at lod r8.x.
+    for k in 0..3u32 {
+        let uv_reg = k + 2;
+        let out_reg = k + 9;
+        #[rustfmt::skip]
+        ops.extend([
+            0x0b000048, 0x1000f2, 12, 0x100256, uv_reg, 0x107e46, second_tex, 0x106000, 0, 0x10000a, 8,
+            0x0b000048, 0x1000f2, out_reg, 0x100246, uv_reg, 0x107e46, second_tex, 0x106000, 0, 0x10000a, 8,
+            0x07000038, 0x1000f2, out_reg, 0x100e46, out_reg, 0x4001, 2f32.to_bits(),
+            0x09000032, 0x1000f2, out_reg, 0x4001, 4f32.to_bits(), 0x100e46, 12, 0x100e46, out_reg,
+            0x0b000048, 0x1000f2, 12, 0x100216, uv_reg, 0x107e46, second_tex, 0x106000, 0, 0x10000a, 8,
+            0x09000032, 0x1000f2, out_reg, 0x4001, 1f32.to_bits(), 0x100e46, 12, 0x100e46, out_reg,
+        ]);
+    }
+    // Pairwise combines: r12/r13/r14 = 0.25 * B + A.
+    for k in 0..3u32 {
+        #[rustfmt::skip]
+        ops.extend([
+            0x09000032, 0x1000f2, 12 + k, 0x4001, 0.25f32.to_bits(), 0x100e46, 9 + k, 0x100e46, 5 + k,
+        ]);
+    }
+    // Final blend r12 + 2*r13 + 4*r14 (+ r5 if escape_a) -> o0.
+    #[rustfmt::skip]
+    ops.extend([
+        0x09000032, 0x1000f2, 12, 0x4001, 2f32.to_bits(), 0x100e46, 13, 0x100e46, 12,
+        0x09000032, 0x1000f2, 12, 0x4001, 4f32.to_bits(), 0x100e46, 14, 0x100e46, 12,
+    ]);
+    if escape_a {
+        #[rustfmt::skip]
+        ops.extend([
+            0x07000000, 0x1020f2, 0, 0x100e46, 12, 0x100e46, 5,
+            0x0100003e,
+        ]);
+    } else {
+        #[rustfmt::skip]
+        ops.extend([
+            0x05000036, 0x1020f2, 0, 0x100e46, 12,
+            0x0100003e,
+        ]);
+    }
+    Ok(pixel(&ops, &[position_xy()], None)?.msl)
+}
+
+#[test]
+fn paired_array_arms_fuse_same_texture_pairs_and_hoist_independent_derivatives() -> Result<()> {
+    let fused = paired_array_arms(0, false, false)?;
+    assert_eq!(blend_layer_checks(&fused), 3);
+    assert_eq!(fused.matches(" & d02_").count(), 1);
+    let dfdx_pos = fused.find("dfdx(").context("hoisted dfdx")?;
+    let fold_pos = fused.find("if (d01_").context("fused Fold3Way")?;
+    assert!(dfdx_pos < fold_pos);
+    // The unified else arm executes both Group A and Group B (6 reads).
+    let else_part = fused.split("} else {").nth(1).context("unified else arm")?;
+    assert_eq!(else_part.matches("t0.sample(").count(), 6);
+
+    // Near misses must not fuse Group A with Group B:
+    // 1. Different texture views (t0 vs t2) stay unfused; only Group B folds.
+    let diff_tex = paired_array_arms(2, false, false)?;
+    assert_eq!(blend_layer_checks(&diff_tex), 3);
+    let diff_else = diff_tex
+        .split("} else {")
+        .nth(1)
+        .context("Group B else arm")?;
+    assert_eq!(diff_else.matches("t0.sample(").count(), 0);
+    assert_eq!(diff_else.matches("t2.sample(").count(), 3);
+
+    // 2. A gap depending on Group A's output cannot be hoisted above the pair.
+    let dep_gap = paired_array_arms(0, true, false)?;
+    let dep_else = dep_gap
+        .split("} else {")
+        .nth(1)
+        .context("Group B else arm")?;
+    assert_eq!(dep_else.matches("t0.sample(").count(), 3);
+
+    // 3. A Group A output escaping past the pairwise combine cannot fuse.
+    let escaped = paired_array_arms(0, false, true)?;
+    let esc_else = escaped
+        .split("} else {")
+        .nth(1)
+        .context("Group B else arm")?;
+    assert_eq!(esc_else.matches("t0.sample(").count(), 3);
+    Ok(())
+}
+
+fn paired_array_arms_readback(vertex: &str) -> Result<()> {
+    let fragment = paired_array_arms(0, false, false)?;
+    let scales = [1.0f32, 0.5, 0.25, 1.0];
+    let lut: Vec<_> = scales
+        .iter()
+        .flat_map(|&s| [s.to_bits(), 0, 0, 0])
+        .collect();
+    let data: Vec<_> = (1..=768).map(|i| (i as f32).to_bits()).collect();
+    let sample_t0 = |u: f32, v: f32, layer: usize, ch: usize| -> f32 {
+        let tx = ((u * 8.0).floor() as isize).clamp(0, 7) as usize;
+        let ty = ((v * 8.0).floor() as isize).clamp(0, 7) as usize;
+        ((64 * layer + 8 * ty + tx) * 4 + ch + 1) as f32
+    };
+    let expected: Vec<_> = (0..64)
+        .flat_map(|i| {
+            let (x, y) = (i % 8, i / 8);
+            let px = x as f32 + 0.5;
+            let py = y as f32 + 0.5;
+            let layers = [
+                (px * 0.375).floor() as usize,
+                (py * 0.375).floor() as usize,
+                1usize,
+            ];
+            let base_u = px * 0.125;
+            let base_v = py * 0.125;
+            [0, 1, 2, 3].map(|ch| {
+                let pair = |layer: usize| {
+                    let s = scales[layer];
+                    let u = base_u * s;
+                    let v = base_v * s;
+                    let a = 4.0 * sample_t0(u, v, layer, ch)
+                        + 2.0 * sample_t0(v, u, layer, ch)
+                        + sample_t0(u, u, layer, ch);
+                    let b = 4.0 * sample_t0(v, v, layer, ch)
+                        + 2.0 * sample_t0(u, v, layer, ch)
+                        + sample_t0(v, u, layer, ch);
+                    0.25 * b + a
+                };
+                let color = pair(layers[0]) + 2.0 * pair(layers[1]) + 4.0 * pair(layers[2]);
+                color.to_bits()
+            })
+        })
+        .collect();
+    for fast in [false, true] {
+        verify(
+            &format!("Paired macro 3-way array arm fusion (fast={fast})"),
+            &json!({
+                "vertex":vertex, "fragment":fragment, "fastFragmentMath":fast,
+                "color":[1f32.to_bits(),0,0,0], "samplers":1,
+                "textures":{
+                    "0":{"size":[8,8,3],"channels":4,"data":data},
+                    "1":{"size":[4,1,1],"channels":4,"data":lut},
+                },
+                "expected":expected,
+            }),
+        )?;
+    }
     Ok(())
 }
 
@@ -1573,6 +1780,7 @@ fn proton() -> Result<()> {
     array_layer_readback(vertex)?;
     congruent_array_arms_readback(vertex, &[])?;
     congruent_array_arms_readback(vertex, &extra_projections(true))?;
+    paired_array_arms_readback(vertex)?;
     mutable_table_readback()?;
     split_table_readback(vertex)?;
     let half = 0.5f32.to_bits();
