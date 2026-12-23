@@ -270,12 +270,7 @@ impl Emitter {
             };
             self.body.buffer(BufferOp::Atomic {
                 id,
-                address: Address {
-                    view: name,
-                    buffer: buf,
-                    index,
-                    offset,
-                },
+                address: Address::checked(name, buf, index, offset),
                 value,
                 op,
                 returns: target == 1,
@@ -331,12 +326,7 @@ impl Emitter {
                 let index = self.uint(address, 0)?;
                 let values = self.uints(value, channels(mask))?;
                 self.body.buffer(BufferOp::Store {
-                    address: Address {
-                        view,
-                        buffer,
-                        index,
-                        offset: Offset::Raw,
-                    },
+                    address: Address::checked(view, buffer, index, Offset::Raw),
                     values,
                 });
                 Ok(())
@@ -354,12 +344,7 @@ impl Emitter {
                 let offset = self.structured_offset(buffer, offset, mask.count_ones())?;
                 let values = self.uints(value, channels(mask))?;
                 self.body.buffer(BufferOp::Store {
-                    address: Address {
-                        view,
-                        buffer,
-                        index,
-                        offset,
-                    },
+                    address: Address::checked(view, buffer, index, offset),
                     values,
                 });
                 Ok(())
@@ -452,12 +437,7 @@ impl Emitter {
                 .collect::<Result<_>>()?;
             self.body.buffer(BufferOp::Load {
                 id,
-                address: Address {
-                    view,
-                    buffer,
-                    index,
-                    offset: Offset::Raw,
-                },
+                address: Address::checked(view, buffer, index, Offset::Raw),
                 fields,
                 row: None,
             });
@@ -500,12 +480,7 @@ impl Emitter {
             self.destination(Producer::Instruction(id))
                 .buffer(BufferOp::Load {
                     id,
-                    address: Address {
-                        view: key,
-                        buffer: buf,
-                        index: input,
-                        offset,
-                    },
+                    address: Address::checked(key, buf, input, offset),
                     fields,
                     row,
                 });

@@ -516,9 +516,13 @@ pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shad
         .unity
         .as_ref()
         .map_or(0, |u| u.normal_inputs);
-    emitter
-        .body
-        .optimize(stage, &emitter.definitions, normals, &emitter.row_indices);
+    emitter.body.optimize(
+        stage,
+        &emitter.definitions,
+        normals,
+        &emitter.row_indices,
+        emitter.threads,
+    );
     emitter.finish()
 }
 

@@ -801,6 +801,44 @@ fn texture_atomics() -> Result<()> {
     Ok(())
 }
 
+// The last thread's first word fits even when its second word is outside the
+// allocation. A short device view must still leave the final record untouched.
+fn shared_words() -> Result<()> {
+    for (shared, view) in [(64, 64), (60, 64), (64, 56)] {
+        #[rustfmt::skip]
+        let kernel = compute_shader(&[
+            0x0400009e, 0x11e000, 0, 8, // u0, two words per record
+            0x0400009f, 0x11f000, 0, shared,
+            0x0200005f, 0x24012, 0x02000068, 2, 0x0400009b, 8, 1, 1,
+            0x06000029, 0x100012, 0, 0x2400a, 0x4001, 3,
+            0x070000a6, 0x11f032, 0, 0x10000a, 0, 0x4001, 17,
+            0x010018be, // sync_g_t
+            0x070000a5, 0x100032, 1, 0x10000a, 0, 0x11f046, 0,
+            0x080000a8, 0x11e032, 0, 0x2400a, 0x4001, 0, 0x100046, 1,
+            0x0100003e,
+        ])?;
+        let expected: Vec<_> = (0..16)
+            .map(|i| {
+                if 4 * i >= view {
+                    SENTINEL
+                } else if 4 * i >= shared {
+                    0
+                } else {
+                    17
+                }
+            })
+            .collect();
+        verify(
+            &format!("Shared {shared} bytes, device {view} bytes"),
+            &json!({
+                "kernel":kernel, "groups":[1,1,1],
+                "records":{"u0":{"bytes":view,"data":vec![SENTINEL;16],"expected":expected}}
+            }),
+        )?;
+    }
+    Ok(())
+}
+
 fn structured_buffers() -> Result<()> {
     // Table rows depend on both the thread and the induction variable.
     // Preserve the last comparison and counter after the loop exits.
@@ -897,6 +935,7 @@ fn conformance() -> Result<()> {
     unity_graphics_mad()?;
     unity_normals()?;
     instance_bounds()?;
+    shared_words()?;
     structured_buffers()?;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.build/vkd3d-1.19/tests/d3d12.c");
     // The pinned file lets us identify each embedded DWORD array by source line.

@@ -1,6 +1,7 @@
 //! Structured Metal statements. Formatting happens after the final rewrite.
 mod array;
 mod blend;
+mod bounds;
 mod branch;
 pub(super) mod buffer;
 mod flow;

@@ -22,6 +22,7 @@ impl Block {
         defs: &Definitions,
         normals: u32,
         rows: &[Row],
+        threads: Option<[u32; 3]>,
     ) {
         match stage {
             Stage::Compute => {
@@ -32,6 +33,9 @@ impl Block {
             Stage::Vertex => (),
         }
         self.eliminate_dead(&mut Live::new(defs));
+        if let Some(size) = threads {
+            self.prove_shared_bounds(size, defs);
+        }
         if stage == Stage::Vertex && normals != 0 && self.uses_any(&[Op::Rsq]) {
             self.guard_normals(normals, rows, &mut Live::new(defs));
         }

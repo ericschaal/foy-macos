@@ -21,7 +21,7 @@ pub(in crate::metal) enum Pair {
 }
 
 impl Pair {
-    fn result(&self) -> (Symbol, Type, usize) {
+    pub(super) fn result(&self) -> (Symbol, Type, usize) {
         match self {
             Self::SinCos(x) | Self::Sin(x) => (Symbol::Sin, Float, x.values().len()),
             Self::Cos(x) => (Symbol::Cos, Float, x.values().len()),

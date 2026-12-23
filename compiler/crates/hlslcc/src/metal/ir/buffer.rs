@@ -92,9 +92,25 @@ pub(in crate::metal) struct Address {
     pub buffer: Buffer,
     pub index: Lane,
     pub offset: Offset,
+    pub(super) checked: bool,
 }
 
 impl Address {
+    pub(in crate::metal) fn checked(
+        view: View,
+        buffer: Buffer,
+        index: Lane,
+        offset: Offset,
+    ) -> Self {
+        Self {
+            view,
+            buffer,
+            index,
+            offset,
+            checked: true,
+        }
+    }
+
     fn guarded_word(self) -> (String, String) {
         let index = expression(&[self.index], Uint);
         let count = self.buffer.element_count();
@@ -294,9 +310,11 @@ impl BufferOp {
                     buffer,
                     index,
                     offset,
+                    checked,
                 } = address;
                 let ty = Uint.vector(fields.len());
-                let guarded = !matches!(offset, Offset::Raw)
+                let guarded = checked
+                    && !matches!(offset, Offset::Raw)
                     && (row.is_none() || matches!(offset, Offset::Bytes { .. }));
                 let (guard, base) = address.guarded_word();
                 let start = if let Offset::Words(n) = offset { n } else { 0 };
@@ -320,7 +338,11 @@ impl BufferOp {
                         let index = expression(&[index], Uint);
                         let word = format!("({index} / 4u + {field}u)");
                         let value = buffer.read(format!("{view}[{word}]"));
-                        write!(out, "{word} < {} / 4u ? {value} : 0u", buffer.bytes())?;
+                        if checked {
+                            write!(out, "{word} < {} / 4u ? {value} : 0u", buffer.bytes())?;
+                        } else {
+                            out.push_str(&value);
+                        }
                     } else {
                         out.push_str(&buffer.read(format!("{view}[{base} + {field}u]")));
                     }
@@ -340,6 +362,7 @@ impl BufferOp {
                     buffer,
                     index,
                     offset,
+                    checked,
                 } = address;
                 if matches!(offset, Offset::Raw) {
                     let bytes = expression(&[index], Uint);
@@ -350,22 +373,28 @@ impl BufferOp {
                         let word = format!("({bytes} / 4u + {i}u)");
                         let store =
                             buffer.write(&format!("{view}[{word}]"), &expression(&[v], Uint));
-                        write!(out, "if ({word} < {} / 4u) {store}", buffer.bytes())?;
+                        if checked {
+                            write!(out, "if ({word} < {} / 4u) ", buffer.bytes())?;
+                        }
+                        out.push_str(&store);
                     }
                 } else {
                     let (guard, base) = address.guarded_word();
                     let start = if let Offset::Words(n) = offset { n } else { 0 };
-                    writeln!(out, "if ({guard}) {{")?;
-                    for (i, &v) in values.iter().enumerate() {
-                        let addr = format!("{view}[{base} + {}u]", start + i as u32);
-                        writeln!(
-                            out,
-                            "{:indent$}    {}",
-                            "",
-                            buffer.write(&addr, &expression(&[v], Uint))
-                        )?;
+                    if checked {
+                        write!(out, "if ({guard}) {{")?;
                     }
-                    write!(out, "{:indent$}}}", "")?;
+                    let inner = if checked { indent + 4 } else { indent };
+                    for (i, &v) in values.iter().enumerate() {
+                        if checked || i > 0 {
+                            write!(out, "\n{:inner$}", "")?;
+                        }
+                        let addr = format!("{view}[{base} + {}u]", start + i as u32);
+                        out.push_str(&buffer.write(&addr, &expression(&[v], Uint)));
+                    }
+                    if checked {
+                        write!(out, "\n{:indent$}}}", "")?;
+                    }
                 }
             }
             Self::Atomic {
@@ -382,7 +411,9 @@ impl BufferOp {
                 if returns || retry {
                     write!(out, "uint v{id} = 0u;\n{:indent$}", "")?;
                 }
-                write!(out, "if ({guard}) ")?;
+                if address.checked {
+                    write!(out, "if ({guard}) ")?;
+                }
                 if retry {
                     // Retry spurious weak failures. A real mismatch returns the observed word.
                     let (initial, test, desired) = if let Atomic::CompareExchange(new) = op {
