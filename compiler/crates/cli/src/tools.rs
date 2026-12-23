@@ -26,7 +26,7 @@ pub enum Backend {
     /// Original HLSLcc worker for all stages.
     #[default]
     Cpp,
-    /// Rust graphics and compute with the C++ worker for device buffers.
+    /// Rust graphics and compute with the C++ worker for byte-address buffers.
     Hybrid,
     /// Translate every stage in Rust. Never load the C++ worker.
     Rust,

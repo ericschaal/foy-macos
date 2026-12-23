@@ -113,7 +113,7 @@ impl Address {
 
     fn guarded_word(self) -> (String, String) {
         let index = expression(&[self.index], Uint);
-        let count = self.buffer.element_count();
+        let count = self.buffer.access_limit();
         let stride = self.buffer.stride / 4;
         match self.offset {
             Offset::Raw => (
@@ -296,7 +296,7 @@ impl BufferOp {
             }
             Self::Length { id, view, buffer } => {
                 let count =
-                    buffer.map_or_else(|| format!("{view}.get_width()"), Buffer::element_count);
+                    buffer.map_or_else(|| format!("{view}.get_width()"), Buffer::access_limit);
                 write!(out, "const uint4 v{id} = uint4({count}, 0u, 0u, 0u);")?;
             }
             Self::Load {
@@ -339,7 +339,11 @@ impl BufferOp {
                         let word = format!("({index} / 4u + {field}u)");
                         let value = buffer.read(format!("{view}[{word}]"));
                         if checked {
-                            write!(out, "{word} < {} / 4u ? {value} : 0u", buffer.bytes())?;
+                            write!(
+                                out,
+                                "{word} < {} / 4u ? {value} : 0u",
+                                buffer.access_limit()
+                            )?;
                         } else {
                             out.push_str(&value);
                         }
@@ -374,7 +378,7 @@ impl BufferOp {
                         let store =
                             buffer.write(&format!("{view}[{word}]"), &expression(&[v], Uint));
                         if checked {
-                            write!(out, "if ({word} < {} / 4u) ", buffer.bytes())?;
+                            write!(out, "if ({word} < {} / 4u) ", buffer.access_limit())?;
                         }
                         out.push_str(&store);
                     }

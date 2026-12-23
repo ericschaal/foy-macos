@@ -104,7 +104,7 @@ impl Parser {
             let kind = match (&row[1], space) {
                 ("tex" | "t", "texture") => TEXTURE,
                 ("cb" | "b", "buffer") => CONSTANT,
-                ("buf", "buffer") => BUFFER,
+                ("buf" | "t", "buffer") => BUFFER,
                 ("sampler_s" | "s", "sampler") => SAMPLER,
                 ("uav" | "u", "buffer" | "texture") => {
                     ensure!(
@@ -185,6 +185,10 @@ mod tests {
             )?
         );
         assert!(parser.bindings("b1 [[texture(0)]]", false).is_err());
+        assert_eq!(
+            parser.bindings("t2 [[buffer(3)]] t3 [[texture(3)]]", true)?,
+            BTreeSet::from([(BUFFER, 3), (TEXTURE, 3)])
+        );
         assert_eq!(
             parser.bindings(source, false)?,
             BTreeSet::from([(CONSTANT, 0), (TEXTURE, 0), (SAMPLER, 1)])

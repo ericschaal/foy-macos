@@ -23,7 +23,7 @@ impl Record {
             out,
             "const auto {} = {i} < {} ? t{}[{i}] : {}{{}};",
             self.row,
-            self.buffer.element_count(),
+            self.buffer.access_limit(),
             self.register,
             self.buffer.record_type()
         )?;

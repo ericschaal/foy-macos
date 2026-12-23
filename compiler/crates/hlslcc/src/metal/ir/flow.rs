@@ -45,7 +45,7 @@ impl std::fmt::Display for Predicate {
                 out,
                 "({range}) & ({} <= {})",
                 operand(&[range.end], Uint),
-                buffer.element_count()
+                buffer.access_limit()
             ),
         }
     }

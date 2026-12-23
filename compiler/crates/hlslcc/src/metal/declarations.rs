@@ -45,7 +45,7 @@ impl Emitter {
             .values()
             .map(|b| match b.storage {
                 Storage::Threadgroup(size) => size,
-                Storage::Device(_) => 0,
+                Storage::Device(_) | Storage::Unity { .. } => 0,
             })
             .sum();
         ensure!(
@@ -243,14 +243,24 @@ impl Emitter {
                     _ => 0,
                 };
                 let key = self.declared_view(inst.opcode, operands)?;
-                let slot = 14
-                    + self
-                        .buffers
-                        .values()
-                        .filter(|b| matches!(b.storage, Storage::Device(_)))
-                        .count() as u32;
+                let storage = if self.interface.unity.is_some() {
+                    // D3D11 limits buffers to 2^27 elements and a 32-bit ByteWidth.
+                    // Reject impossible indices before computing a flat word address.
+                    let records = u32::MAX.checked_div(stride).context("unbound raw view")?;
+                    Storage::Unity {
+                        max_records: records.min(1 << 27),
+                    }
+                } else {
+                    let slot = 14
+                        + self
+                            .buffers
+                            .values()
+                            .filter(|b| matches!(b.storage, Storage::Device(_)))
+                            .count() as u32;
+                    ensure!(slot < 29, "invalid buffer declaration");
+                    Storage::Device(slot)
+                };
                 let atomic = self.atomic_views.contains(&key);
-                ensure!(slot < 29, "invalid buffer declaration");
                 ensure!(
                     !self.textures.contains_key(&key)
                         && self
@@ -258,7 +268,7 @@ impl Emitter {
                             .insert(
                                 key,
                                 Buffer {
-                                    storage: Storage::Device(slot),
+                                    storage,
                                     stride,
                                     atomic,
                                 }
@@ -324,8 +334,6 @@ impl Emitter {
         let layout = self.schedule_dispatch();
         #[cfg(test)]
         self.body.check_final_liveness(&self.definitions)?;
-        let mut bindings = BTreeMap::new();
-        let mut params = Vec::new();
         let unity = self.interface.unity.as_ref();
         let point_size = self.interface.point_size(self.stage);
         if let Some(u) = unity {
@@ -359,88 +367,13 @@ impl Emitter {
                 *size = (*size).max(target + 1);
             }
         }
-        for slot in self.constants.keys() {
-            bindings.insert(format!("b{slot}"), *slot);
-            params.push(format!(
-                "constant {}* b{slot} [[buffer({slot})]]",
-                self.constant_type().vector(4)
-            ));
-        }
-        let mut strides = BTreeMap::new();
-        if self
-            .buffers
-            .values()
-            .any(|b| matches!(b.storage, Storage::Device(_)))
-        {
-            params.push("constant uint* sizes [[buffer(29)]]".into());
-            bindings.insert("sizes".into(), 29);
-        }
-        // Preserve the published lexical slot order (t10 before t2).
-        let mut buffers: Vec<_> = self.buffers.iter().collect();
-        buffers.sort_by_cached_key(|(key, _)| key.to_string());
-        for (&key, buf) in buffers {
-            let Storage::Device(slot) = buf.storage else {
-                continue;
-            };
-            let ty = if self.record_register(key, *buf).is_some() {
-                format!("const {}", buf.record_type())
-            } else if key.read_only() {
-                "const uint".into()
-            } else if buf.atomic {
-                "atomic_uint".into()
-            } else {
-                "uint".into()
-            };
-            params.push(format!("device {ty}* {key} [[buffer({slot})]]"));
-            bindings.insert(key.to_string(), slot);
-            strides.insert(key.to_string(), buf.stride);
-        }
-        for (i, view) in self.counters.iter().enumerate() {
-            let slot = 14 + (strides.len() + i) as u32;
-            ensure!(slot < 29, "no Metal buffer slot for {view} counter");
-            let name = format!("{view}_counter");
-            params.push(format!("device atomic_uint* {name} [[buffer({slot})]]"));
-            bindings.insert(name, slot);
-        }
-        let mut sampler_slot = 0;
-        let mut comparison_samplers = Vec::new();
-        for (&s, &compare) in &self.samplers {
-            if unity.is_some_and(|u| u.layout.samplers.contains_key(&s)) {
-                continue;
-            }
-            let slot = if unity.is_some() { sampler_slot } else { s };
-            sampler_slot += 1;
-            if compare {
-                comparison_samplers.push(slot);
-            }
-            bindings.insert(format!("s{s}"), slot);
-            params.push(format!("sampler s{s} [[sampler({slot})]]"));
-        }
-        let mut atomic_textures = BTreeMap::new();
-        let mut textures: Vec<_> = self.textures.iter().collect();
-        if unity.is_none() {
-            textures.sort_by_cached_key(|(key, _)| (key.read_only(), key.to_string()));
-        } else if self.stage == Stage::Compute {
-            // Unity's native compute adapter assigns writable textures first.
-            textures.sort_by_key(|(key, _)| key.read_only());
-        }
-        for (slot, (name, tex)) in textures.into_iter().enumerate() {
-            let (kind, access) = tex.declaration(!name.read_only())?;
-            ensure!(slot < 128, "texture limit exceeded");
-            if self.atomic_views.contains(name) {
-                let format = match tex.ty {
-                    Uint => "r32Uint",
-                    Type::Int => "r32Sint",
-                    Float => bail!("floating-point texture atomic"),
-                };
-                atomic_textures.insert(slot as u32, format);
-            }
-            bindings.insert(name.to_string(), slot as u32);
-            params.push(format!(
-                "{kind}<{}, access::{access}> {name} [[texture({slot})]]",
-                tex.ty.vector(1)
-            ));
-        }
+        let arguments::Arguments {
+            mut params,
+            bindings,
+            strides,
+            comparison_samplers,
+            atomic_textures,
+        } = self.arguments()?;
         if self.grid != 0 {
             params.push("uint3 tid [[thread_position_in_grid]]".into());
         }

@@ -147,6 +147,10 @@ impl Texture {
 #[derive(Clone, Copy)]
 pub(super) enum Storage {
     Device(u32),
+    /// Unity binds the data but no table of actual view lengths.
+    Unity {
+        max_records: u32,
+    },
     Threadgroup(u32),
 }
 
@@ -161,10 +165,17 @@ impl Buffer {
         format!("array<uint, {}>", self.stride / 4)
     }
 
-    pub(super) fn bytes(self) -> String {
-        match self.storage {
+    /// Raw views are indexed in bytes, structured views in records.
+    pub(super) fn access_limit(self) -> String {
+        let bytes = match self.storage {
             Storage::Device(slot) => format!("sizes[{slot}]"),
             Storage::Threadgroup(bytes) => format!("{bytes}u"),
+            Storage::Unity { max_records } => return format!("{max_records}u"),
+        };
+        if self.stride == 0 {
+            bytes
+        } else {
+            format!("{bytes} / {}u", self.stride)
         }
     }
 
@@ -181,14 +192,6 @@ impl Buffer {
             format!("atomic_store_explicit(&{addr}, {value}, memory_order_relaxed);")
         } else {
             format!("{addr} = {value};")
-        }
-    }
-
-    pub(super) fn element_count(self) -> String {
-        if self.stride == 0 {
-            self.bytes()
-        } else {
-            format!("{} / {}u", self.bytes(), self.stride)
         }
     }
 

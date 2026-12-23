@@ -417,6 +417,10 @@ impl Emitter {
             let key = view(resource)?;
             let buffer = self.buffers.get(&key).copied();
             ensure!(
+                !buffer.is_some_and(|b| matches!(b.storage, Storage::Unity { .. })),
+                "Unity does not supply a buffer view length for {key}"
+            );
+            ensure!(
                 buffer.is_some()
                     || self
                         .textures

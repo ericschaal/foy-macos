@@ -200,7 +200,7 @@ fn storage() -> Result<[Shader; 2]> {
 #[test]
 #[ignore = "make test-native or test-gpu"]
 fn packed_point_storage() -> Result<()> {
-    for backend in ["cpp", "hybrid"] {
+    for backend in ["cpp", "hybrid", "rust"] {
         point_storage(backend)?;
     }
     Ok(())

@@ -1,4 +1,5 @@
 //! Lower the decoded SM5 program into Metal, tracking every temporary component.
+mod arguments;
 mod control;
 mod declarations;
 mod dispatch;

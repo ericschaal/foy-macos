@@ -1248,6 +1248,49 @@ fn dynamic_load_checks_the_last_swizzled_field_in_both_buffer_layouts() -> Resul
 }
 
 #[test]
+fn unity_structured_buffers_reserve_uavs_before_allocating_other_arguments() -> Result<()> {
+    #[rustfmt::skip]
+    let resources = [
+        0x04000059, 0x208e46, 0, 1,           // cb0
+        0x040000a2, 0x107000, 7, 12,          // t7
+        0x0400009e, 0x11e000, 0, 336,         // u0
+        0x0480009e, 0x11e000, 2, 4,           // u2 with a counter
+        0x050000b2, 0x100012, 0, 0x11e000, 2, // imm_atomic_alloc r0.x, u2
+        0x070000a7, 0x100022, 0, 0x2000a, 0x2001a, 0x107006, 7,
+        0x070000a8, 0x11e012, 0, 0x2000a, 0x2001a, 0x10001a, 0,
+    ];
+    let bytes = shader(&[DECL, &resources].concat());
+    let unity = translate_unity_compute(&bytes, BTreeMap::new())?.context("no device buffers")?;
+    assert_eq!(unity.strides["t7"], 12);
+    assert_eq!(unity.strides["u0"], 336);
+    for (i, name) in ["u0", "b0", "u2", "t7", "u2_counter"].iter().enumerate() {
+        assert_eq!(unity.bindings[*name], i as u32);
+    }
+    assert!(!unity.bindings.contains_key("sizes") && !unity.msl.contains("sizes["));
+    assert!(unity.msl.contains("tid.x < 134217728u"));
+    assert!(unity.msl.contains(&format!("tid.x < {}u", u32::MAX / 336)));
+    assert!(unity.msl.contains("tid.y < 336u && (tid.y & 3u) == 0u"));
+    let standalone = translate(&bytes)?;
+    assert_eq!(standalone.bindings["sizes"], 29);
+    assert!(standalone.msl.contains("sizes[15] / 336u"));
+    Ok(())
+}
+
+#[test]
+fn unity_does_not_substitute_an_index_limit_for_a_buffer_length() -> Result<()> {
+    let code = [
+        0x040000a2, 0x107000, 7, 12, 0x05000079, 0x100012, 0, 0x107006, 7,
+    ];
+    let bytes = shader(&[DECL, &code].concat());
+    assert!(translate(&bytes)?.msl.contains("sizes[14] / 12u"));
+    let error = translate_unity_compute(&bytes, BTreeMap::new())
+        .err()
+        .context("missing query diagnostic")?;
+    assert!(error.root_cause().to_string().contains("view length"));
+    Ok(())
+}
+
+#[test]
 fn structured_counters_get_distinct_bindings_and_require_a_scalar_result() -> Result<()> {
     let emit = |decl, dst| {
         translate(&shader(

@@ -96,6 +96,7 @@ fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
     let mut bindings = Vec::new();
     for (name, slot) in shader.bindings {
         let kind = match name.as_bytes().first() {
+            Some(b't') if shader.strides.contains_key(&name) => 2,
             Some(b't') => 0,
             Some(b'b') => 1,
             Some(b'u') => 3,

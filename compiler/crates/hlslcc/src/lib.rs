@@ -72,8 +72,8 @@ pub fn translate(bytes: &[u8]) -> Result<Shader> {
     metal::emit(stage, program, interface)
 }
 
-/// Emit Unity's named stage interfaces and resource slots. Device buffers
-/// need a view length table the Unity player does not bind.
+/// Emit Unity's named stage interfaces and resource slots. As in native Unity
+/// Metal shaders, the caller must keep accesses within each bound buffer.
 pub fn translate_unity_graphics(bytes: &[u8], layout: UnityLayout) -> Result<Option<Shader>> {
     translate_unity(bytes, layout, false)
 }
@@ -100,15 +100,12 @@ fn translate_unity(bytes: &[u8], layout: UnityLayout, compute: bool) -> Result<O
         (stage == Stage::Compute) == compute,
         "unexpected Unity shader stage"
     );
-    if program.instructions.iter().any(|i| {
-        matches!(
-            i.kind,
-            Kind::DclUavRaw { .. }
-                | Kind::DclUavStructured { .. }
-                | Kind::DclResourceRaw { .. }
-                | Kind::DclResourceStructured { .. }
-        )
-    }) {
+    // Byte-address views still require a byte length from the caller.
+    if program
+        .instructions
+        .iter()
+        .any(|i| matches!(i.kind, Kind::DclUavRaw { .. } | Kind::DclResourceRaw { .. }))
+    {
         return Ok(None);
     }
     metal::emit(stage, program, interface).map(Some)
