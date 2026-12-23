@@ -735,7 +735,7 @@ enum PairCase {
     OtherTexture,
     DependentGap,
     FarReadsNear,
-    MixedChannels,
+    MixedChannels(u32),
     EscapingNear,
     LayerWeights([usize; 3]),
 }
@@ -777,17 +777,12 @@ fn paired_array_arms(case: PairCase) -> Result<String> {
     }
     // r12/r13/r14 = weight * B + A.
     for k in 0..3u32 {
-        if matches!(case, PairCase::MixedChannels) {
-            // Mix an arm-local RGB value with an external layer in alpha.
-            ops.extend([0x05000036, 0x100082, 5 + k, LAYERS[k as usize], 1]);
+        if let PairCase::MixedChannels(mask) = case {
+            // Replace selected channels of the near result with the external layer.
+            #[rustfmt::skip]
             ops.extend([
-                0x07000000,
-                0x1000f2,
-                12 + k,
-                0x100e46,
-                9 + k,
-                0x100e46,
-                5 + k,
+                0x05000036, 0x100002 | (mask << 4), 5 + k, LAYERS[k as usize], 1,
+                0x07000000, 0x1000f2, 12 + k, 0x100e46, 9 + k, 0x100e46, 5 + k,
             ]);
             continue;
         }
@@ -895,13 +890,26 @@ fn paired_array_arms_fuse_same_texture_pairs_and_hoist_independent_derivatives()
 }
 
 #[test]
+fn mixed_array_channels_share_the_two_layer_path() -> Result<()> {
+    for mask in 1..15 {
+        let msl = paired_array_arms(PairCase::MixedChannels(mask))?;
+        assert_eq!(blend_layer_checks(&msl), 3, "mask {mask:04b}");
+        assert_eq!(
+            shared_arm(&msl)?.matches("t0.sample(").count(),
+            6,
+            "mask {mask:04b}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn rejected_array_pairs_keep_the_independent_far_fold() -> Result<()> {
     for case in [
         PairCase::OtherTexture,
         PairCase::DependentGap,
         PairCase::EscapingNear,
         PairCase::FarReadsNear,
-        PairCase::MixedChannels,
     ] {
         let msl = paired_array_arms(case)?;
         assert_eq!(blend_layer_checks(&msl), 3, "{case:?}");
@@ -1033,7 +1041,7 @@ fn array_arms_readback(vertex: &str) -> Result<()> {
         ),
         (
             "mixed channels",
-            paired_array_arms(PairCase::MixedChannels)?,
+            paired_array_arms(PairCase::MixedChannels(0b1000))?,
             mixed,
         ),
     ] {

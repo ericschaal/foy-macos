@@ -511,8 +511,8 @@ fn parse_combine(
     None
 }
 
-// The two-layer path keeps corner one's local IDs. Only external operands
-// that differ between the two corners need a selection before the first read.
+// The two-layer path keeps corner one's local IDs. Pack only the differing
+// external lanes so a mixed operand can still use the blend computed here.
 fn select_source(
     a: &mut Source,
     b: &Source,
@@ -521,28 +521,31 @@ fn select_source(
     group: u32,
     choices: &mut Vec<(Type, Source, Source)>,
 ) -> Option<()> {
-    let mut internal = false;
-    let mut differs = false;
-    for (&x, &y) in a.values().iter().zip(b.values()) {
-        if result_id(x).is_some_and(|id| locals.contains(&id)) {
-            internal = true;
-        } else if x != y {
-            differs = true;
+    let mut mask = 0;
+    for (i, (&x, &y)) in a.values().iter().zip(b.values()).enumerate() {
+        if x != y && !result_id(x).is_some_and(|id| locals.contains(&id)) {
+            mask |= 1 << i;
         }
     }
-    if !differs {
+    if mask == 0 {
         return Some(());
     }
-    if internal {
-        return None;
-    }
+    let lanes = channels(mask);
+    let width = lanes.len() as u8;
     // Leave abs and negate on the consumer.
-    let plain = |s: &Source| Source {
-        abs: false,
-        negate: false,
-        ..s.clone()
+    let pack = |s: &Source| {
+        let mut packed = [Lane::Literal(0); 4];
+        for (dst, &i) in packed.iter_mut().zip(lanes) {
+            *dst = s.lanes[usize::from(i)];
+        }
+        Source {
+            size: width,
+            lanes: packed,
+            abs: false,
+            negate: false,
+        }
     };
-    let choice = (ty, plain(a), plain(b));
+    let choice = (ty, pack(a), pack(b));
     let index = choices
         .iter()
         .position(|v| v == &choice)
@@ -553,13 +556,13 @@ fn select_source(
     let base = Base::ArrayChoice {
         group,
         index: index.try_into().ok()?,
-        width: a.size,
+        width,
     };
-    for i in 0..a.size {
+    for (component, &i) in lanes.iter().enumerate() {
         a.lanes[usize::from(i)] = Lane::Value {
             base,
             ty,
-            component: (a.size > 1).then_some(i),
+            component: (width > 1).then_some(component as u8),
         };
     }
     Some(())
