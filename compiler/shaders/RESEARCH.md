@@ -32,7 +32,7 @@ at a time. This still lets successive pairs of reads reuse each projection.
 Keeping three projections available together changed one color channel by
 one unit in the last place in the uniform island terrain test on the M5 Pro
 with fast math and shader validation off. The regression test exercises
-both [orders of the six reads](src/gpu/bytecode.rs).
+both [orders of the six reads](src/gpu/bytecode/array.rs).
 
 ## Loop versioning for structured reads
 
