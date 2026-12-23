@@ -108,10 +108,16 @@ starts after the last rewrite.
   changes these facts must rebuild them or consume the rewritten expressions.
   [Uniform branch sinking](src/metal/ir/branch.rs) runs after dead-code
   removal so it can test exclusive uses.
+* [Threadgroup bounds](src/metal/ir/bounds.rs) track unsigned limits and
+  word alignment on immutable lanes. Branch facts expire at the join.
+  Remove a guard only after proving the whole access, including its last
+  word. Device buffer sizes still come from the bound view.
 * The [blend pass](src/metal/ir/blend.rs) isolates expensive weights using
   the same backward walk. The [march schedule](src/metal/ir/march.rs)
   checks which step results reach the exit block and which loop values
-  can be observed after the last iteration.
+  can be observed after the last iteration. The [deferred schedule](src/metal/ir/march/deferred.rs)
+  separates texture coordinates from shading inputs. A dependent sample
+  or a step value needed in both roles keeps the per-hit schedule.
 * [Array arm folding](src/metal/ir/array.rs) relies on a
   [proof for each pair of layers](src/metal/ir/array/proof.rs) that matching
   layer bits imply matching blend results. Equal outer layers tell us

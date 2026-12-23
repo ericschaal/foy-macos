@@ -4,7 +4,8 @@
 The useful second pass runs over [typed Metal statements](../crates/hlslcc/src/metal/ir.rs)
 while the compiler still knows what a value means, which code can observe
 it and when it is safe to move. The [compiler map](../crates/hlslcc/README.md)
-explains where each analysis belongs.
+explains where each analysis belongs. [Ten proposed experiments](OPTIMIZATION-EXPERIMENTS.md)
+describe what to test next and when to retain the current output.
 
 ## Repeated texture array reads
 
@@ -55,6 +56,21 @@ only Crest's Gerstner kernel qualified. The [FXC fixtures](src/gpu/fxc.rs)
 exercise negative starts and ends, empty and short views, partial records,
 mixed phases and two longer wave lists.
 
+## Bounds on threadgroup storage
+
+The [bounds pass](../crates/hlslcc/src/metal/ir/bounds.rs) starts with
+the declared workgroup dimensions. It tracks unsigned upper bounds and
+word alignment for immutable values. For example, eight threads storing
+two words each at `gi << 3` need 64 bytes. With 60 bytes, the last store
+still writes its first word. The [boundary tests](../crates/hlslcc/src/tests/bounds.rs)
+require a separate check on each word in that case.
+
+The pass follows a tested comparison through the original definitions
+once per result component. Reusing the same condition on both sides of
+an AND therefore keeps one copy of the proof. A join restores the
+incoming bounds. A dynamic structured offset needs both alignment and
+room for the entire access. Device buffer lengths remain runtime inputs.
+
 ## Moving work across branches
 
 [LLVM SelectOptimize](https://github.com/llvm/llvm-project/blob/main/llvm/lib/CodeGen/SelectOptimize.cpp)
@@ -90,9 +106,10 @@ gradients to loop entry would lose the changing ray position. The
 only when the first loop vote already dominates every sample and effect.
 
 The [march pass](../crates/hlslcc/src/metal/ir/march.rs) splits eligible
-loops into an entry test, a repeated sampling step and hit shading. It peels
-one step, then tests two steps per inner loop, with a vote after **each**
-sample. The inner loop pauses only when a live lane hits or leaves the
+loops into an entry test, a repeated sampling step and hit shading. The
+per-hit schedule peels one step and tests two steps per inner loop,
+with a vote after **each** sample. The inner loop pauses only when a
+live lane hits or leaves the
 bounds. A retired lane can remain outside the bounds for many steps
 without forcing every later step through the exit path. The exit block
 shades hits and checks for surviving rays.
@@ -122,9 +139,22 @@ policy for divergent sampling. It does not establish a universal D3D
 answer and does not enter the timing average. Forcing a fixed mip level
 failed on both surfaces.
 
-Deferring normal, color or depth calculations until after the march helped
-some distant surfaces but generally hurt first hits. Those variants stayed
-out of the compiler. See [Apple's M5 profiling guide](https://developer.apple.com/videos/play/tech-talks/111431/)
+The [deferred schedule](../crates/hlslcc/src/metal/ir/march/deferred.rs)
+handles exits with at least two independent implicit samples. It marches
+to the first hit without carrying texels. If rays finish on different
+steps, each early read uses that step's coordinates across the quad.
+The compiler saves texels for the hit pixels and preserves step values
+used only for shading. The last read happens before selecting saved
+texels, so earlier colors cannot change its mip level. Shading runs once.
+
+The [split-quad tests](src/gpu/bytecode/march.rs) cover shared hit
+predicates, early hits followed by misses, and carried values. If an
+earlier sample or a guarded blend supplies a later coordinate, or a step
+value is needed for both shading and coordinates, the compiler keeps
+per-hit shading. That also keeps the original scopes of the loop tests.
+
+The cost of saving state is visible on first hits.
+See [Apple's M5 profiling guide](https://developer.apple.com/videos/play/tech-talks/111431/)
 for the counters needed to distinguish register pressure from memory stalls.
 Elapsed GPU time alone cannot make that distinction.
 
