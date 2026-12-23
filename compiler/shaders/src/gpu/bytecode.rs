@@ -728,10 +728,8 @@ fn congruent_array_arms_fold_blended_results_and_respect_derivatives() -> Result
     Ok(())
 }
 
-// Two consecutive 3-arm texture-array groups separated by a derivative LOD block
-// and combined pairwise per corner. Same-texture independent pairs fuse into one
-// macro 3-way region with the derivative block hoisted above the branch.
-#[derive(Clone, Copy)]
+// Independent near/far arms can share guards and hoist the derivative between them.
+#[derive(Clone, Copy, Debug)]
 enum PairCase {
     Shared,
     OtherTexture,
@@ -750,11 +748,8 @@ fn paired_array_arms(case: PairCase) -> Result<String> {
     };
     let mut ops = array_inputs(15, true);
     near_arms(&mut ops, 0);
-    // Intervening derivative LOD gap for Group B (in r8.x).
-    #[rustfmt::skip]
-    ops.extend([
-        0x0500000b, 0x100012, 8, 0x10000a, 0, // deriv_rtx r8.x, r0.x
-    ]);
+    // dfdx(position.x) selects mip 1 for the far samples.
+    ops.extend([0x0500000b, 0x100012, 8, 0x10100a, 0]);
     if matches!(case, PairCase::DependentGap) {
         #[rustfmt::skip]
         ops.extend([
@@ -805,7 +800,7 @@ fn paired_array_arms(case: PairCase) -> Result<String> {
             0x09000032, 0x1000f2, 12 + k, src, index, 0x100e46, 9 + k, 0x100e46, 5 + k,
         ]);
     }
-    // Final blend r12 + 2*r13 + 4*r14 (+ r5 if escape_a) -> o0.
+    // Final blend r12 + 2*r13 + 4*r14, plus r5 when the near result escapes.
     #[rustfmt::skip]
     ops.extend([
         0x09000032, 0x1000f2, 12, 0x4001, 2f32.to_bits(), 0x100e46, 13, 0x100e46, 12,
@@ -824,16 +819,19 @@ fn paired_array_arms(case: PairCase) -> Result<String> {
             0x0100003e,
         ]);
     }
-    Ok(pixel(&ops, &[position_xy()], None)?.msl)
+    let shader = pixel(&ops, &[position_xy()], None)?;
+    assert_eq!(shader.targets, [("float4", 0)]);
+    assert_eq!(shader.constants[&0], 16);
+    for (name, slot) in [("s0", 0), ("b0", 0), ("t0", 0), ("t1", 1), ("t2", 2)] {
+        assert_eq!(shader.bindings[name], slot);
+    }
+    Ok(shader.msl)
 }
 
-#[test]
-fn rejected_array_pair_keeps_eligible_far_fold() -> Result<()> {
-    let msl = paired_array_arms(PairCase::MixedChannels)?;
-    assert_eq!(blend_layer_checks(&msl), 3);
-    let far = msl.split("} else {").nth(1).context("folded far group")?;
-    assert_eq!(far.matches("t0.sample(").count(), 3);
-    Ok(())
+fn shared_arm(msl: &str) -> Result<&str> {
+    msl.split_once("} else {")
+        .map(|(_, arm)| arm)
+        .context("folded array arm")
 }
 
 fn four_array_groups(layers: u32) -> Result<String> {
@@ -869,23 +867,14 @@ fn dependent_array_layers_keep_serial_order() -> Result<()> {
 }
 
 #[test]
-fn paired_array_fusion_preserves_near_results_used_by_far_samples() -> Result<()> {
-    let msl = paired_array_arms(PairCase::FarReadsNear)?;
-    let far = msl.split("} else {").nth(1).context("folded far group")?;
-    assert_eq!(far.matches("t0.sample(").count(), 3);
-    Ok(())
-}
-
-#[test]
 fn paired_array_weights_must_match_for_every_equal_layer_pair() -> Result<()> {
     for n in 0..27 {
         let weights = [n / 9, n / 3 % 3, n % 3];
         let msl = paired_array_arms(PairCase::LayerWeights(weights))?;
         // A shared weight or each corner's own layer works for all three equalities.
         let safe = weights == [weights[0]; 3] || weights == [0, 1, 2];
-        let shared = msl.split("} else {").nth(1).context("folded far group")?;
         assert_eq!(
-            shared.matches("t0.sample(").count(),
+            shared_arm(&msl)?.matches("t0.sample(").count(),
             if safe { 6 } else { 3 },
             "{weights:?}"
         );
@@ -901,95 +890,33 @@ fn paired_array_arms_fuse_same_texture_pairs_and_hoist_independent_derivatives()
     let dfdx_pos = fused.find("dfdx(").context("hoisted dfdx")?;
     let fold_pos = fused.find("if (d01_").context("fused Fold3Way")?;
     assert!(dfdx_pos < fold_pos);
-    // The unified else arm executes both Group A and Group B (6 reads).
-    let else_part = fused.split("} else {").nth(1).context("unified else arm")?;
-    assert_eq!(else_part.matches("t0.sample(").count(), 6);
-
-    // Near misses must not fuse Group A with Group B:
-    // 1. Different texture views (t0 vs t2) stay unfused; only Group B folds.
-    let diff_tex = paired_array_arms(PairCase::OtherTexture)?;
-    assert_eq!(blend_layer_checks(&diff_tex), 3);
-    let diff_else = diff_tex
-        .split("} else {")
-        .nth(1)
-        .context("Group B else arm")?;
-    assert_eq!(diff_else.matches("t0.sample(").count(), 0);
-    assert_eq!(diff_else.matches("t2.sample(").count(), 3);
-
-    // 2. A gap depending on Group A's output cannot be hoisted above the pair.
-    let dep_gap = paired_array_arms(PairCase::DependentGap)?;
-    let dep_else = dep_gap
-        .split("} else {")
-        .nth(1)
-        .context("Group B else arm")?;
-    assert_eq!(dep_else.matches("t0.sample(").count(), 3);
-
-    // 3. A Group A output escaping past the pairwise combine cannot fuse.
-    let escaped = paired_array_arms(PairCase::EscapingNear)?;
-    let esc_else = escaped
-        .split("} else {")
-        .nth(1)
-        .context("Group B else arm")?;
-    assert_eq!(esc_else.matches("t0.sample(").count(), 3);
+    assert_eq!(shared_arm(&fused)?.matches("t0.sample(").count(), 6);
     Ok(())
 }
 
-fn paired_array_arms_readback(vertex: &str) -> Result<()> {
-    let fragment = paired_array_arms(PairCase::Shared)?;
-    let scales = [1.0f32, 0.5, 0.25, 1.0];
-    let lut: Vec<_> = scales
-        .iter()
-        .flat_map(|&s| [s.to_bits(), 0, 0, 0])
-        .collect();
-    let data: Vec<_> = (1..=768).map(|i| (i as f32).to_bits()).collect();
-    let sample_t0 = |u: f32, v: f32, layer: usize, ch: usize| -> f32 {
-        let tx = ((u * 8.0).floor() as isize).clamp(0, 7) as usize;
-        let ty = ((v * 8.0).floor() as isize).clamp(0, 7) as usize;
-        ((64 * layer + 8 * ty + tx) * 4 + ch + 1) as f32
-    };
-    let expected: Vec<_> = (0..64)
-        .flat_map(|i| {
-            let (x, y) = (i % 8, i / 8);
-            let px = x as f32 + 0.5;
-            let py = y as f32 + 0.5;
-            let layers = [
-                (px * 0.375).floor() as usize,
-                (py * 0.375).floor() as usize,
-                1usize,
-            ];
-            let base_u = px * 0.125;
-            let base_v = py * 0.125;
-            [0, 1, 2, 3].map(|ch| {
-                let pair = |layer: usize| {
-                    let s = scales[layer];
-                    let u = base_u * s;
-                    let v = base_v * s;
-                    let a = 4.0 * sample_t0(u, v, layer, ch)
-                        + 2.0 * sample_t0(v, u, layer, ch)
-                        + sample_t0(u, u, layer, ch);
-                    let b = 4.0 * sample_t0(v, v, layer, ch)
-                        + 2.0 * sample_t0(u, v, layer, ch)
-                        + sample_t0(v, u, layer, ch);
-                    0.25 * b + a
-                };
-                let color = pair(layers[0]) + 2.0 * pair(layers[1]) + 4.0 * pair(layers[2]);
-                color.to_bits()
-            })
-        })
-        .collect();
-    for fast in [false, true] {
-        verify(
-            &format!("Paired macro 3-way array arm fusion (fast={fast})"),
-            &json!({
-                "vertex":vertex, "fragment":fragment, "fastFragmentMath":fast,
-                "color":[1f32.to_bits(),0,0,0], "samplers":1,
-                "textures":{
-                    "0":{"size":[8,8,3],"channels":4,"data":data},
-                    "1":{"size":[4,1,1],"channels":4,"data":lut},
-                },
-                "expected":expected,
-            }),
-        )?;
+#[test]
+fn rejected_array_pairs_keep_the_independent_far_fold() -> Result<()> {
+    for case in [
+        PairCase::OtherTexture,
+        PairCase::DependentGap,
+        PairCase::EscapingNear,
+        PairCase::FarReadsNear,
+        PairCase::MixedChannels,
+    ] {
+        let msl = paired_array_arms(case)?;
+        assert_eq!(blend_layer_checks(&msl), 3, "{case:?}");
+        let far = shared_arm(&msl)?;
+        let view = if matches!(case, PairCase::OtherTexture) {
+            "t2"
+        } else {
+            "t0"
+        };
+        assert_eq!(far.matches(".sample(").count(), 3, "{case:?}");
+        assert_eq!(
+            far.matches(&format!("{view}.sample(")).count(),
+            3,
+            "{case:?}"
+        );
     }
     Ok(())
 }
@@ -1021,70 +948,109 @@ fn folded_arms_leave_independent_projections_eligible_for_reuse() -> Result<()> 
     Ok(())
 }
 
-fn congruent_array_arms_readback(vertex: &str, extra: &[u32]) -> Result<()> {
-    let fragment = congruent_array_arms(0, extra)?;
-    // LUT t1 (4x1): scale factors 1.0, 0.5, 0.25, 1.0 so scaled UVs stay exact
-    // on 8x8 texel centers without rounding ambiguity.
+fn array_arms_readback(vertex: &str) -> Result<()> {
+    // Layer red times eight is a valid, non-identity lookup for the dependent arm.
+    let next = [0usize, 2, 1];
     let scales = [1.0f32, 0.5, 0.25, 1.0];
-    let lut: Vec<_> = scales
-        .iter()
-        .flat_map(|&s| [s.to_bits(), 0, 0, 0])
-        .collect();
-    let data: Vec<_> = (1..=768).map(|i| (i as f32).to_bits()).collect();
-    let sample_t0 = |u: f32, v: f32, layer: usize, ch: usize| -> f32 {
-        let tx = ((u * 8.0).floor() as isize).clamp(0, 7) as usize;
-        let ty = ((v * 8.0).floor() as isize).clamp(0, 7) as usize;
-        ((64 * layer + 8 * ty + tx) * 4 + ch + 1) as f32
-    };
-    let expected: Vec<_> = (0..64)
-        .flat_map(|i| {
-            let (x, y) = (i % 8, i / 8);
-            let px = x as f32 + 0.5;
-            let py = y as f32 + 0.5;
-            let layers = [
-                (px * 0.375).floor() as usize,
-                (py * 0.375).floor() as usize,
-                1usize,
-            ];
-            let base_u = px * 0.125;
-            let base_v = py * 0.125;
-            [0, 1, 2, 3].map(|ch| {
-                let arm = |layer: usize| {
-                    let s = scales[layer];
-                    let u = base_u * s;
-                    let v = base_v * s;
-                    4.0 * sample_t0(u, v, layer, ch)
-                        + 2.0 * sample_t0(v, u, layer, ch)
-                        + sample_t0(u, u, layer, ch)
-                };
-                let mut color = arm(layers[0]) + 2.0 * arm(layers[1]) + 4.0 * arm(layers[2]);
-                if !extra.is_empty() {
-                    for &layer in &layers[..2] {
-                        color += sample_t0(base_u, base_v, layer, ch)
-                            + sample_t0(base_v, base_u, layer, ch)
-                            + sample_t0(base_u, base_u, layer, ch);
-                    }
-                }
-                color.to_bits()
-            })
-        })
-        .collect();
-    for fast in [false, true] {
-        verify(
-            &format!(
-                "Congruent array arm folding (extra={}, fast={fast})",
-                !extra.is_empty()
-            ),
-            &json!({
-                "vertex":vertex, "fragment":fragment, "fastFragmentMath":fast,
-                "color":[1f32.to_bits(),0,0,0], "samplers":1,
-                "textures":{
-                    "0":{"size":[8,8,3],"channels":4,"data":data},
-                    "1":{"size":[4,1,1],"channels":4,"data":lut},
-                },
-                "expected":expected,
-            }),
-        )?;
+    let lut: Vec<_> = scales.iter().flat_map(|s| [s.to_bits(), 0, 0, 0]).collect();
+    let mut base: Vec<_> = (1..=768).map(|i| (i as f32).to_bits()).collect();
+    for (i, red) in base.iter_mut().step_by(4).enumerate() {
+        *red = (next[i / 64] as f32 / 8.0).to_bits();
+    }
+    let mip: Vec<_> = (1024..1024 + 192).map(|i| (i as f32).to_bits()).collect();
+    let mut single = Vec::new();
+    let mut extra = Vec::new();
+    let mut dependent = Vec::new();
+    let mut paired = Vec::new();
+    let mut weighted = Vec::new();
+    let mut cross = Vec::new();
+    let mut mixed = Vec::new();
+    for i in 0..64 {
+        let [x, y] = [i % 8, i / 8].map(|p| p as f32 + 0.5);
+        let layers = [
+            (x * 0.375).floor() as usize,
+            (y * 0.375).floor() as usize,
+            1,
+        ];
+        let [u, v] = [x / 8.0, y / 8.0];
+        for ch in 0..4 {
+            let sample = |far: bool, layer: usize, u: f32, v: f32| {
+                let (data, size) = if far { (&mip, 4) } else { (&base, 8) };
+                let texel = |p: f32| (p * size as f32) as usize;
+                f32::from_bits(data[((layer * size + texel(v)) * size + texel(u)) * 4 + ch])
+            };
+            let sum = |[a, b, c]: [f32; 3]| (a + 2.0 * b + 4.0 * c).to_bits();
+            let near = |l, u, v, weight| {
+                4.0 * sample(false, l, u, v)
+                    + 2.0 * sample(false, l, v, u)
+                    + weight * sample(false, l, u, u)
+            };
+            let a = layers.map(|l| near(l, u * scales[l], v * scales[l], 1.0));
+            single.push(sum(a));
+            let mut projected = a;
+            for &l in &layers[..2] {
+                projected[0] +=
+                    sample(false, l, u, v) + sample(false, l, v, u) + sample(false, l, u, u);
+            }
+            extra.push(sum(projected));
+            let [l0, l1, _] = layers;
+            dependent.push(sum([l0, l1, next[l1]].map(|l| near(l, u, v, 2.0))));
+            let far = |l: usize, first_mip| {
+                let (u, v) = (u * scales[l], v * scales[l]);
+                4.0 * sample(first_mip, l, v, v)
+                    + 2.0 * sample(true, l, u, v)
+                    + sample(true, l, v, u)
+            };
+            let b = layers.map(|l| far(l, true));
+            paired.push(sum([0, 1, 2].map(|k| a[k] + 0.25 * b[k])));
+            weighted.push(sum([0, 1, 2].map(|k| a[k] + [l0, l1, l1][k] as f32 * b[k])));
+            // Only slice zero yields a near red value below the mip threshold.
+            cross.push(sum([0, 1, 2].map(|k| a[k] + 0.25 * far(layers[k], l1 != 0))));
+            mixed.push(sum(
+                [0, 1, 2].map(|k| b[k] + if ch == 3 { layers[k] as f32 } else { a[k] })
+            ));
+        }
+    }
+
+    for (name, fragment, expected) in [
+        ("single", congruent_array_arms(0, &[])?, single),
+        (
+            "extra projections",
+            congruent_array_arms(0, &extra_projections(true))?,
+            extra,
+        ),
+        ("dependent layer", dependent_array_arms()?, dependent),
+        ("paired mips", paired_array_arms(PairCase::Shared)?, paired),
+        (
+            "unequal weights",
+            paired_array_arms(PairCase::LayerWeights([0, 1, 1]))?,
+            weighted,
+        ),
+        (
+            "dependent mip",
+            paired_array_arms(PairCase::FarReadsNear)?,
+            cross,
+        ),
+        (
+            "mixed channels",
+            paired_array_arms(PairCase::MixedChannels)?,
+            mixed,
+        ),
+    ] {
+        for fast in [false, true] {
+            verify(
+                &format!("Array arms {name} (fast={fast})"),
+                &json!({
+                    "vertex":vertex, "fragment":fragment, "fastFragmentMath":fast,
+                    "color":[1f32.to_bits(),0,0,0], "samplers":1, "mipSamplers":[0],
+                    "textures":{
+                        "0":{"size":[8,8,3],"channels":4,"data":base,"mip1":mip},
+                        "1":{"size":[4,1,1],"channels":4,"data":lut},
+                    },
+                    "expected":expected,
+                }),
+            )?;
+        }
     }
     Ok(())
 }
@@ -1878,9 +1844,7 @@ fn proton() -> Result<()> {
     split_derivatives(vertex)?;
     biased_mip(vertex)?;
     array_layer_readback(vertex)?;
-    congruent_array_arms_readback(vertex, &[])?;
-    congruent_array_arms_readback(vertex, &extra_projections(true))?;
-    paired_array_arms_readback(vertex)?;
+    array_arms_readback(vertex)?;
     mutable_table_readback()?;
     split_table_readback(vertex)?;
     let half = 0.5f32.to_bits();

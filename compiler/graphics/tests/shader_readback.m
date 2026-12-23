@@ -65,7 +65,8 @@ static id<MTLTexture> upload(Resources *resources, NSString *key, id<MTLDevice> 
     }
     NSArray *mip = input[@"mip1"];
     if (mip) {
-        if (d.textureType != MTLTextureType2D || MAX(size.width, size.height) < 2) return nil;
+        if (d.textureType != MTLTextureType2D && d.textureType != MTLTextureType2DArray) return nil;
+        if (MAX(size.width, size.height) < 2) return nil;
         d.mipmapLevelCount = 2;
     }
     d.usage = [key hasPrefix:@"u"] ? MTLTextureUsageShaderWrite : MTLTextureUsageShaderRead;
@@ -80,20 +81,17 @@ static id<MTLTexture> upload(Resources *resources, NSString *key, id<MTLDevice> 
     }
     d.storageMode = MTLStorageModeShared;
     id<MTLTexture> tex = texture(resources, key, device, d);
-    NSData *data = words(input[@"data"]);
-    NSUInteger row = size.width * channels * 4, image = row * size.height;
-    if (!tex || data.length != image * size.depth) return nil;
-    MTLRegion region = MTLRegionMake3D(0, 0, 0, size.width, size.height, d.depth);
+    if (!tex) return nil;
     NSUInteger slices = d.textureType == MTLTextureTypeCube ? 6 : d.arrayLength;
-    for (NSUInteger i = 0; i < slices; ++i)
-        [tex replaceRegion:region mipmapLevel:0 slice:i withBytes:(const char *)data.bytes + i * image
-               bytesPerRow:row bytesPerImage:image];
-    if (mip) {
-        NSUInteger width = MAX(1, size.width / 2), height = MAX(1, size.height / 2);
-        NSData *level = words(mip);
-        if (level.length != width * height * channels * 4) return nil;
-        [tex replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:1
-                 withBytes:level.bytes bytesPerRow:width * channels * 4];
+    for (NSUInteger level = 0; level < d.mipmapLevelCount; ++level) {
+        NSUInteger width = MAX(1, size.width >> level), height = MAX(1, size.height >> level);
+        NSUInteger row = width * channels * 4, image = row * height;
+        NSData *data = words(level ? mip : input[@"data"]);
+        if (data.length != image * size.depth) return nil;
+        MTLRegion region = MTLRegionMake3D(0, 0, 0, width, height, d.depth);
+        for (NSUInteger i = 0; i < slices; ++i)
+            [tex replaceRegion:region mipmapLevel:level slice:i withBytes:(const char *)data.bytes + i * image
+                   bytesPerRow:row bytesPerImage:image];
     }
     return tex;
 }
