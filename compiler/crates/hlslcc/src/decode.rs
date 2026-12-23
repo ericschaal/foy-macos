@@ -26,6 +26,24 @@ pub(super) fn feedback_op(op: Opcode) -> Option<Opcode> {
     })
 }
 
+pub(super) fn sampling(op: Opcode) -> bool {
+    use Opcode::*;
+    matches!(
+        op,
+        Sample | SampleL | SampleB | SampleD | SampleC | SampleCLz | Gather4 | Gather4C
+    )
+}
+
+pub(super) fn resource_read(op: Opcode) -> bool {
+    use Opcode::*;
+    sampling(op)
+        || matches!(
+            op,
+            Ld | LdMs | LdUavTyped | LdRaw | LdStructured | Resinfo | BufInfo | SampleInfo
+        )
+        || feedback_op(op).is_some()
+}
+
 // dxbc 0.1 drops empty modifiers and minimum precision on re-encode.
 // Require byte equality everywhere else, including indices and literals.
 fn round_trips(code: &[u8], program: &Program) -> Result<bool> {
@@ -177,26 +195,7 @@ pub(super) fn decode(
             let len = ((token >> 24) & 0x7f) as usize;
             ensure!(
                 (1..=32).contains(&len)
-                    && (token >> 31 == 0
-                        || feedback_op(op).is_some()
-                        || matches!(
-                            op,
-                            Opcode::Sample
-                                | Opcode::SampleL
-                                | Opcode::SampleB
-                                | Opcode::SampleD
-                                | Opcode::SampleC
-                                | Opcode::SampleCLz
-                                | Opcode::Gather4
-                                | Opcode::Gather4C
-                                | Opcode::Ld
-                                | Opcode::LdMs
-                                | Opcode::LdUavTyped
-                                | Opcode::LdRaw
-                                | Opcode::LdStructured
-                                | Opcode::Resinfo
-                                | Opcode::BufInfo
-                        )),
+                    && (token >> 31 == 0 || (op != Opcode::SampleInfo && resource_read(op))),
                 "invalid length or unsupported instruction extension {op:?}"
             );
             len

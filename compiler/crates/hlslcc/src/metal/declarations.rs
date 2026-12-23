@@ -70,6 +70,26 @@ impl Emitter {
         Ok(())
     }
 
+    fn declared_view(&self, opcode: Op, operands: &[Operand]) -> Result<View> {
+        let (key, valid) = if matches!(
+            opcode,
+            Op::DclResource | Op::DclResourceRaw | Op::DclResourceStructured
+        ) {
+            let slot = index(single(operands, Reg::Resource)?, Reg::Resource)?;
+            (View::Resource(slot), slot < 128)
+        } else {
+            ensure!(self.stage != Stage::Vertex, "vertex UAV unsupported");
+            let slot = index(single(operands, Reg::Uav)?, Reg::Uav)?;
+            (View::Uav(slot), slot < 8)
+        };
+        if matches!(opcode, Op::DclResource | Op::DclUnorderedAccessViewTyped) {
+            ensure!(valid, "invalid texture {key}");
+        } else {
+            ensure!(valid, "invalid buffer declaration");
+        }
+        Ok(key)
+    }
+
     pub(super) fn declare(
         &mut self,
         inst: &Instruction,
@@ -222,19 +242,7 @@ impl Emitter {
                     }
                     _ => 0,
                 };
-                let (reg, limit) =
-                    if matches!(inst.opcode, Op::DclResourceStructured | Op::DclResourceRaw) {
-                        (Reg::Resource, 128)
-                    } else {
-                        ensure!(self.stage != Stage::Vertex, "vertex UAV unsupported");
-                        (Reg::Uav, 8)
-                    };
-                let n = index(single(operands, reg)?, reg)?;
-                let key = if reg == Reg::Resource {
-                    View::Resource(n)
-                } else {
-                    View::Uav(n)
-                };
+                let key = self.declared_view(inst.opcode, operands)?;
                 let slot = 14
                     + self
                         .buffers
@@ -242,7 +250,7 @@ impl Emitter {
                         .filter(|b| matches!(b.storage, Storage::Device(_)))
                         .count() as u32;
                 let atomic = self.atomic_views.contains(&key);
-                ensure!(n < limit && slot < 29, "invalid buffer declaration");
+                ensure!(slot < 29, "invalid buffer declaration");
                 ensure!(
                     !self.textures.contains_key(&key)
                         && self
@@ -271,18 +279,7 @@ impl Emitter {
                 operands,
                 flags: 0,
             } => {
-                let (reg, limit) = if inst.opcode == Op::DclResource {
-                    (Reg::Resource, 128)
-                } else {
-                    ensure!(self.stage != Stage::Vertex, "vertex UAV unsupported");
-                    (Reg::Uav, 8)
-                };
-                let slot = index(single(operands, reg)?, reg)?;
-                let key = if reg == Reg::Resource {
-                    View::Resource(slot)
-                } else {
-                    View::Uav(slot)
-                };
+                let key = self.declared_view(inst.opcode, operands)?;
                 let texture = Texture::new(dimension, return_type)?;
                 if let Kind::DclResource { sample_count, .. } = &inst.kind {
                     ensure!(
@@ -293,12 +290,11 @@ impl Emitter {
                     );
                 }
                 ensure!(
-                    reg == Reg::Resource || (!texture.kind.cube() && !texture.kind.multisampled()),
+                    key.read_only() || (!texture.kind.cube() && !texture.kind.multisampled()),
                     "invalid UAV texture"
                 );
                 ensure!(
-                    slot < limit
-                        && !self.buffers.contains_key(&key)
+                    !self.buffers.contains_key(&key)
                         && self.textures.insert(key, texture).is_none(),
                     "invalid texture {key}"
                 );

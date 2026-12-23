@@ -416,30 +416,13 @@ impl Emitter {
             status,
         };
         self.check_resource(inst, src)?;
-        if inst.tex_offsets.is_some() {
-            ensure!(
-                matches!(
-                    opcode,
-                    Sample
-                        | SampleL
-                        | SampleB
-                        | SampleD
-                        | SampleC
-                        | SampleCLz
-                        | Gather4
-                        | Gather4C
-                        | Ld
-                        | LdMs
-                ),
-                "unexpected texture offset"
-            );
-        }
-        if matches!(
-            opcode,
-            Sample | SampleL | SampleB | SampleD | SampleC | SampleCLz | Gather4 | Gather4C
-        ) {
+        if crate::decode::sampling(opcode) {
             return self.sample(result, opcode, inst.tex_offsets, src);
         }
+        ensure!(
+            inst.tex_offsets.is_none() || matches!(opcode, Ld | LdMs),
+            "unexpected texture offset"
+        );
         let width = lanes.len();
         if let (BufInfo, [resource]) = (opcode, src) {
             let key = view(resource)?;

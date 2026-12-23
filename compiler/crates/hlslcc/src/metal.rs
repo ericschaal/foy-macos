@@ -437,26 +437,7 @@ impl Emitter {
             );
             return self.write(dst, lanes, status.values());
         }
-        if matches!(
-            opcode,
-            LdStructured
-                | LdRaw
-                | BufInfo
-                | Sample
-                | SampleL
-                | SampleB
-                | SampleD
-                | SampleC
-                | SampleCLz
-                | Gather4
-                | Gather4C
-                | Resinfo
-                | SampleInfo
-                | LdMs
-                | Ld
-                | LdUavTyped
-        ) || crate::decode::feedback_op(opcode).is_some()
-        {
+        if crate::decode::resource_read(opcode) {
             return self.load(id, inst, dst, lanes, src);
         }
         // Value numbering uses immutable register lanes, never emitted source text.

@@ -1325,6 +1325,22 @@ fn structured_reads_share_a_checked_record_only_in_scope() -> Result<()> {
 }
 
 #[test]
+fn textures_and_buffers_obey_the_same_register_limits() -> Result<()> {
+    for (mut decl, limit) in [
+        (vec![0x04001858, 0x107001, 0, 0x5555], 128), // texture2d
+        (vec![0x030000a1, 0x107000, 0], 128),         // raw buffer
+        (vec![0x0400189c, 0x11e001, 0, 0x5555], 8),   // writable texture2d
+        (vec![0x0300009d, 0x11e000, 0], 8),           // writable raw buffer
+    ] {
+        decl[2] = limit - 1;
+        translate(&shader(&[DECL, &decl].concat()))?;
+        decl[2] = limit;
+        assert!(translate(&shader(&[DECL, &decl].concat())).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn typed_views_preserve_metal_slots_and_reject_overlaps() -> Result<()> {
     let textures = [
         0x04002858, 0x107001, 2, 0x5555, 0x04002858, 0x107001, 10, 0x5555, 0x04002858, 0x107001, 3,
@@ -1634,6 +1650,23 @@ fn depth_and_coverage_require_independent_writes_on_each_exit() -> Result<()> {
         assert!(render(reg, reg ^ 0x1000, false).is_err());
         assert!(render(reg, reg, true).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn sample_info_rejects_resource_extensions() -> Result<()> {
+    let ms = [0x04002058, 0x107001, 5, 0x5555]; // Texture2DMS t5
+    let args = [0x1000f2, 0, 0x107e46, 5];
+    let query = |prefix: &[u32]| translate(&shader(&[DECL, &ms, prefix, &args].concat()));
+    assert!(query(&[0x0500006f])?.msl.contains("t5.get_num_samples()"));
+    let error = query(&[0x8600006f, 0x102])
+        .err()
+        .context("accepted extended sample_info")?;
+    assert!(
+        error
+            .to_string()
+            .contains("unsupported instruction extension")
+    );
     Ok(())
 }
 
