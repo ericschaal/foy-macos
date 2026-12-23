@@ -20,10 +20,15 @@ use unity_shader_plan::{Digest, GRAPHICS_FLAGS, Job, Stage};
 pub(super) enum Target<S = Stage> {
     Default(S),
     Metal31 { metal_3_1: S },
+    VertexPrepass { vertex_prepass: String },
 }
 
-pub(super) fn target<S>(stage: S, texture_atomics: bool) -> Target<S> {
-    if texture_atomics {
+pub(super) fn target<S>(stage: S, texture_atomics: bool, prepass: Option<&str>) -> Target<S> {
+    if let Some(entry) = prepass {
+        Target::VertexPrepass {
+            vertex_prepass: entry.to_owned(),
+        }
+    } else if texture_atomics {
         Target::Metal31 { metal_3_1: stage }
     } else {
         Target::Default(stage)

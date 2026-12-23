@@ -18,9 +18,9 @@ static NSString *sourceDigest(NSData *data) {
     return [NSString stringWithUTF8String:hex];
 }
 
-static NSString *compileStage(id<MTLDevice> device, MTLCompileOptions *options,
-                              NSString *directory, NSString *key, MTLFunctionType stage,
-                              id<MTLFunction> *result) {
+static NSString *compileProgram(id<MTLDevice> device, MTLCompileOptions *options,
+                                NSString *directory, NSString *key, MTLFunctionType stage,
+                                NSString *prepass, id<MTLFunction> *result) {
     if (![key isKindOfClass:NSString.class] || key.length != CC_SHA256_DIGEST_LENGTH * 2 ||
         [key rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:
             @"0123456789abcdef"].invertedSet].location != NSNotFound) return @"Invalid key";
@@ -38,6 +38,17 @@ static NSString *compileStage(id<MTLDevice> device, MTLCompileOptions *options,
     id<MTLFunction> function = [library newFunctionWithName:entry];
     if (!function) return @"Entry point missing";
     if (function.functionType != stage) return @"Unexpected shader stage";
+    if (prepass) {
+        if (stage != MTLFunctionTypeVertex || [prepass isEqual:entry]) return @"Invalid prepass";
+        function = [library newFunctionWithName:prepass];
+        if (!function || function.functionType != stage) return @"Vertex prepass missing";
+    }
     *result = function;
     return nil;
+}
+
+static inline NSString *compileStage(id<MTLDevice> device, MTLCompileOptions *options,
+                                    NSString *directory, NSString *key, MTLFunctionType stage,
+                                    id<MTLFunction> *result) {
+    return compileProgram(device, options, directory, key, stage, nil, result);
 }

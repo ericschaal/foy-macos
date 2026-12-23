@@ -522,7 +522,11 @@ pub fn compile(root: &Path, library: &Library, dest: &Path, mode: Mode) -> Resul
         *counts.entry(status.to_owned()).or_insert(0usize) += 1;
         if survey && status == "translated" {
             let key = row["metal"].as_str().context("missing digest")?;
-            let target = crate::compare::target(job.stage, row.get("atomic_textures").is_some());
+            let target = crate::compare::target(
+                job.stage,
+                row.get("atomic_textures").is_some(),
+                row["vertex_prepass"].as_str(),
+            );
             if sources.insert(key.to_owned(), target).is_none() {
                 fs::copy(
                     dir.join(format!("{}.metal", job.id)),

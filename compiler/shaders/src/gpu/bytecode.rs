@@ -695,7 +695,11 @@ fn check(
             match hlslcc::translate(&bytes) {
                 Ok(shader) => {
                     let key = Digest::of(shader.msl.as_bytes());
-                    let target = compare::target(shader.stage, !shader.atomic_textures.is_empty());
+                    let target = compare::target(
+                        shader.stage,
+                        !shader.atomic_textures.is_empty(),
+                        shader.vertex_prepass,
+                    );
                     if sources.insert(key, target).is_none() {
                         fs::write(dir.join(format!("{key}.metal")), &shader.msl)?;
                     }
@@ -963,6 +967,20 @@ fn vertex_stores() -> Result<()> {
         std::slice::from_ref(&position),
         &ops,
     ))?;
+    // The survey must link the storage entry even without a fragment partner.
+    let checker = PathBuf::from(env::var_os("SHADER_READBACK").context("missing Metal probe")?)
+        .with_file_name("check");
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("msl");
+    fs::create_dir(&dir)?;
+    let key = Digest::of(vertex.msl.as_bytes());
+    let target = compare::target(vertex.stage, false, vertex.vertex_prepass);
+    fs::write(dir.join(format!("{key}.metal")), &vertex.msl)?;
+    fs::write(
+        dir.join("sources.json"),
+        serde_json::to_vec(&BTreeMap::from([(key, target)]))?,
+    )?;
+    assert!(compare::check(root.path(), &checker)?.contains(&key.to_string()));
     // The full-screen triangle must render even when the storage pass returns
     // early, the record is partial or a dynamic field would cross the stride.
     for (offset, bytes, skip) in [(0, 48, 0), (8, 47, 0), (2, 48, 0), (12, 48, 0), (4, 48, 1)] {

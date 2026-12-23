@@ -100,7 +100,11 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
                     }
                     Stage::Compute => {}
                 }
-                let target = compare::target(stage, !shader.atomic_textures.is_empty());
+                let target = compare::target(
+                    stage,
+                    !shader.atomic_textures.is_empty(),
+                    shader.vertex_prepass,
+                );
                 if sources.insert(key, target).is_none()
                     && let Some(dir) = &msl
                 {
@@ -155,6 +159,10 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
         )?;
         linked = Some(compare::link(dir.path(), &checker.with_file_name("check-links"))?.len());
     }
+    let prepasses = sources
+        .values()
+        .filter(|target| matches!(target, compare::Target::VertexPrepass { .. }))
+        .count();
     let report = serde_json::json!({
         "version":1, "inventory":inventory,
         "player_metal":{"records":metal_count,"distinct":metal.len(),"digest":Digest::of_record(&metal)?},
@@ -162,7 +170,7 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
         "rust":{"stages":stages,"rejected":rejected,"distinct_metal":sources.len(),
             "graphics_pairs":{"dxbc":inventory.pairs.len(),"translated":translated_pairs,
                 "distinct_metal":pipelines.len(),"linked":linked},
-            "compiled_metal":checked,"digest":Digest::of_record(&sources)?}
+            "vertex_prepasses":prepasses,"compiled_metal":checked,"digest":Digest::of_record(&sources)?}
     });
     println!("{}", serde_json::to_string_pretty(&report)?);
     ensure!(
