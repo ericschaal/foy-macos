@@ -11,6 +11,9 @@ mod bytecode;
 mod fxc;
 mod player;
 mod preview;
+mod timing;
+
+use timing::measure;
 
 const SENTINEL: u32 = 0xdead_beef;
 const WHITE_FRAGMENT: &str = "#include <metal_stdlib>\nusing namespace metal;
@@ -390,89 +393,6 @@ fn pair_shader(
         data["reference"][key] = Value::String(cpp.msl);
     }
     Ok(())
-}
-
-fn measure(id: &str, mut data: Value, batch: usize) -> Result<Option<f64>> {
-    let probe = env::var_os("SHADER_READBACK").context("missing Metal probe")?;
-    data["batch"] = json!(batch);
-    let test = fixture(&data)?;
-    let result = Command::new(probe)
-        .arg(test.path())
-        .env("MTL_DEBUG_LAYER", "0")
-        .env("MTL_SHADER_VALIDATION", "0")
-        .output()?;
-    let log = String::from_utf8_lossy(&result.stderr);
-    if result.status.code() == Some(3) && data["compareColor"] != true {
-        eprintln!("{id} Rust matched CPU, C++ mismatch excluded from timing\n{log}");
-        return Ok(None);
-    }
-    ensure!(
-        result.status.success() && !log.to_lowercase().contains("validation enabled"),
-        "{id}: {}\n{log}",
-        result.status
-    );
-    let mut report: Value = serde_json::from_slice(&result.stdout)?;
-    ensure!(report["batch"] == batch, "wrong batch size");
-    report["id"] = json!(id);
-    report["inputs"] = data["inputs"].take();
-    if let Some(kernel) = data.get("kernel") {
-        let actual = report
-            .as_object_mut()
-            .and_then(|obj| obj.remove("threads_per_threadgroup"))
-            .context("missing Metal launch shapes")?;
-        let logical = &kernel["threads"];
-        ensure!(
-            actual.as_array().is_some_and(|pair| pair.len() == 2)
-                && (actual[0] == *logical || Some(&actual[0]) == kernel.get("metal_threads"))
-                && actual[1] == *logical
-                && data["reference"]["kernel"].get("metal_threads").is_none(),
-            "unexpected Metal launch shapes {actual}"
-        );
-        report["dispatch"] = json!({
-            "groups": data["groups"],
-            "threads": logical,
-            "metal_threads": actual[0],
-            "cpp_threads": actual[1],
-        });
-    }
-    let mut samples: [Vec<f64>; 2] = serde_json::from_value(report["samples_us"].clone())?;
-    ensure!(
-        report["order"] == "ABBA/BAAB"
-            && samples
-                .iter()
-                .all(|times| times.len() == 42 && times.iter().all(|t| t.is_finite() && *t > 0.)),
-        "bad GPU timestamps"
-    );
-    let mut ratios: Vec<_> = samples[0]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .zip(samples[1].as_chunks::<2>().0)
-        .map(|(r, c)| ((r[0] * r[1]) / (c[0] * c[1])).sqrt())
-        .collect();
-    let unit = if data.get("kernel").is_some() {
-        "dispatch"
-    } else {
-        "pass"
-    };
-    report["unit"] = json!(unit);
-    report["fixture_sha256"] = json!(Digest::read(fs::File::open(test.path())?)?);
-    for (backend, times) in ["Rust", "C++"].iter().zip(&mut samples) {
-        times.sort_by(f64::total_cmp);
-        println!(
-            "{id} {backend} median {:.3} us/{unit} (quartiles {:.3}, {:.3})",
-            0.5 * (times[20] + times[21]),
-            times[10],
-            times[31]
-        );
-    }
-    ratios.sort_by(f64::total_cmp);
-    println!(
-        "{id} paired Rust vs C++ GPU time {:+.2}%",
-        (ratios[10] - 1.) * 100.
-    );
-    println!("GPU_RESULT {report}");
-    Ok(Some(ratios[10]))
 }
 
 fn transforms() -> (Vec<u32>, Vec<u32>) {

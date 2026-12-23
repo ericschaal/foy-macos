@@ -342,7 +342,8 @@ static BOOL timePair(id<MTLCommandQueue> queue, Encode __strong *encode, NSUInte
                      NSArray *shapes, NSError **error) {
     if (!batch || batch > 1024) return NO;
     NSArray<NSMutableArray *> *samples = @[[NSMutableArray array], [NSMutableArray array]];
-    for (NSUInteger block = 0; block < 22; ++block) {
+    const NSUInteger warmup = 1, blocks = 21;
+    for (NSUInteger block = 0; block < warmup + blocks; ++block) {
         for (NSUInteger i = 0; i < 4; ++i) @autoreleasepool {
             NSUInteger backend = (block + (i == 0 || i == 3)) % 2;
             id<MTLCommandBuffer> cmd = [queue commandBuffer];
@@ -353,11 +354,11 @@ static BOOL timePair(id<MTLCommandQueue> queue, Encode __strong *encode, NSUInte
                 *error = cmd.error;
                 return NO;
             }
-            if (block) [samples[backend] addObject:@((cmd.GPUEndTime - cmd.GPUStartTime) * 1e6 / batch)];
+            if (block >= warmup) [samples[backend] addObject:@((cmd.GPUEndTime - cmd.GPUStartTime) * 1e6 / batch)];
         }
     }
     NSMutableDictionary *report = [@{@"samples_us":samples, @"batch":@(batch), @"device":queue.device.name,
-                                     @"order":@"ABBA/BAAB", @"warmup_blocks":@1} mutableCopy];
+                                     @"order":@"ABBA/BAAB", @"warmup_blocks":@(warmup)} mutableCopy];
     if (shapes.count) report[@"threads_per_threadgroup"] = shapes;
     NSData *json = [NSJSONSerialization dataWithJSONObject:report options:0 error:error];
     return json && fwrite(json.bytes, 1, json.length, stdout) == json.length;
