@@ -1,4 +1,4 @@
-//! Value numbering for arithmetic and immutable indexed reads. At a join,
+//! Value numbering for arithmetic and indexed reads. At a join,
 //! forget only definitions introduced since entering the branch or loop.
 use super::*;
 
@@ -87,6 +87,29 @@ impl Available {
 }
 
 impl Emitter {
+    pub(super) fn indexed_row(&mut self, row: Row, size: u32, ty: Type) -> Base {
+        if let Some(&known) = self.available.row(&row) {
+            return known;
+        }
+        let id = self.row_indices.len() as u32;
+        self.row_indices.push(row);
+        let base = Base::Named(id, Symbol::BufferRow);
+        let block = if matches!(row.array, Array::MutableTable(..)) {
+            &mut self.body
+        } else {
+            self.destination(Producer::Indexed(id))
+        };
+        block.buffer(BufferOp::Indexed {
+            base,
+            row,
+            size,
+            ty,
+        });
+        let scoped = !self.branches.is_empty() || !self.loops.is_empty();
+        self.available.remember(row, base, scoped);
+        base
+    }
+
     pub(super) fn number(
         &mut self,
         id: u32,

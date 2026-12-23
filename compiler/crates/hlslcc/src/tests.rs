@@ -2123,6 +2123,31 @@ fn masked_dot_reads_xyz_even_when_writing_w() -> Result<()> {
 }
 
 #[test]
+fn indexed_rows_are_shared_only_until_the_next_write() -> Result<()> {
+    let table = [0x04000069, 0, 2, 1]; // dcl_indexableTemp x0[2], 1
+    let init = [0x06000036, 0x203012, 0, 0, 0x4001, 7];
+    let next = [0x06000036, 0x203012, 0, 1, 0x4001, 9];
+    let read = [0x06000036, 0x100012, 0, 0x420300a, 0, 0x2000a]; // x0[tid.x].x
+    let store = [0x060000a4, 0x11e0f2, 3, 0x20246, 0x100006, 0];
+    let emit = |second: &[u32], update: &[u32]| {
+        translate(&shader(
+            &[
+                DECL, &table, &init, second, &read, &store, update, &read, &store,
+            ]
+            .concat(),
+        ))
+    };
+    assert!(emit(&[], &[]).is_err()); // Dynamic reads require a complete column.
+    let fixed = emit(&next, &[])?.msl;
+    assert!(fixed.contains("constant uint4 x0[2]"));
+    assert_eq!(fixed.matches("x0[tid.x]").count(), 1);
+    let mutable = emit(&next, &next)?.msl;
+    assert!(mutable.contains("uint4 x0[2] = {};"));
+    assert_eq!(mutable.matches("x0[tid.x]").count(), 2);
+    Ok(())
+}
+
+#[test]
 fn mutable_tables_check_dynamic_bounds_and_invalidate_across_branches() -> Result<()> {
     // dcl_indexableTemp x0[4], 4; conditional write to x0[0].x, dynamic write
     // to x0[tid.x].y, then read x0[0].xy and store to u3[tid.x].
