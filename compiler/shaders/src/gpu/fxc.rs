@@ -59,24 +59,15 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
     let probe = PathBuf::from(env::var_os("SHADER_READBACK").context("missing Metal probe")?);
     let tools = unity_mac::Toolchain::load(probe.parent())?;
     let temp = tempfile::tempdir()?;
-    let draw = |id: &str, data: &mut Value| -> Result<()> {
-        for stage in ["vertex", "fragment"] {
-            pair(
-                &tools,
-                temp.path(),
-                data,
-                stage,
-                &survey.input(&format!("{id}-{stage}"))?,
-            )?;
-        }
-        Ok(())
-    };
     let compare = |id: &str, name: &str, mut data: Value| -> Result<Option<f64>> {
         let compute = data.get("groups").is_some();
         if compute {
             pair(&tools, temp.path(), &mut data, "kernel", &survey.input(id)?)?;
         } else {
-            draw(id, &mut data)?;
+            for stage in ["vertex", "fragment"] {
+                let code = survey.input(&format!("{id}-{stage}"))?;
+                pair(&tools, temp.path(), &mut data, stage, &code)?;
+            }
         }
         if run == Run::Readback {
             verify(name, &data)?;
@@ -161,9 +152,11 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
             compare(id, &format!("{id} short grid"), data)?;
         }
         for mode in 0..=4 {
-            let mut data = preview::mesh(mode);
-            draw("MeshPreviewShader-L28", &mut data)?;
-            verify(&format!("MeshPreviewShader mode {mode}"), &data)?;
+            compare(
+                "MeshPreviewShader-L28",
+                &format!("MeshPreviewShader mode {mode}"),
+                preview::mesh(mode),
+            )?;
         }
         for (mode, case) in [
             (Volume::Sdf, "mixed quad"),
@@ -175,13 +168,17 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
             (Volume::MixedColorFull, "mixed color"),
             (Volume::HitColor, "immediate colored hits"),
         ] {
-            let mut data = preview::volume(mode, 8);
-            draw("Preview3DSDF-L28", &mut data)?;
-            verify(&format!("Preview3DSDF {case}"), &data)?;
+            compare(
+                "Preview3DSDF-L28",
+                &format!("Preview3DSDF {case}"),
+                preview::volume(mode, 8),
+            )?;
         }
-        let mut ramp = preview::mip_ramp(false);
-        draw("Preview3DSDF-L28", &mut ramp)?;
-        verify("Preview3DSDF mip ramp", &ramp)?;
+        compare(
+            "Preview3DSDF-L28",
+            "Preview3DSDF mip ramp",
+            preview::mip_ramp(false),
+        )?;
         // Keep the triangle full-screen but shrink the ray box between pixel centers.
         let mut outside = preview::volume(Volume::Hit, 8);
         for i in 12..15 {
@@ -189,8 +186,7 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
         }
         outside["expected"] = json!(vec![1f32.to_bits(); 8 * 8 * 4]);
         outside["depth"] = json!(vec![0; 8 * 8]);
-        draw("Preview3DSDF-L28", &mut outside)?;
-        verify("Preview3DSDF outside box", &outside)?;
+        compare("Preview3DSDF-L28", "Preview3DSDF outside box", outside)?;
     }
     const OUTLINE: &str = "SceneViewSelected-L234";
     let suite = [

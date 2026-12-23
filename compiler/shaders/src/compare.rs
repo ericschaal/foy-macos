@@ -147,8 +147,8 @@ pub fn run(dir: &Path, cases: &[Value]) -> Result<()> {
             Some("vs_5_0") => Stage::Vertex,
             _ => anyhow::bail!("unexpected shader profile"),
         };
-        let code = fs::read(dir.join(format!("{id}.dxbc")))?;
-        ensure!(Digest::of(&code) == hash, "input changed for {id}");
+        let code = crate::cases::verified_input(&dir.join(format!("{id}.dxbc")), hash)
+            .with_context(|| format!("reading DXBC for {id}"))?;
         let job = Job {
             stage,
             bytecode: hash,

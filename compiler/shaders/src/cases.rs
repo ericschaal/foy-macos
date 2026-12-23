@@ -583,3 +583,21 @@ pub fn compile(root: &Path, library: &Library, dest: &Path, mode: Mode) -> Resul
     println!("{} jobs {counts:?} in {}", cases.len(), dest.display());
     Ok(())
 }
+
+#[test]
+fn saved_inputs_must_be_regular_bounded_files() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("probe.dxbc");
+    let link = dir.path().join("alias.dxbc");
+    let hash = Digest::of(b"probe");
+    fs::write(&path, b"probe")?;
+    std::os::unix::fs::symlink(&path, &link)?;
+    assert_eq!(verified_input(&path, hash)?, b"probe");
+    assert!(verified_input(&link, hash).is_err());
+    fs::File::create(&path)?.set_len(32 * 1024 * 1024 + 1)?;
+    let error = verified_input(&path, hash)
+        .err()
+        .context("accepted oversized DXBC")?;
+    assert!(error.to_string().contains("invalid saved input"));
+    Ok(())
+}
