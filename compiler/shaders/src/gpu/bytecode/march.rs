@@ -1,0 +1,123 @@
+//! An 8x8 march where the hit test, hit shading and neighboring rays can
+//! depend on different steps. Exercise the generated fragment, including mips.
+use super::*;
+
+#[derive(Clone, Copy, Debug)]
+enum Case {
+    SharedPredicate,
+    BlendCoordinate,
+    Dependent,
+    Independent,
+}
+
+const CASES: [Case; 4] = [
+    Case::SharedPredicate,
+    Case::BlendCoordinate,
+    Case::Dependent,
+    Case::Independent,
+];
+
+#[rustfmt::skip]
+fn shader(case: Case) -> Result<hlslcc::Shader> {
+    let split = matches!(case, Case::Dependent | Case::Independent);
+    let (temps, predicate) = match case {
+        Case::SharedPredicate => (4, [0x10000a, 3]), // r3.x, also a sample coordinate
+        Case::BlendCoordinate => (7, [0x10000a, 1]),
+        Case::Dependent | Case::Independent => (3, [0x10001a, 1]), // r1.y
+    };
+    let mut ops = vec![0x0300005a, 0x106000, 0];
+    for t in 0..if split { 3 } else { 1 } {
+        ops.extend([0x04001858, 0x107000, t, 0x5555]);
+    }
+    ops.extend([
+        0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x02000068, temps,
+        0x0304001f, 0x10100a, 0, 0x05000036, 0x1020f2, 0, 0x4001, 0, 0x01000012,
+        0x05000036, 0x1000f2, 0, 0x4001, 0, // position, counter and output
+    ]);
+    if matches!(case, Case::SharedPredicate) {
+        ops.extend([0x07000000, 0x100012, 3, 0x10100a, 0, 0x10101a, 0]); // v0.x + v0.y
+    }
+    ops.extend([
+        0x01000030,
+        0x07000020, 0x100012, 1, 0x10001a, 0, 0x4001, 8, 0x03040003, 0x10000a, 1,
+        0x07000000, 0x100032, 2, 0x100006, 0, 0x101046, 0,
+        0x09000045, 0x1000f2, 1, 0x100046, 2, 0x107e46, 0, 0x106000, 0,
+        0x07000000, 0x100012, 0, 0x10000a, 0, 0x10000a, 1, // advance by sample.x
+        0x0304001f, predicate[0], predicate[1],
+    ]);
+    match case {
+        Case::BlendCoordinate => ops.extend([
+            0x09000045, 0x1000f2, 3, 0x101046, 0, 0x107e46, 0, 0x106000, 0,
+            0x09000045, 0x1000f2, 4, 0x101016, 0, 0x107e46, 0, 0x106000, 0,
+            0x07002038, 0x100012, 3, 0x10000a, 3, 0x10000a, 4, // saturate(r3.x * r4.x)
+            0x08000000, 0x1000f2, 5, 0x80101e46, 0x41, 0, 0x4001, 0.25f32.to_bits(),
+            0x09000032, 0x1000f2, 6, 0x100006, 3, 0x100e46, 5, 0x101e46, 0, // blend
+            0x09000045, 0x100042, 0, 0x100046, 6, 0x107e46, 0, 0x106000, 0,
+        ]),
+        Case::Dependent => ops.extend([
+            0x09000045, 0x100042, 0, 0x100006, 0, 0x107e46, 1, 0x106000, 0,
+            0x09000045, 0x100042, 0, 0x100aa6, 0, 0x107e46, 2, 0x106000, 0, // t2(r0.zz)
+        ]),
+        Case::SharedPredicate | Case::Independent => ops.extend([
+            0x09000045, 0x100042, 0, 0x100006, 0, 0x107e46, if split {1} else {0}, 0x106000, 0,
+            0x09000045, 0x100082, 0, 0x100006, if split {0} else {3}, 0x107e46, if split {2} else {0}, 0x106000, 0,
+            0x07000000, 0x100042, 0, 0x10002a, 0, 0x10003a, 0, // add both samples
+        ]),
+    }
+    ops.extend([
+        0x01000002, 0x01000015, 0x0700001e, 0x100022, 0, 0x10001a, 0, 0x4001, 1,
+        0x01000016, 0x05000036, 0x1020f2, 0, 0x100aa6, 0, 0x01000015, 0x0100003e,
+    ]);
+    pixel(&ops, &[field("TEXCOORD")], None)
+}
+
+pub(super) fn readback() -> Result<()> {
+    let vertex = r#"#include <metal_stdlib>
+using namespace metal;
+struct V { float4 position [[position]]; float4 data [[user(locn0)]]; };
+vertex V xlatMtlMain(uint i [[vertex_id]]) {
+    float2 uv = float2((i<<1)&2, i&2);
+    return {float4(uv*2.0f-1.0f,0.5f,1.0f),float4(0.0f,uv.y,0.0f,0.0f)};
+}"#;
+    let image = |texel: fn(usize, usize) -> [f32; 4]| {
+        let data: Vec<_> = (0..64)
+            .flat_map(|i| texel(i % 8, i / 8).map(f32::to_bits))
+            .collect();
+        json!({"size":[8,8,1], "channels":4, "data":data})
+    };
+    for case in CASES {
+        let mut expected = vec![1f32.to_bits(); 256];
+        let textures = match case {
+            Case::SharedPredicate => json!({"0":image(|_, _| [0.25, 1., 0.5, 0.5])}),
+            Case::BlendCoordinate => json!({"0":image(|_, _| [0.25, 1., 1., 0.])}),
+            Case::Dependent | Case::Independent => {
+                // Even texture rows hit on step one. The screen Y axis is inverted.
+                // All lanes agree within each step. Mixing step-one and step-two
+                // coordinates in either read selects mip 1 (0.5) instead of mip 0.
+                if matches!(case, Case::Independent) {
+                    for (i, value) in expected.iter_mut().enumerate() {
+                        *value = if i / 32 % 2 == 0 { 1.875f32 } else { 1.125f32 }.to_bits();
+                    }
+                }
+                let mut mips = image(|_, _| [1.; 4]);
+                mips["mip1"] = json!(vec![0.5f32.to_bits(); 64]);
+                json!({
+                    "0": image(|x, y| [0.25, if y % 2 == 0 || x >= 2 {1.} else {0.}, 0., 0.]),
+                    "1": image(|x, _| [0., 0., if x < 4 {0.125} else {0.875}, 0.]),
+                    "2": mips
+                })
+            }
+        };
+        let fragment = shader(case)?;
+        for fast in [false, true] {
+            verify(
+                &format!("March {case:?} (fast={fast})"),
+                &json!({
+                    "vertex":vertex, "fragment":fragment.msl, "textures":textures, "expected":expected,
+                    "samplers":1, "mipSamplers":[0], "fastVertexMath":fast, "fastFragmentMath":fast
+                }),
+            )?;
+        }
+    }
+    Ok(())
+}

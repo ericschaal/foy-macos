@@ -8,6 +8,7 @@ use dxbc::chunks::{
 };
 
 mod array;
+mod march;
 
 fn field(name: &'static str) -> SignatureElement<'static> {
     SignatureElement {
@@ -892,6 +893,7 @@ fn structured_buffers() -> Result<()> {
 #[test]
 #[ignore = "requires the vkd3d 1.19 source tree and Metal"]
 fn conformance() -> Result<()> {
+    march::readback()?;
     unity_graphics_mad()?;
     unity_normals()?;
     instance_bounds()?;
