@@ -1,6 +1,7 @@
 //! Experimental SM4/5 to Metal compiler. Accepts stripped DXBC.
 //! D3D register numbers identify resources independently of reflection names.
 mod alu;
+mod bindings;
 mod decode;
 mod graphics;
 mod liveness;
@@ -10,6 +11,8 @@ mod values;
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::BTreeMap;
+
+pub use bindings::{Bindings, Resource};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -67,7 +70,7 @@ pub struct Shader {
     pub atomic_textures: BTreeMap<u32, &'static str>,
     /// D3D register to Metal slot. For structured buffers, sizes[slot] is the view length in bytes.
     /// An append/consume UAV uN also needs a separate 32-bit buffer at uN_counter.
-    pub bindings: BTreeMap<String, u32>,
+    pub bindings: Bindings,
     pub msl: String,
 }
 

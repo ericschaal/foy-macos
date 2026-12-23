@@ -1127,6 +1127,7 @@ dependencies = [
  "glam",
  "heck",
  "hex",
+ "hlslcc",
  "indexmap",
  "lz4",
  "lz4_flex",

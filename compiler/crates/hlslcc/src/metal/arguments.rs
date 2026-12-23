@@ -1,9 +1,10 @@
 //! Allocate Metal argument slots and produce the matching reflection together.
 use super::*;
+use crate::{Bindings, Resource};
 
 pub(super) struct Arguments {
     pub params: Vec<String>,
-    pub bindings: BTreeMap<String, u32>,
+    pub bindings: Bindings,
     pub strides: BTreeMap<String, u32>,
     pub comparison_samplers: Vec<u32>,
     pub atomic_textures: BTreeMap<u32, &'static str>,
@@ -12,8 +13,21 @@ pub(super) struct Arguments {
 impl Emitter {
     pub(super) fn arguments(&self) -> Result<Arguments> {
         let unity = self.interface.unity.as_ref();
-        let mut bindings = BTreeMap::new();
+        let mut bindings = Bindings::default();
         let mut params = Vec::new();
+        let mut bind = |resource: Resource, slot, ty: &str| {
+            let space = match resource {
+                Resource::Texture(_) | Resource::WritableTexture(_) => "texture",
+                Resource::Sampler(_) => "sampler",
+                Resource::Constant(_)
+                | Resource::Buffer(_)
+                | Resource::WritableBuffer(_)
+                | Resource::ViewSizes
+                | Resource::Counter(_) => "buffer",
+            };
+            params.push(format!("{ty} {resource} [[{space}({slot})]]"));
+            bindings.insert(resource, slot)
+        };
         // Unity binds random-write targets at their D3D register. Keep other
         // constants in place and reserve slot 30 for vertex data.
         let pinned = |slot| unity.is_some() && self.buffers.contains_key(&View::Uav(slot));
@@ -21,11 +35,11 @@ impl Emitter {
         let mut allocate = || free.next().context("no free Metal buffer slot");
         for &reg in self.constants.keys() {
             let slot = if pinned(reg) { allocate()? } else { reg };
-            bindings.insert(format!("b{reg}"), slot);
-            params.push(format!(
-                "constant {}* b{reg} [[buffer({slot})]]",
-                self.constant_type().vector(4)
-            ));
+            bind(
+                Resource::Constant(reg),
+                slot,
+                &format!("constant {}*", self.constant_type().vector(4)),
+            )?;
         }
         let mut strides = BTreeMap::new();
         if self
@@ -33,8 +47,7 @@ impl Emitter {
             .values()
             .any(|b| matches!(b.storage, Storage::Device(_)))
         {
-            params.push("constant uint* sizes [[buffer(29)]]".into());
-            bindings.insert("sizes".into(), 29);
+            bind(Resource::ViewSizes, 29, "constant uint*")?;
         }
         // Preserve the published lexical slot order (t10 before t2).
         let mut buffers: Vec<_> = self.buffers.iter().collect();
@@ -59,9 +72,13 @@ impl Emitter {
             } else {
                 "uint".into()
             };
-            params.push(format!("device {ty}* {key} [[buffer({slot})]]"));
-            bindings.insert(key.to_string(), slot);
-            strides.insert(key.to_string(), buf.stride);
+            let resource = match key {
+                View::Resource(reg) => Resource::Buffer(reg),
+                View::Uav(reg) => Resource::WritableBuffer(reg),
+                View::Shared(_) => bail!("threadgroup buffer in Metal arguments"),
+            };
+            bind(resource, slot, &format!("device {ty}*"))?;
+            strides.insert(resource.to_string(), buf.stride);
         }
         for (i, view) in self.counters.iter().enumerate() {
             let slot = if unity.is_some() {
@@ -75,9 +92,10 @@ impl Emitter {
                 ensure!(slot < 29, "no Metal buffer slot for {view} counter");
                 slot
             };
-            let name = format!("{view}_counter");
-            params.push(format!("device atomic_uint* {name} [[buffer({slot})]]"));
-            bindings.insert(name, slot);
+            let View::Uav(reg) = *view else {
+                bail!("counter on a non-UAV")
+            };
+            bind(Resource::Counter(reg), slot, "device atomic_uint*")?;
         }
         let mut sampler_slot = 0;
         let mut comparison_samplers = Vec::new();
@@ -90,8 +108,7 @@ impl Emitter {
             if compare {
                 comparison_samplers.push(slot);
             }
-            bindings.insert(format!("s{s}"), slot);
-            params.push(format!("sampler s{s} [[sampler({slot})]]"));
+            bind(Resource::Sampler(s), slot, "sampler")?;
         }
         let mut atomic_textures = BTreeMap::new();
         let mut textures: Vec<_> = self.textures.iter().collect();
@@ -119,11 +136,16 @@ impl Emitter {
                 };
                 atomic_textures.insert(slot, format);
             }
-            bindings.insert(name.to_string(), slot);
-            params.push(format!(
-                "{kind}<{}, access::{access}> {name} [[texture({slot})]]",
-                tex.ty.vector(1)
-            ));
+            let resource = match *name {
+                View::Resource(reg) => Resource::Texture(reg),
+                View::Uav(reg) => Resource::WritableTexture(reg),
+                View::Shared(_) => bail!("threadgroup texture in Metal arguments"),
+            };
+            bind(
+                resource,
+                slot,
+                &format!("{kind}<{}, access::{access}>", tex.ty.vector(1)),
+            )?;
         }
         Ok(Arguments {
             params,

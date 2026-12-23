@@ -2,6 +2,7 @@
 //! kernel reads uint4 rows, so Unity must upload the original byte offsets.
 use super::{ConstantBuffer, Reflection};
 use anyhow::{Context, Result, bail, ensure};
+use hlslcc::Resource as Argument;
 use std::{collections::BTreeMap, fmt::Write};
 use unity_shader_plan::{BufferSlots, ComputeBinding, Product};
 
@@ -90,16 +91,15 @@ impl ComputeLayout {
     pub fn bind(
         &self,
         mut msl: String,
-        mut slots: BTreeMap<String, u32>,
+        mut slots: BTreeMap<Argument, u32>,
         sizes: &BTreeMap<u32, u32>,
-        strides: &BTreeMap<String, u32>,
     ) -> Result<Product> {
         let mut bindings = Vec::new();
         let mut samplers = BTreeMap::new();
-        let mut take = |slot: &str| -> Result<u8> {
+        let mut take = |slot: Argument| -> Result<u8> {
             Ok(slots
-                .remove(slot)
-                .with_context(|| format!("missing Metal binding {slot}"))?
+                .remove(&slot)
+                .with_context(|| format!("missing Metal binding {slot:?}"))?
                 .try_into()?)
         };
         for r in &self.reflection.resources {
@@ -108,7 +108,7 @@ impl ComputeLayout {
                     .name
                     .strip_prefix("sampler")
                     .context("missing associated texture")?;
-                let slot = take(&format!("s{}", r.slot))?;
+                let slot = take(Argument::Sampler(r.slot))?;
                 ensure!(
                     samplers.insert(name, i32::from(slot)).is_none(),
                     "duplicate texture sampler"
@@ -121,23 +121,19 @@ impl ComputeLayout {
             } else {
                 &r.name
             };
-            let prefix = match r.kind {
-                0 => "b",
-                2 | 5 => "t",
+            let resource = match r.kind {
+                0 => Argument::Constant(r.slot),
+                2 => Argument::Texture(r.slot),
                 3 => continue,
-                4 | 6 | 11 => "u",
+                4 => Argument::WritableTexture(r.slot),
+                5 => Argument::Buffer(r.slot),
+                6 | 11 => Argument::WritableBuffer(r.slot),
                 _ => bail!("unsupported compute resource kind {}", r.kind),
             };
-            let slot = format!("{prefix}{}", r.slot);
-            let index = take(&slot)?;
-            let buffer = matches!(r.kind, 5 | 6 | 11);
-            ensure!(
-                buffer == strides.contains_key(&slot),
-                "Metal buffer kind disagrees with Unity for {slot}"
-            );
-            if buffer {
+            let index = take(resource)?;
+            if matches!(resource, Argument::Buffer(_) | Argument::WritableBuffer(_)) {
                 let counter = (r.kind == 11)
-                    .then(|| take(&format!("{slot}_counter")))
+                    .then(|| take(Argument::Counter(r.slot)))
                     .transpose()?;
                 bindings.push(ComputeBinding::Buffer {
                     name: name.to_owned(),
@@ -289,13 +285,9 @@ mod tests {
                 ],
             },
         };
-        let mut slots: BTreeMap<_, _> = [("t7".into(), 1), ("s6".into(), 0)].into();
-        let product = layout.bind(
-            String::new(),
-            slots.clone(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-        )?;
+        let mut slots: BTreeMap<_, _> =
+            [(Argument::Texture(7), 1), (Argument::Sampler(6), 0)].into();
+        let product = layout.bind(String::new(), slots.clone(), &BTreeMap::new())?;
         let unity_shader_plan::Reflection::Compute(rows) = product.reflection else {
             bail!("wrong stage")
         };
@@ -308,12 +300,8 @@ mod tests {
                 ..
             }]
         ));
-        slots.insert("s3".into(), 1);
-        assert!(
-            layout
-                .bind(String::new(), slots, &BTreeMap::new(), &BTreeMap::new())
-                .is_err()
-        );
+        slots.insert(Argument::Sampler(3), 1);
+        assert!(layout.bind(String::new(), slots, &BTreeMap::new()).is_err());
         Ok(())
     }
 
@@ -332,18 +320,15 @@ mod tests {
                 ],
             },
         };
-        let bind = |slots, strides: &BTreeMap<_, _>| {
-            layout.bind(String::new(), slots, &BTreeMap::new(), strides)
-        };
+        let bind = |slots| layout.bind(String::new(), slots, &BTreeMap::new());
         let mut slots: BTreeMap<_, _> = [
-            ("t7".into(), 1),
-            ("u2".into(), 2),
-            ("u3".into(), 3),
-            ("u3_counter".into(), 0),
+            (Argument::Buffer(7), 1),
+            (Argument::WritableBuffer(2), 2),
+            (Argument::WritableBuffer(3), 3),
+            (Argument::Counter(3), 0),
         ]
         .into();
-        let strides = [("t7".into(), 12), ("u2".into(), 4), ("u3".into(), 16)].into();
-        let product = bind(slots.clone(), &strides)?;
+        let product = bind(slots.clone())?;
         let unity_shader_plan::Reflection::Compute(rows) = product.reflection else {
             bail!("wrong stage")
         };
@@ -362,11 +347,14 @@ mod tests {
                 ("Append".into(), (3, Some(0)), true),
             ]
         );
-        assert!(bind(slots.clone(), &BTreeMap::new()).is_err());
-        slots.insert("u2_counter".into(), 4);
-        assert!(bind(slots.clone(), &strides).is_err());
-        slots.remove("u3_counter");
-        assert!(bind(slots, &strides).is_err());
+        let mut wrong_view = slots.clone();
+        wrong_view.remove(&Argument::Buffer(7));
+        wrong_view.insert(Argument::Texture(7), 1);
+        assert!(bind(wrong_view).is_err());
+        slots.insert(Argument::Counter(2), 4);
+        assert!(bind(slots.clone()).is_err());
+        slots.remove(&Argument::Counter(3));
+        assert!(bind(slots).is_err());
         Ok(())
     }
 }

@@ -10,6 +10,7 @@ binrw = "0.15"
 byteorder = "1.5"
 dxbc = "0.1"
 hex.workspace = true
+hlslcc = { path = "../hlslcc" }
 glam = { version = "0.30", optional = true }
 lz4_flex = "0.13"
 lz4 = "1.28"

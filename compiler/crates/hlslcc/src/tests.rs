@@ -1359,6 +1359,17 @@ fn unity_structured_buffers_reserve_uavs_before_allocating_other_arguments() -> 
     let unity = translate_unity_compute(&bytes, BTreeMap::new())?.context("no device buffers")?;
     assert_eq!(unity.strides["t7"], 12);
     assert_eq!(unity.strides["u0"], 336);
+    // Both texture(0) and buffer(0) are valid here. Preserve the resource
+    // class in memory and the existing register names in the probe protocol.
+    let typed = unity.bindings.typed().collect::<BTreeMap<_, _>>();
+    assert_eq!(typed[&Resource::WritableBuffer(0)], 0);
+    assert_eq!(typed[&Resource::WritableTexture(3)], 0);
+    assert_eq!(typed[&Resource::Buffer(7)], 3);
+    assert_eq!(typed[&Resource::Counter(2)], 4);
+    assert_eq!(
+        serde_json::to_value(&unity.bindings)?,
+        serde_json::json!({"u0":0,"b0":1,"u2":2,"t7":3,"u2_counter":4,"u3":0})
+    );
     for (i, name) in ["u0", "b0", "u2", "t7", "u2_counter"].iter().enumerate() {
         assert_eq!(unity.bindings[*name], i as u32);
     }

@@ -1,6 +1,7 @@
 //! Keep source and reflection from one translation together. Drain native
 //! diagnostics without blocking on pipe capacity.
 use anyhow::{Context, Result, bail, ensure};
+use hlslcc::Resource;
 use std::{
     fs::File,
     io::{Read, Seek, Write},
@@ -94,16 +95,18 @@ fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
         "graphics stage disagrees with bytecode"
     );
     let mut bindings = Vec::new();
-    for (name, slot) in shader.bindings {
-        let kind = match name.as_bytes().first() {
-            Some(b't') if shader.strides.contains_key(&name) => 2,
-            Some(b't') => 0,
-            Some(b'b') => 1,
-            Some(b'u') => 3,
-            Some(b's') => 4,
-            _ => bail!("unexpected graphics binding {name}"),
+    for (resource, slot) in shader.bindings.typed() {
+        let (kind, reg) = match resource {
+            Resource::Texture(i) => (0, i),
+            Resource::Constant(i) => (1, i),
+            Resource::Buffer(i) => (2, i),
+            Resource::WritableBuffer(i) | Resource::WritableTexture(i) => (3, i),
+            Resource::Sampler(i) => (4, i),
+            Resource::Counter(_) | Resource::ViewSizes => {
+                bail!("unexpected graphics binding {resource}")
+            }
         };
-        bindings.push((kind, name[1..].parse()?, slot.try_into()?));
+        bindings.push((kind, reg.try_into()?, slot.try_into()?));
     }
     bindings.sort_unstable();
     Ok(Some(Product {
@@ -130,7 +133,7 @@ pub(crate) fn prepared(
                         s.metal_threads.is_none() && s.atomic_textures.is_empty(),
                         "unsupported Unity dispatch or texture requirements"
                     );
-                    layout.bind(s.msl, s.bindings, &s.constants, &s.strides)
+                    layout.bind(s.msl, s.bindings.typed().collect(), &s.constants)
                 })
                 .transpose()?
         } else {
