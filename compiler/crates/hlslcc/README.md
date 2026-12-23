@@ -30,8 +30,8 @@ device buffers, since Unity does not bind the standalone view-length array.
 | Phase | Responsibility | Read first |
 | --- | --- | --- |
 | Decode | Check chunk bounds, normalize supported token forms and validate signatures. | [decode](src/decode.rs), [graphics](src/graphics.rs) |
-| Plan | Rewrite switches, early returns and terminal sampling paths. Assign instruction IDs by position, then compute which register components reach each join. | [plan](src/metal/plan.rs), [liveness](src/liveness.rs) |
-| Lower | Resolve register components to immutable values. Check resource access, track branches and loop exits, and place gradients. | [lower](src/metal.rs), [values](src/values.rs), [resources](src/metal/resources.rs) |
+| Plan | Normalize control flow, classify indexable tables and assign instruction IDs by position. Compute which register components reach each join. | [plan](src/metal/plan.rs), [tables](src/metal/tables.rs), [liveness](src/liveness.rs) |
+| Lower | Resolve register components to immutable values. Check resource access, track branches and loop exits, and place gradients. | [driver](src/metal.rs), [operands](src/metal/operands.rs), [resources](src/metal/resources.rs) |
 | Optimize | Rewrite typed expressions and remove dead definitions while preserving observable operations. | [statements](src/metal/ir.rs), [pass order](src/metal/ir/optimize.rs) |
 | Emit | Choose bindings, dispatch layout and stage signatures. Render the remaining statements and return reflection with the source. | [declarations](src/metal/declarations.rs), [dispatch](src/metal/dispatch.rs), [arithmetic](src/alu.rs) |
 
@@ -44,8 +44,10 @@ literal addresses in a small counted loop when the counter starts at zero,
 advances by one and has no other writes. Only tables whose references all
 resolve to declared rows become ordinary registers.
 
-For tables that stay in memory, a store inside a switch, branch or loop
-makes the table mutable. A loop test must reload a mutable row on each
+For tables that stay in memory, the plan determines mutability once.
+Fixed tables keep their initializer lanes. Mutable tables keep a size and
+a version, with storage in the shader. A conditional store makes a table
+mutable. A loop test must reload a mutable row on each
 iteration. A terminal sampling arm that writes a table cannot run for
 neighboring pixels that take the other arm. For a two-result instruction
 such as `udiv r0.x, x0[r0.x].x, 7, 3`, the index reads the incoming
@@ -67,16 +69,16 @@ selection. A branch-local merge on any required input blocks the move.
   or dependencies of an eligible read by instruction ID. This information
   survives a control-flow join.
 * **Can this instruction reuse it?** [Value numbering](src/metal/numbering.rs)
-  records the available expressions and indexed rows on entry to a branch
-  or loop. Restoring that position discards local results, including rows
-  first read by an exit test. A store invalidates earlier reads of its
-  table by advancing the table version.
+  keys arithmetic by typed opcode, modifiers, width and [operands](src/values.rs).
+  Indexed rows and structured records share a cache. Leaving a branch or
+  loop discards local results, including rows first read by an exit test.
+  A store advances the table version to invalidate earlier reads.
 * **Does anything still use it?** The optimizer walks the rewritten expressions
   backward from live values. Outputs, memory operations, control predicates
   and merge assignments keep their inputs. The [input visitor](src/metal/ir/inputs.rs)
-  supplies direct uses for each statement, including addresses and branch
-  tests. Child blocks are walked separately. Arithmetic rewrites expose
-  operands through `Expression::visit_inputs`.
+  exposes addresses, branch tests and arithmetic operands. Use
+  `visit_inputs` when walking child blocks separately and `visit_all_inputs`
+  when the analysis needs every read in the subtree.
 
 Two other rules matter at control-flow boundaries. [Guarded moves](src/metal/moves.rs)
 carry the condition under which each component is defined, including through
@@ -110,9 +112,10 @@ starts after the last rewrite.
   the same backward walk. The [march schedule](src/metal/ir/march.rs)
   checks which step results reach the exit block and which loop values
   can be observed after the last iteration.
-* [Array arm folding](src/metal/ir/array.rs) checks whether matching layer
-  bits imply matching blend results. A three-way fold proves each pair
-  separately. Equal outer layers tell us nothing about the middle layer.
+* [Array arm folding](src/metal/ir/array.rs) relies on a
+  [proof for each pair of layers](src/metal/ir/array/proof.rs) that matching
+  layer bits imply matching blend results. Equal outer layers tell us
+  nothing about the middle layer.
   Each proof caches successful lane pairs by remaining depth so repeated
   inputs to a dot product share work. Near and far blends can share guards
   when only their corresponding combine reads each result. If fusion fails,
@@ -127,5 +130,7 @@ starts after the last rewrite.
   control flow before it recommends a different physical group size.
 * Test both a positive case and a near miss through [`translate`](src/tests.rs).
   Then [replay the same bytecode](../../shaders/README.md#fxc-and-replay)
-  and check reflection, stage linking and GPU readback. Shorter Metal alone
-  cannot establish a GPU speedup.
+  and check reflection, stage linking and GPU readback. The
+  [array fixtures](../../shaders/src/gpu/bytecode/array.rs) exercise
+  both code shape and pixel values. Use [paired GPU timings](../../shaders/src/gpu/timing.rs)
+  to measure a speedup.
