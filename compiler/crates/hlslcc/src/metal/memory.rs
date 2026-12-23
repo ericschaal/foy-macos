@@ -2,7 +2,7 @@
 use super::*;
 mod sample;
 use ir::buffer::{Address, Atomic, Offset};
-use ir::texture::{Coordinates, Fetch, Subresource, Texel, TextureOp};
+use ir::texture::{Coordinates, Fetch, ReadResult, Subresource, Texel, TextureOp};
 
 #[derive(Clone, Copy)]
 struct TextureResult<'a> {
@@ -169,7 +169,11 @@ impl Emitter {
             view,
             texel: Texel::Vector(ty),
             fetch,
-            sparse: result.status.is_some(),
+            result: if result.status.is_some() {
+                ReadResult::Sparse
+            } else {
+                ReadResult::Value
+            },
         });
         Ok(())
     }

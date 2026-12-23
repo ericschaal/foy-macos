@@ -163,7 +163,7 @@ fn is_hoistable_gap_stmt(statement: &Statement) -> bool {
             TextureOp::Gradients { .. }
                 | TextureOp::Read {
                     view: View::Resource(_),
-                    sparse: false,
+                    result: texture::ReadResult::Value,
                     ..
                 }
         ),

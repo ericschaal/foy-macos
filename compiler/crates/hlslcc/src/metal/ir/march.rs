@@ -4,11 +4,15 @@
 use super::*;
 use texture::TextureOp;
 
+mod deferred;
+use deferred::Deferred;
+
 #[derive(Clone)]
 pub(in crate::metal) struct March {
     pub(super) check: Block,
     pub(super) step: Block,
     pub(super) shade: Block,
+    pub(super) deferred: Option<Deferred>,
     pub(super) stop: Predicate,
     pub(super) test: Predicate,
     active: u32,
@@ -227,14 +231,16 @@ impl March {
         {
             return None;
         }
-        let shade = Block(
+        let mut shade = Block(
             exit.iter()
                 .enumerate()
                 .filter(|(i, _)| !remove.contains(i))
                 .map(|(_, s)| s.clone())
                 .collect(),
         );
+        let deferred = Deferred::plan(&mut shade, &exports, hit);
         Some(Self {
+            deferred,
             active,
             hit,
             stop: stop.clone(),
@@ -260,6 +266,12 @@ impl March {
         for (id, ty, width) in &self.exports {
             writeln!(out, "{pad}    {} v{id};", ty.vector(*width))?;
         }
+        if let Some(deferred) = &self.deferred {
+            writeln!(out, "{pad}    bool hit{h};")?;
+            self.render_deferred(deferred, out, indent + 4)?;
+            write!(out, "{pad}}} while (false);")?;
+            return Ok(());
+        }
         writeln!(out, "{pad}    bool hit{h}, live{a};")?;
         self.iteration(out, indent + 4, false)?;
         self.exit(out, indent + 4)?;
@@ -277,15 +289,22 @@ impl March {
         Ok(())
     }
 
+    fn sample_step(&self, out: &mut String, indent: usize) -> Result<()> {
+        let (a, h) = (self.active, self.hit);
+        let pad = " ".repeat(indent);
+        self.step.render_at(out, indent)?;
+        writeln!(out, "{pad}hit{h} = active{a} & ({});", self.test)?;
+        writeln!(out, "{pad}bool inRange;\n{pad}{{")?;
+        self.check.render_at(out, indent + 4)?;
+        writeln!(out, "{pad}    inRange = !({});\n{pad}}}", self.stop)?;
+        Ok(())
+    }
+
     fn iteration(&self, out: &mut String, indent: usize, repeat: bool) -> Result<()> {
         let (a, h) = (self.active, self.hit);
         let pad = " ".repeat(indent);
         writeln!(out, "{pad}{{")?;
-        self.step.render_at(out, indent + 4)?;
-        writeln!(out, "{pad}    hit{h} = active{a} & ({});", self.test)?;
-        writeln!(out, "{pad}    bool inRange;\n{pad}    {{")?;
-        self.check.render_at(out, indent + 8)?;
-        writeln!(out, "{pad}        inRange = !({});\n{pad}    }}", self.stop)?;
+        self.sample_step(out, indent + 4)?;
         // A frozen helper can remain out of range for many more samples.
         writeln!(
             out,

@@ -148,6 +148,16 @@ pub(in crate::metal) enum Texel {
     Depth,
 }
 
+// A split quad saves a whole texel per early hit. The final step must
+// sample unconditionally before selecting between the two results.
+#[derive(Clone, Copy)]
+pub(in crate::metal) enum ReadResult {
+    Value,
+    Sparse,
+    SaveHit(u32),
+    ResolveHit,
+}
+
 #[derive(Clone)]
 pub(in crate::metal) enum TextureOp {
     Gradients {
@@ -159,7 +169,7 @@ pub(in crate::metal) enum TextureOp {
         view: View,
         texel: Texel,
         fetch: Fetch,
-        sparse: bool,
+        result: ReadResult,
     },
     ReuseLayer {
         id: u32,
@@ -228,7 +238,7 @@ impl TextureOp {
                 view,
                 texel,
                 ref fetch,
-                sparse,
+                result,
             } => {
                 let ty = match texel {
                     Texel::Vector(ty) => ty.vector(4),
@@ -236,10 +246,15 @@ impl TextureOp {
                 };
                 let depth = matches!(texel, Texel::Depth);
                 let compare = matches!(fetch, Fetch::Sample(sample) if matches!(sample.sampling, Sampling::Compare(..)));
-                if sparse {
+                if matches!(result, ReadResult::Sparse) {
                     write!(out, "const auto access{id} = {view}.sparse_")?;
                 } else {
-                    write!(out, "const {ty} v{id} = ")?;
+                    let name = if matches!(result, ReadResult::ResolveHit) {
+                        "raw"
+                    } else {
+                        "v"
+                    };
+                    write!(out, "const {ty} {name}{id} = ")?;
                     if compare || depth {
                         out.push_str("float4(");
                     }
@@ -255,7 +270,7 @@ impl TextureOp {
                     }
                     Fetch::Sample(sample) => sample.render(out, id, view)?,
                 }
-                if sparse {
+                if matches!(result, ReadResult::Sparse) {
                     write!(
                         out,
                         ";\n{:indent$}const uint mapped{id} = 0u - uint(access{id}.resident());",
@@ -273,6 +288,19 @@ impl TextureOp {
                     out.push(')');
                 }
                 out.push(';');
+                match result {
+                    ReadResult::SaveHit(hit) => write!(
+                        out,
+                        "\n{:indent$}early{id} = hit{hit} ? v{id} : early{id};",
+                        ""
+                    )?,
+                    ReadResult::ResolveHit => write!(
+                        out,
+                        "\n{:indent$}const {ty} v{id} = hasEarly ? early{id} : raw{id};",
+                        ""
+                    )?,
+                    ReadResult::Value | ReadResult::Sparse => (),
+                }
             }
             Self::Write {
                 view,
@@ -361,7 +389,7 @@ impl Statement {
             view: view @ View::Resource(_),
             texel,
             fetch: Fetch::Sample(sample),
-            sparse: false,
+            result: ReadResult::Value,
         } = op.as_ref()
         else {
             return None;
@@ -556,7 +584,7 @@ impl Block {
             Statement::Texture(op) => match op.as_ref() {
                 TextureOp::Read {
                     fetch: Fetch::Load(Coordinates::D3 { xyz, offset: None }, Subresource::Mip(_)),
-                    sparse: false,
+                    result: ReadResult::Value,
                     ..
                 }
                 | TextureOp::Write {

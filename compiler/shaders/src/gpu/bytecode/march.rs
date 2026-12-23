@@ -8,22 +8,28 @@ enum Case {
     BlendCoordinate,
     Dependent,
     Independent,
+    Carry,
+    SharedPosition,
+    LateMiss,
 }
 
-const CASES: [Case; 4] = [
+const CASES: &[Case] = &[
     Case::SharedPredicate,
     Case::BlendCoordinate,
     Case::Dependent,
     Case::Independent,
+    Case::Carry,
+    Case::SharedPosition,
+    Case::LateMiss,
 ];
 
 #[rustfmt::skip]
 fn shader(case: Case) -> Result<hlslcc::Shader> {
-    let split = matches!(case, Case::Dependent | Case::Independent);
+    let split = !matches!(case, Case::SharedPredicate | Case::BlendCoordinate);
     let (temps, predicate) = match case {
         Case::SharedPredicate => (4, [0x10000a, 3]), // r3.x, also a sample coordinate
         Case::BlendCoordinate => (7, [0x10000a, 1]),
-        Case::Dependent | Case::Independent => (3, [0x10001a, 1]), // r1.y
+        _ => (3, [0x10001a, 1]), // r1.y
     };
     let mut ops = vec![0x0300005a, 0x106000, 0];
     for t in 0..if split { 3 } else { 1 } {
@@ -58,17 +64,44 @@ fn shader(case: Case) -> Result<hlslcc::Shader> {
             0x09000045, 0x100042, 0, 0x100006, 0, 0x107e46, 1, 0x106000, 0,
             0x09000045, 0x100042, 0, 0x100aa6, 0, 0x107e46, 2, 0x106000, 0, // t2(r0.zz)
         ]),
-        Case::SharedPredicate | Case::Independent => ops.extend([
+        _ => ops.extend([
             0x09000045, 0x100042, 0, 0x100006, 0, 0x107e46, if split {1} else {0}, 0x106000, 0,
             0x09000045, 0x100082, 0, 0x100006, if split {0} else {3}, 0x107e46, if split {2} else {0}, 0x106000, 0,
             0x07000000, 0x100042, 0, 0x10002a, 0, 0x10003a, 0, // add both samples
         ]),
+    }
+    // r2.x is the previous step position. r0.x is the current position,
+    // also used as a coordinate and therefore unsafe to restore early.
+    if matches!(case, Case::Carry | Case::SharedPosition) {
+        let reg = if matches!(case, Case::Carry) { 2 } else { 0 };
+        ops.extend([0x07000000, 0x100042, 0, 0x10002a, 0, 0x10000a, reg]);
     }
     ops.extend([
         0x01000002, 0x01000015, 0x0700001e, 0x100022, 0, 0x10001a, 0, 0x4001, 1,
         0x01000016, 0x05000036, 0x1020f2, 0, 0x100aa6, 0, 0x01000015, 0x0100003e,
     ]);
     pixel(&ops, &[field("TEXCOORD")], None)
+}
+
+#[test]
+fn deferred_shading_preserves_hit_inputs_and_rejects_dependent_reads() -> Result<()> {
+    for &case in CASES {
+        let code = shader(case)?.msl;
+        assert!(code.contains("bool inRange;"), "{case:?}");
+        let defer = !matches!(
+            case,
+            Case::BlendCoordinate | Case::Dependent | Case::SharedPosition
+        );
+        assert_eq!(code.contains("hasEarly"), defer, "{case:?}");
+        if matches!(case, Case::SharedPredicate) {
+            let (before, _) = code.split_once("bool active").context("missing march")?;
+            assert!(before.contains("in.v0.x + in.v0.y"));
+        }
+        if matches!(case, Case::Carry) {
+            assert!(code.contains("keep"));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn readback() -> Result<()> {
@@ -85,24 +118,34 @@ vertex V xlatMtlMain(uint i [[vertex_id]]) {
             .collect();
         json!({"size":[8,8,1], "channels":4, "data":data})
     };
-    for case in CASES {
+    for &case in CASES {
         let mut expected = vec![1f32.to_bits(); 256];
         let textures = match case {
             Case::SharedPredicate => json!({"0":image(|_, _| [0.25, 1., 0.5, 0.5])}),
             Case::BlendCoordinate => json!({"0":image(|_, _| [0.25, 1., 1., 0.])}),
-            Case::Dependent | Case::Independent => {
+            _ => {
                 // Even texture rows hit on step one. The screen Y axis is inverted.
                 // All lanes agree within each step. Mixing step-one and step-two
                 // coordinates in either read selects mip 1 (0.5) instead of mip 0.
-                if matches!(case, Case::Independent) {
-                    for (i, value) in expected.iter_mut().enumerate() {
-                        *value = if i / 32 % 2 == 0 { 1.875f32 } else { 1.125f32 }.to_bits();
-                    }
+                let (early, late): (f32, f32) = match case {
+                    Case::Dependent => (1., 1.),
+                    Case::Carry => (1.125, 2.125),
+                    Case::SharedPosition => (1.375, 2.375),
+                    Case::LateMiss => (1.125, 0.),
+                    _ => (1.125, 1.875),
+                };
+                for (y, row) in expected.as_chunks_mut::<32>().0.iter_mut().enumerate() {
+                    row.fill(if y % 2 == 0 { late } else { early }.to_bits());
                 }
+                let field = if matches!(case, Case::LateMiss) {
+                    image(|x, y| [0.25, if x == 0 && y % 2 == 0 { 1. } else { 0. }, 0., 0.])
+                } else {
+                    image(|x, y| [0.25, if y % 2 == 0 || x >= 2 { 1. } else { 0. }, 0., 0.])
+                };
                 let mut mips = image(|_, _| [1.; 4]);
                 mips["mip1"] = json!(vec![0.5f32.to_bits(); 64]);
                 json!({
-                    "0": image(|x, y| [0.25, if y % 2 == 0 || x >= 2 {1.} else {0.}, 0., 0.]),
+                    "0": field,
                     "1": image(|x, _| [0., 0., if x < 4 {0.125} else {0.875}, 0.]),
                     "2": mips
                 })

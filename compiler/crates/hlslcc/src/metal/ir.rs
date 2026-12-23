@@ -216,16 +216,21 @@ impl Statement {
     fn children(&self) -> impl DoubleEndedIterator<Item = &Block> {
         let blocks = match self {
             Self::Flow(flow) => match flow.as_ref() {
-                Flow::If(_, yes, no) => [Some(yes), no.as_ref(), None],
-                Flow::March(m) => [Some(&m.check), Some(&m.step), Some(&m.shade)],
-                Flow::Fold3Way(f) => [Some(&f.both), Some(&f.either), None],
+                Flow::If(_, yes, no) => [Some(yes), no.as_ref(), None, None],
+                Flow::March(m) => [
+                    Some(&m.check),
+                    Some(&m.step),
+                    m.deferred.as_ref().map(|c| &c.capture),
+                    Some(&m.shade),
+                ],
+                Flow::Fold3Way(f) => [Some(&f.both), Some(&f.either), None, None],
                 Flow::Tail {
                     sample, fallback, ..
-                } => [Some(sample), Some(fallback), None],
-                Flow::Loop(_, body) | Flow::Blend { body, .. } => [Some(body), None, None],
-                _ => [None, None, None],
+                } => [Some(sample), Some(fallback), None, None],
+                Flow::Loop(_, body) | Flow::Blend { body, .. } => [Some(body), None, None, None],
+                _ => [None, None, None, None],
             },
-            _ => [None, None, None],
+            _ => [None, None, None, None],
         };
         blocks.into_iter().flatten()
     }
@@ -233,16 +238,21 @@ impl Statement {
     fn children_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Block> {
         let blocks = match self {
             Self::Flow(flow) => match flow.as_mut() {
-                Flow::If(_, yes, no) => [Some(yes), no.as_mut(), None],
-                Flow::March(m) => [Some(&mut m.check), Some(&mut m.step), Some(&mut m.shade)],
-                Flow::Fold3Way(f) => [Some(&mut f.both), Some(&mut f.either), None],
+                Flow::If(_, yes, no) => [Some(yes), no.as_mut(), None, None],
+                Flow::March(m) => [
+                    Some(&mut m.check),
+                    Some(&mut m.step),
+                    m.deferred.as_mut().map(|c| &mut c.capture),
+                    Some(&mut m.shade),
+                ],
+                Flow::Fold3Way(f) => [Some(&mut f.both), Some(&mut f.either), None, None],
                 Flow::Tail {
                     sample, fallback, ..
-                } => [Some(sample), Some(fallback), None],
-                Flow::Loop(_, body) | Flow::Blend { body, .. } => [Some(body), None, None],
-                _ => [None, None, None],
+                } => [Some(sample), Some(fallback), None, None],
+                Flow::Loop(_, body) | Flow::Blend { body, .. } => [Some(body), None, None, None],
+                _ => [None, None, None, None],
             },
-            _ => [None, None, None],
+            _ => [None, None, None, None],
         };
         blocks.into_iter().flatten()
     }
