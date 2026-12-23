@@ -7,23 +7,62 @@ covers buffer lengths, texture slots and the stage interface.
 
 The compiler emits MSL directly. HLSL source compilation, shader selection,
 pipeline linking and Metal execution live in the [shader library](../../shaders/).
-[`translate_unity_graphics`](src/lib.rs) uses a separate [Unity stage
-interface](src/graphics/unity.rs) over the same typed operations. It packs
-vertex attributes in declaration order, splits shared register lanes by
-semantic and applies constant relocations before swizzling. The player
-also needs inline samplers, color target remapping and the point-size bit.
-Unity vertex shaders use Metal `fma` for DXBC `mad` so their depth rounds
-like the built-in passes drawing the same geometry. Separate multiply and
-add instructions stay separate.
-The [layout planner](../unity/src/layout.rs) recognizes Unity's flexible
-two-element declarations and records the draw buffer and stride in each
-job. A dynamic read can access the current instance record within the
-64 KiB constant-buffer limit. All other arrays retain their declared bounds.
-[`translate_unity_compute`](src/lib.rs) preserves Unity's dispatch size.
-The [compute adapter](../unity/src/compute/layout.rs) uses the original
-constant offsets, sampler associations and resource names.
-The [hybrid converter](../cli/src/translation.rs) uses the C++ worker for
-device buffers, since Unity does not bind the standalone view-length array.
+
+## Pipeline contract
+
+```text
+Unity assets → Unity adapter → DXBC + MetalLayout
+                                  ↓
+                              Rust HLSLcc
+                                  ↓
+Unity assets ← Unity packer  ← MSL + typed bindings
+```
+
+[`translate_with_layout`](src/lib.rs) accepts a [MetalLayout](src/layout.rs).
+Choose a stage interface, buffer policy, texture slots and sampler states
+independently. The [argument allocator](src/metal/arguments.rs) emits each
+parameter and its [resource binding](src/bindings.rs) together. Use
+`shader.bindings.typed()` to distinguish a texture from a buffer in the
+same D3D register class. Named lookup and the JSON slot map are unchanged.
+
+The [Unity adapter](../unity/src/translation.rs) owns packed sampler words,
+instance mode, fixed dispatch geometry and Unity reflection. Rust callers
+can now import `UnityLayout`, `translate_graphics` and `translate_compute`
+from `unity_serialized::translation`. These replace `hlslcc::UnityLayout`
+and the two `hlslcc::translate_unity_*` functions. For a prepared job,
+call `Bytecode::translate_rust`.
+
+* The [named interface](src/graphics/semantics.rs) orders attributes by
+  declaration, splits register lanes by semantic and remaps color targets.
+  The adapter requests fused `mad` in both graphics stages to preserve depth
+  and color rounding. Separate multiplies and adds stay separate.
+* The [layout planner](../unity/src/layout.rs) identifies flexible instance
+  arrays. Dynamic reads stay in the current record within the 64 KiB
+  constant-buffer limit. Scalar relocations happen before swizzling.
+* The [compute adapter](../unity/src/compute/layout.rs) validates constant
+  offsets, column-major matrix strides, counters and sampler associations.
+  Compute can compact writable textures. Graphics reserves each writable
+  slot at its D3D index in the appropriate Metal resource table.
+
+### Buffer lengths and vertex writes
+
+The standalone layout binds real view byte lengths at `buffer(29)`.
+Unity supplies no such table. Its caller must keep structured accesses
+inside each allocation. The compiler checks alignment, record boundaries,
+the [D3D11 element limit](https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-resources-limits)
+and address overflow. These checks cannot detect a short allocation.
+A length query on such a buffer fails. Raw byte-address views return
+`Ok(None)` so only an explicitly hybrid caller can route them to C++.
+
+When standalone reflection includes `vertex_prepass`, run that entry
+with rasterization disabled, then draw with `xlatMtlMain`. Use the same
+inputs, bindings, primitive and draw range for both passes. Keep the
+inputs immutable and separate from the writable ranges. The [IR split](src/metal/ir/vertex.rs)
+preserves control flow and rejects reads from writable views, atomics
+and counters. The writing vertex entry returns void as required by the
+[Metal specification](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=198).
+Unity has one draw. Its [paired pass](../unity/src/point.rs) moves only
+proven deterministic inputless point stores to the matching fragment.
 
 ## Follow a shader
 
@@ -111,7 +150,8 @@ starts after the last rewrite.
 * [Threadgroup bounds](src/metal/ir/bounds.rs) track unsigned limits and
   word alignment on immutable lanes. Branch facts expire at the join.
   Remove a guard only after proving the whole access, including its last
-  word. Device buffer sizes still come from the bound view.
+  word. Only a [measured view length](src/metal/resources.rs) can answer
+  a buffer-size query.
 * The [blend pass](src/metal/ir/blend.rs) isolates expensive weights using
   the same backward walk. The [march schedule](src/metal/ir/march.rs)
   checks which step results reach the exit block and which loop values

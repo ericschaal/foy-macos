@@ -60,7 +60,7 @@ pub struct Shader {
     /// Metal texture slots requiring Metal 3.1, shaderAtomic usage and the given R32 format.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub atomic_textures: BTreeMap<u32, &'static str>,
-    /// D3D register to Metal slot. For structured buffers, sizes[slot] is the view length in bytes.
+    /// D3D register to Metal slot. When bound, sizes[slot] gives the buffer view length in bytes.
     /// An append/consume UAV uN also needs a separate 32-bit buffer at uN_counter.
     pub bindings: Bindings,
     pub msl: String,

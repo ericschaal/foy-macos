@@ -10,9 +10,9 @@ separate game project is required to build or test the framework.
 ## Build
 
 Run `make` in the workspace root. `make cli` builds the Rust shader CLI.
-`make tools` builds its native helpers. The four programs in `target/release/`
-are relocatable together. Keep `unity-mac`, `unity-hlslcc`, `check` and
-`check-links` in one directory or pass an explicit `--tools DIR`.
+For Rust-only translation, `target/release/unity-mac` can run by itself.
+`make tools` builds the C++ worker `unity-hlslcc` and the Metal validators
+`check` and `check-links`. Keep the helpers beside the CLI or pass `--tools DIR`.
 The CLI writes JSON to stdout and progress to stderr. Its default translation
 cache is `~/Library/Caches/unity-mac`.
 
@@ -23,7 +23,7 @@ Cargo's registry cache and set `CARGO_NET_OFFLINE=true`.
 
 ## Rust HLSLcc and shader library
 
-The [experimental Rust compiler](crates/hlslcc/) translates SM4/5 graphics and
+The [Rust compiler](crates/hlslcc/) translates SM4/5 graphics and
 SM5 compute DXBC to Metal. Run `make shaders` to build it and fetch the pinned
 Unity built-ins, Post Processing and Crest sources. The [shader library guide](shaders/)
 covers FXC and vkd3d surveys, replay, GPU readback and paired Metal timings
@@ -34,12 +34,18 @@ IL2CPP players and local UnityFS bundles, without starting the game.
 The [compiler map](crates/hlslcc/README.md) explains the pass order,
 value tracking and correctness checks.
 
-The default conversion backend is the bundled C++ worker. To try the
-Rust adapter, add `--backend hybrid` to `plan`, `compile` or
-`build`. This compiles graphics and compute in Rust except for stages
-using device buffers. Those stages use the worker. Other Rust errors
-fail the build. Hybrid cache keys include both executables.
-Keep the original output and choose a separate destination for testing.
+Choose the same `--backend` for `plan`, `compile` and `build`. Each backend
+uses separate cache keys derived from the executables it actually needs.
+
+| Backend | Translation | Required executables |
+| --- | --- | --- |
+| `cpp` (default) | Bundled C++ translator | CLI and worker |
+| `rust` | Rust for every job. Any unsupported layout fails the build. | CLI |
+| `hybrid` | Rust with C++ fallback for raw byte-address views only | CLI and worker |
+
+Both Rust paths support structured buffers and compute counters. The
+[Unity adapter](crates/unity/src/translation.rs) supplies the pipeline layout.
+For GPU verification add both Metal validators, regardless of backend.
 
 ## Inspect and translate a project
 
@@ -53,8 +59,9 @@ tool=target/release/unity-mac
 "$tool" plan "$game"
 "$tool" build "$game" --output target/first.shaderpack
 "$tool" verify target/first.shaderpack --source "$game" --gpu
-"$tool" build "$game" --backend hybrid --output target/hybrid.shaderpack
-"$tool" verify target/hybrid.shaderpack --source "$game" --gpu
+"$tool" plan "$game" --backend rust
+"$tool" build "$game" --backend rust --output target/rust.shaderpack
+"$tool" verify target/rust.shaderpack --source "$game" --gpu
 ```
 
 The schema generator uses Unity 2022.3.7 and the reader checks actual type
@@ -78,8 +85,8 @@ example](crates/packager/src/lib.rs). The caller owns title-specific policy.
    The cache holds the selected files only. Existing installer archives in
    `<cache>/runtime/` remain untouched.
 2. Point `Compilation.input.tools` to the built helpers. Use `bundle::build`
-   to create a checked shader pack. For the hybrid path use
-   `bundle::build_with_backend` with `ShaderBackend::Hybrid`.
+   to create a checked shader pack. For strict Rust translation use
+   `bundle::build_with_backend` with `ShaderBackend::Rust`.
    A profile is optional.
 3. Stage the bundle in an empty private directory with `Bundle::stage`.
    The caller supplies any rebuilt managed DLLs under `Resources/Data/Managed`,
@@ -109,12 +116,12 @@ descriptor and inventory. Each pair has a separate cache key.
   pinned player and managed libraries offline, using a populated cache.
 * `make test-native` adds a standalone integration check. It builds a
   read-only Unity project in a temporary directory, translates vertex,
-  fragment and compute DXBC through the worker, checks a repeat build
-  from cache and verifies source and output integrity.
+  fragment and compute DXBC with each backend, checks cache isolation
+  and verifies source and output integrity.
 * `make test-gpu` adds Metal compilation, compute pipeline creation and
   render pipeline linking on a local GPU. The [draw tests](crates/unity/src/tests/native/draws.rs)
   read programs back from the packed assets. They check seven sampler states
-  and 80 storage draws under Metal API and shader validation.
+  and 80 storage draws per backend under Metal API and shader validation.
 
 ## Commands
 
@@ -127,8 +134,8 @@ Inspection does not establish that the game is playable.
 `plan` reads D3D11 programs and reconstructs reflection, including compute
 counter usage. It selects compatible passes and plans buffer and sampler
 layouts across variants. Add `--full` for JSON with every job and its
-destinations. The plan records the worker digest for each stage.
-Use `--tools DIR` to select an alternate build.
+destinations. The plan records a toolchain digest for each stage.
+Use `--tools DIR` to select an alternate native helper build.
 
 `compile` runs each distinct translation once. The cache binds the executable,
 flags, reconstructed bytecode, constant relocations and inline sampler state

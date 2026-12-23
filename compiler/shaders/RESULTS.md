@@ -481,15 +481,55 @@ inputs. Neither survey tests game rendering, frame rate or C++ parity.
 
 ### Fountain of Youth
 
+#### Rust-only conversion on 23 December
+
+The Windows 27436499 build produced 52,083 shader placements in 13 assets.
+With `unity-mac build --backend rust` all 28,943 selected jobs translated
+from an empty cache with no C++ worker installed beside the CLI. A second
+build reused every job and produced an identical manifest.
+
+| Selected jobs | Previously Rust | Previously C++ | Now Rust |
+| --- | ---: | ---: | ---: |
+| Vertex | 3,731 | 395 | 4,126 |
+| Fragment | 24,364 | 329 | 24,693 |
+| Compute | 76 | 48 | 124 |
+| Total | 28,171 | 772 | 28,943 |
+
+Compared with the hybrid at `ffea66b`, all 28,171 existing Rust results
+kept identical Metal source and reflection. The 772 replacements preserved
+the graphics, buffer and counter slots. Two compute kernels moved writable
+textures to slot zero. Their packed bindings agreed with their source.
+Both backends produced the expected output at 0, 1, 77 and 1,031 elements
+per kernel with Metal shader validation enabled and disabled.
+
+The separate signed app built with `unity-port convert --shader-backend rust`
+matched the independent pack. Metal compiled all 25,545 distinct programs
+and linked all 27,035 requested render pipelines on the M5 Pro. The same
+three `Particles/Standard Surface` fragment variants still lacked a source
+vertex partner. All 23 packed graphics readbacks passed, as did the game
+and engine compute checks. These tests run offscreen.
+
+The standalone survey counts distinct DXBC inputs before Unity selects
+and adapts passes. Rust translated all 29,004 vertex, fragment and compute
+inputs (4,136, 24,707 and 161 respectively). Metal compiled 25,470 distinct
+outputs and linked 31,734 distinct pairs. The last vertex shader's
+[write-only prepass](../crates/hlslcc/README.md#buffer-lengths-and-vertex-writes)
+passed seven buffer and pixel checks with shader validation both on and
+off. One separate geometry shader falls outside those three stages.
+The [Unity pass selector](../crates/unity/src/passes.rs) verifies an
+equivalent vertex-layer pass for that case.
+
+#### Earlier hybrid baseline on 23 December
+
 The 23 December standalone survey translated 29,003 of 29,004 inputs.
-One vertex shader used an unsupported UAV. Metal compiled all 25,469
+At that point one vertex UAV was unsupported. Metal compiled all 25,469
 distinct outputs and linked all 31,733 distinct translated pairs.
 Compared with `80919d3`, the new bounds pass changed 34 compute shaders.
 Neither player survey changed any graphics output. The 98 changed
 compute inputs across the two games had distinct bytecode hashes and
 none matched a saved FXC input. They can still share HLSL source.
 
-The hybrid pack selects a subset of the player programs and applies
+The hybrid pack selected a subset of the player programs and applied
 Unity bindings. On 23 December the cold and warm builds matched. Metal
 verified all 25,544 distinct programs and 27,035 requested pipelines.
 The new pack passed the compute and readback checks offscreen.
