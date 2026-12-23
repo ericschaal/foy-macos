@@ -14,6 +14,7 @@ mod pair;
 pub(super) use pair::Pair;
 pub(super) mod ranges;
 pub(super) mod texture;
+mod vertex;
 use super::*;
 
 #[derive(Clone)]

@@ -556,6 +556,15 @@ impl Interface {
         }
     }
 
+    // Inputless position-only draws have no vertex variation. A point is the
+    // only nondegenerate primitive, and D3D11 gives it a one-pixel footprint.
+    pub(crate) fn point_size(&self, stage: Stage) -> bool {
+        stage == Stage::Vertex
+            && self.signature[0].is_empty()
+            && self.signature[1].len() == 1
+            && self.position.is_some()
+    }
+
     pub fn has_outputs(&self) -> bool {
         self.scalars != 0 || !self.outputs.is_empty()
     }
@@ -601,6 +610,7 @@ impl Interface {
         stage: Stage,
         mut params: Vec<String>,
         body: &str,
+        prepass: Option<&str>,
         code: &mut String,
     ) -> Result<()> {
         self.check_writes()?;
@@ -687,6 +697,13 @@ impl Interface {
             params.push("Input in [[stage_in]]".into());
         }
         let args = params.join(",\n    ");
+        if let Some(stores) = prepass {
+            writeln!(
+                code,
+                "vertex void {}(\n    {args}) {{\n{prologue}{stores}}}\n",
+                crate::VERTEX_PREPASS
+            )?;
+        }
         if !self.has_outputs() {
             ensure!(
                 !vertex && self.signature[1].is_empty(),
@@ -699,6 +716,10 @@ impl Interface {
             return Ok(());
         }
         writeln!(code, "struct Output {{")?;
+        if self.point_size(stage) {
+            writeln!(code, "    float size [[point_size]];")?;
+            prologue.push_str("    out.size = 1.0f;\n");
+        }
         if !self.clip.is_empty() {
             writeln!(
                 code,

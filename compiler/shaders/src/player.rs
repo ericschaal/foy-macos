@@ -93,10 +93,10 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
                 let key = Digest::of(shader.msl.as_bytes());
                 match stage {
                     Stage::Vertex => {
-                        graphics.insert(input, (key, shader.attributes));
+                        graphics.insert(input, (key, shader.attributes, shader.point_size));
                     }
                     Stage::Fragment => {
-                        graphics.insert(input, (key, shader.targets));
+                        graphics.insert(input, (key, shader.targets, false));
                     }
                     Stage::Compute => {}
                 }
@@ -122,9 +122,13 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
     let mut translated_pairs = 0;
     let mut pipelines = BTreeMap::new();
     for (v, f) in &inventory.pairs {
-        if let (Some((vs, attributes)), Some((fs, targets))) = (graphics.get(v), graphics.get(f)) {
+        if let (Some((vs, attributes, point)), Some((fs, targets, _))) =
+            (graphics.get(v), graphics.get(f))
+        {
             translated_pairs += 1;
-            pipelines.entry((*vs, *fs)).or_insert((attributes, targets));
+            pipelines
+                .entry((*vs, *fs))
+                .or_insert((attributes, targets, point));
         }
     }
     let mut checked = None;
@@ -141,8 +145,8 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
         let requests: Vec<_> = pipelines
             .iter()
             .enumerate()
-            .map(|(i, ((vs, fs), (attributes, targets)))| {
-                (i.to_string(), vs, fs, attributes, targets, false)
+            .map(|(i, ((vs, fs), (attributes, targets, point)))| {
+                (i.to_string(), vs, fs, attributes, targets, point)
             })
             .collect();
         fs::write(

@@ -78,7 +78,12 @@ impl Emitter {
             let slot = index(single(operands, Reg::Resource)?, Reg::Resource)?;
             (View::Resource(slot), slot < 128)
         } else {
-            ensure!(self.stage != Stage::Vertex, "vertex UAV unsupported");
+            ensure!(
+                self.stage != Stage::Vertex
+                    || (self.interface.unity.is_none()
+                        && opcode != Op::DclUnorderedAccessViewTyped),
+                "vertex UAV requires a standalone buffer prepass"
+            );
             let slot = index(single(operands, Reg::Uav)?, Reg::Uav)?;
             (View::Uav(slot), slot < 8)
         };
@@ -471,6 +476,15 @@ inline T refinedRatio(T x, T d) {
             }
             writeln!(dst, "{indent}}};")?;
         }
+        let mut prepass = None;
+        if self.stage == Stage::Vertex
+            && self.buffers.keys().any(|key| matches!(key, View::Uav(_)))
+            && let Some(stores) = self.body.split_vertex_stores(&self.definitions)?
+        {
+            let mut effects = body.clone();
+            stores.render(&mut effects)?;
+            prepass = Some(effects);
+        }
         self.body.render(&mut body)?;
         msl.reserve(body.len() + 512);
         if self.stage == Stage::Compute {
@@ -482,10 +496,12 @@ inline T refinedRatio(T x, T d) {
                 body
             )?;
         } else {
-            self.interface.finish(self.stage, params, &body, &mut msl)?;
+            self.interface
+                .finish(self.stage, params, &body, prepass.as_deref(), &mut msl)?;
         }
         Ok(Shader {
             stage: self.stage,
+            vertex_prepass: prepass.map(|_| crate::VERTEX_PREPASS),
             point_size,
             constants: self
                 .constants

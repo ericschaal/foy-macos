@@ -22,6 +22,7 @@ pub enum Stage {
 
 /// Metal vector type and slot in the stage interface.
 pub type Slot = (&'static str, u32);
+const VERTEX_PREPASS: &str = "xlatMtlPrepass";
 
 /// Graphics binding changes made by the Unity asset packer. Keys are DXBC
 /// registers. A relocated scalar occupies the x lane of its new row.
@@ -36,6 +37,10 @@ pub struct UnityLayout {
 #[derive(Debug, Serialize)]
 pub struct Shader {
     pub stage: Stage,
+    /// Run this vertex entry with rasterization disabled before xlatMtlMain,
+    /// using the same draw, vertex inputs and resource bindings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vertex_prepass: Option<&'static str>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub point_size: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

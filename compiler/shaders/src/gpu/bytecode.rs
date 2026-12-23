@@ -928,9 +928,83 @@ fn structured_buffers() -> Result<()> {
     Ok(())
 }
 
+fn vertex_stores() -> Result<()> {
+    let position = SignatureElement {
+        system_value: 1,
+        ..field("SV_Position")
+    };
+    let id = SignatureElement {
+        register: 1,
+        system_value: 6,
+        component_type: 1,
+        mask: 1,
+        rw_mask: 1,
+        ..field("SV_VertexID")
+    };
+    let one = 1f32.to_bits();
+    let red = [one, 0, 0, one];
+    let fragment = "#include <metal_stdlib>\nusing namespace metal; fragment float4 xlatMtlMain() { return float4(1,0,0,1); }";
+    #[rustfmt::skip]
+    let ops = [
+        0x04000059, 0x208e46, 0, 1, 0x0400009e, 0x11e000, 5, 16,
+        0x0300005f, 0x1010f2, 0, 0x04000060, 0x101012, 1, 6,
+        0x04000067, 0x1020f2, 0, 1, 0x05000036, 0x1020f2, 0, 0x101e46, 0,
+        0x0404003f, 0x20801a, 0, 0, // return if cb0.y
+        0x0a0000a8, 0x11e032, 5, 0x10100a, 1, 0x20800a, 0, 0, 0x101e46, 0,
+        0x0100003e,
+    ];
+    let input = SignatureElement {
+        rw_mask: 15,
+        ..field("POSITION")
+    };
+    let vertex = hlslcc::translate(&graphics_shader(
+        0x10050,
+        &[input, id],
+        std::slice::from_ref(&position),
+        &ops,
+    ))?;
+    // The full-screen triangle must render even when the storage pass returns
+    // early, the record is partial or a dynamic field would cross the stride.
+    for (offset, bytes, skip) in [(0, 48, 0), (8, 47, 0), (2, 48, 0), (12, 48, 0), (4, 48, 1)] {
+        let mut expected = [SENTINEL; 16];
+        if skip == 0 && offset <= 8 && offset % 4 == 0 {
+            for (i, xy) in [[-1f32, -1.], [3., -1.], [-1., 3.]]
+                .into_iter()
+                .enumerate()
+                .take(bytes / 16)
+            {
+                let at = i * 4 + offset / 4;
+                expected[at..at + 2].copy_from_slice(&xy.map(f32::to_bits));
+            }
+        }
+        verify(
+            &format!("Vertex UAV offset {offset}, {bytes} bytes, skip {skip}"),
+            &json!({"vertex":vertex, "fragment":fragment, "buffers":[[offset,skip,0,0]],
+                    "records":{"u5":{"bytes":bytes, "data":([SENTINEL;16]), "expected":expected}},
+                    "expected":red.repeat(64)}),
+        )?;
+    }
+
+    #[rustfmt::skip]
+    let point = [
+        0x0400009e, 0x11e000, 2, 4, 0x04000067, 0x1020f2, 0, 1,
+        0x090000a8, 0x11e012, 2, 0x4001, 1, 0x4001, 0, 0x4001, 7,
+        0x08000036, 0x1020f2, 0, 0x4002, 0, 0, 0, one, 0x0100003e,
+    ];
+    let vertex = hlslcc::translate(&graphics_shader(0x10050, &[], &[position], &point))?;
+    verify(
+        "Vertex UAV point",
+        &json!({
+            "vertex":vertex, "fragment":fragment, "point":true, "side":1, "expected":red,
+            "records":{"u2":{"bytes":8,"data":[0,0,SENTINEL],"expected":[0,7,SENTINEL]}}
+        }),
+    )
+}
+
 #[test]
 #[ignore = "requires the vkd3d 1.19 source tree and Metal"]
 fn conformance() -> Result<()> {
+    vertex_stores()?;
     march::readback()?;
     unity_graphics_mad()?;
     unity_normals()?;
@@ -1276,7 +1350,7 @@ fn proton() -> Result<()> {
             Digest::of(ps.msl.as_bytes()),
             vs.attributes,
             ps.targets,
-            false
+            vs.point_size
         ]));
     }
     fs::write(

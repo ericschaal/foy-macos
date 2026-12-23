@@ -295,6 +295,12 @@ impl Job<'_> {
                 row["metal"] = json!(Digest::of(result.msl.as_bytes()));
                 row["attributes"] = json!(result.attributes);
                 row["targets"] = json!(result.targets);
+                if let Some(entry) = result.vertex_prepass {
+                    row["vertex_prepass"] = json!(entry);
+                }
+                if result.point_size {
+                    row["point_size"] = json!(true);
+                }
                 row["comparison_samplers"] = json!(result.comparison_samplers);
                 if !result.atomic_textures.is_empty() {
                     row["atomic_textures"] = json!(result.atomic_textures);
@@ -531,17 +537,24 @@ pub fn compile(root: &Path, library: &Library, dest: &Path, mode: Mode) -> Resul
                 .to_owned();
             match job.stage {
                 Stage::Vertex if job.geometry.is_none() => {
-                    vertices.insert(pair, (key.to_owned(), row["attributes"].clone()));
+                    vertices.insert(
+                        pair,
+                        (
+                            key.to_owned(),
+                            row["attributes"].clone(),
+                            row["point_size"] == true,
+                        ),
+                    );
                 }
                 Stage::Fragment => {
-                    if let Some((vertex, attributes)) = vertices.remove(&pair) {
+                    if let Some((vertex, attributes, point)) = vertices.remove(&pair) {
                         links.push(json!([
                             pair,
                             vertex,
                             key,
                             attributes,
                             row["targets"],
-                            false
+                            point
                         ]));
                     }
                 }

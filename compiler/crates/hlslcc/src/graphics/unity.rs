@@ -173,14 +173,6 @@ impl Interface {
         Ok(())
     }
 
-    pub(crate) fn point_size(&self, stage: Stage) -> bool {
-        self.unity.is_some()
-            && stage == Stage::Vertex
-            && self.signature[0].is_empty()
-            && self.signature[1].len() == 1
-            && self.position.is_some()
-    }
-
     fn fields(&self, signature: usize) -> impl Iterator<Item = &Field> {
         self.unity.iter().flat_map(move |u| &u.fields[signature])
     }

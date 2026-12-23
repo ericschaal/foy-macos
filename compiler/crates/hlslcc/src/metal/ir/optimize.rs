@@ -110,7 +110,7 @@ impl Block {
         }
     }
 
-    fn eliminate_dead(&mut self, live: &mut Live) {
+    pub(super) fn eliminate_dead(&mut self, live: &mut Live) {
         // Phi assignments break cycles. All arithmetic inputs precede their uses.
         for statement in self.0.iter_mut().rev() {
             if matches!(statement, Statement::Define { id, .. } if !live.values[*id as usize]) {

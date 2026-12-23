@@ -154,6 +154,64 @@ fn unity_relocates_before_swizzling_and_rejects_dynamic_aliases() -> Result<()> 
 }
 
 #[test]
+fn vertex_stores_have_a_separate_non_rasterizing_entry() -> Result<()> {
+    let position = SignatureElement {
+        system_value: 1,
+        ..field("SV_Position")
+    };
+    #[rustfmt::skip]
+    let decl = [
+        0x04000059, 0x208e46, 0, 1, // cb0
+        0x0400009e, 0x11e000, 2, 16, // u2
+        0x04000067, 0x1020f2, 0, 1, // SV_Position
+        0x02000068, 1,
+        0x06000036, 0x1020f2, 0, 0x208e46, 0, 0, // position from cb0
+    ];
+    let code = |ops: &[u32]| {
+        graphics_shader(
+            0x10050,
+            &[],
+            std::slice::from_ref(&position),
+            &[&decl[..], ops].concat(),
+        )
+    };
+    #[rustfmt::skip]
+    let ops = [
+        0x0404003f, 0x20801a, 0, 0, // retc_nz cb0[0].y
+        0x0404001f, 0x20803a, 0, 0, // if_nz cb0[0].w
+        0x0c0000a8, 0x11e032, 2, 0x20800a, 0, 0, 0x20802a, 0, 0, 0x208e46, 0, 0,
+        0x01000015,
+    ];
+    let bytes = code(&ops);
+    let shader = translate(&bytes)?;
+    let entry = shader.vertex_prepass.context("missing vertex stores")?;
+    assert!(shader.point_size && shader.msl.contains("[[point_size]]"));
+    let (stores, raster) = shader
+        .msl
+        .split_once("vertex Output xlatMtlMain(")
+        .context("missing raster stage")?;
+    assert!(stores.contains(&format!("vertex void {entry}(")));
+    assert!(stores.contains("return;") && !stores.contains("out.o0"));
+    assert!(stores.contains("sizes[14] / 16u") && stores.contains("u2["));
+    assert!(raster.contains("return out;") && raster.contains("out.o0"));
+    assert!(!raster.contains("u2["));
+    assert!(translate_unity_graphics(&bytes, UnityLayout::default()).is_err());
+    // With no early exit, control flow that only guards stores belongs to the prepass.
+    let direct = translate(&code(&ops[4..]))?;
+    let (stores, raster) = direct
+        .msl
+        .split_once("vertex Output xlatMtlMain(")
+        .context("missing direct raster stage")?;
+    assert!(stores.contains("if (") && stores.contains("u2["));
+    assert!(raster.contains("out.o0") && !raster.contains("if ("));
+    assert_eq!(translate(&code(&[]))?.vertex_prepass, None);
+    // A read of a writable view ties the two results to a single execution.
+    let load = [0x090000a7, 0x100012, 0, 0x4001, 0, 0x4001, 0, 0x11e006, 2];
+    assert!(translate(&code(&[&load[..], &ops].concat())).is_err());
+    Ok(())
+}
+
+#[test]
 fn vertex_preserves_unwritten_user_varyings_without_relaxing_position() -> Result<()> {
     let emit = |rw_mask, body: &[u32]| {
         let outputs = [

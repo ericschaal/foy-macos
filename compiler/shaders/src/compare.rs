@@ -201,9 +201,9 @@ pub fn run(dir: &Path, cases: &[Value]) -> Result<()> {
         let input: Digest = serde_json::from_value(row["dxbc"].clone())?;
         let key = results[&input]["cpp"].as_str().filter(|s| cpp.contains(*s));
         if stage == "vertex" {
-            vertices.insert(name, key);
+            vertices.insert(name, (key, row["point_size"] == true));
         } else if stage == "fragment"
-            && let Some(v) = vertices.remove(name)
+            && let Some((v, point)) = vertices.remove(name)
         {
             pairs.push(name);
             if let (Some(v), Some(f)) = (v, key) {
@@ -217,7 +217,7 @@ pub fn run(dir: &Path, cases: &[Value]) -> Result<()> {
                         "different color formats for {name}"
                     );
                 }
-                requests.push(json!([name, v, f, attributes, targets, false]));
+                requests.push(json!([name, v, f, attributes, targets, point]));
             }
         }
     }

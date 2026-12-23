@@ -101,6 +101,45 @@ static BOOL mismatch(NSError **error) {
     return NO;
 }
 
+typedef NSMutableDictionary<NSString *, id<MTLBuffer>> Buffers;
+typedef NSMutableDictionary<NSNumber *, NSData *> Constants;
+
+static BOOL uploadRecords(id<MTLDevice> device, Resources *resources, NSDictionary *slots,
+                          NSDictionary *records, Buffers *buffers, Constants *constants) {
+    if (records.count || slots[@"sizes"]) {
+        uint32_t sizes[29] = {0};
+        for (NSString *key in records) {
+            NSUInteger slot = [slots[key] unsignedIntegerValue];
+            NSData *data = words(records[key][@"data"]);
+            NSUInteger length = [records[key][@"bytes"] unsignedIntegerValue];
+            if (!slots[key] || slot >= 29 || length > data.length || !data.length) return NO;
+            sizes[slot] = (uint32_t)length;
+            id<MTLBuffer> buffer = (id<MTLBuffer>)resources[key];
+            if (!buffer) {
+                buffer = [device newBufferWithLength:data.length options:MTLResourceStorageModeShared];
+                resources[key] = buffer;
+            }
+            if (!buffer || buffer.length != data.length) return NO;
+            memcpy(buffer.contents, data.bytes, data.length);
+            buffers[key] = buffer;
+        }
+        if (slots[@"sizes"]) constants[slots[@"sizes"]] = [NSData dataWithBytes:sizes length:sizeof(sizes)];
+    }
+    return YES;
+}
+
+static BOOL checkRecords(NSDictionary *records, Buffers *buffers, NSError **error) {
+    for (NSString *key in records) {
+        id<MTLBuffer> buffer = buffers[key];
+        NSData *expected = words(records[key][@"expected"] ?: records[key][@"data"]);
+        if (!buffer || buffer.length != expected.length || memcmp(buffer.contents, expected.bytes, expected.length)) {
+            NSLog(@"Buffer mismatch for %@",key);
+            return mismatch(error);
+        }
+    }
+    return YES;
+}
+
 static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resources,
                  NSData *__strong *pairColor, Encode *encode, NSError **error) {
     id<MTLDevice> device = queue.device;
@@ -109,7 +148,9 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     BOOL hasDepth = slices || test[@"depth"];
     if (side > 4096 || (slices && side != 8)) return NO;
     MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
-    p.vertexFunction = compile(device, test[@"vertex"], graphicsEntry(test[@"vertex"]),
+    NSDictionary *vertex = [test[@"vertex"] isKindOfClass:NSDictionary.class] ? test[@"vertex"] : nil;
+    NSString *source = vertex ? vertex[@"msl"] : test[@"vertex"];
+    p.vertexFunction = compile(device, source, graphicsEntry(source),
                                NO, [test[@"fastVertexMath"] boolValue], error);
     if (!p.vertexFunction) return NO;
     p.fragmentFunction = compile(device, test[@"fragment"], graphicsEntry(test[@"fragment"]),
@@ -136,6 +177,22 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     p.vertexDescriptor = layout;
     id<MTLRenderPipelineState> pipeline = [device newRenderPipelineStateWithDescriptor:p error:error];
     if (!pipeline) return NO;
+    id<MTLRenderPipelineState> prepass = nil;
+    MTLRenderPassDescriptor *storage = nil;
+    if (vertex[@"vertex_prepass"]) {
+        MTLRenderPipelineDescriptor *writes = [MTLRenderPipelineDescriptor new];
+        writes.rasterizationEnabled = NO;
+        writes.vertexDescriptor = layout;
+        writes.vertexFunction = compile(device, source, vertex[@"vertex_prepass"], NO,
+                                        [test[@"fastVertexMath"] boolValue], error);
+        if (!writes.vertexFunction) return NO;
+        prepass = [device newRenderPipelineStateWithDescriptor:writes error:error];
+        if (!prepass) return NO;
+        storage = [MTLRenderPassDescriptor renderPassDescriptor];
+        storage.renderTargetWidth = side;
+        storage.renderTargetHeight = side;
+        storage.defaultRasterSampleCount = 1;
+    }
 
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                                                  width:side height:side mipmapped:NO];
@@ -191,8 +248,13 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
         state.depthWriteEnabled = YES;
         depth = [device newDepthStencilStateWithDescriptor:state];
     }
-    NSMutableArray<NSData *> *buffers = [NSMutableArray array];
-    for (NSArray *v in test[@"buffers"]) [buffers addObject:words(v)];
+    Constants *constants = [NSMutableDictionary dictionary];
+    for (NSArray *v in test[@"buffers"]) constants[@(constants.count)] = words(v);
+    Buffers *buffers = [NSMutableDictionary dictionary];
+    NSDictionary *slots = vertex[@"bindings"];
+    // Additional attributes in this probe use the standalone length-table slot.
+    if (slots[@"sizes"] && count > 1) return NO;
+    if (!uploadRecords(device, resources, slots, test[@"records"], buffers, constants)) return NO;
     NSMutableDictionary<NSNumber *, NSData *> *fragment = [NSMutableDictionary dictionary];
     if (test[@"color"]) fragment[@0] = words(test[@"color"]);
     for (NSString *key in test[@"fragmentBuffers"])
@@ -239,14 +301,17 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
         [samplers addObject:[device newSamplerStateWithDescriptor:s]];
     }
     BOOL quad = [test[@"quad"] boolValue];
+    BOOL point = [test[@"point"] boolValue];
     NSUInteger instances = [test[@"instances"] unsignedIntegerValue] ?: 1;
     NSUInteger base = [test[@"baseInstance"] unsignedIntegerValue];
     if (instances > 1024 || base > UINT32_MAX - instances) return NO;
     *encode = ^(id<MTLCommandBuffer> command, NSUInteger count) {
         // A fresh pass per draw prevents hidden-surface removal of earlier draws.
-        for (NSUInteger n = 0; n < count; ++n) {
-            id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
-            [encoder setRenderPipelineState:pipeline];
+        NSUInteger passes = prepass ? 2 : 1;
+        for (NSUInteger n = 0; n < count * passes; ++n) {
+            BOOL writes = prepass && n % 2 == 0;
+            id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:writes ? storage : pass];
+            [encoder setRenderPipelineState:writes ? prepass : pipeline];
             [encoder setFrontFacingWinding:[test[@"reverse"] boolValue] ? MTLWindingClockwise : MTLWindingCounterClockwise];
             const float vertices[] = {-1,-1,0.5,1, 3,-1,0.5,1, -1,3,0.5,1, 3,3,0.5,1};
             [encoder setVertexBytes:vertices length:sizeof(vertices) atIndex:30];
@@ -257,23 +322,27 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
                 const float projected[] = {0,0,0,0, 2,0,0,0, 0,2,0,0};
                 [encoder setVertexBytes:slices ? projected : uv length:sizeof(uv) atIndex:29];
             }
-            if (slices) [encoder setFragmentTexture:multisampled atIndex:0];
-            if (depth) [encoder setDepthStencilState:depth];
-            for (NSUInteger i = 0; i < buffers.count; ++i)
-                [encoder setVertexBytes:buffers[i].bytes length:buffers[i].length atIndex:i];
-            for (NSNumber *i in fragment)
-                [encoder setFragmentBytes:fragment[i].bytes length:fragment[i].length atIndex:i.unsignedIntegerValue];
-            for (NSNumber *i in textures)
-                [encoder setFragmentTexture:textures[i] atIndex:i.unsignedIntegerValue];
+            for (NSNumber *i in constants)
+                [encoder setVertexBytes:constants[i].bytes length:constants[i].length atIndex:i.unsignedIntegerValue];
+            for (NSString *key in buffers)
+                [encoder setVertexBuffer:buffers[key] offset:0 atIndex:[slots[key] unsignedIntegerValue]];
+            if (!writes) {
+                if (slices) [encoder setFragmentTexture:multisampled atIndex:0];
+                if (depth) [encoder setDepthStencilState:depth];
+                for (NSNumber *i in fragment)
+                    [encoder setFragmentBytes:fragment[i].bytes length:fragment[i].length atIndex:i.unsignedIntegerValue];
+                for (NSNumber *i in textures)
+                    [encoder setFragmentTexture:textures[i] atIndex:i.unsignedIntegerValue];
+                for (NSUInteger i = 0; i < samplers.count; ++i)
+                    [encoder setFragmentSamplerState:samplers[i] atIndex:i];
+            }
             for (NSUInteger i = 0; i < vertexTextures.count; ++i)
                 [encoder setVertexTexture:vertexTextures[i] atIndex:i];
             if (vertexTextures.count)
                 for (NSUInteger i = 0; i < samplers.count; ++i)
                     [encoder setVertexSamplerState:samplers[i] atIndex:i];
-            for (NSUInteger i = 0; i < samplers.count; ++i)
-                [encoder setFragmentSamplerState:samplers[i] atIndex:i];
-            [encoder drawPrimitives:quad ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle
-                       vertexStart:0 vertexCount:quad ? 4 : 3 instanceCount:instances baseInstance:base];
+            [encoder drawPrimitives:point ? MTLPrimitiveTypePoint : quad ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle
+                       vertexStart:0 vertexCount:point ? 1 : quad ? 4 : 3 instanceCount:instances baseInstance:base];
             [encoder endEncoding];
         }
     };
@@ -284,6 +353,7 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
         *error = cmd.error;
         return NO;
     }
+    if (!checkRecords(test[@"records"], buffers, error)) return NO;
     NSMutableData *readback = [NSMutableData dataWithLength:side*side*channels*4];
     [output getBytes:readback.mutableBytes bytesPerRow:side*channels*4 fromRegion:MTLRegionMake2D(0,0,side,side) mipmapLevel:0];
     const uint32_t *pixels = readback.bytes;
@@ -388,7 +458,7 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
             desc.compareFunction = MTLCompareFunctionLess;
         point = [queue.device newSamplerStateWithDescriptor:desc];
     }
-    NSMutableDictionary<NSNumber *, NSData *> *constants = [NSMutableDictionary dictionary];
+    Constants *constants = [NSMutableDictionary dictionary];
     for (NSString *key in kernel[@"constants"]) {
         NSUInteger index = key.integerValue;
         if (index >= [test[@"buffers"] count]) return NO;
@@ -398,27 +468,9 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
         if (!slot) return NO;
         constants[slot] = buffer;
     }
-    NSMutableDictionary<NSString *, id<MTLBuffer>> *buffers = [NSMutableDictionary dictionary];
+    Buffers *buffers = [NSMutableDictionary dictionary];
     NSDictionary *records = test[@"records"];
-    if (records.count || slots[@"sizes"]) {
-        uint32_t sizes[29] = {0};
-        for (NSString *key in records) {
-            NSUInteger slot = [slots[key] unsignedIntegerValue];
-            NSData *data = words(records[key][@"data"]);
-            NSUInteger length = [records[key][@"bytes"] unsignedIntegerValue];
-            if (!slots[key] || slot >= 29 || length > data.length || !data.length) return NO;
-            sizes[slot] = (uint32_t)length;
-            id<MTLBuffer> buffer = (id<MTLBuffer>)resources[key];
-            if (!buffer) {
-                buffer = [queue.device newBufferWithLength:data.length options:MTLResourceStorageModeShared];
-                resources[key] = buffer;
-            }
-            if (!buffer || buffer.length != data.length) return NO;
-            memcpy(buffer.contents, data.bytes, data.length);
-            buffers[key] = buffer;
-        }
-        if (slots[@"sizes"]) constants[slots[@"sizes"]] = [NSData dataWithBytes:sizes length:sizeof(sizes)];
-    }
+    if (!uploadRecords(queue.device, resources, slots, records, buffers, constants)) return NO;
     NSMutableDictionary *textures = [NSMutableDictionary dictionary];
     NSDictionary *inputs = test[@"textures"];
     for (NSString *key in inputs) {
@@ -469,14 +521,7 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
         *error = cmd.error;
         return NO;
     }
-    for (NSString *key in records) {
-        id<MTLBuffer> buffer = buffers[key];
-        NSData *expected = words(records[key][@"expected"] ?: records[key][@"data"]);
-        if (!buffer || buffer.length != expected.length || memcmp(buffer.contents, expected.bytes, expected.length)) {
-            NSLog(@"Buffer mismatch for %@",key);
-            return mismatch(error);
-        }
-    }
+    if (!checkRecords(records, buffers, error)) return NO;
     for (NSString *key in inputs) {
         if (![key hasPrefix:@"u"]) continue;
         id<MTLTexture> tex = textures[key];
