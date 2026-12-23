@@ -77,6 +77,7 @@ pub enum Base {
     GroupIndex,
     Builtin(Symbol),
     Result { id: u32, uniform: bool, width: u8 },
+    ArrayChoice { group: u32, index: u16, width: u8 },
     Head { id: u32, uniform: bool },
     Named(u32, Symbol),
     Merge(u32),
@@ -108,6 +109,7 @@ impl fmt::Display for Base {
                 id.fmt(out)
             }
             Self::Head { id, .. } => write!(out, "h{id}"),
+            Self::ArrayChoice { group, index, .. } => write!(out, "s{group}_{index}"),
         }
     }
 }
@@ -237,7 +239,7 @@ fn write_operand(f: &mut fmt::Formatter<'_>, values: &[Lane], ty: Type) -> fmt::
             }
             base.fmt(f)?;
             let width = match base {
-                Base::Result { width, .. } => usize::from(width),
+                Base::Result { width, .. } | Base::ArrayChoice { width, .. } => usize::from(width),
                 Base::Thread(_) => 3,
                 _ => 4,
             };

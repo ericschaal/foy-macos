@@ -39,7 +39,7 @@ use std::{
     fmt::Write,
 };
 
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct ValueKey {
     opcode: u32,
     saturate: bool,

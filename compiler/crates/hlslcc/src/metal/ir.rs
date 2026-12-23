@@ -205,10 +205,28 @@ impl Statement {
             Self::Define { rhs, .. } => Some(rhs),
             Self::Flow(flow) => match flow.as_ref() {
                 Flow::Set { rhs, .. } => Some(rhs),
+                Flow::Fold3Way(f) => Some(&f.result),
                 _ => None,
             },
             _ => None,
         }
+    }
+
+    fn children(&self) -> impl DoubleEndedIterator<Item = &Block> {
+        let blocks = match self {
+            Self::Flow(flow) => match flow.as_ref() {
+                Flow::If(_, yes, no) => [Some(yes), no.as_ref(), None],
+                Flow::March(m) => [Some(&m.check), Some(&m.step), Some(&m.shade)],
+                Flow::Fold3Way(f) => [Some(&f.both), Some(&f.either), None],
+                Flow::Tail {
+                    sample, fallback, ..
+                } => [Some(sample), Some(fallback), None],
+                Flow::Loop(_, body) | Flow::Blend { body, .. } => [Some(body), None, None],
+                _ => [None, None, None],
+            },
+            _ => [None, None, None],
+        };
+        blocks.into_iter().flatten()
     }
 
     fn children_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Block> {
@@ -216,7 +234,7 @@ impl Statement {
             Self::Flow(flow) => match flow.as_mut() {
                 Flow::If(_, yes, no) => [Some(yes), no.as_mut(), None],
                 Flow::March(m) => [Some(&mut m.check), Some(&mut m.step), Some(&mut m.shade)],
-                Flow::Fold3Way(f) => [Some(&mut f.arm0), Some(&mut f.both), None],
+                Flow::Fold3Way(f) => [Some(&mut f.both), Some(&mut f.either), None],
                 Flow::Tail {
                     sample, fallback, ..
                 } => [Some(sample), Some(fallback), None],
@@ -276,24 +294,9 @@ impl Block {
     }
 
     fn any(&self, test: &impl Fn(&Statement) -> bool) -> bool {
-        self.0.iter().any(|s| {
-            if test(s) {
-                return true;
-            }
-            let Statement::Flow(flow) = s else {
-                return false;
-            };
-            match flow.as_ref() {
-                Flow::If(_, yes, no) => yes.any(test) || no.as_ref().is_some_and(|b| b.any(test)),
-                Flow::Tail {
-                    sample, fallback, ..
-                } => sample.any(test) || fallback.any(test),
-                Flow::Loop(_, body) | Flow::Blend { body, .. } => body.any(test),
-                Flow::March(m) => m.check.any(test) || m.step.any(test) || m.shade.any(test),
-                Flow::Fold3Way(f) => f.arm0.any(test) || f.both.any(test),
-                _ => false,
-            }
-        })
+        self.0
+            .iter()
+            .any(|stmt| test(stmt) || stmt.children().any(|block| block.any(test)))
     }
 
     pub(super) fn has_barrier(&self) -> bool {

@@ -5,6 +5,15 @@ use buffer::{Address, Atomic, Offset};
 use texture::{Coordinates, Fetch, Sampling, Subresource, TextureOp};
 
 impl Statement {
+    pub(super) fn visit_all_inputs(&self, visit: &mut impl FnMut(&[Lane])) {
+        self.visit_inputs(&mut *visit);
+        for block in self.children() {
+            for stmt in &block.0 {
+                stmt.visit_all_inputs(visit);
+            }
+        }
+    }
+
     pub(super) fn visit_inputs(&self, mut visit: impl FnMut(&[Lane])) {
         use crate::graphics::Output;
         match self {

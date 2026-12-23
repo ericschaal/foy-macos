@@ -1,10 +1,8 @@
 //! Fold congruent explicit-LOD texture-array blend arms behind layer checks.
 //! Reusing the blended result keeps one live value instead of every raw texel.
-//! For 3-arm groups, a symmetric 3-way collapse keeps the 3-distinct path in one
-//! straight-line 6-read block for memory latency overlap and collapses all three
-//! 2-layer cases into a single SIMD-convergent extra arm. Consecutive same-texture
-//! 3-arm groups whose outputs combine pairwise (e.g. near/far LOD blends) fuse
-//! into one macro 3-way group, halving live output registers and branches.
+//! Three-way groups execute one blend on uniform tiles, one additional
+//! selected blend on two-layer tiles, and both remaining blends otherwise.
+//! Pairing independent near/far groups keeps only the combined results live.
 use super::*;
 use texture::{Fetch, Sample, Sampling, Texel, TextureOp};
 
@@ -14,116 +12,36 @@ const MAX_THREE_WAY_GROUPS: usize = 3;
 const MAX_CONGRUENCE_DEPTH: u8 = 8;
 
 #[derive(Clone)]
-pub(in crate::metal) struct SelectTemp {
-    pub(super) ty: Type,
-    pub(super) a: Source,
-    pub(super) b: Source,
-}
-
-#[derive(Clone)]
-pub(in crate::metal) enum EitherArg {
-    Same(Source),
-    Select { idx: usize, abs: bool, negate: bool },
-}
-
-impl EitherArg {
-    fn render(&self, tag: u32, ty: Type, out: &mut String) -> Result<()> {
-        match self {
-            Self::Same(src) => write!(out, "{}", src.display(ty)?)?,
-            Self::Select { idx, abs, negate } => match (*abs, *negate) {
-                (false, false) => write!(out, "s{tag}_{idx}")?,
-                (true, false) => write!(out, "abs(s{tag}_{idx})")?,
-                (false, true) => write!(out, "(-s{tag}_{idx})")?,
-                (true, true) => write!(out, "(-abs(s{tag}_{idx}))")?,
-            },
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone)]
-pub(in crate::metal) enum EitherStep {
-    Sample {
-        id: u32,
-        view: View,
-        slot: u32,
-        position: EitherArg,
-        layer: EitherArg,
-        lod: EitherArg,
-        offset: Option<[i8; 2]>,
-    },
-    Define {
-        id: u32,
-        ty: Type,
-        width: usize,
-        opcode: u32,
-        saturate: bool,
-        fused_mad: bool,
-        args: Box<[EitherArg]>,
-        is_result: bool,
-    },
-}
-
-#[derive(Clone)]
 pub(in crate::metal) struct Fold3Way {
-    pub(super) id: u32,
-    pub(super) layers: [Lane; 3],
-    pub(super) results: [(u32, Type, usize); 3],
-    pub(super) arm0: Block,
+    layers: [Lane; 3],
+    outputs: [u32; 2],
+    width: usize,
     pub(super) both: Block,
-    pub(super) selects: Vec<SelectTemp>,
-    pub(super) either: Vec<EitherStep>,
+    pub(super) either: Block,
+    choices: Vec<(Type, Source, Source)>,
+    pub(super) result: Expression,
 }
 
 impl Fold3Way {
     pub(super) fn visit_inputs(&self, mut visit: impl FnMut(&[Lane])) {
         visit(&self.layers);
-        for sel in &self.selects {
-            visit(sel.a.values());
-            visit(sel.b.values());
+        for (_, a, b) in &self.choices {
+            visit(a.values());
+            visit(b.values());
         }
-        for step in &self.either {
-            match step {
-                EitherStep::Sample {
-                    position,
-                    layer,
-                    lod,
-                    ..
-                } => {
-                    for arg in [position, layer, lod] {
-                        if let EitherArg::Same(src) = arg {
-                            visit(src.values());
-                        }
-                    }
-                }
-                EitherStep::Define { args, .. } => {
-                    for arg in args {
-                        if let EitherArg::Same(src) = arg {
-                            visit(src.values());
-                        }
-                    }
-                }
-            }
-        }
+        self.result.visit_inputs(visit);
     }
 
     pub(super) fn render(&self, out: &mut String, indent: usize) -> Result<()> {
         use crate::values::operand;
-        let tag = self.id;
-        let [(r0, ty0, w0), (r1, ty1, w1), (r2, ty2, w2)] = self.results;
+        let [tag, last] = self.outputs;
         let [l0, l1, l2] = self.layers;
         let pad = " ".repeat(indent);
 
-        // Arm 0 runs straight-line (skip leading indent since caller already emitted it for the first line).
-        let mut arm0_buf = String::new();
-        self.arm0.render_at(&mut arm0_buf, indent)?;
-        out.push_str(arm0_buf.trim_start_matches(' '));
         let l0s = operand(std::slice::from_ref(&l0), Uint);
         let l1s = operand(std::slice::from_ref(&l1), Uint);
         let l2s = operand(std::slice::from_ref(&l2), Uint);
-        writeln!(out, "{pad}{} v{r1} = v{r0};", ty1.vector(w1))?;
-        writeln!(out, "{pad}{} v{r2} = v{r0};", ty2.vector(w2))?;
-        writeln!(out, "{pad}const bool d01_{tag} = {l0s} != {l1s};")?;
+        writeln!(out, "const bool d01_{tag} = {l0s} != {l1s};")?;
         writeln!(out, "{pad}const bool d02_{tag} = {l0s} != {l2s};")?;
         writeln!(out, "{pad}if (d01_{tag} | d02_{tag}) {{")?;
         writeln!(
@@ -133,158 +51,25 @@ impl Fold3Way {
         self.both.render_at(out, indent + 8)?;
         writeln!(out, "{pad}    }} else {{")?;
         let epad = " ".repeat(indent + 8);
-        for (idx, sel) in self.selects.iter().enumerate() {
-            let vty = sel.ty.vector(usize::from(sel.a.size));
-            let a = sel.a.display(sel.ty)?;
-            let b = sel.b.display(sel.ty)?;
+        for (idx, (ty, a, b)) in self.choices.iter().enumerate() {
+            let name = ty.vector(usize::from(a.size));
+            let left = a.display(*ty)?;
+            let right = b.display(*ty)?;
             writeln!(
                 out,
-                "{epad}const {vty} s{tag}_{idx} = d01_{tag} ? {a} : {b};"
+                "{epad}const {name} s{tag}_{idx} = d01_{tag} ? {left} : {right};"
             )?;
         }
-        for step in &self.either {
-            out.push_str(&epad);
-            match step {
-                EitherStep::Sample {
-                    id,
-                    view,
-                    slot,
-                    position,
-                    layer,
-                    lod,
-                    offset,
-                } => {
-                    write!(out, "const float4 v{id} = {view}.sample(s{slot}, ")?;
-                    position.render(tag, Float, out)?;
-                    out.push_str(", uint(clamp(rint(");
-                    layer.render(tag, Float, out)?;
-                    write!(
-                        out,
-                        "), 0.0f, float({view}.get_array_size() - 1u))), level("
-                    )?;
-                    lod.render(tag, Float, out)?;
-                    out.push(')');
-                    if let Some([x, y]) = offset {
-                        write!(out, ", int2({x}, {y})")?;
-                    }
-                    writeln!(out, ");")?;
-                }
-                EitherStep::Define {
-                    id,
-                    ty,
-                    width,
-                    opcode,
-                    saturate,
-                    fused_mad,
-                    args,
-                    is_result,
-                } => {
-                    let vty = ty.vector(*width);
-                    if *is_result {
-                        write!(out, "const {vty} ex{tag} = ")?;
-                    } else {
-                        write!(out, "const {vty} v{id} = ")?;
-                    }
-                    render_either_arith(
-                        tag,
-                        Op::from_u32(*opcode),
-                        *width,
-                        *saturate,
-                        *fused_mad,
-                        args,
-                        out,
-                    )?;
-                    writeln!(out, ";")?;
-                }
-            }
-        }
-        let _ = (ty0, w0);
-        writeln!(out, "{epad}if (d01_{tag}) v{r1} = ex{tag};")?;
-        writeln!(out, "{epad}if (d02_{tag}) v{r2} = ex{tag};")?;
+        self.either.render_at(out, indent + 8)?;
+        write!(out, "{epad}const {} ex{tag} = ", Float.vector(self.width))?;
+        self.result.render(out)?;
+        writeln!(out, ";")?;
+        writeln!(out, "{epad}if (d01_{tag}) v{tag} = ex{tag};")?;
+        writeln!(out, "{epad}if (d02_{tag}) v{last} = ex{tag};")?;
         writeln!(out, "{pad}    }}")?;
         write!(out, "{pad}}}")?;
         Ok(())
     }
-}
-
-fn render_either_arith(
-    tag: u32,
-    op: Op,
-    width: usize,
-    saturate: bool,
-    fused_mad: bool,
-    args: &[EitherArg],
-    out: &mut String,
-) -> Result<()> {
-    let fty = Float.vector(width);
-    if saturate {
-        write!(out, "fmin({fty}(1.0f), fmax({fty}(0.0f), ")?;
-    }
-    let r = |arg: &EitherArg| -> Result<String> {
-        let mut s = String::new();
-        arg.render(tag, Float, &mut s)?;
-        Ok(s)
-    };
-    match (op, args) {
-        (Op::Mov, [a]) => out.push_str(&r(a)?),
-        (Op::Add, [a, b]) => write!(out, "{} + {}", r(a)?, r(b)?)?,
-        (Op::Mul, [a, b]) => write!(out, "{} * {}", r(a)?, r(b)?)?,
-        (Op::Div, [a, b]) => write!(out, "{} / {}", r(a)?, r(b)?)?,
-        (Op::Mad, [a, b, c]) if fused_mad => {
-            write!(out, "fma({}, {}, {})", r(a)?, r(b)?, r(c)?)?;
-        }
-        (Op::Mad, [a, b, c]) => write!(out, "{} * {} + {}", r(a)?, r(b)?, r(c)?)?,
-        (Op::Min, [a, b]) => write!(out, "fmin({}, {})", r(a)?, r(b)?)?,
-        (Op::Max, [a, b]) => write!(out, "fmax({}, {})", r(a)?, r(b)?)?,
-        (Op::Dp2 | Op::Dp3 | Op::Dp4, [a, b]) => {
-            if width == 1 {
-                write!(out, "dot({}, {})", r(a)?, r(b)?)?;
-            } else {
-                write!(out, "{fty}(dot({}, {}))", r(a)?, r(b)?)?;
-            }
-        }
-        (Op::Rcp, [a]) => write!(out, "1.0f / {}", r(a)?)?,
-        (Op::Sqrt, [a]) => write!(out, "sqrt({})", r(a)?)?,
-        (Op::Rsq, [a]) => write!(out, "rsqrt({})", r(a)?)?,
-        (Op::Frc, [a]) => write!(out, "fract({})", r(a)?)?,
-        (Op::Exp, [a]) => write!(out, "exp2({})", r(a)?)?,
-        (Op::Log, [a]) => write!(out, "log2({})", r(a)?)?,
-        (Op::Round_ni, [a]) => write!(out, "floor({})", r(a)?)?,
-        (Op::Round_pi, [a]) => write!(out, "ceil({})", r(a)?)?,
-        (Op::Round_z, [a]) => write!(out, "trunc({})", r(a)?)?,
-        (Op::Round_ne, [a]) => write!(out, "rint({})", r(a)?)?,
-        _ => bail!("unsupported op in Fold3Way either arm"),
-    }
-    if saturate {
-        out.push_str("))");
-    }
-    Ok(())
-}
-
-fn either_op_supported(op: Op) -> bool {
-    use Op::*;
-    matches!(
-        op,
-        Mov | Add
-            | Mul
-            | Div
-            | Mad
-            | Min
-            | Max
-            | Dp2
-            | Dp3
-            | Dp4
-            | Rcp
-            | Sqrt
-            | Rsq
-            | Frc
-            | Exp
-            | Log
-            | Round_ni
-            | Round_pi
-            | Round_z
-            | Round_ne
-    )
 }
 
 #[derive(Clone, Copy)]
@@ -385,43 +170,6 @@ fn is_hoistable_gap_stmt(statement: &Statement) -> bool {
                 }
         ),
         _ => false,
-    }
-}
-
-fn visit_block_inputs(block: &Block, visit: &mut impl FnMut(&[Lane])) {
-    for s in &block.0 {
-        visit_stmt_inputs(s, visit);
-    }
-}
-
-fn visit_stmt_inputs(statement: &Statement, visit: &mut impl FnMut(&[Lane])) {
-    statement.visit_inputs(|lanes| visit(lanes));
-    if let Statement::Flow(flow) = statement {
-        match flow.as_ref() {
-            Flow::If(_, yes, no) => {
-                visit_block_inputs(yes, visit);
-                if let Some(no) = no {
-                    visit_block_inputs(no, visit);
-                }
-            }
-            Flow::Loop(_, body) | Flow::Blend { body, .. } => visit_block_inputs(body, visit),
-            Flow::Tail {
-                sample, fallback, ..
-            } => {
-                visit_block_inputs(sample, visit);
-                visit_block_inputs(fallback, visit);
-            }
-            Flow::March(m) => {
-                visit_block_inputs(&m.check, visit);
-                visit_block_inputs(&m.step, visit);
-                visit_block_inputs(&m.shade, visit);
-            }
-            Flow::Fold3Way(f) => {
-                visit_block_inputs(&f.arm0, visit);
-                visit_block_inputs(&f.both, visit);
-            }
-            _ => (),
-        }
     }
 }
 
@@ -639,17 +387,6 @@ fn repeated_dot_inputs_need_one_comparison_per_level() {
     assert_eq!(proven.len(), usize::from(depth));
 }
 
-fn stmt_def_id(statement: &Statement) -> Option<u32> {
-    match statement {
-        Statement::Texture(op) => match op.as_ref() {
-            TextureOp::Read { id, .. } => Some(*id),
-            _ => None,
-        },
-        Statement::Define { id, .. } => Some(*id),
-        _ => None,
-    }
-}
-
 #[derive(Clone, Copy)]
 struct Uses {
     first: usize,
@@ -774,135 +511,58 @@ fn parse_combine(
     None
 }
 
-/// Build the unified SIMD-convergent `else` arm from two congruent statement lists `(s1, s2)`.
-/// Internal IDs from `s1` are preserved; differing external `Source`s are hoisted into `selects`.
-fn build_either_arm(
-    s1: &[&Statement],
-    s2: &[&Statement],
-    selects: &mut Vec<SelectTemp>,
-) -> Option<Vec<EitherStep>> {
-    if s1.len() != s2.len() || s1.is_empty() {
+// The two-layer path keeps corner one's local IDs. Only external operands
+// that differ between the two corners need a selection before the first read.
+fn select_source(
+    a: &mut Source,
+    b: &Source,
+    ty: Type,
+    locals: &[u32],
+    group: u32,
+    choices: &mut Vec<(Type, Source, Source)>,
+) -> Option<()> {
+    let mut internal = false;
+    let mut differs = false;
+    for (&x, &y) in a.values().iter().zip(b.values()) {
+        if result_id(x).is_some_and(|id| locals.contains(&id)) {
+            internal = true;
+        } else if x != y {
+            differs = true;
+        }
+    }
+    if !differs {
+        return Some(());
+    }
+    if internal {
         return None;
     }
-    let ids1: Vec<u32> = s1.iter().filter_map(|s| stmt_def_id(s)).collect();
-    let ids2: Vec<u32> = s2.iter().filter_map(|s| stmt_def_id(s)).collect();
-    if ids1.len() != s1.len() || ids2.len() != s2.len() {
-        return None;
-    }
-
-    let mut map_source = |a: &Source, b: &Source| -> Option<EitherArg> {
-        if a.size != b.size || a.abs != b.abs || a.negate != b.negate {
-            return None;
-        }
-        if a == b {
-            return Some(EitherArg::Same(a.clone()));
-        }
-        let mut all_internal_or_same = true;
-        let mut all_external = true;
-        for (&la, &lb) in a.values().iter().zip(b.values()) {
-            let is_int_a = matches!(la, Lane::Value { base: Base::Result { id, .. }, .. } if ids1.contains(&id));
-            let is_int_b = matches!(lb, Lane::Value { base: Base::Result { id, .. }, .. } if ids2.contains(&id));
-            if is_int_a || is_int_b {
-                all_external = false;
-                if !(is_int_a && is_int_b) {
-                    return None;
-                }
-            } else if la != lb {
-                all_internal_or_same = false;
-            }
-        }
-        if all_internal_or_same {
-            // Internal IDs match `ids1` directly in the `either` scope!
-            return Some(EitherArg::Same(a.clone()));
-        }
-        if !all_external {
-            return None;
-        }
-        let plain_a = Source {
-            abs: false,
-            negate: false,
-            ..a.clone()
-        };
-        let plain_b = Source {
-            abs: false,
-            negate: false,
-            ..b.clone()
-        };
-        let idx = if let Some(pos) = selects
-            .iter()
-            .position(|s| s.ty == Float && s.a == plain_a && s.b == plain_b)
-        {
-            pos
-        } else {
-            let pos = selects.len();
-            selects.push(SelectTemp {
-                ty: Float,
-                a: plain_a,
-                b: plain_b,
-            });
-            pos
-        };
-        Some(EitherArg::Select {
-            idx,
-            abs: a.abs,
-            negate: a.negate,
-        })
+    // Leave abs and negate on the consumer.
+    let plain = |s: &Source| Source {
+        abs: false,
+        negate: false,
+        ..s.clone()
     };
-
-    let mut steps = Vec::with_capacity(s1.len());
-    let last = s1.len() - 1;
-    for (idx, (&a, &b)) in s1.iter().zip(s2.iter()).enumerate() {
-        if let (Some((id, view, ra, _)), Some((_, vb, rb, _))) = (array_read(a), array_read(b)) {
-            if idx == last || view != vb || ra.slot != rb.slot || ra.offset != rb.offset {
-                return None;
-            }
-            let (Sampling::Level(la), Sampling::Level(lb)) = (&ra.sampling, &rb.sampling) else {
-                return None;
-            };
-            let (Some(lay_a), Some(lay_b)) = (&ra.layer, &rb.layer) else {
-                return None;
-            };
-            steps.push(EitherStep::Sample {
-                id,
-                view,
-                slot: ra.slot,
-                position: map_source(&ra.position, &rb.position)?,
-                layer: map_source(lay_a, lay_b)?,
-                lod: map_source(la, lb)?,
-                offset: ra.offset,
-            });
-        } else if let (Some((id, ty, width, ka)), Some((_, tb, wb, kb))) =
-            (arm_arithmetic(a), arm_arithmetic(b))
-        {
-            let op = Op::from_u32(ka.opcode);
-            if ty != tb
-                || width != wb
-                || ka.opcode != kb.opcode
-                || ka.saturate != kb.saturate
-                || ka.fused_mad != kb.fused_mad
-                || !either_op_supported(op)
-            {
-                return None;
-            }
-            let mut mapped = Vec::with_capacity(ka.args.len());
-            for (xa, xb) in ka.args.iter().zip(&kb.args) {
-                mapped.push(map_source(xa, xb)?);
-            }
-            steps.push(EitherStep::Define {
-                id,
-                ty,
-                width,
-                opcode: ka.opcode,
-                saturate: ka.saturate,
-                fused_mad: ka.fused_mad,
-                args: mapped.into_boxed_slice(),
-                is_result: idx == last,
-            });
-        } else {
-            return None;
-        }
+    let choice = (ty, plain(a), plain(b));
+    let index = choices
+        .iter()
+        .position(|v| v == &choice)
+        .unwrap_or_else(|| {
+            choices.push(choice);
+            choices.len() - 1
+        });
+    let base = Base::ArrayChoice {
+        group,
+        index: index.try_into().ok()?,
+        width: a.size,
+    };
+    for i in 0..a.size {
+        a.lanes[usize::from(i)] = Lane::Value {
+            base,
+            ty,
+            component: (a.size > 1).then_some(i),
+        };
     }
-    Some(steps)
+    Some(())
 }
 
 struct ArrayAnalysis<'a> {
@@ -926,7 +586,7 @@ impl<'a> ArrayAnalysis<'a> {
         let mut deriv_prefix = vec![0usize; stmts.len() + 1];
         for (i, stmt) in stmts.iter().enumerate() {
             deriv_prefix[i + 1] = deriv_prefix[i] + usize::from(is_derivative(stmt));
-            visit_stmt_inputs(stmt, &mut |lanes| {
+            stmt.visit_all_inputs(&mut |lanes| {
                 for lane in lanes {
                     if let Some(id) = result_id(*lane) {
                         let usage = &mut uses[id as usize];
@@ -1063,7 +723,7 @@ impl<'a> ArrayAnalysis<'a> {
         first < self.stmts.len() && self.deriv_prefix[first] > self.deriv_prefix[end + 1]
     }
 
-    fn pair(&self, near: &[Arm], far: &[Arm]) -> Option<(Fold3Way, usize)> {
+    fn pair(&self, near: &[Arm], far: &[Arm]) -> Option<(Block, usize)> {
         let near: &[Arm; 3] = near.try_into().ok()?;
         let far: &[Arm; 3] = far.try_into().ok()?;
         if near[0].view.is_none()
@@ -1117,7 +777,7 @@ impl<'a> ArrayAnalysis<'a> {
         Some((self.build_three_way(near.map(|a| a.layer), &rows)?, end))
     }
 
-    fn single(&self, arms: &[Arm], first_use: usize) -> Option<Fold3Way> {
+    fn single(&self, arms: &[Arm], first_use: usize) -> Option<Block> {
         let arms: &[Arm; 3] = arms.try_into().ok()?;
         // Do not test a layer before the arm that computes it.
         if first_use <= arms[2].blend.end || !self.congruent(&arms[1], &arms[2]) {
@@ -1128,19 +788,62 @@ impl<'a> ArrayAnalysis<'a> {
 
     // Each row has three corresponding layers. A fused group has near, far
     // and combine rows, a standalone group has only its blends.
-    fn build_three_way(&self, layers: [Lane; 3], rows: &[[Chain; 3]]) -> Option<Fold3Way> {
+    fn build_three_way(&self, layers: [Lane; 3], rows: &[[Chain; 3]]) -> Option<Block> {
         let (results, inputs) = rows.split_last()?;
-        let corner = |k: usize| {
-            rows.iter()
-                .flat_map(|row| row[k].body(self.stmts))
-                .collect::<Vec<_>>()
-        };
-        let mut selects = Vec::new();
-        let either = build_either_arm(&corner(1), &corner(2), &mut selects)?;
-        let mut arm0 = Block::default();
-        for row in rows {
-            arm0.0.extend_from_slice(row[0].body(self.stmts));
+        let mut choices = Vec::new();
+        let mut locals = Vec::new();
+        let mut out = Block::default();
+        let mut either = Block::default();
+        for [first, left, right] in rows {
+            out.0.extend_from_slice(first.body(self.stmts));
+            for (a, b) in left.body(self.stmts).iter().zip(right.body(self.stmts)) {
+                let mut stmt = a.clone();
+                let mut select = |x: &mut Source, y: &Source, ty| {
+                    select_source(x, y, ty, &locals, results[1].id, &mut choices)
+                };
+                let id = match &mut stmt {
+                    Statement::Texture(op) => {
+                        let TextureOp::Read {
+                            id,
+                            fetch: Fetch::Sample(sample),
+                            ..
+                        } = op.as_mut()
+                        else {
+                            return None;
+                        };
+                        let (_, _, other, _) = array_read(b)?;
+                        let (Sampling::Level(lod), Sampling::Level(other_lod)) =
+                            (&mut sample.sampling, &other.sampling)
+                        else {
+                            return None;
+                        };
+                        select(&mut sample.position, &other.position, Float)?;
+                        select(sample.layer.as_mut()?, other.layer.as_ref()?, Float)?;
+                        select(lod, other_lod, Float)?;
+                        *id
+                    }
+                    Statement::Define {
+                        id,
+                        rhs: Expression::Arithmetic { key, .. },
+                        ..
+                    } => {
+                        let (_, _, _, other) = arm_arithmetic(b)?;
+                        // DXBC operands may be consumed as integers. Select raw bits
+                        // and let the normal ALU renderer apply the typed conversion.
+                        for (x, y) in Rc::make_mut(key).args.iter_mut().zip(&other.args) {
+                            select(x, y, Uint)?;
+                        }
+                        *id
+                    }
+                    _ => return None,
+                };
+                locals.push(id);
+                either.0.push(stmt);
+            }
         }
+        let Statement::Define { rhs: result, .. } = either.0.pop()? else {
+            return None;
+        };
 
         // Keep all distinct-layer reads grouped by mip for latency overlap.
         let mut both = Block::default();
@@ -1150,17 +853,19 @@ impl<'a> ArrayAnalysis<'a> {
             }
         }
         for chain in &results[1..] {
+            out.flow(chain.init(results[0].id));
             chain.assign(self.stmts, &mut both);
         }
-        Some(Fold3Way {
-            id: results[1].id,
+        out.flow(Flow::Fold3Way(Box::new(Fold3Way {
             layers,
-            results: results.map(|c| (c.id, Float, c.width)),
-            arm0,
+            outputs: [results[1].id, results[2].id],
+            width: results[1].width,
             both,
-            selects,
             either,
-        })
+            choices,
+            result,
+        })));
+        Some(out)
     }
 
     fn emit_serial(&self, arms: &[Arm], out: &mut Block) {
@@ -1218,7 +923,7 @@ impl<'a> ArrayAnalysis<'a> {
                 out.0.extend_from_slice(&self.stmts[cursor..start]);
                 out.0
                     .extend_from_slice(&self.stmts[end + 1..far[0].blend.start]);
-                out.flow(Flow::Fold3Way(Box::new(fold)));
+                out.0.extend(fold.0);
                 cursor = last + 1;
                 groups.next();
             } else {
@@ -1231,7 +936,7 @@ impl<'a> ArrayAnalysis<'a> {
                 }
                 out.0.extend_from_slice(&self.stmts[cursor..start]);
                 if let Some(fold) = self.single(&arms, first) {
-                    out.flow(Flow::Fold3Way(Box::new(fold)));
+                    out.0.extend(fold.0);
                 } else {
                     self.emit_serial(&arms, &mut out);
                 }
