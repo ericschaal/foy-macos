@@ -695,7 +695,21 @@ fn congruent_array_arms_fold_blended_results_and_respect_derivatives() -> Result
 // Two consecutive 3-arm texture-array groups separated by a derivative LOD block
 // and combined pairwise per corner. Same-texture independent pairs fuse into one
 // macro 3-way region with the derivative block hoisted above the branch.
-fn paired_array_arms(second_tex: u32, gap_depends_on_a: bool, escape_a: bool) -> Result<String> {
+#[derive(Clone, Copy)]
+enum PairCase {
+    Shared,
+    OtherTexture,
+    DependentGap,
+    EscapingNear,
+    LayerWeights([usize; 3]),
+}
+
+fn paired_array_arms(case: PairCase) -> Result<String> {
+    let second_tex = if matches!(case, PairCase::OtherTexture) {
+        2
+    } else {
+        0
+    };
     #[rustfmt::skip]
     let mut ops = vec![
         0x04000059, 0x208e46, 0, 1, // dcl_constantbuffer cb0[1]
@@ -744,7 +758,7 @@ fn paired_array_arms(second_tex: u32, gap_depends_on_a: bool, escape_a: bool) ->
     ops.extend([
         0x0500000b, 0x100012, 8, 0x10000a, 0, // deriv_rtx r8.x, r0.x
     ]);
-    if gap_depends_on_a {
+    if matches!(case, PairCase::DependentGap) {
         #[rustfmt::skip]
         ops.extend([
             0x07000000, 0x100012, 8, 0x10000a, 8, 0x10000a, 5, // add r8.x, r8.x, r5.x
@@ -764,11 +778,15 @@ fn paired_array_arms(second_tex: u32, gap_depends_on_a: bool, escape_a: bool) ->
             0x09000032, 0x1000f2, out_reg, 0x4001, 1f32.to_bits(), 0x100e46, 12, 0x100e46, out_reg,
         ]);
     }
-    // Pairwise combines: r12/r13/r14 = 0.25 * B + A.
+    // r12/r13/r14 = weight * B + A.
     for k in 0..3u32 {
+        let (src, index) = match case {
+            PairCase::LayerWeights(weights) => (layer_swizzles[weights[k as usize]], 1),
+            _ => (0x4001, 0.25f32.to_bits()),
+        };
         #[rustfmt::skip]
         ops.extend([
-            0x09000032, 0x1000f2, 12 + k, 0x4001, 0.25f32.to_bits(), 0x100e46, 9 + k, 0x100e46, 5 + k,
+            0x09000032, 0x1000f2, 12 + k, src, index, 0x100e46, 9 + k, 0x100e46, 5 + k,
         ]);
     }
     // Final blend r12 + 2*r13 + 4*r14 (+ r5 if escape_a) -> o0.
@@ -777,7 +795,7 @@ fn paired_array_arms(second_tex: u32, gap_depends_on_a: bool, escape_a: bool) ->
         0x09000032, 0x1000f2, 12, 0x4001, 2f32.to_bits(), 0x100e46, 13, 0x100e46, 12,
         0x09000032, 0x1000f2, 12, 0x4001, 4f32.to_bits(), 0x100e46, 14, 0x100e46, 12,
     ]);
-    if escape_a {
+    if matches!(case, PairCase::EscapingNear) {
         #[rustfmt::skip]
         ops.extend([
             0x07000000, 0x1020f2, 0, 0x100e46, 12, 0x100e46, 5,
@@ -794,8 +812,25 @@ fn paired_array_arms(second_tex: u32, gap_depends_on_a: bool, escape_a: bool) ->
 }
 
 #[test]
+fn paired_array_weights_must_match_for_every_equal_layer_pair() -> Result<()> {
+    for n in 0..27 {
+        let weights = [n / 9, n / 3 % 3, n % 3];
+        let msl = paired_array_arms(PairCase::LayerWeights(weights))?;
+        // A shared weight or each corner's own layer works for all three equalities.
+        let safe = weights == [weights[0]; 3] || weights == [0, 1, 2];
+        let shared = msl.split("} else {").nth(1).context("folded far group")?;
+        assert_eq!(
+            shared.matches("t0.sample(").count(),
+            if safe { 6 } else { 3 },
+            "{weights:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn paired_array_arms_fuse_same_texture_pairs_and_hoist_independent_derivatives() -> Result<()> {
-    let fused = paired_array_arms(0, false, false)?;
+    let fused = paired_array_arms(PairCase::Shared)?;
     assert_eq!(blend_layer_checks(&fused), 3);
     assert_eq!(fused.matches(" & d02_").count(), 1);
     let dfdx_pos = fused.find("dfdx(").context("hoisted dfdx")?;
@@ -807,7 +842,7 @@ fn paired_array_arms_fuse_same_texture_pairs_and_hoist_independent_derivatives()
 
     // Near misses must not fuse Group A with Group B:
     // 1. Different texture views (t0 vs t2) stay unfused; only Group B folds.
-    let diff_tex = paired_array_arms(2, false, false)?;
+    let diff_tex = paired_array_arms(PairCase::OtherTexture)?;
     assert_eq!(blend_layer_checks(&diff_tex), 3);
     let diff_else = diff_tex
         .split("} else {")
@@ -817,7 +852,7 @@ fn paired_array_arms_fuse_same_texture_pairs_and_hoist_independent_derivatives()
     assert_eq!(diff_else.matches("t2.sample(").count(), 3);
 
     // 2. A gap depending on Group A's output cannot be hoisted above the pair.
-    let dep_gap = paired_array_arms(0, true, false)?;
+    let dep_gap = paired_array_arms(PairCase::DependentGap)?;
     let dep_else = dep_gap
         .split("} else {")
         .nth(1)
@@ -825,7 +860,7 @@ fn paired_array_arms_fuse_same_texture_pairs_and_hoist_independent_derivatives()
     assert_eq!(dep_else.matches("t0.sample(").count(), 3);
 
     // 3. A Group A output escaping past the pairwise combine cannot fuse.
-    let escaped = paired_array_arms(0, false, true)?;
+    let escaped = paired_array_arms(PairCase::EscapingNear)?;
     let esc_else = escaped
         .split("} else {")
         .nth(1)
@@ -835,7 +870,7 @@ fn paired_array_arms_fuse_same_texture_pairs_and_hoist_independent_derivatives()
 }
 
 fn paired_array_arms_readback(vertex: &str) -> Result<()> {
-    let fragment = paired_array_arms(0, false, false)?;
+    let fragment = paired_array_arms(PairCase::Shared)?;
     let scales = [1.0f32, 0.5, 0.25, 1.0];
     let lut: Vec<_> = scales
         .iter()

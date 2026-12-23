@@ -1381,19 +1381,17 @@ impl Block {
                             gb[2].res_id,
                             &last_use,
                             Some(clen),
-                        ) && combines_congruent(
-                            &self.0,
-                            (&c0, &ga[0], &gb[0]),
-                            (&c1, &ga[1], &gb[1]),
-                            defs,
-                            &reads,
-                        ) && combines_congruent(
-                            &self.0,
-                            (&c1, &ga[1], &gb[1]),
-                            (&c2, &ga[2], &gb[2]),
-                            defs,
-                            &reads,
                         ) {
+                            // Each proof assumes a different pair of equal layers.
+                            let corner = [
+                                (&c0, &ga[0], &gb[0]),
+                                (&c1, &ga[1], &gb[1]),
+                                (&c2, &ga[2], &gb[2]),
+                            ];
+                            let interchangeable =
+                                [(0, 1), (0, 2), (1, 2)].into_iter().all(|(i, j)| {
+                                    combines_congruent(&self.0, corner[i], corner[j], defs, &reads)
+                                });
                             let earliest = [c0.res_id, c1.res_id, c2.res_id]
                                 .into_iter()
                                 .map(|id| first_use[id as usize])
@@ -1401,7 +1399,7 @@ impl Block {
                                 .unwrap_or(self.0.len());
                             let crosses_deriv = earliest < self.0.len()
                                 && deriv_prefix[earliest] > deriv_prefix[c2.end + 1];
-                            if !crosses_deriv {
+                            if interchangeable && !crosses_deriv {
                                 plans.push(FoldPlan::Paired {
                                     start: ga[0].start,
                                     end: c2.end,
