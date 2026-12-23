@@ -95,6 +95,7 @@ fn deferred_shading_preserves_hit_inputs_and_rejects_dependent_reads() -> Result
             Case::BlendCoordinate | Case::Dependent | Case::SharedPosition
         );
         assert_eq!(code.contains("hasEarly"), defer, "{case:?}");
+        assert_eq!(code.contains("simd_any(hit"), defer, "{case:?}");
         if matches!(case, Case::SharedPredicate) {
             let (before, _) = code.split_once("bool active").context("missing march")?;
             assert!(before.contains("in.v0.x + in.v0.y"));

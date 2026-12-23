@@ -150,17 +150,20 @@ impl March {
         let (a, h) = (self.active, self.hit);
         let pad = " ".repeat(indent);
 
-        // A coherent quad reaches shading without carrying any previous colors.
+        // Search together until the first hit. Quads with no hit yet must
+        // also enter the next phase and finish their own active rays.
         self.advance(out, indent)?;
-        writeln!(out, "{pad}if (!quad_any(hit{h}) & quad_any(active{a})) {{")?;
+        writeln!(out, "{pad}bool groupHit = simd_any(hit{h});")?;
+        writeln!(out, "{pad}if (!groupHit & simd_any(active{a})) {{")?;
         writeln!(out, "{pad}    while (true) {{")?;
         self.advance(out, indent + 8)?;
+        writeln!(out, "{pad}        groupHit = simd_any(hit{h});")?;
         writeln!(
             out,
-            "{pad}        if (quad_any(hit{h}) | !quad_any(active{a})) break;"
+            "{pad}        if (groupHit | !simd_any(active{a})) break;"
         )?;
         writeln!(out, "{pad}    }}\n{pad}}}")?;
-        writeln!(out, "{pad}if (quad_any(hit{h})) {{")?;
+        writeln!(out, "{pad}if (groupHit) {{")?;
         writeln!(out, "{pad}    bool everHit = hit{h};")?;
         for &(id, ty) in &plan.samples {
             let v = ty.vector(4);
