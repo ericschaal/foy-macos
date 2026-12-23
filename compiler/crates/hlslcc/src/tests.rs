@@ -1306,6 +1306,44 @@ fn dynamic_load_checks_the_last_swizzled_field_in_both_buffer_layouts() -> Resul
 }
 
 #[test]
+fn unity_graphics_reserves_sparse_writable_textures_before_reads() -> Result<()> {
+    #[rustfmt::skip]
+    let resources = [
+        0x04001858, 0x107001, 0, 0x5555, // t0
+        0x04001858, 0x107001, 2, 0x5555, // t2
+        0x0400189c, 0x11e001, 0, 0x5555, // u0
+        0x0400189c, 0x11e001, 3, 0x5555, // u3
+    ];
+    let fragment = graphics_shader(0x50, &[], &[], &resources);
+    let shader =
+        translate_unity_graphics(&fragment, UnityLayout::default())?.context("missing fragment")?;
+    for (name, slot) in [("t0", 1), ("t2", 2), ("u0", 0), ("u3", 3)] {
+        assert_eq!(shader.bindings[name], slot);
+        assert!(shader.msl.contains(&format!(" {name} [[texture({slot})]]")));
+    }
+    let sparse = graphics_shader(0x50, &[], &[], &resources[12..]);
+    let pinned = translate_unity_graphics(&sparse, UnityLayout::default())?
+        .context("missing sparse fragment")?;
+    assert_eq!(pinned.bindings["u3"], 3);
+    assert_eq!(translate(&sparse)?.bindings["u3"], 0);
+    Ok(())
+}
+
+#[test]
+fn unity_compute_keeps_declared_counters_without_an_allocation() -> Result<()> {
+    let emit = |token| {
+        let bytes = shader(&[DECL, &[token, 0x11e000, 2, 16]].concat());
+        translate_unity_compute(&bytes, BTreeMap::new())?.context("missing structured UAV")
+    };
+    let shader = emit(0x0480009e)?;
+    assert_eq!(shader.bindings["u2"], 2);
+    assert_eq!(shader.bindings.get("u2_counter"), Some(&0));
+    assert!(shader.msl.contains("atomic_uint* u2_counter [[buffer(0)]]"));
+    assert!(!emit(0x0400009e)?.bindings.contains_key("u2_counter"));
+    Ok(())
+}
+
+#[test]
 fn unity_structured_buffers_reserve_uavs_before_allocating_other_arguments() -> Result<()> {
     #[rustfmt::skip]
     let resources = [

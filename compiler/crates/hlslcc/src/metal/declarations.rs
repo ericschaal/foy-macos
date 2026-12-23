@@ -248,6 +248,13 @@ impl Emitter {
                     _ => 0,
                 };
                 let key = self.declared_view(inst.opcode, operands)?;
+                // A compute kernel's reflection includes declared counters even
+                // when this variant has no surviving append/consume instruction.
+                if self.stage == Stage::Compute
+                    && matches!(inst.kind, Kind::DclUavStructured { flags: 0x80, .. })
+                {
+                    self.counters.insert(key);
+                }
                 let storage = if self.interface.unity.is_some() {
                     // D3D11 limits buffers to 2^27 elements and a 32-bit ByteWidth.
                     // Reject impossible indices before computing a flat word address.

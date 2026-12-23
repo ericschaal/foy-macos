@@ -101,18 +101,25 @@ impl Emitter {
             // Unity's native compute adapter assigns writable textures first.
             textures.sort_by_key(|(key, _)| key.read_only());
         }
-        for (slot, (name, tex)) in textures.into_iter().enumerate() {
+        // Graphics binds uN directly, independently in the texture and buffer tables.
+        let fixed_uavs = unity.is_some() && self.stage == Stage::Fragment;
+        let mut available =
+            (0..128).filter(|n| !fixed_uavs || !self.textures.contains_key(&View::Uav(*n)));
+        for (name, tex) in textures {
+            let slot = match *name {
+                View::Uav(reg) if fixed_uavs => reg,
+                _ => available.next().context("texture limit exceeded")?,
+            };
             let (kind, access) = tex.declaration(!name.read_only())?;
-            ensure!(slot < 128, "texture limit exceeded");
             if self.atomic_views.contains(name) {
                 let format = match tex.ty {
                     Uint => "r32Uint",
                     Type::Int => "r32Sint",
                     Float => bail!("floating-point texture atomic"),
                 };
-                atomic_textures.insert(slot as u32, format);
+                atomic_textures.insert(slot, format);
             }
-            bindings.insert(name.to_string(), slot as u32);
+            bindings.insert(name.to_string(), slot);
             params.push(format!(
                 "{kind}<{}, access::{access}> {name} [[texture({slot})]]",
                 tex.ty.vector(1)
