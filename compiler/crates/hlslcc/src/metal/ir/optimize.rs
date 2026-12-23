@@ -7,7 +7,7 @@ impl Block {
     #[cfg(test)]
     pub(in crate::metal) fn check_final_liveness(&self, defs: &Definitions) -> Result<()> {
         let mut cleaned = self.clone();
-        cleaned.eliminate_dead(&mut Live::new(defs.0.len()));
+        cleaned.eliminate_dead(&mut Live::new(defs));
         let mut before = String::new();
         let mut after = String::new();
         self.render(&mut before)?;
@@ -31,14 +31,14 @@ impl Block {
             Stage::Fragment => self.refine_division(None),
             Stage::Vertex => (),
         }
-        self.eliminate_dead(&mut Live::new(defs.0.len()));
-        if stage == Stage::Vertex && normals != 0 && self.uses(Op::Rsq) {
-            self.guard_normals(normals, rows, &mut Live::new(defs.0.len()));
-        }
-        if stage == Stage::Fragment && (self.uses(Op::Movc) || self.uses(Op::Mad)) {
-            self.sink_branches(defs, &mut Live::new(defs.0.len()));
+        self.eliminate_dead(&mut Live::new(defs));
+        if stage == Stage::Vertex && normals != 0 && self.uses_any(&[Op::Rsq]) {
+            self.guard_normals(normals, rows, &mut Live::new(defs));
         }
         if stage == Stage::Fragment {
+            if self.uses_any(&[Op::Movc, Op::Mad]) {
+                self.sink_branches(defs, &mut Live::new(defs));
+            }
             self.schedule_march();
             let folded = self.fold_array_arms(defs);
             self.reuse_array_samples(folded);

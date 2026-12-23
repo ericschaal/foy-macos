@@ -459,7 +459,7 @@ impl Emitter {
         if let Some(u) = unity {
             u.inline_samplers(&self.samplers, &mut msl)?;
         }
-        if self.body.uses(Op::Msad) {
+        if self.body.uses_any(&[Op::Msad]) {
             msl.push_str(
                 "template<typename T>
 inline T maskedSad(T ref, T src, T acc) {

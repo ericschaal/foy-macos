@@ -305,10 +305,11 @@ impl Block {
         )
     }
 
-    pub(super) fn uses(&self, opcode: Op) -> bool {
-        self.any(
-            &|s| matches!(s.expression(), Some(Expression::Arithmetic {key, ..}) if key.opcode == opcode),
-        )
+    pub(super) fn uses_any(&self, opcodes: &[Op]) -> bool {
+        self.any(&|s| match s.expression() {
+            Some(Expression::Arithmetic { key, .. }) => opcodes.contains(&key.opcode),
+            _ => false,
+        })
     }
 
     pub(super) fn uses_ratio(&self) -> bool {
@@ -366,9 +367,9 @@ struct Live {
 }
 
 impl Live {
-    pub(super) fn new(count: usize) -> Self {
+    fn new(defs: &Definitions) -> Self {
         Self {
-            values: vec![false; count],
+            values: vec![false; defs.0.len()],
             ..Default::default()
         }
     }
