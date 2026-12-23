@@ -8,7 +8,9 @@
 use super::*;
 use texture::{Fetch, Sample, Sampling, Texel, TextureOp};
 
-const MAX_GROUPS: usize = 3;
+const MAX_GROUPS: usize = 4;
+// A fourth three-way expansion changes the island terrain's fast-math rounding.
+const MAX_THREE_WAY_GROUPS: usize = 3;
 const MAX_CONGRUENCE_DEPTH: u8 = 8;
 
 #[derive(Clone)]
@@ -304,23 +306,6 @@ struct Combine {
     res_id: u32,
     ty: Type,
     width: usize,
-}
-
-enum FoldPlan {
-    Single {
-        start: usize,
-        end: usize,
-        arms: Vec<Arm>,
-    },
-    Paired {
-        start: usize,
-        end: usize,
-        gap_start: usize,
-        gap_end: usize,
-        ga: Vec<Arm>,
-        gb: Vec<Arm>,
-        combines: [Combine; 3],
-    },
 }
 
 fn array_read(statement: &Statement) -> Option<(u32, View, &Sample, Lane)> {
@@ -1199,7 +1184,7 @@ fn build_paired_3way(
     arm0.0
         .extend_from_slice(&stmts[combines[0].start..=combines[0].end]);
 
-    // Group near1+near2 (same mip!) then far1+far2 (same mip!) in the 3-distinct path!
+    // Group reads by mip level on the all-distinct path.
     let mut both = Block::default();
     both.0.extend_from_slice(&stmts[ga[1].start..=ga[1].end]);
     both.0.extend_from_slice(&stmts[ga[2].start..=ga[2].end]);
@@ -1223,19 +1208,16 @@ fn build_paired_3way(
     })
 }
 
-impl Block {
-    pub(super) fn fold_array_arms(&mut self, defs: &Definitions) -> bool {
-        // Require at least two 3-read arms before allocating liveness tables.
-        if self
-            .0
-            .iter()
-            .filter(|s| array_read(s).is_some())
-            .take(6)
-            .count()
-            < 6
-        {
-            return false;
-        }
+struct ArrayAnalysis<'a> {
+    stmts: &'a [Statement],
+    defs: &'a Definitions,
+    uses: Vec<Uses>,
+    deriv_prefix: Vec<usize>,
+    reads: HashMap<u32, (View, &'a Sample)>,
+}
+
+impl<'a> ArrayAnalysis<'a> {
+    fn new(stmts: &'a [Statement], defs: &'a Definitions) -> Self {
         let n_defs = defs.0.len();
         let mut uses = vec![
             Uses {
@@ -1244,8 +1226,8 @@ impl Block {
             };
             n_defs
         ];
-        let mut deriv_prefix = vec![0usize; self.0.len() + 1];
-        for (i, stmt) in self.0.iter().enumerate() {
+        let mut deriv_prefix = vec![0usize; stmts.len() + 1];
+        for (i, stmt) in stmts.iter().enumerate() {
             deriv_prefix[i + 1] = deriv_prefix[i] + usize::from(is_derivative(stmt));
             visit_stmt_inputs(stmt, &mut |lanes| {
                 for lane in lanes {
@@ -1261,227 +1243,220 @@ impl Block {
                 }
             });
         }
-        let reads: HashMap<u32, (View, &Sample)> = self
-            .0
+        let reads: HashMap<u32, (View, &Sample)> = stmts
             .iter()
             .filter_map(explicit_read)
             .map(|(id, view, sample)| (id, (view, sample)))
             .collect();
 
-        // Phase 1: collect all candidate congruent arm groups in program order.
-        let mut raw_groups: Vec<Vec<Arm>> = Vec::new();
+        Self {
+            stmts,
+            defs,
+            uses,
+            deriv_prefix,
+            reads,
+        }
+    }
+
+    fn congruent(&self, a: &Arm, b: &Arm) -> bool {
+        arms_congruent(self.stmts, a, b, self.defs, &self.reads)
+    }
+
+    fn groups(&self) -> impl Iterator<Item = Vec<Arm>> + '_ {
         let mut i = 0;
-        while i < self.0.len() {
-            let Some(first) = parse_arm(&self.0, i, &uses, None) else {
+        std::iter::from_fn(move || {
+            while i < self.stmts.len() {
+                let start = i;
                 i += 1;
-                continue;
-            };
-            if first.reads < 3 {
-                i += 1;
-                continue;
-            }
-            let len = first.end - first.start + 1;
-            let mut arms = vec![first];
-            let mut next = i + len;
-            while next < self.0.len() {
-                let Some(arm) = parse_arm(&self.0, next, &uses, Some(len)) else {
-                    break;
+                let Some(first) = parse_arm(self.stmts, start, &self.uses, None) else {
+                    continue;
                 };
-                if arms.iter().any(|prev| prev.layer == arm.layer)
-                    || !arms_congruent(&self.0, &arms[0], &arm, defs, &reads)
-                {
-                    break;
+                if first.reads < 3 {
+                    continue;
                 }
-                next = arm.end + 1;
-                arms.push(arm);
-            }
-            if arms.len() >= 2 {
-                raw_groups.push(arms);
-                i = next;
-            } else {
-                i += 1;
-            }
-        }
-        if raw_groups.is_empty() {
-            return false;
-        }
-
-        // Phase 2: fuse consecutive same-texture 3-arm groups whose outputs combine
-        // pairwise (hoisting any independent LOD/derivative gap above the pair), or
-        // accept standalone groups that do not cross a derivative before first use.
-        let mut plans: Vec<FoldPlan> = Vec::new();
-        let mut g = 0usize;
-        while g < raw_groups.len() && plans.len() < MAX_GROUPS {
-            let ga = &raw_groups[g];
-            let mut fused = false;
-            if g + 1 < raw_groups.len() && ga.len() == 3 {
-                let gb = &raw_groups[g + 1];
-                if gb.len() == 3
-                    && ga[0].view.is_some()
-                    && ga[0].view == gb[0].view
-                    && [ga[0].layer, ga[1].layer, ga[2].layer]
-                        == [gb[0].layer, gb[1].layer, gb[2].layer]
-                    && arms_congruent(&self.0, &ga[1], &ga[2], defs, &reads)
-                    && arms_congruent(&self.0, &gb[1], &gb[2], defs, &reads)
-                    && self.0[ga[2].end + 1..gb[0].start]
-                        .iter()
-                        .all(is_hoistable_gap_stmt)
-                {
-                    let c_start = gb[2].end + 1;
-                    if let Some(c0) =
-                        parse_combine(&self.0, c_start, ga[0].res_id, gb[0].res_id, &uses, None)
+                let len = first.end - first.start + 1;
+                let mut arms = vec![first];
+                let mut next = start + len;
+                while next < self.stmts.len() {
+                    let Some(arm) = parse_arm(self.stmts, next, &self.uses, Some(len)) else {
+                        break;
+                    };
+                    if arms.iter().any(|a| a.layer == arm.layer) || !self.congruent(&arms[0], &arm)
                     {
-                        let clen = c0.end - c0.start + 1;
-                        if let Some(c1) = parse_combine(
-                            &self.0,
-                            c0.end + 1,
-                            ga[1].res_id,
-                            gb[1].res_id,
-                            &uses,
-                            Some(clen),
-                        ) && let Some(c2) = parse_combine(
-                            &self.0,
-                            c1.end + 1,
-                            ga[2].res_id,
-                            gb[2].res_id,
-                            &uses,
-                            Some(clen),
-                        ) {
-                            // Each proof assumes a different pair of equal layers.
-                            let corner = [
-                                (&c0, &ga[0], &gb[0]),
-                                (&c1, &ga[1], &gb[1]),
-                                (&c2, &ga[2], &gb[2]),
-                            ];
-                            let interchangeable =
-                                [(0, 1), (0, 2), (1, 2)].into_iter().all(|(i, j)| {
-                                    combines_congruent(&self.0, corner[i], corner[j], defs, &reads)
-                                });
-                            let earliest = [c0.res_id, c1.res_id, c2.res_id]
-                                .into_iter()
-                                .map(|id| uses[id as usize].first)
-                                .min()
-                                .unwrap_or(self.0.len());
-                            let crosses_deriv = earliest < self.0.len()
-                                && deriv_prefix[earliest] > deriv_prefix[c2.end + 1];
-                            if interchangeable && earliest > c2.end && !crosses_deriv {
-                                plans.push(FoldPlan::Paired {
-                                    start: ga[0].start,
-                                    end: c2.end,
-                                    gap_start: ga[2].end + 1,
-                                    gap_end: gb[0].start,
-                                    ga: ga.clone(),
-                                    gb: gb.clone(),
-                                    combines: [c0, c1, c2],
-                                });
-                                g += 2;
-                                fused = true;
-                            }
-                        }
+                        break;
                     }
+                    next = arm.end + 1;
+                    arms.push(arm);
+                }
+                if arms.len() >= 2 {
+                    i = next;
+                    return Some(arms);
                 }
             }
-            if !fused {
-                let group_end = ga[ga.len() - 1].end;
-                let earliest_use = ga
-                    .iter()
-                    .map(|a| uses[a.res_id as usize].first)
-                    .min()
-                    .unwrap_or(self.0.len());
-                let crosses_derivative = earliest_use < self.0.len()
-                    && deriv_prefix[earliest_use] > deriv_prefix[group_end + 1];
-                if !crosses_derivative {
-                    plans.push(FoldPlan::Single {
-                        start: ga[0].start,
-                        end: group_end,
-                        arms: ga.clone(),
-                    });
-                }
-                g += 1;
-            }
-        }
-        if plans.is_empty() {
-            return false;
-        }
+            None
+        })
+    }
 
-        let mut out = Block::default();
-        out.reserve(self.0.len());
-        let mut cursor = 0;
-        let mut folded_any = false;
-        for plan in &plans {
-            match plan {
-                FoldPlan::Paired {
-                    start,
-                    end,
-                    gap_start,
-                    gap_end,
-                    ga,
-                    gb,
-                    combines,
-                } => {
-                    if let Some(fold) = build_paired_3way(&self.0, ga, gb, combines) {
-                        out.0.extend_from_slice(&self.0[cursor..*start]);
-                        // Hoist the independent gap (e.g. far-LOD derivatives) before the fused pair.
-                        out.0.extend_from_slice(&self.0[*gap_start..*gap_end]);
-                        out.flow(Flow::Fold3Way(Box::new(fold)));
-                        cursor = end + 1;
-                        folded_any = true;
-                    }
-                }
-                FoldPlan::Single { start, end, arms } => {
-                    out.0.extend_from_slice(&self.0[cursor..*start]);
-                    if let Some(fold) = build_single_3way(&self.0, arms, &uses, defs, &reads) {
-                        out.flow(Flow::Fold3Way(Box::new(fold)));
-                    } else {
-                        out.0
-                            .extend_from_slice(&self.0[arms[0].start..=arms[0].end]);
-                        let a0 = &arms[0];
-                        for (k, arm) in arms.iter().enumerate().skip(1) {
-                            out.flow(Flow::InitResult {
-                                id: arm.res_id,
-                                ty: arm.ty,
-                                width: arm.width,
-                                from: a0.res_id,
-                            });
-                            let body = arm_body(&self.0, arm);
-                            let prev = &arms[k - 1];
-                            let branch_body = if k >= 2
-                                && arms_congruent(&self.0, prev, arm, defs, &reads)
-                            {
-                                let mut hit = Block::default();
-                                hit.flow(Flow::CopyResult {
-                                    id: arm.res_id,
-                                    ty: arm.ty,
-                                    width: arm.width,
-                                    from: prev.res_id,
-                                });
-                                let mut nested = Block::default();
-                                nested.flow(Flow::If(
-                                    Predicate::CompareBits(Box::new((prev.layer, arm.layer, true))),
-                                    hit,
-                                    Some(body),
-                                ));
-                                nested
-                            } else {
-                                body
-                            };
-                            out.flow(Flow::If(
-                                Predicate::CompareBits(Box::new((a0.layer, arm.layer, false))),
-                                branch_body,
-                                None,
-                            ));
-                        }
-                    }
-                    cursor = end + 1;
-                    folded_any = true;
-                }
+    fn crosses_derivative(&self, end: usize, first: usize) -> bool {
+        first < self.stmts.len() && self.deriv_prefix[first] > self.deriv_prefix[end + 1]
+    }
+
+    fn pair(&self, near: &[Arm], far: &[Arm]) -> Option<(Fold3Way, usize)> {
+        let near: &[Arm; 3] = near.try_into().ok()?;
+        let far: &[Arm; 3] = far.try_into().ok()?;
+        if near[0].view.is_none()
+            || near[0].view != far[0].view
+            || !near.iter().zip(far).all(|(a, b)| a.layer == b.layer)
+            || !self.congruent(&near[1], &near[2])
+            || !self.congruent(&far[1], &far[2])
+            || !self.stmts[near[2].end + 1..far[0].start]
+                .iter()
+                .all(is_hoistable_gap_stmt)
+        {
+            return None;
+        }
+        let combine = |i: usize, start, len| {
+            parse_combine(
+                self.stmts,
+                start,
+                near[i].res_id,
+                far[i].res_id,
+                &self.uses,
+                len,
+            )
+        };
+        let c0 = combine(0, far[2].end + 1, None)?;
+        let len = Some(c0.end - c0.start + 1);
+        let c1 = combine(1, c0.end + 1, len)?;
+        let c2 = combine(2, c1.end + 1, len)?;
+        let end = c2.end;
+        let combines = [c0, c1, c2];
+        let first = combines
+            .iter()
+            .map(|c| self.uses[c.res_id as usize].first)
+            .min()?;
+        if first <= end || self.crosses_derivative(end, first) {
+            return None;
+        }
+        // Each proof assumes a different pair of equal layers.
+        let corner = |i: usize| (&combines[i], &near[i], &far[i]);
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            if !combines_congruent(self.stmts, corner(i), corner(j), self.defs, &self.reads) {
+                return None;
             }
         }
-        if !folded_any {
+        let fold = build_paired_3way(self.stmts, near, far, &combines)?;
+        Some((fold, end))
+    }
+
+    fn emit_serial(&self, arms: &[Arm], out: &mut Block) {
+        out.0
+            .extend_from_slice(&self.stmts[arms[0].start..=arms[0].end]);
+        let a0 = &arms[0];
+        for (k, arm) in arms.iter().enumerate().skip(1) {
+            out.flow(Flow::InitResult {
+                id: arm.res_id,
+                ty: arm.ty,
+                width: arm.width,
+                from: a0.res_id,
+            });
+            let body = arm_body(self.stmts, arm);
+            let prev = &arms[k - 1];
+            let branch_body = if k >= 2 && self.congruent(prev, arm) {
+                let mut hit = Block::default();
+                hit.flow(Flow::CopyResult {
+                    id: arm.res_id,
+                    ty: arm.ty,
+                    width: arm.width,
+                    from: prev.res_id,
+                });
+                let mut nested = Block::default();
+                nested.flow(Flow::If(
+                    Predicate::CompareBits(Box::new((prev.layer, arm.layer, true))),
+                    hit,
+                    Some(body),
+                ));
+                nested
+            } else {
+                body
+            };
+            out.flow(Flow::If(
+                Predicate::CompareBits(Box::new((a0.layer, arm.layer, false))),
+                branch_body,
+                None,
+            ));
+        }
+    }
+
+    fn fold(&self) -> Option<Block> {
+        let mut groups = self.groups().peekable();
+        let mut out = Block::default();
+        let mut cursor = 0;
+        let mut count = 0;
+        let mut three_way = 0;
+        while count < MAX_GROUPS {
+            let Some(arms) = groups.next() else { break };
+            if arms.len() == 3 && three_way == MAX_THREE_WAY_GROUPS {
+                continue;
+            }
+            let start = arms[0].start;
+            let end = arms.last()?.end;
+            // Do not consume the next group until the fused arm can be emitted.
+            if arms.len() == 3
+                && let Some(far) = groups.peek()
+                && let Some((fold, last)) = self.pair(&arms, far)
+            {
+                out.0.extend_from_slice(&self.stmts[cursor..start]);
+                out.0.extend_from_slice(&self.stmts[end + 1..far[0].start]);
+                out.flow(Flow::Fold3Way(Box::new(fold)));
+                cursor = last + 1;
+                groups.next();
+            } else {
+                let first = arms
+                    .iter()
+                    .map(|a| self.uses[a.res_id as usize].first)
+                    .min()?;
+                if self.crosses_derivative(end, first) {
+                    continue;
+                }
+                out.0.extend_from_slice(&self.stmts[cursor..start]);
+                if let Some(fold) =
+                    build_single_3way(self.stmts, &arms, &self.uses, self.defs, &self.reads)
+                {
+                    out.flow(Flow::Fold3Way(Box::new(fold)));
+                } else {
+                    self.emit_serial(&arms, &mut out);
+                }
+                cursor = end + 1;
+            }
+            count += 1;
+            three_way += usize::from(arms.len() == 3);
+        }
+        if count == 0 {
+            return None;
+        }
+        out.0.extend_from_slice(&self.stmts[cursor..]);
+        Some(out)
+    }
+}
+
+impl Block {
+    pub(super) fn fold_array_arms(&mut self, defs: &Definitions) -> bool {
+        // Require two three-read arms before allocating liveness tables.
+        if self
+            .0
+            .iter()
+            .filter(|s| array_read(s).is_some())
+            .take(6)
+            .count()
+            < 6
+        {
             return false;
         }
-        out.0.extend_from_slice(&self.0[cursor..]);
-        *self = out;
+        let Some(folded) = ArrayAnalysis::new(&self.0, defs).fold() else {
+            return false;
+        };
+        *self = folded;
         true
     }
 }

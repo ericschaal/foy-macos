@@ -737,6 +737,7 @@ enum PairCase {
     OtherTexture,
     DependentGap,
     FarReadsNear,
+    MixedChannels,
     EscapingNear,
     LayerWeights([usize; 3]),
 }
@@ -781,6 +782,20 @@ fn paired_array_arms(case: PairCase) -> Result<String> {
     }
     // r12/r13/r14 = weight * B + A.
     for k in 0..3u32 {
+        if matches!(case, PairCase::MixedChannels) {
+            // Mix an arm-local RGB value with an external layer in alpha.
+            ops.extend([0x05000036, 0x100082, 5 + k, LAYERS[k as usize], 1]);
+            ops.extend([
+                0x07000000,
+                0x1000f2,
+                12 + k,
+                0x100e46,
+                9 + k,
+                0x100e46,
+                5 + k,
+            ]);
+            continue;
+        }
         let (src, index) = match case {
             PairCase::LayerWeights(weights) => (LAYERS[weights[k as usize]], 1),
             _ => (0x4001, 0.25f32.to_bits()),
@@ -810,6 +825,39 @@ fn paired_array_arms(case: PairCase) -> Result<String> {
         ]);
     }
     Ok(pixel(&ops, &[position_xy()], None)?.msl)
+}
+
+#[test]
+fn rejected_array_pair_keeps_eligible_far_fold() -> Result<()> {
+    let msl = paired_array_arms(PairCase::MixedChannels)?;
+    assert_eq!(blend_layer_checks(&msl), 3);
+    let far = msl.split("} else {").nth(1).context("folded far group")?;
+    assert_eq!(far.matches("t0.sample(").count(), 3);
+    Ok(())
+}
+
+fn four_array_groups(layers: u32) -> Result<String> {
+    let end = 9 + 4 * layers;
+    let mut ops = array_inputs(end, false);
+    for k in 0..4 * layers {
+        let layer = k % layers;
+        let uv = 2 + layer;
+        ops.extend([0x05000036, 0x100032, uv, 0x100046, 0]);
+        ops.extend([0x05000036, 0x100042, uv, LAYERS[layer as usize], 1]);
+        triplanar_arm(&mut ops, uv, 9 + k, ((k / layers) as f32).to_bits(), 2.0);
+    }
+    for k in 10..end {
+        ops.extend([0x07000000, 0x1000f2, 9, 0x100e46, 9, 0x100e46, k]);
+    }
+    ops.extend([0x05000036, 0x1020f2, 0, 0x100e46, 9, 0x0100003e]);
+    Ok(pixel(&ops, &[position_xy()], None)?.msl)
+}
+
+#[test]
+fn array_group_limit_preserves_four_two_arm_folds_and_caps_three_way_expansion() -> Result<()> {
+    assert_eq!(blend_layer_checks(&four_array_groups(2)?), 4);
+    assert_eq!(four_array_groups(3)?.matches(" | d02_").count(), 3);
+    Ok(())
 }
 
 #[test]
