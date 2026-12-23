@@ -52,19 +52,19 @@ impl ConstantBuffer {
                 19 => "uint",
                 other => bail!("unsupported field type {other} in {name}"),
             };
-            ensure!(
-                field.rows == 1
-                    && (1..=4).contains(&field.cols)
-                    && (field.array == 0 || field.cols == 4)
-                    && (field.cols != 4 || field.offset.is_multiple_of(16)),
-                "unsupported compute layout for {}",
-                field.name
-            );
             padding(msl, offset, field.offset)?;
-            let ty = match field.cols {
-                1 => scalar.to_owned(),
-                4 => format!("{scalar}4"),
-                n => format!("packed_{scalar}{n}"),
+            let aligned = field.offset.is_multiple_of(16);
+            let (ty, size) = match (field.rows, field.cols) {
+                (1, 1) if field.array == 0 => (scalar.to_owned(), field.size),
+                (1, n @ 2..=3) if field.array == 0 => (format!("packed_{scalar}{n}"), field.size),
+                (1, 4) if aligned => (format!("{scalar}4"), field.size),
+                // Metal float3/4 columns have D3D's 16-byte stride. A final
+                // float3 still occupies the whole column, including its padding.
+                (rows @ 3..=4, cols @ 2..=4) if field.class == 3 && field.ty == 3 && aligned => (
+                    format!("float{cols}x{rows}"),
+                    field.size.next_multiple_of(16),
+                ),
+                _ => bail!("unsupported compute layout for {}", field.name),
             };
             write!(msl, "    {ty} {}", field.name)?;
             if field.array > 0 {
@@ -73,7 +73,7 @@ impl ConstantBuffer {
             writeln!(msl, ";")?;
             offset = field
                 .offset
-                .checked_add(field.size)
+                .checked_add(size)
                 .context("constant field overflow")?;
         }
         padding(msl, offset, self.bytes)?;
@@ -236,6 +236,41 @@ mod tests {
                     .is_err()
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn column_major_matrix_arrays_keep_register_stride_and_following_fields() -> Result<()> {
+        let param = |name: &str, offset, row_count, col_count, array_size| ComputeShaderParam {
+            name: name.into(),
+            ty: 0,
+            offset,
+            row_count,
+            col_count,
+            array_size,
+        };
+        let mut table = ComputeShaderCB {
+            name: "Transforms".into(),
+            byte_size: 144,
+            params: vec![
+                param("basis", 0, 3, 2, 2),
+                param("projection", 64, 4, 4, 0),
+                param("scale", 128, 1, 1, 0),
+            ],
+        };
+        let emit = |table: &ComputeShaderCB| -> Result<_> {
+            let mut code = String::new();
+            buffer(&table.name, table)?.metal_layout(&mut code, &table.name)?;
+            Ok(code)
+        };
+        let code = emit(&table)?;
+        assert!(code.contains("float2x3 basis[2];"));
+        assert_eq!(MetalLayout::new()?.table(&code, &table.name)?, table);
+        table.params[1].offset = 60;
+        assert!(emit(&table).is_err());
+        table.params[1].offset = 64;
+        table.params[0].row_count = 2; // float2 columns have an 8-byte stride in Metal.
+        assert!(emit(&table).is_err());
         Ok(())
     }
 
