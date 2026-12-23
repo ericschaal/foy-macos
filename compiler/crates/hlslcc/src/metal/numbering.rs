@@ -158,11 +158,13 @@ impl Emitter {
         let key = ValueKey {
             opcode,
             saturate: inst.saturate,
-            // Unity uses fma in both graphics stages. Fast math can otherwise
-            // reassociate a MAD chain and change depth or fragment color.
+            // Fast math can reassociate MAD chains and change depth or color.
             fused_mad: opcode == Op::Mad
-                && self.stage != Stage::Compute
-                && self.interface.unity.is_some(),
+                && self
+                    .interface
+                    .layout
+                    .graphics()
+                    .is_some_and(|g| g.fused_mad),
             width: width as u8,
             args,
         };

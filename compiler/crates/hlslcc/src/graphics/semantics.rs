@@ -1,7 +1,6 @@
-//! Unity binds vertex data in declaration order. Between stages, semantics
+//! Bind vertex data in declaration order. Between stages, semantics
 //! identify individual fields even when several share a DXBC register.
 use super::*;
-use crate::UnityLayout;
 use dxbc::chunks::signature::SignatureElement;
 
 #[derive(Clone)]
@@ -31,63 +30,14 @@ impl Field {
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct Unity {
-    pub layout: UnityLayout,
+#[derive(Clone, Default)]
+pub(crate) struct Semantics {
     pub normal_inputs: u32,
     pub(super) attributes: Vec<u32>,
     fields: [Vec<Field>; 2],
 }
 
-impl Unity {
-    pub(crate) fn inline_samplers(
-        &self,
-        samplers: &BTreeMap<u32, bool>,
-        code: &mut String,
-    ) -> Result<()> {
-        for (&slot, &state) in &self.layout.samplers {
-            let compare = state & 256 != 0;
-            ensure!(
-                state < 512 && samplers.get(&slot) == Some(&compare),
-                "invalid inline sampler s{slot}"
-            );
-            let filter = [
-                "filter::nearest",
-                "filter::linear, mip_filter::nearest",
-                "filter::linear, mip_filter::linear",
-            ]
-            .get((state & 3) as usize)
-            .context("invalid sampler filter")?;
-            let address = |shift: u32| {
-                ["repeat", "clamp_to_edge", "mirrored_repeat"]
-                    .get(((state >> shift) & 3) as usize)
-                    .context("invalid sampler address")
-            };
-            let test = if compare {
-                "compare_func::greater_equal, "
-            } else {
-                ""
-            };
-            writeln!(
-                code,
-                "constexpr sampler s{slot}({test}{filter}, s_address::{}, t_address::{}, r_address::{});",
-                address(2)?,
-                address(4)?,
-                address(6)?
-            )?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn new(layout: UnityLayout) -> Self {
-        Self {
-            layout,
-            normal_inputs: 0,
-            attributes: Vec::new(),
-            fields: Default::default(),
-        }
-    }
-
+impl Semantics {
     pub(super) fn field(&mut self, i: usize, f: &SignatureElement<'_>, ty: Type) -> Result<()> {
         if f.system_value != 0 {
             return Ok(());
@@ -105,7 +55,7 @@ impl Unity {
                 && !name.as_bytes()[0].is_ascii_digit()
                 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                 && !self.fields[i].iter().any(|other| other.name == name),
-            "invalid or duplicate Unity semantic"
+            "invalid or duplicate semantic"
         );
         self.fields[i].push(Field {
             name,
@@ -118,33 +68,33 @@ impl Unity {
 }
 
 impl Interface {
-    pub(super) fn unity_instance(
+    pub(super) fn instance(
         &self,
+        layout: &crate::layout::GraphicsLayout,
         vertex: bool,
         params: &mut Vec<String>,
         prologue: &mut String,
     ) -> Result<()> {
-        let Some(unity) = self.unity.as_ref() else {
-            return Ok(());
-        };
         let has_id = self
             .builtins
             .values()
             .any(|&(_, name)| name == Symbol::InstanceId);
-        if vertex && has_id {
+        if vertex
+            && has_id
+            && let Some(symbol) = layout.relative_instance_if
+        {
             params.push("uint sys_base_instance [[base_instance]]".into());
-            prologue.push_str("#if UNITY_SUPPORT_INDIRECT_BUFFERS\n    sys_instance_id -= sys_base_instance;\n#endif\n");
+            writeln!(
+                prologue,
+                "#if {symbol}\n    sys_instance_id -= sys_base_instance;\n#endif"
+            )?;
         }
-        let Some(&(draw, _)) = unity.layout.instances.values().next() else {
+        let Some(&(draw, _)) = layout.instances.values().next() else {
             return Ok(());
         };
         ensure!(
-            unity
-                .layout
-                .instances
-                .values()
-                .all(|&(other, _)| other == draw),
-            "conflicting Unity draw buffers"
+            layout.instances.values().all(|&(other, _)| other == draw),
+            "conflicting draw buffers"
         );
         let id = if vertex {
             ensure!(has_id, "missing vertex instance ID");
@@ -162,7 +112,7 @@ impl Interface {
                         .get(&f.slot)
                         .is_some_and(|&mask| mask & f.mask != 0)
                     && self.interpolation.get(&f.slot) == Some(&"flat"),
-                "expected a flat Unity instance ID"
+                "expected a flat instance ID"
             );
             format!("src.v{}_{}", f.slot, f.mask)
         };
@@ -174,13 +124,14 @@ impl Interface {
     }
 
     fn fields(&self, signature: usize) -> impl Iterator<Item = &Field> {
-        self.unity.iter().flat_map(move |u| &u.fields[signature])
+        self.semantics.fields[signature].iter()
     }
 
-    pub(super) fn unity_attributes(&self) -> Vec<Slot> {
-        self.unity
+    pub(super) fn named_attributes(&self) -> Vec<Slot> {
+        self.semantics
+            .attributes
             .iter()
-            .flat_map(|u| u.attributes.iter().copied())
+            .copied()
             .enumerate()
             .map(|(i, slot)| {
                 let (mask, ty) = self.signature[0][&slot];
@@ -189,7 +140,7 @@ impl Interface {
             .collect()
     }
 
-    pub(super) fn unity_inputs(
+    pub(super) fn named_inputs(
         &self,
         vertex: bool,
         params: &mut Vec<String>,
@@ -198,14 +149,10 @@ impl Interface {
     ) -> Result<()> {
         ensure!(
             self.pulled == 0,
-            "Unity pull-model interpolation is unsupported"
+            "named interfaces do not support pull-model interpolation"
         );
         let slots = if vertex {
-            &self
-                .unity
-                .as_ref()
-                .context("missing Unity attributes")?
-                .attributes
+            &self.semantics.attributes
         } else {
             &self.stage_inputs().collect::<Vec<_>>()
         };
@@ -229,7 +176,7 @@ impl Interface {
                     continue;
                 }
                 let mut attr = if vertex {
-                    ensure!(f.mask == mask, "packed Unity vertex attribute");
+                    ensure!(f.mask == mask, "packed vertex attribute");
                     format!("attribute({i})")
                 } else {
                     format!("user({})", f.name)
@@ -243,14 +190,14 @@ impl Interface {
                 writeln!(prologue, "    in.v{slot}.{} = {value};", f.lanes())?;
                 used &= !f.mask;
             }
-            ensure!(used == 0, "unmapped Unity input v{slot}");
+            ensure!(used == 0, "unmapped input v{slot}");
         }
         writeln!(code, "}};\n{registers}}};")?;
         params.push("StageIn src [[stage_in]]".into());
         Ok(())
     }
 
-    pub(super) fn unity_vertex(
+    pub(super) fn named_vertex(
         &self,
         params: &[String],
         prologue: &str,
@@ -261,7 +208,10 @@ impl Interface {
             .position
             .or(self.legacy_position)
             .context("missing position")?;
-        ensure!(self.clip.is_empty(), "Unity clip distances are unsupported");
+        ensure!(
+            self.clip.is_empty(),
+            "named interfaces do not support clip distances"
+        );
         code.push_str("struct Output {\n");
         for (&slot, &(_, ty)) in &self.signature[1] {
             let width = if self.layer[1] == Some(slot) { 1 } else { 4 };

@@ -1,4 +1,4 @@
-//! Unity's simulated meshes can supply zero normals. Guard only the
+//! Simulated meshes can supply zero normals. Guard only the
 //! reciprocal used to normalize that same normal, never a general rsqrt.
 use super::*;
 

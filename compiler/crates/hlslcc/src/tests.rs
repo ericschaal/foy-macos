@@ -1306,6 +1306,61 @@ fn dynamic_load_checks_the_last_swizzled_field_in_both_buffer_layouts() -> Resul
 }
 
 #[test]
+fn pipeline_layout_keeps_resource_conventions_independent_of_stage() -> Result<()> {
+    use layout::{StageLayout, TextureSlots};
+    #[rustfmt::skip]
+    let resources = [
+        0x040000a2, 0x107000, 0, 12,  // structured t0
+        0x0300005a, 0x106000, 5,      // s5
+        0x05000079, 0x100012, 0, 0x107006, 0, // bufinfo t0
+    ];
+    let bytes = shader(&[DECL, &resources].concat());
+    let layout = MetalLayout {
+        stage: StageLayout::FixedKernel,
+        textures: TextureSlots::FixedWrites,
+        ..Default::default()
+    };
+    let result = translate_with_layout(&bytes, layout.clone())?.context("expected compute")?;
+    assert_eq!(result.bindings["u3"], 3);
+    assert_eq!(result.bindings["t0"], 14);
+    assert_eq!(result.bindings["s5"], 5);
+    assert!(result.msl.contains("sizes[14] / 12u"));
+    let fragment = graphics_shader(0x50, &[], &[], &[]);
+    assert!(translate_with_layout(&fragment, layout).is_err());
+    let graphics = MetalLayout {
+        stage: StageLayout::Graphics(layout::GraphicsLayout::default()),
+        ..Default::default()
+    };
+    assert!(translate_with_layout(&bytes, graphics).is_err());
+    let invalid = MetalLayout {
+        stage: StageLayout::Graphics(layout::GraphicsLayout {
+            relative_instance_if: Some("ENABLE\n#endif"),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert!(translate_with_layout(&fragment, invalid).is_err());
+    Ok(())
+}
+
+#[test]
+fn unity_sampler_bits_are_checked_before_emission() -> Result<()> {
+    let bytes = shader(&[DECL, &[0x0300085a, 0x106000, 4, 0x0300005a, 0x106000, 7]].concat());
+    let emit = |state| translate_unity_compute(&bytes, [(4, state)].into());
+    let sampler = emit(256 | 2 | (1 << 2) | (2 << 4))?.context("missing compute shader")?;
+    assert!(sampler.msl.contains("constexpr sampler s4(compare_func::greater_equal, filter::linear, mip_filter::linear, s_address::clamp_to_edge, t_address::mirrored_repeat, r_address::repeat)"));
+    assert!(!sampler.bindings.contains_key("s4"));
+    assert_eq!(sampler.bindings["s7"], 0);
+    for state in [0, 259, 256 | 12, 256 | 48, 256 | 192, 768] {
+        assert!(
+            emit(state).is_err(),
+            "accepted invalid sampler state {state}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn unity_graphics_reserves_sparse_writable_textures_before_reads() -> Result<()> {
     #[rustfmt::skip]
     let resources = [

@@ -110,7 +110,7 @@ fn round_trips(code: &[u8], program: &Program) -> Result<bool> {
 
 pub(super) fn decode(
     bytes: &[u8],
-    unity: Option<crate::UnityLayout>,
+    layout: crate::MetalLayout,
 ) -> Result<(Stage, Program, graphics::Interface)> {
     ensure!(
         bytes.starts_with(b"DXBC") && (32..=32 * 1024 * 1024).contains(&bytes.len()),
@@ -170,7 +170,8 @@ pub(super) fn decode(
         0x40 | 0x41 | 0x50 => Stage::Fragment,
         _ => anyhow::bail!("expected SM4.0/4.1/5.0 graphics or cs_5_0"),
     };
-    let interface = graphics::signatures(stage, signatures, unity)?;
+    layout.validate(stage)?;
+    let interface = graphics::signatures(stage, signatures, layout)?;
     ensure!(
         word(&code[4..])? as usize * 4 == code.len(),
         "invalid token count"

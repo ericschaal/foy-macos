@@ -80,7 +80,7 @@ impl Emitter {
         } else {
             ensure!(
                 self.stage != Stage::Vertex
-                    || (self.interface.unity.is_none()
+                    || (matches!(self.interface.layout.stage, StageLayout::Standalone)
                         && opcode != Op::DclUnorderedAccessViewTyped),
                 "vertex UAV requires a standalone buffer prepass"
             );
@@ -255,7 +255,7 @@ impl Emitter {
                 {
                     self.counters.insert(key);
                 }
-                let storage = if self.interface.unity.is_some() {
+                let storage = if self.interface.layout.buffers == BufferSlots::CallerChecked {
                     // D3D11 limits buffers to 2^27 elements and a 32-bit ByteWidth.
                     // Reject impossible indices before computing a flat word address.
                     let records = u32::MAX.checked_div(stride).context("unbound raw view")?;
@@ -346,10 +346,9 @@ impl Emitter {
         let layout = self.schedule_dispatch();
         #[cfg(test)]
         self.body.check_final_liveness(&self.definitions)?;
-        let unity = self.interface.unity.as_ref();
         let point_size = self.interface.point_size(self.stage);
-        if let Some(u) = unity {
-            for (&slot, &(draw, stride)) in &u.layout.instances {
+        if let Some(layout) = self.interface.layout.graphics() {
+            for (&slot, &(draw, stride)) in &layout.instances {
                 // FXC can drop trailing unused rows of the second record.
                 ensure!(
                     draw != slot
@@ -359,15 +358,11 @@ impl Emitter {
                             .constants
                             .get(&slot)
                             .is_some_and(|&n| n > stride && n <= stride * 2)
-                        && !u
-                            .layout
-                            .moves
-                            .keys()
-                            .any(|&(s, _, _)| s == slot || s == draw),
-                    "invalid Unity instance layout b{slot}"
+                        && !layout.moves.keys().any(|&(s, _, _)| s == slot || s == draw),
+                    "invalid instance layout b{slot}"
                 );
             }
-            for (&(slot, row, lane), &target) in &u.layout.moves {
+            for (&(slot, row, lane), &target) in &layout.moves {
                 let size = self
                     .constants
                     .get_mut(&slot)
@@ -401,9 +396,7 @@ impl Emitter {
         let (attributes, targets) = self.interface.slots(self.stage);
         let mut msl = String::with_capacity(self.body.len() * 48 + 512);
         msl.push_str("#include <metal_stdlib>\nusing namespace metal;\n\n");
-        if let Some(u) = unity {
-            u.inline_samplers(&self.samplers, &mut msl)?;
-        }
+        self.inline_samplers(&mut msl)?;
         if self.body.uses_any(&[Op::Msad]) {
             msl.push_str(
                 "template<typename T>

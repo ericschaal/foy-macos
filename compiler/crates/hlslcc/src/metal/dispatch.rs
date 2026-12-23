@@ -29,8 +29,7 @@ pub(super) enum Layout {
 
 impl Emitter {
     pub(super) fn schedule_dispatch(&mut self) -> Layout {
-        // The serialized Unity kernel fixes both dispatch counts and group size.
-        if self.interface.unity.is_some() {
+        if matches!(self.interface.layout.stage, StageLayout::FixedKernel) {
             return Layout::Linear;
         }
         // Never permute shared storage, read/write textures or explicit local IDs.

@@ -111,7 +111,7 @@ impl Emitter {
             (Reg::ConstantBuffer, [Imm32(slot), row]) => {
                 let size = *self.constants.get(slot).context("undeclared cbuffer")?;
                 let ty = self.constant_type();
-                let layout = self.interface.unity.as_ref().map(|u| &u.layout);
+                let layout = self.interface.layout.graphics();
                 if let Imm32(i) = row {
                     ensure!(*i < size, "undeclared cbuffer row");
                     let (offset, lane) = layout

@@ -24,6 +24,7 @@ use crate::{
     Shader, Stage,
     alu::{Source, arithmetic},
     graphics::{Interface, scalar_output},
+    layout::{BufferSlots, StageLayout},
     values::{
         Base, Lane, Symbol, Type,
         Type::{Float, Uint},
@@ -512,11 +513,16 @@ pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shad
     {
         emitter.body.resolve_depth_reads(&emitter.textures)?;
     }
-    let normals = emitter
+    let normals = if emitter
         .interface
-        .unity
-        .as_ref()
-        .map_or(0, |u| u.normal_inputs);
+        .layout
+        .graphics()
+        .is_some_and(|g| g.guard_zero_normals)
+    {
+        emitter.interface.semantics.normal_inputs
+    } else {
+        0
+    };
     emitter.body.optimize(
         stage,
         &emitter.definitions,

@@ -11,7 +11,7 @@ use dxbc::{
     shex::{ComponentSelect, Operand, RegisterType},
 };
 use std::{collections::BTreeMap, fmt::Write};
-mod unity;
+mod semantics;
 
 // DXBC uses the same sentinel register for these independent scalar outputs.
 const DEPTH: u8 = 1;
@@ -97,10 +97,10 @@ impl Output {
 pub fn signatures(
     stage: Stage,
     signatures: [Option<(&str, &[u8])>; 2],
-    layout: Option<crate::UnityLayout>,
+    layout: crate::MetalLayout,
 ) -> Result<Interface> {
     let mut interface = Interface {
-        unity: layout.map(unity::Unity::new),
+        layout,
         ..Interface::default()
     };
     if stage == Stage::Compute {
@@ -178,8 +178,8 @@ pub fn signatures(
                 _ => bail!("unsupported {tag} signature"),
             };
             ensure!(f.register < 32, "invalid {tag} register");
-            if let Some(unity) = &mut interface.unity {
-                unity.field(i, &f, ty)?;
+            if interface.layout.graphics().is_some() {
+                interface.semantics.field(i, &f, ty)?;
             }
             if stage == Stage::Vertex && i == 1 && f.system_value == 2 {
                 for &lane in crate::values::channels(f.mask) {
@@ -225,7 +225,8 @@ pub fn signatures(
 
 #[derive(Clone, Default)]
 pub struct Interface {
-    pub(crate) unity: Option<unity::Unity>,
+    pub(crate) layout: crate::MetalLayout,
+    pub(crate) semantics: semantics::Semantics,
     inputs: BTreeMap<u32, u8>,
     outputs: BTreeMap<u32, u8>,
     unwritten: u32,
@@ -346,10 +347,8 @@ impl Interface {
         }
         match (stage, sv, interpolation) {
             (Stage::Vertex, None, None) if slot < 31 => {
-                if let Some(unity) = &mut self.unity
-                    && !unity.attributes.contains(&slot)
-                {
-                    unity.attributes.push(slot);
+                if self.layout.graphics().is_some() && !self.semantics.attributes.contains(&slot) {
+                    self.semantics.attributes.push(slot);
                 }
             }
             (Stage::Fragment, None, Some(mode)) => {
@@ -538,7 +537,7 @@ impl Interface {
 
     pub fn slots(&self, stage: Stage) -> (Vec<Slot>, Vec<Slot>) {
         match stage {
-            Stage::Vertex if self.unity.is_some() => (self.unity_attributes(), vec![]),
+            Stage::Vertex if self.layout.graphics().is_some() => (self.named_attributes(), vec![]),
             Stage::Vertex => (
                 self.stage_inputs()
                     .map(|s| (self.signature[0][&s].1.vector(4), s))
@@ -652,11 +651,11 @@ impl Interface {
             params.push(format!("{ty} sys_{name} [[{name}]]"));
         }
         let mut prologue = String::new();
-        if self.unity.is_some() {
-            self.unity_inputs(vertex, &mut params, &mut prologue, code)?;
-            self.unity_instance(vertex, &mut params, &mut prologue)?;
+        if let Some(layout) = self.layout.graphics() {
+            self.named_inputs(vertex, &mut params, &mut prologue, code)?;
+            self.instance(layout, vertex, &mut params, &mut prologue)?;
             if vertex {
-                return self.unity_vertex(&params, &prologue, body, code);
+                return self.named_vertex(&params, &prologue, body, code);
             }
             if !self.outputs.is_empty() {
                 code.push_str("#ifndef XLT_REMAP_O\n#define XLT_REMAP_O {0, 1, 2, 3, 4, 5, 6, 7}\n#endif\nconstexpr constant uint xlt_remap_o[] = XLT_REMAP_O;\n");
@@ -666,7 +665,7 @@ impl Interface {
             writeln!(code, "#include <metal_interpolate>")?;
         }
         let mut inputs = self.stage_inputs().peekable();
-        if self.unity.is_none() && inputs.peek().is_some() {
+        if self.layout.graphics().is_none() && inputs.peek().is_some() {
             writeln!(code, "struct Input {{")?;
             for slot in inputs {
                 let mode = self.interpolation.get(&slot).copied().unwrap_or("");
@@ -735,7 +734,7 @@ impl Interface {
                 writeln!(code, "    uint o{slot} [[render_target_array_index]];")?;
                 continue;
             }
-            let attr = if self.unity.is_some() {
+            let attr = if self.layout.graphics().is_some() {
                 format!(" color(xlt_remap_o[{slot}]) ")
             } else if !vertex {
                 format!("color({slot})")

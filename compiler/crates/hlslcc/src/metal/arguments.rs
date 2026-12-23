@@ -1,5 +1,6 @@
 //! Allocate Metal argument slots and produce the matching reflection together.
 use super::*;
+use crate::layout::{AddressMode, Filter, SamplerSlots, TextureSlots};
 use crate::{Bindings, Resource};
 
 pub(super) struct Arguments {
@@ -11,8 +12,41 @@ pub(super) struct Arguments {
 }
 
 impl Emitter {
+    pub(super) fn inline_samplers(&self, code: &mut String) -> Result<()> {
+        let SamplerSlots::Compact(states) = &self.interface.layout.samplers else {
+            return Ok(());
+        };
+        for (&slot, state) in states {
+            ensure!(
+                self.samplers.get(&slot) == Some(&state.compare_greater_equal),
+                "invalid inline sampler s{slot}"
+            );
+            let test = if state.compare_greater_equal {
+                "compare_func::greater_equal, "
+            } else {
+                ""
+            };
+            let filter = match state.filter {
+                Filter::Nearest => "filter::nearest",
+                Filter::Bilinear => "filter::linear, mip_filter::nearest",
+                Filter::Trilinear => "filter::linear, mip_filter::linear",
+            };
+            let [s, t, r] = state.address.map(|mode| match mode {
+                AddressMode::Repeat => "repeat",
+                AddressMode::ClampToEdge => "clamp_to_edge",
+                AddressMode::MirroredRepeat => "mirrored_repeat",
+            });
+            writeln!(
+                code,
+                "constexpr sampler s{slot}({test}{filter}, s_address::{s}, t_address::{t}, r_address::{r});"
+            )?;
+        }
+        Ok(())
+    }
+
     pub(super) fn arguments(&self) -> Result<Arguments> {
-        let unity = self.interface.unity.as_ref();
+        let layout = &self.interface.layout;
+        let external = layout.buffers == BufferSlots::CallerChecked;
         let mut bindings = Bindings::default();
         let mut params = Vec::new();
         let mut bind = |resource: Resource, slot, ty: &str| {
@@ -28,9 +62,8 @@ impl Emitter {
             params.push(format!("{ty} {resource} [[{space}({slot})]]"));
             bindings.insert(resource, slot)
         };
-        // Unity binds random-write targets at their D3D register. Keep other
-        // constants in place and reserve slot 30 for vertex data.
-        let pinned = |slot| unity.is_some() && self.buffers.contains_key(&View::Uav(slot));
+        // Keep non-conflicting constants in place and reserve slot 30 for vertex data.
+        let pinned = |slot| external && self.buffers.contains_key(&View::Uav(slot));
         let mut free = (0..30).filter(|n| !pinned(*n) && !self.constants.contains_key(n));
         let mut allocate = || free.next().context("no free Metal buffer slot");
         for &reg in self.constants.keys() {
@@ -51,7 +84,7 @@ impl Emitter {
         }
         // Preserve the published lexical slot order (t10 before t2).
         let mut buffers: Vec<_> = self.buffers.iter().collect();
-        if unity.is_none() {
+        if !external {
             buffers.sort_by_cached_key(|(key, _)| key.to_string());
         }
         for (&key, buf) in buffers {
@@ -81,10 +114,10 @@ impl Emitter {
             strides.insert(resource.to_string(), buf.stride);
         }
         for (i, view) in self.counters.iter().enumerate() {
-            let slot = if unity.is_some() {
+            let slot = if external {
                 ensure!(
                     self.stage == Stage::Compute,
-                    "Unity graphics cannot bind a UAV counter"
+                    "fixed graphics slots cannot bind a UAV counter"
                 );
                 allocate()?
             } else {
@@ -100,10 +133,11 @@ impl Emitter {
         let mut sampler_slot = 0;
         let mut comparison_samplers = Vec::new();
         for (&s, &compare) in &self.samplers {
-            if unity.is_some_and(|u| u.layout.samplers.contains_key(&s)) {
-                continue;
-            }
-            let slot = if unity.is_some() { sampler_slot } else { s };
+            let slot = match &layout.samplers {
+                SamplerSlots::Registers => s,
+                SamplerSlots::Compact(states) if states.contains_key(&s) => continue,
+                SamplerSlots::Compact(_) => sampler_slot,
+            };
             sampler_slot += 1;
             if compare {
                 comparison_samplers.push(slot);
@@ -112,14 +146,14 @@ impl Emitter {
         }
         let mut atomic_textures = BTreeMap::new();
         let mut textures: Vec<_> = self.textures.iter().collect();
-        if unity.is_none() {
-            textures.sort_by_cached_key(|(key, _)| (key.read_only(), key.to_string()));
-        } else if self.stage == Stage::Compute {
-            // Unity's native compute adapter assigns writable textures first.
-            textures.sort_by_key(|(key, _)| key.read_only());
+        match layout.textures {
+            TextureSlots::Lexical => {
+                textures.sort_by_cached_key(|(key, _)| (key.read_only(), key.to_string()))
+            }
+            TextureSlots::WritableFirst => textures.sort_by_key(|(key, _)| key.read_only()),
+            TextureSlots::FixedWrites => (),
         }
-        // Graphics binds uN directly, independently in the texture and buffer tables.
-        let fixed_uavs = unity.is_some() && self.stage == Stage::Fragment;
+        let fixed_uavs = layout.textures == TextureSlots::FixedWrites;
         let mut available =
             (0..128).filter(|n| !fixed_uavs || !self.textures.contains_key(&View::Uav(*n)));
         for (name, tex) in textures {
