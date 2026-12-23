@@ -5,6 +5,8 @@ Apple Clang 21 and Rust 1.100.1. Rust commit `cd8af92` and the bundled
 C++ worker received the same verified DXBC. These are standalone
 offscreen workloads. The Unity converter defaults to C++ and now offers
 an opt-in [hybrid build](#fountain-of-youth).
+The [23 December follow-up](#shared-memory-and-split-rays) covers two later
+optimizations and a fresh [Windows player survey](#sons-of-the-forest).
 
 **Rust used 18.79% less GPU time across 14 workloads without the selection
 outline.** The nine runs ranged from -18.99% to -18.66% relative to C++.
@@ -380,35 +382,97 @@ all 1,290 FXC inputs and all 615 eligible test inputs. Both
 composite extracts in raw and structured buffer feedback tests. This
 measures SPIR-V validity only. There was no Vulkan GPU timing comparison.
 
+## Shared memory and split rays
+
+On 23 December 2026 the M5 Pro ran five rounds of `80919d3` and
+`220687f`, alternating revision order. Each Rust build ran against the
+same C++ worker and bytecode. Each entry below is the median of five
+paired time differences relative to C++. The first two rows take the
+geometric mean within each round. Negative values favor Rust.
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| 14 standard workloads excluding the outline | −18.78% | −18.71% |
+| 21 controls | −10.94% | −11.40% |
+| Preview3DSDF standard | −18.91% | −17.71% |
+| Preview3DSDF Hit | −18.73% | −16.75% |
+| Preview3DSDF Mixed | −0.18% | +0.23% |
+| Preview3DSDF MixedColor | +8.89% | +0.86% |
+| Preview3DSDF MixedColorFull | +10.80% | +1.06% |
+| Preview3DSDF Changing | +3.84% | +1.46% |
+
+The [deferred schedule](RESEARCH.md#quad-derivatives-and-ray-marching)
+closed most of the gap on mixed colors at a cost on first hits. All ten
+timed cases with changed source use the same fragment shader. The
+Gerstner and Texture3DLerp outputs were byte-identical across revisions.
+
+The [threadgroup proof](RESEARCH.md#bounds-on-threadgroup-storage)
+removed 765 guard expressions from 34 distinct FXC compute inputs,
+saving 26,595 source bytes. We also timed the 14 Crest FFT kernels
+directly against the old Rust output. For each axis and size from 8
+through 512, we repeated the [DFT fixture](src/gpu/fxc.rs) across 8,192
+threads per layer and accounted for both axes of the vertical pass's
+checkerboard sign. Both builds matched the expected words. The geometric
+mean of per-kernel median time ratios across six rounds was 0.99992.
+That is effectively a tie.
+
+The FXC replay retained two front-end failures. Metal accepted all
+1,290 distinct translated inputs from Rust and 1,276 from C++. Both
+linked all 1,253 pairs. The Proton suite passed 96 readback invocations
+including validation variants. The [march cases](src/gpu/bytecode/march.rs)
+also passed with fast math off and on.
+
 ## Local Unity players
 
 The [read-only survey](README.md#survey-a-local-unity-player) scans loose
-serialized files and UnityFS bundles. Counts below describe the
-installations tested on 18 December 2026. No game code or assets are
-needed for the public regression tests.
+serialized files and UnityFS bundles. No game code or assets are needed
+for the public regression tests.
+
+### Sons of the Forest
 
 The Windows build of **Sons of the Forest** (build 20228174, Unity
 2022.2.16f1) contained 14,146 DXBC records across the player and its
 bundles. Of 5,318 distinct inputs, 48 were geometry or tessellation
 stages. Four empty compute entries contained no bytecode. Among the
 remaining 5,270 vertex, fragment and compute inputs, only two were
-already in the public test set.
+already in the public test set. Here are the 23 December results at
+`220687f`.
 
 | Windows input | Distinct | Rust translated | Rejected |
 | --- | ---: | ---: | ---: |
 | Vertex | 961 | 909 | 52 |
-| Fragment | 3,585 | 3,471 | 114 |
-| Compute | 724 | 673 | 51 |
-| Total | 5,270 | 5,053 | 217 |
+| Fragment | 3,585 | 3,477 | 108 |
+| Compute | 724 | 690 | 34 |
+| Total | 5,270 | 5,076 | 194 |
 
-Rust rose from 4,482 to 4,917 and then 5,053 accepted inputs (85.0%,
-93.3% and 95.9%). The M5 Pro compiled all 4,726 distinct generated Metal
-sources. Of 4,064 DXBC pairs matched by Unity pass, keywords and hardware
-tier, 3,840 translated in both stages. All 3,806 distinct resulting Metal
-pairs linked. The largest remaining groups are 68 centroid position
-inputs, 45 undefined temporary lanes and 26 conditional table writes.
+Translation rose from 4,482 through 4,917 and 5,053 to 5,076 (96.3%).
+Metal compiled all 4,749 distinct generated sources. Of 4,064 DXBC
+pairs matched by Unity pass, keywords and hardware tier, 3,846 translated
+in both stages. All 3,812 distinct resulting Metal pairs linked.
+Compared with `80919d3`, 64 compute outputs changed. All binding metadata
+and rejections matched.
+
+Each rejection below counts the first diagnostic for a distinct input.
+
+| First diagnostic | Vertex | Fragment | Compute |
+| --- | ---: | ---: | ---: |
+| Centroid position | 0 | 68 | 0 |
+| Undefined temporary component | 37 | 8 | 0 |
+| Gradient depends on a branch-local read or unproven value | 0 | 26 | 0 |
+| Varying loop with synchronization or potentially divergent barrier | 0 | 0 | 28 |
+| Missing position or incomplete outputs | 15 | 0 | 0 |
+| Forced early depth and stencil tests | 0 | 6 | 0 |
+| Typed UAV flags, indirect temporaries or exhausted counter slots | 0 | 0 | 6 |
+
+[Direct3D's centroid position](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-semantics)
+can shift under multisampling.
 [Metal's fragment input rules](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=148)
-restrict the built-in position to pixel-center sampling.
+restrict the built-in position to pixel-center sampling. An isolated
+translation experiment assumed pixel centers and got past all 68 cases.
+Every one read the position. The ordinary compiler has no guarantee of
+single-sample rendering, so those cases remain outside the success count.
+
+### Big Ambitions
 
 The macOS build of **Big Ambitions** (Unity 2022.3.62f2) provided 25,240
 Metal records with 7,877 distinct payloads and no DXBC. It is useful for
@@ -416,6 +480,21 @@ studying which features ship in a Mac player. It contributes no translator
 inputs. Neither survey tests game rendering, frame rate or C++ parity.
 
 ### Fountain of Youth
+
+The 23 December standalone survey translated 29,003 of 29,004 inputs.
+One vertex shader used an unsupported UAV. Metal compiled all 25,469
+distinct outputs and linked all 31,733 distinct translated pairs.
+Compared with `80919d3`, the new bounds pass changed 34 compute shaders.
+Neither player survey changed any graphics output. The 98 changed
+compute inputs across the two games had distinct bytecode hashes and
+none matched a saved FXC input. They can still share HLSL source.
+
+The hybrid pack selects a subset of the player programs and applies
+Unity bindings. On 23 December the cold and warm builds matched. Metal
+verified all 25,544 distinct programs and 27,035 requested pipelines.
+The new pack passed the compute and readback checks offscreen.
+
+#### Installed build on 18 December
 
 The converter selected 28,943 distinct jobs for 52,083 placements in
 Windows build 27436499. Rust could translate all selected inputs with
