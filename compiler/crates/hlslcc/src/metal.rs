@@ -17,7 +17,7 @@ mod tables;
 use ir::buffer::{Array, BufferOp, Fence, Row};
 use ir::{Block, Definitions, Expression, Flow, Header, Mask, Pair, Predicate};
 use numbering::{Available, Mark};
-use resources::{Access, Buffer, Dimension, Storage, Texture, View};
+use resources::{Access, Buffer, Dimension, Storage, Texture, View, ViewLength};
 use std::rc::Rc;
 
 use crate::{

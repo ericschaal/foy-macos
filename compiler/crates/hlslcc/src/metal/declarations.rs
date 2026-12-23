@@ -45,7 +45,7 @@ impl Emitter {
             .values()
             .map(|b| match b.storage {
                 Storage::Threadgroup(size) => size,
-                Storage::Device(_) | Storage::Unity { .. } => 0,
+                Storage::Device(_) | Storage::External { .. } => 0,
             })
             .sum();
         ensure!(
@@ -259,7 +259,7 @@ impl Emitter {
                     // D3D11 limits buffers to 2^27 elements and a 32-bit ByteWidth.
                     // Reject impossible indices before computing a flat word address.
                     let records = u32::MAX.checked_div(stride).context("unbound raw view")?;
-                    Storage::Unity {
+                    Storage::External {
                         max_records: records.min(1 << 27),
                     }
                 } else {

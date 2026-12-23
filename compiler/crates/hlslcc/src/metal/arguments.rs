@@ -57,7 +57,7 @@ impl Emitter {
         for (&key, buf) in buffers {
             let slot = match buf.storage {
                 Storage::Device(slot) => slot,
-                Storage::Unity { .. } => match key {
+                Storage::External { .. } => match key {
                     View::Uav(reg) => reg,
                     _ => allocate()?,
                 },

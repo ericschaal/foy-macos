@@ -147,11 +147,54 @@ impl Texture {
 #[derive(Clone, Copy)]
 pub(super) enum Storage {
     Device(u32),
-    /// Unity binds the data but no table of actual view lengths.
-    Unity {
+    /// The caller supplies a valid structured view without a byte-length table.
+    External {
         max_records: u32,
     },
     Threadgroup(u32),
+}
+
+// Only a real view length can be returned by bufinfo. An address limit
+// prevents index overflow but says nothing about the bound allocation.
+#[derive(Clone, Copy)]
+pub(super) enum ViewLength {
+    Device { slot: u32, stride: u32 },
+    Threadgroup { bytes: u32, stride: u32 },
+    Texture(View),
+}
+
+pub(super) enum AccessLimit {
+    Length(ViewLength),
+    MaxRecords(u32),
+}
+
+impl std::fmt::Display for AccessLimit {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Length(length) => length.fmt(out),
+            Self::MaxRecords(n) => write!(out, "{n}u"),
+        }
+    }
+}
+
+impl std::fmt::Display for ViewLength {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let stride = match self {
+            Self::Texture(view) => return write!(out, "{view}.get_width()"),
+            Self::Device { slot, stride } => {
+                write!(out, "sizes[{slot}]")?;
+                *stride
+            }
+            Self::Threadgroup { bytes, stride } => {
+                write!(out, "{bytes}u")?;
+                *stride
+            }
+        };
+        if stride != 0 {
+            write!(out, " / {stride}u")?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -166,16 +209,14 @@ impl Buffer {
     }
 
     /// Raw views are indexed in bytes, structured views in records.
-    pub(super) fn access_limit(self) -> String {
-        let bytes = match self.storage {
-            Storage::Device(slot) => format!("sizes[{slot}]"),
-            Storage::Threadgroup(bytes) => format!("{bytes}u"),
-            Storage::Unity { max_records } => return format!("{max_records}u"),
-        };
-        if self.stride == 0 {
-            bytes
-        } else {
-            format!("{bytes} / {}u", self.stride)
+    pub(super) fn access_limit(self) -> AccessLimit {
+        let stride = self.stride;
+        match self.storage {
+            Storage::Device(slot) => AccessLimit::Length(ViewLength::Device { slot, stride }),
+            Storage::Threadgroup(bytes) => {
+                AccessLimit::Length(ViewLength::Threadgroup { bytes, stride })
+            }
+            Storage::External { max_records } => AccessLimit::MaxRecords(max_records),
         }
     }
 

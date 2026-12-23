@@ -168,8 +168,7 @@ pub(in crate::metal) enum BufferOp {
     },
     Length {
         id: u32,
-        view: View,
-        buffer: Option<Buffer>,
+        count: ViewLength,
     },
     Load {
         id: u32,
@@ -294,9 +293,7 @@ impl BufferOp {
                     }
                 }
             }
-            Self::Length { id, view, buffer } => {
-                let count =
-                    buffer.map_or_else(|| format!("{view}.get_width()"), Buffer::access_limit);
+            Self::Length { id, count } => {
                 write!(out, "const uint4 v{id} = uint4({count}, 0u, 0u, 0u);")?;
             }
             Self::Load {

@@ -415,24 +415,21 @@ impl Emitter {
         let width = lanes.len();
         if let (BufInfo, [resource]) = (opcode, src) {
             let key = view(resource)?;
-            let buffer = self.buffers.get(&key).copied();
-            ensure!(
-                !buffer.is_some_and(|b| matches!(b.storage, Storage::Unity { .. })),
-                "Unity does not supply a buffer view length for {key}"
-            );
-            ensure!(
-                buffer.is_some()
-                    || self
-                        .textures
+            let count = if let Some(buffer) = self.buffers.get(&key) {
+                let resources::AccessLimit::Length(length) = buffer.access_limit() else {
+                    bail!("no buffer view length for {key}")
+                };
+                length
+            } else {
+                ensure!(
+                    self.textures
                         .get(&key)
                         .is_some_and(|tex| tex.kind == Dimension::Buffer),
-                "expected a buffer"
-            );
-            self.body.buffer(BufferOp::Length {
-                id,
-                view: key,
-                buffer,
-            });
+                    "expected a buffer"
+                );
+                ViewLength::Texture(key)
+            };
+            self.body.buffer(BufferOp::Length { id, count });
             return self.texture_result(result, resource, Uint);
         }
         if let (LdRaw, [address, resource]) = (opcode, src) {
