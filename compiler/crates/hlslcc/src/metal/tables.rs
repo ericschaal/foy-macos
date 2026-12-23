@@ -1,4 +1,4 @@
-//! Replace small, fully addressed indexable temporaries with ordinary registers.
+//! Promote fully addressed tables to ordinary registers and classify remaining writes.
 //! Run before liveness so loop-carried rows and conditional writes use normal joins.
 use super::*;
 
@@ -132,11 +132,13 @@ fn unroll(code: &[Instruction], out: &mut Vec<Instruction>) -> Option<usize> {
     Some(4 + end)
 }
 
-pub(super) fn scalarize(code: &[Instruction]) -> Option<Vec<Instruction>> {
-    if !code
-        .iter()
+fn has_tables(code: &[Instruction]) -> bool {
+    code.iter()
         .any(|i| matches!(i.kind, Kind::DclIndexableTemp { .. }))
-    {
+}
+
+pub(super) fn scalarize(code: &[Instruction]) -> Option<Vec<Instruction>> {
+    if !has_tables(code) {
         return None;
     }
     let original = code.iter().find_map(|i| match i.kind {
@@ -216,4 +218,58 @@ pub(super) fn scalarize(code: &[Instruction]) -> Option<Vec<Instruction>> {
         }
     }
     Some(out)
+}
+
+// Only unconditional, first writes of constants before any read may initialize
+// a fixed table. Classify the final instruction stream once, before lowering.
+pub(super) fn mutable_slots(code: &[Instruction]) -> BTreeSet<u32> {
+    let mut mutable = BTreeSet::new();
+    if !has_tables(code) {
+        return mutable;
+    }
+    let mut depth = 0usize;
+    let mut read = BTreeSet::new();
+    let mut written = BTreeMap::new();
+    for inst in code {
+        match inst.opcode {
+            Op::If | Op::Case | Op::Loop => depth += 1,
+            Op::EndIf | Op::EndLoop => depth = depth.saturating_sub(1),
+            _ => (),
+        }
+        let Kind::Generic { operands } = &inst.kind else {
+            continue;
+        };
+        for (i, operand) in operands.iter().enumerate() {
+            let (Reg::IndexableTemp, [Imm32(slot), rest @ ..]) =
+                (operand.reg_type, operand.indices.as_slice())
+            else {
+                continue;
+            };
+            let Select::Mask(bits) = operand.components else {
+                read.insert(*slot);
+                continue;
+            };
+            if let [Imm32(row)] = rest
+                && depth == 0
+                && !read.contains(slot)
+                && i == 0
+                && inst.opcode == Op::Mov
+                && !inst.saturate
+                && operands.get(1).is_some_and(|src| {
+                    !src.abs
+                        && !src.negate
+                        && matches!(src.reg_type, Reg::Immediate32 | Reg::ConstantBuffer)
+                        && src.indices.iter().all(|i| matches!(i, Imm32(_)))
+                })
+            {
+                let seen = written.entry((*slot, *row)).or_insert(0);
+                if *seen & bits == 0 {
+                    *seen |= bits;
+                    continue;
+                }
+            }
+            mutable.insert(*slot);
+        }
+    }
+    mutable
 }

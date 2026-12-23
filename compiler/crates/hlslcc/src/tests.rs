@@ -2123,6 +2123,21 @@ fn masked_dot_reads_xyz_even_when_writing_w() -> Result<()> {
 }
 
 #[test]
+fn fixed_and_mutable_tables_share_the_row_limit() {
+    let emit = |size| {
+        let body = [
+            0x04000069, 0, 4095, 1, // x0[4095]
+            0x04000069, 1, size, 1, // x1[size]
+            0x06000036, 0x4203012, 0, 0x2000a, 0x4001, 7, // x0[tid.x].x = 7
+        ];
+        translate(&shader(&[DECL, &body].concat()))
+    };
+    assert!(emit(1).is_ok());
+    assert!(emit(2).is_err());
+    assert!(emit(u32::MAX).is_err());
+}
+
+#[test]
 fn indexed_rows_are_shared_only_until_the_next_write() -> Result<()> {
     let table = [0x04000069, 0, 2, 1]; // dcl_indexableTemp x0[2], 1
     let init = [0x06000036, 0x203012, 0, 0, 0x4001, 7];

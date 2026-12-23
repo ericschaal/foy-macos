@@ -65,6 +65,20 @@ impl Emitter {
         Ok(())
     }
 
+    // A loop header reads its operands in the preheader. A mutable table must be reloaded.
+    fn can_read_before_loop(&self, op: &Operand) -> bool {
+        if !op.indices.iter().all(|i| matches!(i, Imm32(_))) {
+            return false;
+        }
+        match (op.reg_type, op.indices.as_slice()) {
+            (Reg::IndexableTemp, [Imm32(slot), _]) => self
+                .tables
+                .get(slot)
+                .is_some_and(|t| matches!(t.rows, TableRows::Fixed(_))),
+            _ => true,
+        }
+    }
+
     // Test the live induction values before snapshotting the next iteration.
     // A carried predicate would also need a write on the zero-trip exit.
     fn while_condition(&mut self, tail: &[Instruction]) -> Result<Option<Guard>> {
@@ -92,12 +106,8 @@ impl Emitter {
             || dst.indices != test.indices
             || component(test, 0)? != c
             || self.temps[index(dst, Reg::Temp)? as usize][usize::from(c)].is_some()
-            // Header operands are lowered in the preheader. Mutable reads must stay in the loop.
-            || [a, b].iter().any(|op| {
-                op.indices.iter().any(|i| !matches!(i, Imm32(_)))
-                    || (op.reg_type == Reg::IndexableTemp
-                        && matches!(op.indices.first(), Some(Imm32(slot)) if self.mutable_tables.contains(slot)))
-            })
+            || !self.can_read_before_loop(a)
+            || !self.can_read_before_loop(b)
         {
             return Ok(None);
         }

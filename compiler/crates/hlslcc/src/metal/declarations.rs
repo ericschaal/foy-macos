@@ -70,7 +70,11 @@ impl Emitter {
         Ok(())
     }
 
-    pub(super) fn declare(&mut self, inst: &Instruction) -> Result<()> {
+    pub(super) fn declare(
+        &mut self,
+        inst: &Instruction,
+        mutable_tables: &BTreeSet<u32>,
+    ) -> Result<()> {
         match &inst.kind {
             Kind::CustomData { values, .. } => {
                 ensure!(
@@ -104,19 +108,24 @@ impl Emitter {
                 size,
                 components,
             } => {
-                let allocated: usize = self.tables.values().map(|t| t.rows.len()).sum();
+                let allocated: u32 = self.tables.values().map(Table::size).sum();
                 ensure!(
                     *reg < 4096
                         && *size > 0
-                        && allocated + *size as usize <= 4096
+                        && *size <= 4096 - allocated
                         && (1..=4).contains(components),
                     "invalid indexable temporary"
                 );
                 let table = Table {
                     components: *components,
-                    rows: vec![[None; 4]; *size as usize],
-                    mutable: self.mutable_tables.contains(reg),
-                    version: 0,
+                    rows: if mutable_tables.contains(reg) {
+                        TableRows::Mutable {
+                            size: *size,
+                            version: 0,
+                        }
+                    } else {
+                        TableRows::Fixed(vec![[None; 4]; *size as usize])
+                    },
                 };
                 ensure!(self.tables.insert(*reg, table).is_none(), "duplicate table");
             }
@@ -501,17 +510,16 @@ inline T refinedRatio(T x, T d) {
         let mut body = String::new();
         let tables = std::mem::take(&mut self.tables);
         for (&reg, table) in &tables {
-            if table.mutable {
-                writeln!(body, "    uint4 x{reg}[{}] = {{}};", table.rows.len())?;
+            if let TableRows::Mutable { size, .. } = table.rows {
+                writeln!(body, "    uint4 x{reg}[{size}] = {{}};")?;
             }
         }
         self.prologue.render(&mut body)?;
         for (reg, table) in tables {
-            if table.mutable {
+            let TableRows::Fixed(rows) = table.rows else {
                 continue;
-            }
-            let local = table
-                .rows
+            };
+            let local = rows
                 .iter()
                 .flatten()
                 .any(|v| matches!(v, Some(Lane::Value { .. })));
@@ -520,12 +528,8 @@ inline T refinedRatio(T x, T d) {
             } else {
                 (&mut msl, "", "constant")
             };
-            writeln!(
-                dst,
-                "{indent}{qualifier} uint4 x{reg}[{}] = {{",
-                table.rows.len()
-            )?;
-            for row in table.rows {
+            writeln!(dst, "{indent}{qualifier} uint4 x{reg}[{}] = {{", rows.len())?;
+            for row in rows {
                 let lanes = row.map(|v| v.unwrap_or(Lane::Literal(0)));
                 writeln!(
                     dst,

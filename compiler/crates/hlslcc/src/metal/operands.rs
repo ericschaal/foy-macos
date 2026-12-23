@@ -90,23 +90,23 @@ impl Emitter {
             (Reg::IndexableTemp, [Imm32(slot), row]) => {
                 let table = self.tables.get(slot).context("undeclared table")?;
                 ensure!(u32::from(c) < table.components, "invalid table component");
-                let array = if table.mutable {
-                    Array::MutableTable(*slot, table.version)
-                } else {
-                    if let Imm32(i) = row {
-                        return table
-                            .rows
-                            .get(*i as usize)
-                            .and_then(|r| r[c as usize])
-                            .context("uninitialized table entry");
+                let array = match &table.rows {
+                    TableRows::Mutable { version, .. } => Array::MutableTable(*slot, *version),
+                    TableRows::Fixed(rows) => {
+                        if let Imm32(i) = row {
+                            return rows
+                                .get(*i as usize)
+                                .and_then(|r| r[c as usize])
+                                .context("uninitialized table entry");
+                        }
+                        ensure!(
+                            rows.iter().all(|r| r[c as usize].is_some()),
+                            "incomplete table column"
+                        );
+                        Array::Table(*slot)
                     }
-                    ensure!(
-                        table.rows.iter().all(|r| r[c as usize].is_some()),
-                        "incomplete table column"
-                    );
-                    Array::Table(*slot)
                 };
-                (array, table.rows.len() as u32, row, Uint)
+                (array, table.size(), row, Uint)
             }
             (Reg::ConstantBuffer, [Imm32(slot), row]) => {
                 let size = *self.constants.get(slot).context("undeclared cbuffer")?;
@@ -188,76 +188,7 @@ impl Emitter {
     pub(super) fn write(&mut self, dst: &Operand, lanes: &[u8], values: &[Lane]) -> Result<()> {
         plain(dst)?;
         if dst.reg_type == Reg::IndexableTemp {
-            let [Imm32(slot), row] = dst.indices.as_slice() else {
-                bail!("invalid table index")
-            };
-            let (mutable, size, components) = {
-                let table = self.tables.get(slot).context("undeclared table")?;
-                (table.mutable, table.rows.len() as u32, table.components)
-            };
-            for &c in lanes {
-                ensure!(u32::from(c) < components, "invalid table component");
-            }
-            if mutable {
-                let target = match row {
-                    Imm32(index) => {
-                        ensure!(*index < size, "invalid table index");
-                        ir::buffer::TableRow::Static(*index)
-                    }
-                    Relative(_) | RelativePlusImm(..) => {
-                        let (lane, offset) = self.relative_index(row)?;
-                        ir::buffer::TableRow::Dynamic { lane, offset }
-                    }
-                    _ => bail!("invalid table index"),
-                };
-                let mut mask = [0u8; 4];
-                for (i, &c) in lanes.iter().enumerate() {
-                    mask[i] = c;
-                }
-                self.body.buffer(BufferOp::TableStore {
-                    slot: *slot,
-                    size,
-                    row: target,
-                    lanes: mask,
-                    len: lanes.len() as u8,
-                    values: values.into(),
-                });
-                if let Some(table) = self.tables.get_mut(slot) {
-                    table.version += 1;
-                }
-                return Ok(());
-            }
-            // Only immutable entry values can initialize an unconditional lookup table.
-            ensure!(
-                self.branches.is_empty() && self.loops.is_empty(),
-                "conditional table write"
-            );
-            let Imm32(index) = row else {
-                bail!("dynamic table write")
-            };
-            let table = self.tables.get_mut(slot).context("undeclared table")?;
-            let row = table
-                .rows
-                .get_mut(*index as usize)
-                .context("invalid table index")?;
-            for (&c, &value) in lanes.iter().zip(values) {
-                ensure!(
-                    matches!(
-                        value,
-                        Lane::Literal(_)
-                            | Lane::Value {
-                                base: Base::Constant(..),
-                                ..
-                            }
-                    ),
-                    "nonconstant table entry"
-                );
-                ensure!(
-                    row[c as usize].replace(value).is_none(),
-                    "invalid or repeated table write"
-                );
-            }
-            return Ok(());
+            return self.write_table(dst, lanes, values);
         }
         if dst.reg_type == Reg::Output || scalar_output(dst.reg_type).is_some() {
             self.body
@@ -265,6 +196,73 @@ impl Emitter {
             return Ok(());
         }
         self.write_temp(dst, lanes, values.iter().copied().map(Some))
+    }
+
+    fn write_table(&mut self, dst: &Operand, lanes: &[u8], values: &[Lane]) -> Result<()> {
+        use ir::buffer::TableRow;
+        let [Imm32(slot), row] = dst.indices.as_slice() else {
+            bail!("invalid table index")
+        };
+        let table = self.tables.get_mut(slot).context("undeclared table")?;
+        for &c in lanes {
+            ensure!(u32::from(c) < table.components, "invalid table component");
+        }
+        match &mut table.rows {
+            TableRows::Fixed(rows) => {
+                ensure!(
+                    self.branches.is_empty() && self.loops.is_empty(),
+                    "conditional table write"
+                );
+                let Imm32(index) = row else {
+                    bail!("dynamic table write")
+                };
+                let row = rows
+                    .get_mut(*index as usize)
+                    .context("invalid table index")?;
+                for (&c, &value) in lanes.iter().zip(values) {
+                    ensure!(
+                        matches!(
+                            value,
+                            Lane::Literal(_)
+                                | Lane::Value {
+                                    base: Base::Constant(..),
+                                    ..
+                                }
+                        ),
+                        "nonconstant table entry"
+                    );
+                    ensure!(
+                        row[c as usize].replace(value).is_none(),
+                        "invalid or repeated table write"
+                    );
+                }
+            }
+            TableRows::Mutable { size, version } => {
+                let size = *size;
+                *version += 1;
+                let row = match row {
+                    Imm32(i) => {
+                        ensure!(*i < size, "invalid table index");
+                        TableRow::Static(*i)
+                    }
+                    Relative(_) | RelativePlusImm(..) => {
+                        let (lane, offset) = self.relative_index(row)?;
+                        TableRow::Dynamic { lane, offset }
+                    }
+                    _ => bail!("invalid table index"),
+                };
+                let mut mask = [0; 4];
+                mask[..lanes.len()].copy_from_slice(lanes);
+                self.body.buffer(BufferOp::TableStore {
+                    slot: *slot,
+                    size,
+                    row,
+                    lanes: mask,
+                    values: values.into(),
+                });
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn write_temp(

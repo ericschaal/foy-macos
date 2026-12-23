@@ -5,6 +5,7 @@ use super::*;
 pub(super) struct Plan {
     pub stage: Stage,
     pub body: Vec<Instruction>,
+    pub mutable_tables: BTreeSet<u32>,
     pub live: crate::liveness::Liveness,
     pub sampling_tail: Option<usize>,
 }
@@ -32,10 +33,12 @@ impl Plan {
         } else {
             None
         };
+        let mutable_tables = tables::mutable_slots(&body);
         let live = crate::liveness::analyze(&body)?;
         Ok(Self {
             stage,
             body,
+            mutable_tables,
             live,
             sampling_tail,
         })

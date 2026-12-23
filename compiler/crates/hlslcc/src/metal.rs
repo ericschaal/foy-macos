@@ -53,9 +53,21 @@ type Changes = BTreeMap<(usize, usize), Option<Lane>>;
 
 struct Table {
     components: u32,
-    rows: Vec<[Option<Lane>; 4]>,
-    mutable: bool,
-    version: u32,
+    rows: TableRows,
+}
+
+enum TableRows {
+    Fixed(Vec<[Option<Lane>; 4]>),
+    Mutable { size: u32, version: u32 },
+}
+
+impl Table {
+    fn size(&self) -> u32 {
+        match &self.rows {
+            TableRows::Fixed(rows) => rows.len() as u32,
+            TableRows::Mutable { size, .. } => *size,
+        }
+    }
 }
 
 struct Branch {
@@ -114,7 +126,6 @@ struct Emitter {
     definitions: Definitions,
     promote: BTreeMap<Producer, usize>,
     tables: BTreeMap<u32, Table>,
-    mutable_tables: BTreeSet<u32>,
     immediate: Vec<[u32; 4]>,
     row_indices: Vec<Row>,
 }
@@ -143,10 +154,10 @@ impl Emitter {
         !self.divergent_return && self.branches.iter().all(|branch| branch.uniform)
     }
 
-    pub(super) fn bump_mutable_tables(&mut self) {
+    fn bump_mutable_tables(&mut self) {
         for table in self.tables.values_mut() {
-            if table.mutable {
-                table.version += 1;
+            if let TableRows::Mutable { version, .. } = &mut table.rows {
+                *version += 1;
             }
         }
     }
@@ -526,64 +537,10 @@ fn lower(
     promote: BTreeMap<Producer, usize>,
 ) -> Result<Emitter> {
     let body = &plan.body;
-    let mut mutable_tables = BTreeSet::new();
-    if body
-        .iter()
-        .any(|i| matches!(i.kind, Kind::DclIndexableTemp { .. }))
-    {
-        let mut depth = 0usize;
-        let mut read_tables = BTreeSet::new();
-        let mut written_lanes: BTreeMap<(u32, u32), u8> = BTreeMap::new();
-        for inst in body {
-            match inst.opcode {
-                Op::If | Op::Case | Op::Loop => depth += 1,
-                Op::EndIf | Op::EndLoop => depth = depth.saturating_sub(1),
-                _ => (),
-            }
-            if let Kind::Generic { operands } = &inst.kind {
-                for (idx, op) in operands.iter().enumerate() {
-                    if op.reg_type != Reg::IndexableTemp {
-                        continue;
-                    }
-                    let Some(&Imm32(slot)) = op.indices.first() else {
-                        continue;
-                    };
-                    if let Select::Mask(bits) = op.components {
-                        let const_mov = idx == 0
-                            && inst.opcode == Op::Mov
-                            && !inst.saturate
-                            && operands.get(1).is_some_and(|src| {
-                                !src.abs
-                                    && !src.negate
-                                    && matches!(
-                                        src.reg_type,
-                                        Reg::Immediate32 | Reg::ConstantBuffer
-                                    )
-                                    && src.indices.iter().all(|i| matches!(i, Imm32(_)))
-                            });
-                        if depth > 0 || read_tables.contains(&slot) || !const_mov {
-                            mutable_tables.insert(slot);
-                        } else if let [Imm32(_), Imm32(row)] = op.indices.as_slice() {
-                            let seen = written_lanes.entry((slot, *row)).or_insert(0);
-                            if *seen & bits != 0 {
-                                mutable_tables.insert(slot);
-                            }
-                            *seen |= bits;
-                        } else {
-                            mutable_tables.insert(slot);
-                        }
-                    } else {
-                        read_tables.insert(slot);
-                    }
-                }
-            }
-        }
-    }
     let mut emitter = Emitter {
         stage: plan.stage,
         interface,
         promote,
-        mutable_tables,
         definitions: Definitions::new(body.len()),
         ..Default::default()
     };
@@ -684,7 +641,7 @@ fn lower(
                     emitter.instruction(id, inst, operands)
                 }
             }
-            _ if !started => emitter.declare(inst),
+            _ if !started => emitter.declare(inst, &plan.mutable_tables),
             _ => bail!("late declaration at {i}"),
         };
         result.with_context(|| format!("instruction {i} {:?}", inst.opcode))?;

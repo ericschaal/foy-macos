@@ -148,7 +148,6 @@ pub(in crate::metal) enum BufferOp {
         size: u32,
         row: TableRow,
         lanes: [u8; 4],
-        len: u8,
         values: Box<[Lane]>,
     },
     Length {
@@ -252,14 +251,13 @@ impl BufferOp {
                 size,
                 row,
                 lanes,
-                len,
                 ref values,
             } => {
-                let len = usize::from(len);
+                let lanes = &lanes[..values.len()];
                 let mut swizzle = String::with_capacity(5);
-                if lanes[..len] != [0, 1, 2, 3][..len] || len != 4 {
+                if lanes != [0, 1, 2, 3] {
                     swizzle.push('.');
-                    for &c in &lanes[..len] {
+                    for &c in lanes {
                         swizzle.push(crate::values::channel(c));
                     }
                 }
