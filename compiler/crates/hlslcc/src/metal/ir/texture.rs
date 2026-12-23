@@ -510,7 +510,7 @@ impl Block {
                     ty: Float,
                     rhs: Expression::Arithmetic { key, .. },
                     ..
-                } if matches!(Op::from_u32(key.opcode), Op::Add | Op::Mul | Op::Mad) => (),
+                } if matches!(key.opcode, Op::Add | Op::Mul | Op::Mad) => (),
                 _ => return,
             }
         }

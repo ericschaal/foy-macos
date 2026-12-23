@@ -4,7 +4,7 @@ use super::*;
 // Moving bit 0 to bit 5 makes a whole 32-lane half of an 8x8 group
 // take the same path. A test that also reads bit 5 would still diverge.
 pub(super) fn tests_low_bit(key: &ValueKey) -> bool {
-    if key.opcode != Op::And.to_u32() {
+    if key.opcode != Op::And {
         return false;
     }
     let [a, b] = key.args.as_ref() else {

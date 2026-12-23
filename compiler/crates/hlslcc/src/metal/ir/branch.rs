@@ -14,7 +14,7 @@ struct Choice<'a> {
 impl Statement {
     fn choice(&self) -> Option<Choice<'_>> {
         let (id, ty, width, key) = self.arithmetic()?;
-        if key.opcode != Op::Movc.to_u32() || key.args.iter().any(|a| a.abs || a.negate) {
+        if key.opcode != Op::Movc || key.args.iter().any(|a| a.abs || a.negate) {
             return None;
         }
         let [condition, yes, no] = key.args.as_ref() else {
@@ -111,7 +111,7 @@ impl Block {
             let Some((id, _, _, key)) = line.arithmetic() else {
                 break;
             };
-            let op = Op::from_u32(key.opcode);
+            let op = key.opcode;
             if live.values[id as usize] || op == Op::Movc || crate::alu::derivative(op) {
                 break;
             }

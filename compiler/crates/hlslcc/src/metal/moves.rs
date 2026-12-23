@@ -17,7 +17,7 @@ impl Guarded {
         let a = defs.scalar(self.test)?;
         let b = defs.scalar(test)?;
         use Op::*;
-        let opposite = match (Op::from_u32(a.opcode), Op::from_u32(b.opcode)) {
+        let opposite = match (a.opcode, b.opcode) {
             (Eq, Ne) | (Ne, Eq) | (IEq, INe) | (INe, IEq) => a.args == b.args,
             (_, Not) => b.args[0].values() == [self.test] && defs.is_mask(self.test),
             (Not, _) => a.args[0].values() == [test] && defs.is_mask(test),
@@ -40,7 +40,7 @@ impl Definitions {
             let Some(key) = self.scalar(v) else {
                 return false;
             };
-            match Op::from_u32(key.opcode) {
+            match key.opcode {
                 Eq | Ne | Lt | Ge | IEq | INe | ILt | IGe | ULt | UGe => (),
                 And | Or | Xor | Not => work.extend(key.args.iter().map(|arg| arg.values()[0])),
                 _ => return false,

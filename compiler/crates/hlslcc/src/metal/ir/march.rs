@@ -26,7 +26,7 @@ fn flow(s: &Statement) -> Option<&Flow> {
 
 fn arithmetic(s: &Statement) -> bool {
     matches!(s, Statement::Define {rhs:Expression::Arithmetic {key,..},..}
-        if !crate::alu::derivative(Op::from_u32(key.opcode)))
+        if !crate::alu::derivative(key.opcode))
 }
 
 fn sample(s: &Statement) -> bool {

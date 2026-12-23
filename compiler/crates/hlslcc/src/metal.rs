@@ -40,13 +40,28 @@ use std::{
     fmt::Write,
 };
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq)]
 struct ValueKey {
-    opcode: u32,
+    opcode: Op,
     saturate: bool,
     fused_mad: bool,
     width: u8,
     args: Box<[Source]>,
+}
+
+// dxbc::Opcode implements equality but not Hash.
+impl std::hash::Hash for ValueKey {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (
+            self.opcode.to_u32(),
+            self.saturate,
+            self.fused_mad,
+            self.width,
+            &self.args,
+        )
+            .hash(state);
+    }
 }
 
 type Changes = BTreeMap<(usize, usize), Option<Lane>>;

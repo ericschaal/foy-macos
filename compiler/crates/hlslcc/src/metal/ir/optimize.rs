@@ -60,8 +60,7 @@ impl Block {
             match rhs {
                 Expression::Clamped(cast) => tables.seed(*id, &cast.0, cast.1.values(), defs),
                 Expression::Arithmetic { key, .. } if !key.saturate => {
-                    let opcode = Op::from_u32(key.opcode);
-                    if let Some(select) = tables.fold(*id, opcode, &key.args) {
+                    if let Some(select) = tables.fold(*id, key.opcode, &key.args) {
                         *rhs = Expression::Select(Rc::new(select));
                     }
                 }
@@ -81,7 +80,7 @@ impl Block {
             let Expression::Arithmetic { key, in_loop } = rhs else {
                 continue;
             };
-            if key.opcode != Op::Div.to_u32() {
+            if key.opcode != Op::Div {
                 continue;
             }
             let [x, d] = key.args.as_ref() else { continue };
@@ -140,7 +139,7 @@ fn integer_ratio(defs: &Definitions, x: &Source, d: &Source) -> bool {
         Lane::Value {
             base: Base::Result { id, .. },
             ..
-        } => defs.arithmetic(*id).map(|k| Op::from_u32(k.opcode)),
+        } => defs.arithmetic(*id).map(|k| k.opcode),
         _ => None,
     };
     let divisor = &d.values()[0];

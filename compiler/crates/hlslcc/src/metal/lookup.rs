@@ -38,10 +38,8 @@ fn scaled_root(defs: &Definitions, index: Lane) -> Option<(Lane, f32)> {
             return None;
         };
         let key = defs.arithmetic(id)?;
-        (key.opcode == op.to_u32()
-            && !key.saturate
-            && key.args.iter().all(|arg| !arg.abs && !arg.negate))
-        .then_some((&key.args, usize::from(component.unwrap_or(0))))
+        (key.opcode == op && !key.saturate && key.args.iter().all(|arg| !arg.abs && !arg.negate))
+            .then_some((&key.args, usize::from(component.unwrap_or(0))))
     };
     let (input, scale) = if let Some((args, c)) = operands(index, Op::Mul) {
         match (args[0].values()[c], args[1].values()[c]) {

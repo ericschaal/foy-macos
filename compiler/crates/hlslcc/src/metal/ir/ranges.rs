@@ -83,13 +83,7 @@ impl Range {
         let [a, b] = value.args.as_ref() else {
             return false;
         };
-        if value.opcode != Op::Iadd.to_u32()
-            || value.saturate
-            || a.negate
-            || b.negate
-            || a.abs
-            || b.abs
-        {
+        if value.opcode != Op::Iadd || value.saturate || a.negate || b.negate || a.abs || b.abs {
             return false;
         }
         matches!((a.values(), b.values()),([x],[Lane::Literal(1)]) | ([Lane::Literal(1)],[x]) if self.is_counter(*x))

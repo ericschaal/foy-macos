@@ -6,11 +6,8 @@ fn plain_float(stmt: &Statement) -> Option<(u32, Op, &[Source])> {
     let (id, Float, _, key) = stmt.arithmetic()? else {
         return None;
     };
-    (!key.saturate && !key.args.iter().any(|s| s.negate || s.abs)).then_some((
-        id,
-        Op::from_u32(key.opcode),
-        &key.args,
-    ))
+    (!key.saturate && !key.args.iter().any(|s| s.negate || s.abs))
+        .then_some((id, key.opcode, &key.args))
 }
 
 fn scalar(lane: Lane, id: u32) -> bool {

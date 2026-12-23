@@ -122,7 +122,7 @@ impl Emitter {
         let opcode = inst.opcode;
         let width = lanes.len();
         let key = ValueKey {
-            opcode: opcode.to_u32(),
+            opcode,
             saturate: inst.saturate,
             // Unity uses fma in both graphics stages. Fast math can otherwise
             // reassociate a MAD chain and change depth or fragment color.

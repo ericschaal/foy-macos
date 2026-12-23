@@ -36,7 +36,7 @@ impl Statement {
                 id,
                 rhs: Expression::Arithmetic { key, .. },
                 ..
-            } if !crate::alu::derivative(Op::from_u32(key.opcode)) => Some((*id, false)),
+            } if !crate::alu::derivative(key.opcode) => Some((*id, false)),
             Self::Define {
                 id,
                 rhs: Expression::Ratio { .. },
@@ -75,10 +75,7 @@ impl Block {
         else {
             return None;
         };
-        if key.opcode != Op::Mad.to_u32()
-            || key.saturate
-            || key.args.iter().any(|a| a.abs || a.negate)
-        {
+        if key.opcode != Op::Mad || key.saturate || key.args.iter().any(|a| a.abs || a.negate) {
             return None;
         }
         let [weight, delta, base] = key.args.as_ref() else {
@@ -88,12 +85,7 @@ impl Block {
         let [x, y] = diff.args.as_ref() else {
             return None;
         };
-        if diff.opcode != Op::Add.to_u32()
-            || diff.saturate
-            || x.abs
-            || y.abs
-            || x.negate == y.negate
-        {
+        if diff.opcode != Op::Add || diff.saturate || x.abs || y.abs || x.negate == y.negate {
             return None;
         }
         let (negative, endpoint) = if x.negate { (x, y) } else { (y, x) };

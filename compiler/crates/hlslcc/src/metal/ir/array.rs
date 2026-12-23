@@ -142,11 +142,11 @@ fn explicit_read(statement: &Statement) -> Option<(u32, View, &Sample)> {
 
 fn arm_arithmetic(statement: &Statement) -> Option<(u32, usize, &ValueKey)> {
     let (id, ty, width, key) = statement.arithmetic()?;
-    (ty == Float && !crate::alu::derivative(Op::from_u32(key.opcode))).then_some((id, width, key))
+    (ty == Float && !crate::alu::derivative(key.opcode)).then_some((id, width, key))
 }
 
 fn converts_float_bits(key: &ValueKey) -> bool {
-    matches!(Op::from_u32(key.opcode), Op::Itof | Op::Utof)
+    matches!(key.opcode, Op::Itof | Op::Utof)
         && key.args[0]
             .values()
             .iter()
@@ -159,7 +159,7 @@ fn is_derivative(statement: &Statement) -> bool {
         Statement::Define {
             rhs: Expression::Arithmetic { key, .. },
             ..
-        } => crate::alu::derivative(Op::from_u32(key.opcode)),
+        } => crate::alu::derivative(key.opcode),
         _ => false,
     }
 }
@@ -318,7 +318,7 @@ fn matching_definitions(
         return false;
     }
     if let (Some(ka), Some(kb)) = (defs.arithmetic(id_a), defs.arithmetic(id_b)) {
-        let op = Op::from_u32(ka.opcode);
+        let op = ka.opcode;
         if !same_operation(ka, kb) || crate::alu::derivative(op) {
             return false;
         }
@@ -367,7 +367,7 @@ fn repeated_dot_inputs_need_one_comparison_per_level() {
                 negate: false,
             };
             let key = Rc::new(ValueKey {
-                opcode: Op::Dp4.to_u32(),
+                opcode: Op::Dp4,
                 saturate: false,
                 fused_mad: false,
                 width: 1,

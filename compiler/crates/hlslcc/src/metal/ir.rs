@@ -46,7 +46,7 @@ impl Expression {
         match self {
             Self::Arithmetic { key, .. } | Self::Ratio { key, .. } => {
                 let width = usize::from(key.width);
-                let op = Op::from_u32(key.opcode);
+                let op = key.opcode;
                 let ty = Float.vector(width);
                 let cast = key.saturate
                     && op == Op::Movc
@@ -307,7 +307,7 @@ impl Block {
 
     pub(super) fn uses(&self, opcode: Op) -> bool {
         self.any(
-            &|s| matches!(s.expression(), Some(Expression::Arithmetic {key, ..}) if key.opcode == opcode.to_u32()),
+            &|s| matches!(s.expression(), Some(Expression::Arithmetic {key, ..}) if key.opcode == opcode),
         )
     }
 
