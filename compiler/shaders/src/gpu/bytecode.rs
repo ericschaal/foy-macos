@@ -21,6 +21,23 @@ fn field(name: &'static str) -> SignatureElement<'static> {
     }
 }
 
+fn graphics_shader(
+    version: u32,
+    inputs: &[SignatureElement<'_>],
+    outputs: &[SignatureElement<'_>],
+    ops: &[u32],
+) -> Vec<u8> {
+    dxbc::build_dxbc(&[
+        write_signature(*b"ISGN", inputs),
+        write_signature(*b"OSGN", outputs),
+        program(version, ops),
+    ])
+}
+
+fn compute_shader(ops: &[u32]) -> Result<hlslcc::Shader> {
+    hlslcc::translate(&dxbc::build_dxbc(&[program(0x50050, ops)]))
+}
+
 fn pixel(
     ops: &[u32],
     inputs: &[SignatureElement<'_>],
@@ -35,11 +52,7 @@ fn pixel(
             ..field(name)
         });
     }
-    hlslcc::translate(&dxbc::build_dxbc(&[
-        write_signature(*b"ISGN", inputs),
-        write_signature(*b"OSGN", &outputs),
-        program(0x50, ops),
-    ]))
+    hlslcc::translate(&graphics_shader(0x50, inputs, &outputs, ops))
 }
 
 fn program(version: u32, ops: &[u32]) -> WritableChunk {
@@ -112,11 +125,7 @@ fn vertex_mad() -> Vec<u8> {
         0x0b000032, 0x102042, 0, 0x20802a, 0, 0, 0x20803a, 0, 0, 0x10000a, 0,
         0x0100003e,
     ];
-    dxbc::build_dxbc(&[
-        write_signature(*b"ISGN", &[input]),
-        write_signature(*b"OSGN", &[position]),
-        program(0x10050, &ops),
-    ])
+    graphics_shader(0x10050, &[input], &[position], &ops)
 }
 
 fn fragment_mad() -> Vec<u8> {
@@ -127,11 +136,7 @@ fn fragment_mad() -> Vec<u8> {
         0x0b000032, 0x1020f2, 0, 0x20802a, 0, 0, 0x20803a, 0, 0, 0x10000a, 0,
         0x0100003e,
     ];
-    dxbc::build_dxbc(&[
-        write_signature(*b"ISGN", &[]),
-        write_signature(*b"OSGN", &[field("SV_Target")]),
-        program(0x50, &ops),
-    ])
+    graphics_shader(0x50, &[], &[field("SV_Target")], &ops)
 }
 
 #[test]
@@ -247,11 +252,7 @@ fn normal_vertex(
         ops.extend([0x05000036, 0x1020f2, 1, 0x100e46, 2]);
     }
     ops.push(0x0100003e);
-    let bytes = dxbc::build_dxbc(&[
-        write_signature(*b"ISGN", &inputs),
-        write_signature(*b"OSGN", &[clip, varying]),
-        program(0x10050, &ops),
-    ]);
+    let bytes = graphics_shader(0x10050, &inputs, &[clip, varying], &ops);
     (bytes, layout)
 }
 
@@ -329,11 +330,7 @@ fn instance_bounds() -> Result<()> {
         0x07000036, 0x1020f2, 0, 0x4208e46, 1, 0x10100a, 0, // mov o0, cb1[v0.x]
         0x0100003e,
     ];
-    let code = dxbc::build_dxbc(&[
-        write_signature(*b"ISGN", &[instance]),
-        write_signature(*b"OSGN", &[field("SV_Target")]),
-        program(0x50, &ops),
-    ]);
+    let code = graphics_shader(0x50, &[instance], &[field("SV_Target")], &ops);
     let vertex = r#"#include <metal_stdlib>
 using namespace metal;
 struct V { float4 position [[position]]; uint id [[user(SV_InstanceID0)]]; };
@@ -1195,8 +1192,7 @@ fn mutable_table_readback() -> Result<()> {
         0x080000a8, 0x11e012, 0, 0x2000a, 0x4001, 0, 0x100aa6, 1,
         0x0100003e,
     ];
-    let dxbc = dxbc::build_dxbc(&[program(0x00050050, &ops)]);
-    let kernel = hlslcc::translate(&dxbc)?;
+    let kernel = compute_shader(&ops)?;
     assert!(kernel.msl.contains("uint4 x0[4] = {};"));
     let expected: Vec<u32> = (0..8u32)
         .map(|tid| {
@@ -1347,12 +1343,11 @@ fn check(
 #[test]
 #[ignore = "requires Metal 3.1 texture atomics"]
 fn texture_atomics() -> Result<()> {
-    let kernel = |ops: &[u32]| hlslcc::translate(&dxbc::build_dxbc(&[program(0x50050, ops)]));
     // Both sides of the comparison have the sign bit set in some lanes.
     // The last column reads outside the atomic view. Store the returned old
     // word in a separate, wider texture and check the zero at the boundary.
     #[rustfmt::skip]
-    let max = kernel(&[
+    let max = compute_shader(&[
         0x0400189c, 0x11e001, 1, 0x4444, 0x0400189c, 0x11e001, 7, 0x4444,
         0x0200005f, 0x20032, 0x02000068, 1, 0x0400009b, 5, 2, 1,
         0x080000bc, 0x100012, 0, 0x11e000, 7, 0x20246, 0x4001, 0x80000007,
@@ -1386,7 +1381,7 @@ fn texture_atomics() -> Result<()> {
     // Preserve all other elements, including the other slice of each row.
     for (kind, name) in [(1, "buffer"), (5, "volume"), (8, "array")] {
         #[rustfmt::skip]
-        let add = kernel(&[
+        let add = compute_shader(&[
             0x0400009c | (kind << 11), 0x11e001, 2, 0x3333,
             0x0200005f, 0x20072, 0x0400009b, 8, 4, 2,
             0x060000ad, 0x11e000, 2, 0x20aa6, 0x4001, u32::MAX, // atomic_iadd u2, tid.zzz, -1
@@ -1410,11 +1405,10 @@ fn texture_atomics() -> Result<()> {
 }
 
 fn structured_buffers() -> Result<()> {
-    let kernel = |ops: &[u32]| hlslcc::translate(&dxbc::build_dxbc(&[program(0x50050, ops)]));
     // Table rows depend on both the thread and the induction variable.
     // Preserve the last comparison and counter after the loop exits.
     #[rustfmt::skip]
-    let table = kernel(&[
+    let table = compute_shader(&[
         0x0400009e,0x11e000,0,16, 0x0200005f,0x20012, 0x02000068,1,
         0x04000069,0,4,4, 0x0400009b,8,1,1,
         0x05000036,0x100012,0,0x4001,0,
@@ -1442,7 +1436,7 @@ fn structured_buffers() -> Result<()> {
     // Load the same fields through a cached SRV record and a flat UAV.
     // Row six exists in the allocation but is outside both views.
     #[rustfmt::skip]
-    let load = kernel(&[
+    let load = compute_shader(&[
         0x040000a2,0x107000,0,16, 0x040000a2,0x107000,1,4,
         0x0400009e,0x11e000,0,16, 0x0400009e,0x11e000,2,16,
         0x0200005f,0x20012, 0x02000068,2, 0x0400009b,7,1,1,
@@ -1474,7 +1468,7 @@ fn structured_buffers() -> Result<()> {
         (0x050000b3, 0, u32::MAX, 1),
     ] {
         #[rustfmt::skip]
-        let counter = kernel(&[
+        let counter = compute_shader(&[
             0x0400009e,0x11e000,1,4, 0x02000068,1, 0x0400009b,n,1,1,
             op,0x100012,0,0x11e000,1,
             0x090000a8,0x11e012,1,0x10000a,0,0x4001,0,0x10000a,0,

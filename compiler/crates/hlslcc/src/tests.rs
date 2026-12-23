@@ -23,6 +23,37 @@ fn shader(body: &[u32]) -> Vec<u8> {
     dxbc::build_dxbc(&[instructions(0x50050, body)])
 }
 
+fn field(name: &'static str) -> SignatureElement<'static> {
+    SignatureElement {
+        semantic_name: name.into(),
+        semantic_index: 0,
+        system_value: 0,
+        component_type: 3,
+        register: 0,
+        mask: 15,
+        rw_mask: 0,
+        stream: None,
+        min_precision: None,
+    }
+}
+
+fn graphics_shader(
+    version: u32,
+    inputs: &[SignatureElement<'_>],
+    outputs: &[SignatureElement<'_>],
+    body: &[u32],
+) -> Vec<u8> {
+    dxbc::build_dxbc(&[
+        write_signature(*b"ISGN", inputs),
+        write_signature(*b"OSGN", outputs),
+        instructions(version, body),
+    ])
+}
+
+fn pixel_shader(body: &[u32]) -> Vec<u8> {
+    graphics_shader(0x50, &[field("TEXCOORD")], &[field("SV_Target")], body)
+}
+
 #[rustfmt::skip]
 const DECL:&[u32]=&[
     0x0400009b,8,4,1,           // dcl_thread_group 8,4,1
@@ -52,43 +83,21 @@ fn identity_swizzles_are_removed_only_at_the_declared_width() {
     assert_eq!(expression(&pair(2)[..1], Type::Uint), "as_type<uint>(v7.x)");
 }
 
-fn pixel_shader(body: &[u32]) -> Vec<u8> {
-    let field = |name: &'static str| SignatureElement {
-        semantic_name: name.into(),
-        semantic_index: 0,
-        system_value: 0,
-        component_type: 3,
-        register: 0,
-        mask: 15,
-        rw_mask: 0,
-        stream: None,
-        min_precision: None,
-    };
-    dxbc::build_dxbc(&[
-        write_signature(*b"ISGN", &[field("TEXCOORD")]),
-        write_signature(*b"OSGN", &[field("SV_Target")]),
-        instructions(0x50, body),
-    ])
-}
-
 #[test]
 fn unity_attributes_follow_declarations_and_outputs_keep_packed_semantics() -> Result<()> {
-    let field = |name: &'static str, register, mask, system_value| SignatureElement {
-        semantic_name: name.into(),
-        semantic_index: 0,
-        system_value,
-        component_type: 3,
+    let packed = |name, register, mask| SignatureElement {
         register,
         mask,
-        rw_mask: 0,
-        stream: None,
-        min_precision: None,
+        ..field(name)
     };
-    let inputs = [field("TEXCOORD", 2, 3, 0), field("POSITION", 6, 15, 0)];
+    let inputs = [packed("TEXCOORD", 2, 3), packed("POSITION", 6, 15)];
     let outputs = [
-        field("SV_Position", 0, 15, 1),
-        field("TEXCOORD", 1, 3, 0),
-        field("COLOR", 1, 12, 0),
+        SignatureElement {
+            system_value: 1,
+            ..field("SV_Position")
+        },
+        packed("TEXCOORD", 1, 3),
+        packed("COLOR", 1, 12),
     ];
     #[rustfmt::skip]
     let body = [
@@ -98,11 +107,7 @@ fn unity_attributes_follow_declarations_and_outputs_keep_packed_semantics() -> R
         0x05000036,0x1020f2,1,0x101446,2,
         0x0304003f,0x10100a,2,
     ];
-    let bytes = dxbc::build_dxbc(&[
-        write_signature(*b"ISGN", &inputs),
-        write_signature(*b"OSGN", &outputs),
-        instructions(0x10050, &body),
-    ]);
+    let bytes = graphics_shader(0x10050, &inputs, &outputs, &body);
     let result =
         translate_unity_graphics(&bytes, UnityLayout::default())?.context("missing shader")?;
     assert_eq!(result.attributes, [("float4", 0), ("float2", 1)]);
@@ -148,26 +153,19 @@ fn unity_relocates_before_swizzling_and_rejects_dynamic_aliases() -> Result<()> 
 
 #[test]
 fn vertex_preserves_unwritten_user_varyings_without_relaxing_position() -> Result<()> {
-    let field = |name: &'static str, register, system_value, rw_mask| SignatureElement {
-        semantic_name: name.into(),
-        semantic_index: 0,
-        system_value,
-        component_type: 3,
-        register,
-        mask: 15,
-        rw_mask,
-        stream: None,
-        min_precision: None,
-    };
-    let emit = |mask, body: &[u32]| {
-        dxbc::build_dxbc(&[
-            write_signature(*b"ISGN", &[]),
-            write_signature(
-                *b"OSGN",
-                &[field("SV_Position", 0, 1, 0), field("TEXCOORD", 2, 0, mask)],
-            ),
-            instructions(0x10050, body),
-        ])
+    let emit = |rw_mask, body: &[u32]| {
+        let outputs = [
+            SignatureElement {
+                system_value: 1,
+                ..field("SV_Position")
+            },
+            SignatureElement {
+                register: 2,
+                rw_mask,
+                ..field("TEXCOORD")
+            },
+        ];
+        graphics_shader(0x10050, &[], &outputs, body)
     };
     let code = [
         0x04000067, 0x1020f2, 0, 1, 0x05000036, 0x1020f2, 0, 0x4001, 0,
@@ -181,21 +179,19 @@ fn vertex_preserves_unwritten_user_varyings_without_relaxing_position() -> Resul
 
 #[test]
 fn packed_front_face_keeps_the_flat_varying_in_its_own_lane() -> Result<()> {
-    let field = |name: &'static str, system_value, component_type, mask| SignatureElement {
-        semantic_name: name.into(),
-        semantic_index: 0,
-        system_value,
-        component_type,
-        register: 0,
-        mask,
-        rw_mask: 0,
-        stream: None,
-        min_precision: None,
-    };
     let emit = |mask, read_instance| {
         let inputs = [
-            field("SV_InstanceID", 0, 1, 1),
-            field("SV_IsFrontFace", 9, 1, mask),
+            SignatureElement {
+                component_type: 1,
+                mask: 1,
+                ..field("SV_InstanceID")
+            },
+            SignatureElement {
+                system_value: 9,
+                component_type: 1,
+                mask,
+                ..field("SV_IsFrontFace")
+            },
         ];
         let mut ops = vec![0x04000863, 0x101022, 0, 9]; // dcl_input_ps_sgv v0.y, is_front_face
         if read_instance {
@@ -210,11 +206,7 @@ fn packed_front_face_keeps_the_flat_varying_in_its_own_lane() -> Result<()> {
             ops.extend([0x4001, 1f32.to_bits()]);
         }
         ops.extend([0x4001, 0]);
-        translate(&dxbc::build_dxbc(&[
-            write_signature(*b"ISGN", &inputs),
-            write_signature(*b"OSGN", &[field("SV_Target", 0, 3, 15)]),
-            instructions(0x50, &ops),
-        ]))
+        translate(&graphics_shader(0x50, &inputs, &[field("SV_Target")], &ops))
     };
     let msl = emit(2, true)?.msl;
     assert!(msl.contains("uint4 v0 [[user(locn0), flat]]"));
@@ -1524,22 +1516,13 @@ fn conditional_move_can_initialize_part_of_a_vector() -> Result<()> {
 fn narrow_color_outputs_keep_their_attachment_width() -> Result<()> {
     for (mask, ty) in [(1, "float"), (3, "float2")] {
         let target = SignatureElement {
-            semantic_name: "SV_Target".into(),
-            semantic_index: 0,
-            system_value: 0,
-            component_type: 3,
-            register: 0,
             mask,
             rw_mask: 15 ^ mask,
-            stream: None,
-            min_precision: None,
+            ..field("SV_Target")
         };
         let dst = 0x102002 | (u32::from(mask) << 4);
-        let shader = translate(&dxbc::build_dxbc(&[
-            write_signature(*b"ISGN", &[]),
-            write_signature(*b"OSGN", &[target]),
-            instructions(0x50, &[0x03000065, dst, 0, 0x05000036, dst, 0, 0x4001, 0]),
-        ]))?;
+        let body = [0x03000065, dst, 0, 0x05000036, dst, 0, 0x4001, 0];
+        let shader = translate(&graphics_shader(0x50, &[], &[target], &body))?;
         assert_eq!(shader.targets, [(ty, 0)]);
         assert!(shader.msl.contains(&format!("    {ty} o0 [[color(0)]]")));
         assert!(shader.msl.contains("out.o0 = "));
@@ -1549,17 +1532,10 @@ fn narrow_color_outputs_keep_their_attachment_width() -> Result<()> {
 
 #[test]
 fn typed_color_must_be_written_on_each_exit() -> Result<()> {
-    let signature = SignatureElement {
-        semantic_name: "SV_Target".into(),
-        semantic_index: 0,
-        system_value: 0,
+    let outputs = [SignatureElement {
         component_type: 1,
-        register: 0,
-        mask: 15,
-        rw_mask: 0,
-        stream: None,
-        min_precision: None,
-    };
+        ..field("SV_Target")
+    }];
     let pixel = |version, other: &[u32]| {
         let body = [
             &[0x03000065, 0x1020f2, 0, 0x0304001f, 0x4001, 1][..],
@@ -1568,11 +1544,7 @@ fn typed_color_must_be_written_on_each_exit() -> Result<()> {
             &[0x01000015],
         ]
         .concat();
-        dxbc::build_dxbc(&[
-            write_signature(*b"ISGN", &[]),
-            write_signature(*b"OSGN", std::slice::from_ref(&signature)),
-            instructions(version, &body),
-        ])
+        graphics_shader(version, &[], &outputs, &body)
     };
     let otherwise = [0x01000012, 0x05000036, 0x1020f2, 0, 0x4001, 9];
     for version in [0x40, 0x41, 0x50] {
@@ -1588,24 +1560,15 @@ fn typed_color_must_be_written_on_each_exit() -> Result<()> {
 
 #[test]
 fn depth_and_coverage_require_independent_writes_on_each_exit() -> Result<()> {
-    let output = |name: &'static str, component_type| SignatureElement {
-        semantic_name: name.into(),
-        semantic_index: 0,
-        system_value: 0,
+    let output = |name, component_type| SignatureElement {
         component_type,
         register: u32::MAX,
         mask: 1,
         rw_mask: 14,
-        stream: None,
-        min_precision: None,
+        ..field(name)
     };
-    let pixel = |body: &[u32]| {
-        dxbc::build_dxbc(&[
-            write_signature(*b"ISGN", &[]),
-            write_signature(*b"OSGN", &[output("SV_Coverage", 1), output("SV_Depth", 3)]),
-            instructions(0x50, body),
-        ])
-    };
+    let outputs = [output("SV_Coverage", 1), output("SV_Depth", 3)];
+    let pixel = |body: &[u32]| graphics_shader(0x50, &[], &outputs, body);
     let declare = &[0x02000065, 0xf000, 0x02000065, 0xc001][..];
     let coverage = &[0x04000036, 0xf001, 0x4001, 5][..];
     let depth = &[0x04000036, 0xc001, 0x4001, 0][..];
@@ -1632,14 +1595,8 @@ fn depth_and_coverage_require_independent_writes_on_each_exit() -> Result<()> {
             if duplicate {
                 fields.push(output("SV_Depth", 3));
             }
-            translate(&dxbc::build_dxbc(&[
-                write_signature(*b"ISGN", &[]),
-                write_signature(*b"OSGN", &fields),
-                instructions(
-                    0x50,
-                    &[0x02000065, declaration, 0x04000036, write, 0x4001, 0],
-                ),
-            ]))
+            let body = [0x02000065, declaration, 0x04000036, write, 0x4001, 0];
+            translate(&graphics_shader(0x50, &[], &fields, &body))
         };
         assert!(
             render(reg, reg, false)?
