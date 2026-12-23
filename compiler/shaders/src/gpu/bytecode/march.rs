@@ -11,6 +11,7 @@ enum Case {
     Carry,
     SharedPosition,
     LateMiss,
+    QuadExits,
 }
 
 const CASES: &[Case] = &[
@@ -21,6 +22,7 @@ const CASES: &[Case] = &[
     Case::Carry,
     Case::SharedPosition,
     Case::LateMiss,
+    Case::QuadExits,
 ];
 
 #[rustfmt::skip]
@@ -72,8 +74,8 @@ fn shader(case: Case) -> Result<hlslcc::Shader> {
     }
     // r2.x is the previous step position. r0.x is the current position,
     // also used as a coordinate and therefore unsafe to restore early.
-    if matches!(case, Case::Carry | Case::SharedPosition) {
-        let reg = if matches!(case, Case::Carry) { 2 } else { 0 };
+    if matches!(case, Case::Carry | Case::QuadExits | Case::SharedPosition) {
+        let reg = if matches!(case, Case::SharedPosition) { 0 } else { 2 };
         ops.extend([0x07000000, 0x100042, 0, 0x10002a, 0, 0x10000a, reg]);
     }
     ops.extend([
@@ -97,7 +99,7 @@ fn deferred_shading_preserves_hit_inputs_and_rejects_dependent_reads() -> Result
             let (before, _) = code.split_once("bool active").context("missing march")?;
             assert!(before.contains("in.v0.x + in.v0.y"));
         }
-        if matches!(case, Case::Carry) {
+        if matches!(case, Case::Carry | Case::QuadExits) {
             assert!(code.contains("keep"));
         }
     }
@@ -124,9 +126,7 @@ vertex V xlatMtlMain(uint i [[vertex_id]]) {
             Case::SharedPredicate => json!({"0":image(|_, _| [0.25, 1., 0.5, 0.5])}),
             Case::BlendCoordinate => json!({"0":image(|_, _| [0.25, 1., 1., 0.])}),
             _ => {
-                // Even texture rows hit on step one. The screen Y axis is inverted.
-                // All lanes agree within each step. Mixing step-one and step-two
-                // coordinates in either read selects mip 1 (0.5) instead of mip 0.
+                // Mixing coordinates from different steps selects mip 1 instead of mip 0.
                 let (early, late): (f32, f32) = match case {
                     Case::Dependent => (1., 1.),
                     Case::Carry => (1.125, 2.125),
@@ -135,12 +135,24 @@ vertex V xlatMtlMain(uint i [[vertex_id]]) {
                     _ => (1.125, 1.875),
                 };
                 for (y, row) in expected.as_chunks_mut::<32>().0.iter_mut().enumerate() {
-                    row.fill(if y % 2 == 0 { late } else { early }.to_bits());
+                    // The screen Y axis is inverted. Adjacent quads can finish on
+                    // steps one, two, three or miss, even in the same SIMD group.
+                    let value = match case {
+                        Case::QuadExits => [1.125, 2.125, 2.375, 0.][y / 2],
+                        _ if y % 2 == 0 => late,
+                        _ => early,
+                    };
+                    row.fill(value.to_bits());
                 }
-                let field = if matches!(case, Case::LateMiss) {
-                    image(|x, y| [0.25, if x == 0 && y % 2 == 0 { 1. } else { 0. }, 0., 0.])
-                } else {
-                    image(|x, y| [0.25, if y % 2 == 0 || x >= 2 { 1. } else { 0. }, 0., 0.])
+                let field = match case {
+                    Case::LateMiss => {
+                        image(|x, y| [0.25, if x == 0 && y % 2 == 0 { 1. } else { 0. }, 0., 0.])
+                    }
+                    // Each step advances both coordinates by two texels.
+                    Case::QuadExits => {
+                        image(|x, y| [0.25, if y >= 6 && x < 6 { 1. } else { 0. }, 0., 0.])
+                    }
+                    _ => image(|x, y| [0.25, if y % 2 == 0 || x >= 2 { 1. } else { 0. }, 0., 0.]),
                 };
                 let mut mips = image(|_, _| [1.; 4]);
                 mips["mip1"] = json!(vec![0.5f32.to_bits(); 64]);
