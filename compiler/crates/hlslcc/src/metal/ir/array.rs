@@ -287,49 +287,54 @@ fn either_op_supported(op: Op) -> bool {
     )
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Arm {
-    start: usize,
-    end: usize,
+    blend: Chain,
     layer: Lane,
     view: Option<View>,
-    res_id: u32,
-    ty: Type,
-    width: usize,
-    reads: usize,
 }
 
-#[derive(Clone)]
-struct Combine {
+// A contiguous sequence with one live float result.
+#[derive(Clone, Copy)]
+struct Chain {
     start: usize,
     end: usize,
-    res_id: u32,
-    ty: Type,
+    id: u32,
     width: usize,
+}
+
+impl Chain {
+    fn body(self, stmts: &[Statement]) -> &[Statement] {
+        &stmts[self.start..=self.end]
+    }
+
+    fn init(self, from: u32) -> Flow {
+        Flow::InitResult {
+            id: self.id,
+            ty: Float,
+            width: self.width,
+            from,
+        }
+    }
+
+    fn assign(self, stmts: &[Statement], out: &mut Block) {
+        let [body @ .., Statement::Define { id, rhs, .. }] = self.body(stmts) else {
+            unreachable!("blend ends in arithmetic");
+        };
+        out.0.extend_from_slice(body);
+        out.flow(Flow::Set {
+            id: *id,
+            rhs: rhs.clone(),
+        });
+    }
 }
 
 fn array_read(statement: &Statement) -> Option<(u32, View, &Sample, Lane)> {
-    let Statement::Texture(op) = statement else {
-        return None;
-    };
-    let TextureOp::Read {
-        id,
-        view: view @ View::Resource(_),
-        texel: Texel::Vector(Float),
-        fetch: Fetch::Sample(sample),
-        sparse: false,
-    } = op.as_ref()
-    else {
-        return None;
-    };
-    let (Sampling::Level(_), Some(layer)) = (&sample.sampling, &sample.layer) else {
-        return None;
-    };
-    if layer.abs || layer.negate || sample.clamp.is_some() {
-        return None;
-    }
+    let (id, view, sample) = explicit_read(statement)?;
+    let layer = sample.layer.as_ref()?;
     let lane = layer.lanes[0];
-    (!matches!(lane, Lane::Literal(_))).then_some((*id, *view, sample, lane))
+    (!layer.abs && !layer.negate && !matches!(lane, Lane::Literal(_)))
+        .then_some((id, view, sample, lane))
 }
 
 fn explicit_read(statement: &Statement) -> Option<(u32, View, &Sample)> {
@@ -477,20 +482,7 @@ fn matching_sources(a: &Source, b: &Source, mut lanes: impl FnMut(Lane, Lane) ->
             .all(|(&x, &y)| lanes(x, y))
 }
 
-// Prove bit-equality of `a` and `b` whenever `bits(la) == bits(lb)`, tracing
-// through pure arithmetic and immutable explicit-LOD texture lookups.
-fn congruent(
-    a: Lane,
-    b: Lane,
-    la: Lane,
-    lb: Lane,
-    defs: &Definitions,
-    reads: &HashMap<u32, (View, &Sample)>,
-    depth: u8,
-) -> bool {
-    prove_lanes(a, b, [la, lb], defs, reads, depth, &mut BTreeSet::new())
-}
-
+// Prove bit equality assuming equal layers, tracing pure arithmetic and immutable reads.
 fn prove_lanes(
     a: Lane,
     b: Lane,
@@ -517,6 +509,13 @@ fn prove_lanes(
         proven.insert((a, b, depth));
     }
     ok
+}
+
+fn same_operation(a: &ValueKey, b: &ValueKey) -> bool {
+    a.opcode == b.opcode
+        && a.saturate == b.saturate
+        && a.fused_mad == b.fused_mad
+        && a.args.len() == b.args.len()
 }
 
 fn matching_definitions(
@@ -546,12 +545,7 @@ fn matching_definitions(
     }
     if let (Some(ka), Some(kb)) = (defs.arithmetic(id_a), defs.arithmetic(id_b)) {
         let op = Op::from_u32(ka.opcode);
-        if ka.opcode != kb.opcode
-            || ka.saturate != kb.saturate
-            || ka.fused_mad != kb.fused_mad
-            || ka.args.len() != kb.args.len()
-            || crate::alu::derivative(op)
-        {
+        if !same_operation(ka, kb) || crate::alu::derivative(op) {
             return false;
         }
         if is_componentwise(op) {
@@ -662,14 +656,24 @@ struct Uses {
     last: usize,
 }
 
+fn result_id(lane: Lane) -> Option<u32> {
+    match lane {
+        Lane::Value {
+            base: Base::Result { id, .. },
+            ..
+        } => Some(id),
+        _ => None,
+    }
+}
+
 fn reads_any(stmt: &Statement, ids: &[u32]) -> bool {
     let mut found = false;
     stmt.visit_inputs(|lanes| {
-        found |= lanes.iter().any(|lane| {
-            matches!(lane,
-                Lane::Value { base: Base::Result { id, .. }, .. } if ids.contains(id)
-            )
-        });
+        found |= lanes
+            .iter()
+            .copied()
+            .filter_map(result_id)
+            .any(|id| ids.contains(&id));
     });
     found
 }
@@ -699,26 +703,27 @@ fn parse_arm(
             }
             defined.push(id);
             reads += 1;
-        } else if let Some((id, ty, width, _)) = arm_arithmetic(stmt) {
+        } else if let Some((id, _, width, _)) = arm_arithmetic(stmt) {
             if !reads_any(stmt, &defined) {
                 break;
             }
             let closed = defined.iter().all(|&d| uses[d as usize].last <= j);
             defined.push(id);
-            if closed && uses[id as usize].last > j {
-                let candidate = Arm {
-                    start,
-                    end: j,
+            if reads >= 3
+                && closed
+                && uses[id as usize].last > j
+                && exact_len.is_none_or(|len| j - start + 1 == len)
+            {
+                best = Some(Arm {
+                    blend: Chain {
+                        start,
+                        end: j,
+                        id,
+                        width,
+                    },
                     layer,
                     view: single_view,
-                    res_id: id,
-                    ty,
-                    width,
-                    reads,
-                };
-                if exact_len.is_none_or(|len| j - start + 1 == len) {
-                    best = Some(candidate);
-                }
+                });
             }
         } else {
             break;
@@ -727,105 +732,7 @@ fn parse_arm(
     best
 }
 
-fn arms_congruent(
-    stmts: &[Statement],
-    a: &Arm,
-    b: &Arm,
-    defs: &Definitions,
-    reads: &HashMap<u32, (View, &Sample)>,
-) -> bool {
-    let len = a.end - a.start + 1;
-    if len != b.end - b.start + 1 || a.layer == b.layer || a.ty != b.ty || a.width != b.width {
-        return false;
-    }
-    let ids_a: Vec<u32> = stmts[a.start..=a.end]
-        .iter()
-        .filter_map(stmt_def_id)
-        .collect();
-    let ids_b: Vec<u32> = stmts[b.start..=b.end]
-        .iter()
-        .filter_map(stmt_def_id)
-        .collect();
-    if ids_a.len() != len || ids_b.len() != len {
-        return false;
-    }
-    let lane_ok = |x: Lane, y: Lane| -> bool {
-        if let Lane::Value {
-            base: Base::Result {
-                id: ia, width: wa, ..
-            },
-            component: ca,
-            ty: ta,
-        } = x
-            && let Some(pos) = ids_a.iter().position(|&d| d == ia)
-        {
-            return matches!(
-                y,
-                Lane::Value {
-                    base: Base::Result { id: ib, width: wb, .. },
-                    component: cb,
-                    ty: tb,
-                } if ib == ids_b[pos] && wa == wb && ca == cb && ta == tb
-            );
-        }
-        if let Lane::Value {
-            base: Base::Result { id: ib, .. },
-            ..
-        } = y
-            && ids_b.contains(&ib)
-        {
-            return false;
-        }
-        congruent(x, y, a.layer, b.layer, defs, reads, MAX_CONGRUENCE_DEPTH)
-    };
-    let source_ok = |sa: &Source, sb: &Source| matching_sources(sa, sb, lane_ok);
-    for m in 0..len {
-        let sa = &stmts[a.start + m];
-        let sb = &stmts[b.start + m];
-        match (array_read(sa), array_read(sb)) {
-            (Some((_, va, ra, _)), Some((_, vb, rb, _))) => {
-                let (Sampling::Level(la), Sampling::Level(lb)) = (&ra.sampling, &rb.sampling)
-                else {
-                    return false;
-                };
-                if va != vb
-                    || ra.slot != rb.slot
-                    || ra.offset != rb.offset
-                    || !source_ok(&ra.position, &rb.position)
-                    || !source_ok(la, lb)
-                {
-                    return false;
-                }
-            }
-            (None, None) => {
-                let (Some((_, ta, wa, ka)), Some((_, tb, wb, kb))) =
-                    (arm_arithmetic(sa), arm_arithmetic(sb))
-                else {
-                    return false;
-                };
-                if ta != tb
-                    || wa != wb
-                    || ka.opcode != kb.opcode
-                    || ka.saturate != kb.saturate
-                    || ka.fused_mad != kb.fused_mad
-                    || ka.args.len() != kb.args.len()
-                    || !ka
-                        .args
-                        .iter()
-                        .zip(&kb.args)
-                        .all(|(xa, xb)| source_ok(xa, xb))
-                {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-    }
-    true
-}
-
-/// Parse one pure float combine chain starting at `start` that consumes `in_a` and `in_b`
-/// and closes both inputs plus all internal temps into a single live-out result.
+// Consume both inputs and every intermediate in one pure float chain.
 fn parse_combine(
     stmts: &[Statement],
     start: usize,
@@ -833,7 +740,7 @@ fn parse_combine(
     in_b: u32,
     uses: &[Uses],
     exact_len: Option<usize>,
-) -> Option<Combine> {
+) -> Option<Chain> {
     let mut defined = vec![in_a, in_b];
     let limit = match exact_len {
         Some(len) => start.checked_add(len)?.min(stmts.len()),
@@ -848,116 +755,23 @@ fn parse_combine(
         return None;
     }
     for (j, stmt) in stmts.iter().enumerate().take(limit).skip(start) {
-        let (id, ty, width, _) = arm_arithmetic(stmt)?;
+        let (id, _, width, _) = arm_arithmetic(stmt)?;
         if !reads_any(stmt, &defined) {
             return None;
         }
         let closed = defined.iter().all(|&d| uses[d as usize].last <= j);
         defined.push(id);
-        if closed && uses[id as usize].last > j {
-            let len = j - start + 1;
-            if exact_len.is_none_or(|want| len == want) {
-                return Some(Combine {
-                    start,
-                    end: j,
-                    res_id: id,
-                    ty,
-                    width,
-                });
-            }
+        if closed && uses[id as usize].last > j && exact_len.is_none_or(|len| j - start + 1 == len)
+        {
+            return Some(Chain {
+                start,
+                end: j,
+                id,
+                width,
+            });
         }
     }
     None
-}
-
-fn combines_congruent(
-    stmts: &[Statement],
-    a: (&Combine, &Arm, &Arm),
-    b: (&Combine, &Arm, &Arm),
-    defs: &Definitions,
-    reads: &HashMap<u32, (View, &Sample)>,
-) -> bool {
-    let (ca, ga_a, gb_a) = a;
-    let (cb, ga_b, gb_b) = b;
-    let len = ca.end - ca.start + 1;
-    if len != cb.end - cb.start + 1 || ca.ty != cb.ty || ca.width != cb.width {
-        return false;
-    }
-    let mut ids_a = vec![ga_a.res_id, gb_a.res_id];
-    let mut ids_b = vec![ga_b.res_id, gb_b.res_id];
-    let (la, lb) = (ga_a.layer, ga_b.layer);
-    for m in 0..len {
-        let (Some(ia), Some(ib)) = (
-            stmt_def_id(&stmts[ca.start + m]),
-            stmt_def_id(&stmts[cb.start + m]),
-        ) else {
-            return false;
-        };
-        ids_a.push(ia);
-        ids_b.push(ib);
-    }
-    let lane_ok = |x: Lane, y: Lane| -> bool {
-        if let Lane::Value {
-            base: Base::Result {
-                id: ia, width: wa, ..
-            },
-            component: ca_c,
-            ty: ta,
-        } = x
-            && let Some(pos) = ids_a.iter().position(|&d| d == ia)
-        {
-            return matches!(
-                y,
-                Lane::Value {
-                    base: Base::Result { id: ib, width: wb, .. },
-                    component: cb_c,
-                    ty: tb,
-                } if ib == ids_b[pos] && wa == wb && ca_c == cb_c && ta == tb
-            );
-        }
-        if let Lane::Value {
-            base: Base::Result { id: ib, .. },
-            ..
-        } = y
-            && ids_b.contains(&ib)
-        {
-            return false;
-        }
-        congruent(x, y, la, lb, defs, reads, MAX_CONGRUENCE_DEPTH)
-    };
-    let source_ok = |sa: &Source, sb: &Source| -> bool {
-        sa.size == sb.size
-            && sa.abs == sb.abs
-            && sa.negate == sb.negate
-            && sa
-                .values()
-                .iter()
-                .zip(sb.values())
-                .all(|(&x, &y)| lane_ok(x, y))
-    };
-    for m in 0..len {
-        let (Some((_, ta, wa, ka)), Some((_, tb, wb, kb))) = (
-            arm_arithmetic(&stmts[ca.start + m]),
-            arm_arithmetic(&stmts[cb.start + m]),
-        ) else {
-            return false;
-        };
-        if ta != tb
-            || wa != wb
-            || ka.opcode != kb.opcode
-            || ka.saturate != kb.saturate
-            || ka.fused_mad != kb.fused_mad
-            || ka.args.len() != kb.args.len()
-            || !ka
-                .args
-                .iter()
-                .zip(&kb.args)
-                .all(|(xa, xb)| source_ok(xa, xb))
-        {
-            return false;
-        }
-    }
-    true
 }
 
 /// Build the unified SIMD-convergent `else` arm from two congruent statement lists `(s1, s2)`.
@@ -1091,123 +905,6 @@ fn build_either_arm(
     Some(steps)
 }
 
-fn arm_body(stmts: &[Statement], arm: &Arm) -> Block {
-    let mut body = Block::default();
-    body.0.extend_from_slice(&stmts[arm.start..arm.end]);
-    let Statement::Define { id, rhs, .. } = &stmts[arm.end] else {
-        unreachable!("arm ends in Define");
-    };
-    body.flow(Flow::Set {
-        id: *id,
-        rhs: rhs.clone(),
-    });
-    body
-}
-
-fn push_combine_as_set(out: &mut Block, stmts: &[Statement], c: &Combine) {
-    out.0.extend_from_slice(&stmts[c.start..c.end]);
-    let Statement::Define { id, rhs, .. } = &stmts[c.end] else {
-        unreachable!("combine ends in Define");
-    };
-    out.flow(Flow::Set {
-        id: *id,
-        rhs: rhs.clone(),
-    });
-}
-
-fn build_single_3way(
-    stmts: &[Statement],
-    arms: &[Arm],
-    uses: &[Uses],
-    defs: &Definitions,
-    reads: &HashMap<u32, (View, &Sample)>,
-) -> Option<Fold3Way> {
-    // All layer tests run before arm one. Keep the serial path when a
-    // later arm reads a result that has not been computed yet.
-    if arms.len() != 3
-        || arms
-            .iter()
-            .any(|arm| uses[arm.res_id as usize].first <= arms[2].end)
-        || !arms_congruent(stmts, &arms[1], &arms[2], defs, reads)
-    {
-        return None;
-    }
-    let s1: Vec<&Statement> = stmts[arms[1].start..=arms[1].end].iter().collect();
-    let s2: Vec<&Statement> = stmts[arms[2].start..=arms[2].end].iter().collect();
-    let mut selects = Vec::new();
-    let either = build_either_arm(&s1, &s2, &mut selects)?;
-
-    let mut arm0 = Block::default();
-    arm0.0
-        .extend_from_slice(&stmts[arms[0].start..=arms[0].end]);
-    let mut both = Block::default();
-    both.0.extend(arm_body(stmts, &arms[1]).0);
-    both.0.extend(arm_body(stmts, &arms[2]).0);
-
-    Some(Fold3Way {
-        id: arms[1].res_id,
-        layers: [arms[0].layer, arms[1].layer, arms[2].layer],
-        results: [
-            (arms[0].res_id, arms[0].ty, arms[0].width),
-            (arms[1].res_id, arms[1].ty, arms[1].width),
-            (arms[2].res_id, arms[2].ty, arms[2].width),
-        ],
-        arm0,
-        both,
-        selects,
-        either,
-    })
-}
-
-fn build_paired_3way(
-    stmts: &[Statement],
-    ga: &[Arm],
-    gb: &[Arm],
-    combines: &[Combine; 3],
-) -> Option<Fold3Way> {
-    let mut s1: Vec<&Statement> = Vec::new();
-    s1.extend(stmts[ga[1].start..=ga[1].end].iter());
-    s1.extend(stmts[gb[1].start..=gb[1].end].iter());
-    s1.extend(stmts[combines[1].start..=combines[1].end].iter());
-
-    let mut s2: Vec<&Statement> = Vec::new();
-    s2.extend(stmts[ga[2].start..=ga[2].end].iter());
-    s2.extend(stmts[gb[2].start..=gb[2].end].iter());
-    s2.extend(stmts[combines[2].start..=combines[2].end].iter());
-
-    let mut selects = Vec::new();
-    let either = build_either_arm(&s1, &s2, &mut selects)?;
-
-    let mut arm0 = Block::default();
-    arm0.0.extend_from_slice(&stmts[ga[0].start..=ga[0].end]);
-    arm0.0.extend_from_slice(&stmts[gb[0].start..=gb[0].end]);
-    arm0.0
-        .extend_from_slice(&stmts[combines[0].start..=combines[0].end]);
-
-    // Group reads by mip level on the all-distinct path.
-    let mut both = Block::default();
-    both.0.extend_from_slice(&stmts[ga[1].start..=ga[1].end]);
-    both.0.extend_from_slice(&stmts[ga[2].start..=ga[2].end]);
-    both.0.extend_from_slice(&stmts[gb[1].start..=gb[1].end]);
-    both.0.extend_from_slice(&stmts[gb[2].start..=gb[2].end]);
-    push_combine_as_set(&mut both, stmts, &combines[1]);
-    push_combine_as_set(&mut both, stmts, &combines[2]);
-
-    Some(Fold3Way {
-        id: combines[1].res_id,
-        layers: [ga[0].layer, ga[1].layer, ga[2].layer],
-        results: [
-            (combines[0].res_id, combines[0].ty, combines[0].width),
-            (combines[1].res_id, combines[1].ty, combines[1].width),
-            (combines[2].res_id, combines[2].ty, combines[2].width),
-        ],
-        arm0,
-        both,
-        selects,
-        either,
-    })
-}
-
 struct ArrayAnalysis<'a> {
     stmts: &'a [Statement],
     defs: &'a Definitions,
@@ -1231,12 +928,8 @@ impl<'a> ArrayAnalysis<'a> {
             deriv_prefix[i + 1] = deriv_prefix[i] + usize::from(is_derivative(stmt));
             visit_stmt_inputs(stmt, &mut |lanes| {
                 for lane in lanes {
-                    if let Lane::Value {
-                        base: Base::Result { id, .. },
-                        ..
-                    } = lane
-                    {
-                        let usage = &mut uses[*id as usize];
+                    if let Some(id) = result_id(*lane) {
+                        let usage = &mut uses[id as usize];
                         usage.last = i;
                         usage.first = usage.first.min(i);
                     }
@@ -1259,7 +952,79 @@ impl<'a> ArrayAnalysis<'a> {
     }
 
     fn congruent(&self, a: &Arm, b: &Arm) -> bool {
-        arms_congruent(self.stmts, a, b, self.defs, &self.reads)
+        a.layer != b.layer && self.match_chains(a.blend, b.blend, [a.layer, b.layer], &[])
+    }
+
+    // Corresponding local IDs have already been proved equal. External operands
+    // must match under this pair of layers, independently of every other pair.
+    fn match_chains(&self, a: Chain, b: Chain, layers: [Lane; 2], inputs: &[(u32, u32)]) -> bool {
+        let (left, right) = (a.body(self.stmts), b.body(self.stmts));
+        if left.len() != right.len() || a.width != b.width {
+            return false;
+        }
+        let mut ids = Vec::with_capacity(inputs.len() + left.len());
+        ids.extend_from_slice(inputs);
+        let mut proven = BTreeSet::new();
+        for (lhs, rhs) in left.iter().zip(right) {
+            let mut lane_ok = |x: Lane, y: Lane| {
+                if let Lane::Value {
+                    base: Base::Result { id, width, .. },
+                    component,
+                    ty,
+                } = x
+                    && let Some(&(_, mapped)) = ids.iter().find(|&&(local, _)| local == id)
+                {
+                    return matches!(y, Lane::Value {
+                        base: Base::Result { id: other, width: w, .. }, component: c, ty: t,
+                    } if other == mapped && w == width && c == component && t == ty);
+                }
+                if let Some(id) = result_id(y)
+                    && ids.iter().any(|&(_, local)| local == id)
+                {
+                    return false;
+                }
+                prove_lanes(
+                    x,
+                    y,
+                    layers,
+                    self.defs,
+                    &self.reads,
+                    MAX_CONGRUENCE_DEPTH,
+                    &mut proven,
+                )
+            };
+            let mut same = |x: &Source, y: &Source| matching_sources(x, y, &mut lane_ok);
+            if let (Some((ia, va, ra, _)), Some((ib, vb, rb, _))) =
+                (array_read(lhs), array_read(rhs))
+            {
+                let (Sampling::Level(la), Sampling::Level(lb)) = (&ra.sampling, &rb.sampling)
+                else {
+                    return false;
+                };
+                if va != vb
+                    || ra.slot != rb.slot
+                    || ra.offset != rb.offset
+                    || !same(&ra.position, &rb.position)
+                    || !same(la, lb)
+                {
+                    return false;
+                }
+                ids.push((ia, ib));
+            } else if let (Some((ia, _, wa, ka)), Some((ib, _, wb, kb))) =
+                (arm_arithmetic(lhs), arm_arithmetic(rhs))
+            {
+                if wa != wb
+                    || !same_operation(ka, kb)
+                    || !ka.args.iter().zip(&kb.args).all(|(x, y)| same(x, y))
+                {
+                    return false;
+                }
+                ids.push((ia, ib));
+            } else {
+                return false;
+            }
+        }
+        true
     }
 
     fn groups(&self) -> impl Iterator<Item = Vec<Arm>> + '_ {
@@ -1271,10 +1036,7 @@ impl<'a> ArrayAnalysis<'a> {
                 let Some(first) = parse_arm(self.stmts, start, &self.uses, None) else {
                     continue;
                 };
-                if first.reads < 3 {
-                    continue;
-                }
-                let len = first.end - first.start + 1;
+                let len = first.blend.body(self.stmts).len();
                 let mut arms = vec![first];
                 let mut next = start + len;
                 while next < self.stmts.len() {
@@ -1285,7 +1047,7 @@ impl<'a> ArrayAnalysis<'a> {
                     {
                         break;
                     }
-                    next = arm.end + 1;
+                    next = arm.blend.end + 1;
                     arms.push(arm);
                 }
                 if arms.len() >= 2 {
@@ -1309,7 +1071,7 @@ impl<'a> ArrayAnalysis<'a> {
             || !near.iter().zip(far).all(|(a, b)| a.layer == b.layer)
             || !self.congruent(&near[1], &near[2])
             || !self.congruent(&far[1], &far[2])
-            || !self.stmts[near[2].end + 1..far[0].start]
+            || !self.stmts[near[2].blend.end + 1..far[0].blend.start]
                 .iter()
                 .all(is_hoistable_gap_stmt)
         {
@@ -1319,13 +1081,13 @@ impl<'a> ArrayAnalysis<'a> {
             parse_combine(
                 self.stmts,
                 start,
-                near[i].res_id,
-                far[i].res_id,
+                near[i].blend.id,
+                far[i].blend.id,
                 &self.uses,
                 len,
             )
         };
-        let c0 = combine(0, far[2].end + 1, None)?;
+        let c0 = combine(0, far[2].blend.end + 1, None)?;
         let len = Some(c0.end - c0.start + 1);
         let c1 = combine(1, c0.end + 1, len)?;
         let c2 = combine(2, c1.end + 1, len)?;
@@ -1333,42 +1095,89 @@ impl<'a> ArrayAnalysis<'a> {
         let combines = [c0, c1, c2];
         let first = combines
             .iter()
-            .map(|c| self.uses[c.res_id as usize].first)
+            .map(|c| self.uses[c.id as usize].first)
             .min()?;
         if first <= end || self.crosses_derivative(end, first) {
             return None;
         }
-        // Each proof assumes a different pair of equal layers.
-        let corner = |i: usize| (&combines[i], &near[i], &far[i]);
         for (i, j) in [(0, 1), (0, 2), (1, 2)] {
-            if !combines_congruent(self.stmts, corner(i), corner(j), self.defs, &self.reads) {
+            if !self.match_chains(
+                combines[i],
+                combines[j],
+                [near[i].layer, near[j].layer],
+                &[
+                    (near[i].blend.id, near[j].blend.id),
+                    (far[i].blend.id, far[j].blend.id),
+                ],
+            ) {
                 return None;
             }
         }
-        let fold = build_paired_3way(self.stmts, near, far, &combines)?;
-        Some((fold, end))
+        let rows = [near.map(|a| a.blend), far.map(|a| a.blend), combines];
+        Some((self.build_three_way(near.map(|a| a.layer), &rows)?, end))
+    }
+
+    fn single(&self, arms: &[Arm], first_use: usize) -> Option<Fold3Way> {
+        let arms: &[Arm; 3] = arms.try_into().ok()?;
+        // Do not test a layer before the arm that computes it.
+        if first_use <= arms[2].blend.end || !self.congruent(&arms[1], &arms[2]) {
+            return None;
+        }
+        self.build_three_way(arms.map(|a| a.layer), &[arms.map(|a| a.blend)])
+    }
+
+    // Each row has three corresponding layers. A fused group has near, far
+    // and combine rows, a standalone group has only its blends.
+    fn build_three_way(&self, layers: [Lane; 3], rows: &[[Chain; 3]]) -> Option<Fold3Way> {
+        let (results, inputs) = rows.split_last()?;
+        let corner = |k: usize| {
+            rows.iter()
+                .flat_map(|row| row[k].body(self.stmts))
+                .collect::<Vec<_>>()
+        };
+        let mut selects = Vec::new();
+        let either = build_either_arm(&corner(1), &corner(2), &mut selects)?;
+        let mut arm0 = Block::default();
+        for row in rows {
+            arm0.0.extend_from_slice(row[0].body(self.stmts));
+        }
+
+        // Keep all distinct-layer reads grouped by mip for latency overlap.
+        let mut both = Block::default();
+        for row in inputs {
+            for chain in &row[1..] {
+                both.0.extend_from_slice(chain.body(self.stmts));
+            }
+        }
+        for chain in &results[1..] {
+            chain.assign(self.stmts, &mut both);
+        }
+        Some(Fold3Way {
+            id: results[1].id,
+            layers,
+            results: results.map(|c| (c.id, Float, c.width)),
+            arm0,
+            both,
+            selects,
+            either,
+        })
     }
 
     fn emit_serial(&self, arms: &[Arm], out: &mut Block) {
-        out.0
-            .extend_from_slice(&self.stmts[arms[0].start..=arms[0].end]);
         let a0 = &arms[0];
+        out.0.extend_from_slice(a0.blend.body(self.stmts));
         for (k, arm) in arms.iter().enumerate().skip(1) {
-            out.flow(Flow::InitResult {
-                id: arm.res_id,
-                ty: arm.ty,
-                width: arm.width,
-                from: a0.res_id,
-            });
-            let body = arm_body(self.stmts, arm);
+            out.flow(arm.blend.init(a0.blend.id));
+            let mut body = Block::default();
+            arm.blend.assign(self.stmts, &mut body);
             let prev = &arms[k - 1];
             let branch_body = if k >= 2 && self.congruent(prev, arm) {
                 let mut hit = Block::default();
                 hit.flow(Flow::CopyResult {
-                    id: arm.res_id,
-                    ty: arm.ty,
-                    width: arm.width,
-                    from: prev.res_id,
+                    id: arm.blend.id,
+                    ty: Float,
+                    width: arm.blend.width,
+                    from: prev.blend.id,
                 });
                 let mut nested = Block::default();
                 nested.flow(Flow::If(
@@ -1399,30 +1208,29 @@ impl<'a> ArrayAnalysis<'a> {
             if arms.len() == 3 && three_way == MAX_THREE_WAY_GROUPS {
                 continue;
             }
-            let start = arms[0].start;
-            let end = arms.last()?.end;
+            let start = arms[0].blend.start;
+            let end = arms.last()?.blend.end;
             // Do not consume the next group until the fused arm can be emitted.
             if arms.len() == 3
                 && let Some(far) = groups.peek()
                 && let Some((fold, last)) = self.pair(&arms, far)
             {
                 out.0.extend_from_slice(&self.stmts[cursor..start]);
-                out.0.extend_from_slice(&self.stmts[end + 1..far[0].start]);
+                out.0
+                    .extend_from_slice(&self.stmts[end + 1..far[0].blend.start]);
                 out.flow(Flow::Fold3Way(Box::new(fold)));
                 cursor = last + 1;
                 groups.next();
             } else {
                 let first = arms
                     .iter()
-                    .map(|a| self.uses[a.res_id as usize].first)
+                    .map(|a| self.uses[a.blend.id as usize].first)
                     .min()?;
                 if self.crosses_derivative(end, first) {
                     continue;
                 }
                 out.0.extend_from_slice(&self.stmts[cursor..start]);
-                if let Some(fold) =
-                    build_single_3way(self.stmts, &arms, &self.uses, self.defs, &self.reads)
-                {
+                if let Some(fold) = self.single(&arms, first) {
                     out.flow(Flow::Fold3Way(Box::new(fold)));
                 } else {
                     self.emit_serial(&arms, &mut out);
