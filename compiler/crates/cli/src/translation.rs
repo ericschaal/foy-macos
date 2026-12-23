@@ -129,7 +129,7 @@ pub(crate) fn prepared(
                         s.metal_threads.is_none() && s.atomic_textures.is_empty(),
                         "unsupported Unity dispatch or texture requirements"
                     );
-                    layout.bind(s.msl, s.bindings, &s.constants)
+                    layout.bind(s.msl, s.bindings, &s.constants, &s.strides)
                 })
                 .transpose()?
         } else {

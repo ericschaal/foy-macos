@@ -20,6 +20,13 @@ pub struct GraphicsReflection {
 pub struct BufferSlots(pub u32);
 
 impl BufferSlots {
+    pub fn pack(data: u8, counter: Option<u8>) -> Result<Self, ProductError> {
+        let high = counter.map_or(0, |slot| u32::from(slot) + 1);
+        let slots = Self((high << 16) | u32::from(data));
+        slots.split()?;
+        Ok(slots)
+    }
+
     pub fn split(self) -> Result<(u8, Option<u8>), ProductError> {
         let data = self.0 & 0xffff;
         let counter = (self.0 >> 16).checked_sub(1);

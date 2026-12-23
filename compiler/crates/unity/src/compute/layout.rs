@@ -3,7 +3,7 @@
 use super::{ConstantBuffer, Reflection};
 use anyhow::{Context, Result, bail, ensure};
 use std::{collections::BTreeMap, fmt::Write};
-use unity_shader_plan::{ComputeBinding, Product};
+use unity_shader_plan::{BufferSlots, ComputeBinding, Product};
 
 pub struct ComputeLayout {
     pub(super) reflection: Reflection,
@@ -92,20 +92,25 @@ impl ComputeLayout {
         mut msl: String,
         mut slots: BTreeMap<String, u32>,
         sizes: &BTreeMap<u32, u32>,
+        strides: &BTreeMap<String, u32>,
     ) -> Result<Product> {
         let mut bindings = Vec::new();
         let mut samplers = BTreeMap::new();
+        let mut take = |slot: &str| -> Result<u8> {
+            Ok(slots
+                .remove(slot)
+                .with_context(|| format!("missing Metal binding {slot}"))?
+                .try_into()?)
+        };
         for r in &self.reflection.resources {
             if r.kind == 3 && !self.inline.contains_key(&r.slot) {
                 let name = r
                     .name
                     .strip_prefix("sampler")
                     .context("missing associated texture")?;
-                let slot = slots
-                    .remove(&format!("s{}", r.slot))
-                    .context("missing sampler")?;
+                let slot = take(&format!("s{}", r.slot))?;
                 ensure!(
-                    samplers.insert(name, i32::try_from(slot)?).is_none(),
+                    samplers.insert(name, i32::from(slot)).is_none(),
                     "duplicate texture sampler"
                 );
             }
@@ -118,18 +123,28 @@ impl ComputeLayout {
             };
             let prefix = match r.kind {
                 0 => "b",
-                2 => "t",
+                2 | 5 => "t",
                 3 => continue,
-                4 => "u",
-                _ => bail!("expected a texture or constant buffer"),
+                4 | 6 | 11 => "u",
+                _ => bail!("unsupported compute resource kind {}", r.kind),
             };
             let slot = format!("{prefix}{}", r.slot);
-            let index = u8::try_from(
-                slots
-                    .remove(&slot)
-                    .with_context(|| format!("missing Metal binding {slot}"))?,
-            )?;
-            if r.kind == 0 {
+            let index = take(&slot)?;
+            let buffer = matches!(r.kind, 5 | 6 | 11);
+            ensure!(
+                buffer == strides.contains_key(&slot),
+                "Metal buffer kind disagrees with Unity for {slot}"
+            );
+            if buffer {
+                let counter = (r.kind == 11)
+                    .then(|| take(&format!("{slot}_counter")))
+                    .transpose()?;
+                bindings.push(ComputeBinding::Buffer {
+                    name: name.to_owned(),
+                    index: BufferSlots::pack(index, counter)?,
+                    uav: r.kind != 5,
+                });
+            } else if r.kind == 0 {
                 let cb = self
                     .reflection
                     .constants
@@ -240,7 +255,12 @@ mod tests {
             },
         };
         let mut slots: BTreeMap<_, _> = [("t7".into(), 1), ("s6".into(), 0)].into();
-        let product = layout.bind(String::new(), slots.clone(), &BTreeMap::new())?;
+        let product = layout.bind(
+            String::new(),
+            slots.clone(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        )?;
         let unity_shader_plan::Reflection::Compute(rows) = product.reflection else {
             bail!("wrong stage")
         };
@@ -254,7 +274,64 @@ mod tests {
             }]
         ));
         slots.insert("s3".into(), 1);
-        assert!(layout.bind(String::new(), slots, &BTreeMap::new()).is_err());
+        assert!(
+            layout
+                .bind(String::new(), slots, &BTreeMap::new(), &BTreeMap::new())
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn device_views_preserve_access_and_exact_counter_ownership() -> Result<()> {
+        let layout = ComputeLayout {
+            inline: BTreeMap::new(),
+            reflection: Reflection {
+                version: 0x50050,
+                compute: true,
+                constants: vec![],
+                resources: vec![
+                    Resource::new("Input", 5, 6, 1, 7),
+                    Resource::new("Output", 6, 6, 1, 2),
+                    Resource::new("Append", 11, 6, 1, 3),
+                ],
+            },
+        };
+        let bind = |slots, strides: &BTreeMap<_, _>| {
+            layout.bind(String::new(), slots, &BTreeMap::new(), strides)
+        };
+        let mut slots: BTreeMap<_, _> = [
+            ("t7".into(), 1),
+            ("u2".into(), 2),
+            ("u3".into(), 3),
+            ("u3_counter".into(), 0),
+        ]
+        .into();
+        let strides = [("t7".into(), 12), ("u2".into(), 4), ("u3".into(), 16)].into();
+        let product = bind(slots.clone(), &strides)?;
+        let unity_shader_plan::Reflection::Compute(rows) = product.reflection else {
+            bail!("wrong stage")
+        };
+        let mut buffers = Vec::new();
+        for row in rows {
+            let ComputeBinding::Buffer { name, index, uav } = row else {
+                bail!("expected a buffer")
+            };
+            buffers.push((name, index.split()?, uav));
+        }
+        assert_eq!(
+            buffers,
+            [
+                ("Input".into(), (1, None), false),
+                ("Output".into(), (2, None), true),
+                ("Append".into(), (3, Some(0)), true),
+            ]
+        );
+        assert!(bind(slots.clone(), &BTreeMap::new()).is_err());
+        slots.insert("u2_counter".into(), 4);
+        assert!(bind(slots.clone(), &strides).is_err());
+        slots.remove("u3_counter");
+        assert!(bind(slots, &strides).is_err());
         Ok(())
     }
 }

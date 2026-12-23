@@ -6,6 +6,12 @@ fn compute_counter_slots_do_not_alias_another_binding() -> Result<(), Box<dyn st
     assert_eq!(BufferSlots(0x0004_0001).split()?, (1, Some(3)));
     assert_eq!(BufferSlots(0x0001_0001).split()?, (1, Some(0)));
     assert_eq!(BufferSlots(2).split()?, (2, None));
+    for (data, counter) in [(1, Some(0)), (0, Some(127)), (2, None)] {
+        assert_eq!(BufferSlots::pack(data, counter)?.split()?, (data, counter));
+    }
+    assert!(BufferSlots::pack(4, Some(4)).is_err());
+    assert!(BufferSlots::pack(0, Some(128)).is_err());
+    assert!(BufferSlots::pack(128, None).is_err());
     for bad in [0x0002_0001, 128, 0x0081_0000] {
         assert!(BufferSlots(bad).split().is_err());
     }
