@@ -108,6 +108,28 @@ fn graphics(name: &str, vs: &[u32], ps: &[u32], parameters: [Parameters; 2]) -> 
     Ok(object)
 }
 
+#[test]
+fn unity_sampler_bits_are_checked_before_emission() -> Result<()> {
+    let bytes = dxbc::build_dxbc(&[instructions(
+        0x50050,
+        &[
+            0x0400009b, 8, 1, 1, 0x0300085a, 0x106000, 4, 0x0300005a, 0x106000, 7,
+        ],
+    )]);
+    let emit = |state| crate::translation::translate_compute(&bytes, [(4, state)].into());
+    let sampler = emit(256 | 2 | (1 << 2) | (2 << 4))?.context("missing compute shader")?;
+    assert!(sampler.msl.contains("constexpr sampler s4(compare_func::greater_equal, filter::linear, mip_filter::linear, s_address::clamp_to_edge, t_address::mirrored_repeat, r_address::repeat)"));
+    assert!(!sampler.bindings.contains_key("s4"));
+    assert_eq!(sampler.bindings["s7"], 0);
+    for state in [0, 259, 256 | 12, 256 | 48, 256 | 192, 768] {
+        assert!(
+            emit(state).is_err(),
+            "accepted invalid sampler state {state}"
+        );
+    }
+    Ok(())
+}
+
 fn compute_shader() -> ComputeShader {
     let code = dxbc::build_dxbc(&[instructions(0x50050, &[0x0400009b, 8, 1, 1])]);
     let kernel = ComputeShaderKernel {

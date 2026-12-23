@@ -1124,7 +1124,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "hlslcc",
  "lz4_flex",
  "rayon",
  "rustix",

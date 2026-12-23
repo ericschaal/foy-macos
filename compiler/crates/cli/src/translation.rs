@@ -1,7 +1,6 @@
 //! Keep source and reflection from one translation together. Drain native
 //! diagnostics without blocking on pipe capacity.
 use anyhow::{Context, Result, bail, ensure};
-use hlslcc::Resource;
 use std::{
     fs::File,
     io::{Read, Seek, Write},
@@ -10,9 +9,7 @@ use std::{
     time::Duration,
 };
 use tempfile::{TempDir, tempfile_in};
-use unity_shader_plan::{
-    GRAPHICS_FLAGS, GraphicsReflection, Job, Product, Reflection, Relocation, Stage,
-};
+use unity_shader_plan::{GRAPHICS_FLAGS, Job, Product, Reflection, Relocation, Stage};
 
 use crate::tools::{self, Toolchain};
 
@@ -64,82 +61,13 @@ fn decode(bytes: &[u8], stage: Stage) -> Result<Product> {
     })
 }
 
-fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
-    let layout = hlslcc::UnityLayout {
-        moves: job
-            .moves
-            .iter()
-            .map(|m| ((m.0.into(), m.1.into(), m.2), m.3.into()))
-            .collect(),
-        samplers: job.samplers.iter().map(|s| (s.0.into(), s.1)).collect(),
-        instances: job
-            .instances
-            .iter()
-            .map(|a| (a.0.into(), (a.1.into(), a.2.into())))
-            .collect(),
-    };
-    ensure!(
-        layout.moves.len() == job.moves.len()
-            && layout.samplers.len() == job.samplers.len()
-            && layout.instances.len() == job.instances.len(),
-        "duplicate Unity graphics layout entries"
-    );
-    let Some(shader) = hlslcc::translate_unity_graphics(code, layout)? else {
-        return Ok(None);
-    };
-    ensure!(
-        matches!(
-            (job.stage, shader.stage),
-            (Stage::Vertex, hlslcc::Stage::Vertex) | (Stage::Fragment, hlslcc::Stage::Fragment)
-        ),
-        "graphics stage disagrees with bytecode"
-    );
-    let mut bindings = Vec::new();
-    for (resource, slot) in shader.bindings.typed() {
-        let (kind, reg) = match resource {
-            Resource::Texture(i) => (0, i),
-            Resource::Constant(i) => (1, i),
-            Resource::Buffer(i) => (2, i),
-            Resource::WritableBuffer(i) | Resource::WritableTexture(i) => (3, i),
-            Resource::Sampler(i) => (4, i),
-            Resource::Counter(_) | Resource::ViewSizes => {
-                bail!("unexpected graphics binding {resource}")
-            }
-        };
-        bindings.push((kind, reg.try_into()?, slot.try_into()?));
-    }
-    bindings.sort_unstable();
-    Ok(Some(Product {
-        msl: shader.msl,
-        reflection: Reflection::Graphics(GraphicsReflection {
-            bindings,
-            point_size: shader.point_size,
-        }),
-    }))
-}
-
 pub(crate) fn prepared(
     source: &crate::planning::Prepared,
     work: &Path,
     job: &Job,
 ) -> Result<Product> {
-    let code = source.code.get(job.bytecode)?;
     if source.tools.backend.uses_rust() {
-        let product = if job.stage == Stage::Compute {
-            let layout = source.code.compute_layout(job.bytecode)?;
-            hlslcc::translate_unity_compute(code, layout.inline.clone())?
-                .map(|s| {
-                    ensure!(
-                        s.metal_threads.is_none() && s.atomic_textures.is_empty(),
-                        "unsupported Unity dispatch or texture requirements"
-                    );
-                    layout.bind(s.msl, s.bindings.typed().collect(), &s.constants)
-                })
-                .transpose()?
-        } else {
-            rust_graphics(job, code)?
-        };
-        if let Some(product) = product {
+        if let Some(product) = source.code.translate_rust(job)? {
             return Ok(product);
         }
         ensure!(
@@ -147,7 +75,7 @@ pub(crate) fn prepared(
             "unsupported Rust shader layout"
         );
     }
-    translate(&source.tools, work, job, code)
+    translate(&source.tools, work, job, source.code.get(job.bytecode)?)
 }
 
 pub fn translate(tool: &Toolchain, work: &Path, job: &Job, code: &[u8]) -> Result<Product> {

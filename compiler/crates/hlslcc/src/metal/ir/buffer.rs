@@ -248,9 +248,10 @@ impl BufferOp {
                     write!(index, " + {offset}u")?;
                 }
                 let guard = if let Array::Instance(_, stride) = array {
-                    // The player supplies the current instance record, never an arbitrary index.
+                    // The caller supplies only the current instance record.
+                    let instance = Symbol::DrawInstance;
                     format!(
-                        "unity_instance < {}u && ({index}) - unity_instance * {stride}u < {stride}u",
+                        "{instance} < {}u && ({index}) - {instance} * {stride}u < {stride}u",
                         4096 / stride
                     )
                 } else {

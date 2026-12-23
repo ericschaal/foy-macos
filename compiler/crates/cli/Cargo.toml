@@ -7,7 +7,6 @@ publish.workspace = true
 [dependencies]
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
-hlslcc = { path = "../hlslcc" }
 lz4_flex = "0.13"
 rayon = "1.11"
 rustix = { version = "1", features = ["fs"] }

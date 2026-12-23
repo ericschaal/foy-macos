@@ -118,7 +118,8 @@ impl Interface {
         };
         writeln!(
             prologue,
-            "    const uint unity_instance = {id} + as_type<uint>(b{draw}[0].x);"
+            "    const uint {} = {id} + as_type<uint>(b{draw}[0].x);",
+            Symbol::DrawInstance
         )?;
         Ok(())
     }

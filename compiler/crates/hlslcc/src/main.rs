@@ -1,4 +1,4 @@
-//! Standalone experiment. Keep the production worker and its cache identity separate.
+//! Translate one stripped DXBC stage and write its Metal source and binding contract.
 use anyhow::{Context, Result, ensure};
 use std::{
     env,

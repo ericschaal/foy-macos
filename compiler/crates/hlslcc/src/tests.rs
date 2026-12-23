@@ -6,6 +6,7 @@ use dxbc::chunks::{
     WritableChunk,
     signature::{SignatureElement, write_signature},
 };
+use layout::{BufferSlots, GraphicsLayout, StageLayout, TextureSlots};
 
 fn instructions(version: u32, body: &[u32]) -> WritableChunk {
     let count = body.len() as u32 + 3;
@@ -85,8 +86,31 @@ fn identity_swizzles_are_removed_only_at_the_declared_width() {
     assert_eq!(expression(&pair(2)[..1], Type::Uint), "as_type<uint>(v7.x)");
 }
 
+fn named_graphics(bytes: &[u8], graphics: GraphicsLayout) -> Result<Option<Shader>> {
+    translate_with_layout(
+        bytes,
+        MetalLayout {
+            stage: StageLayout::Graphics(graphics),
+            textures: TextureSlots::FixedWrites,
+            ..Default::default()
+        },
+    )
+}
+
+fn fixed_kernel(bytes: &[u8]) -> Result<Option<Shader>> {
+    translate_with_layout(
+        bytes,
+        MetalLayout {
+            stage: StageLayout::FixedKernel,
+            buffers: BufferSlots::CallerChecked,
+            textures: TextureSlots::WritableFirst,
+            ..Default::default()
+        },
+    )
+}
+
 #[test]
-fn unity_attributes_follow_declarations_and_outputs_keep_packed_semantics() -> Result<()> {
+fn named_attributes_follow_declarations_and_outputs_keep_packed_semantics() -> Result<()> {
     let packed = |name, register, mask| SignatureElement {
         register,
         mask,
@@ -110,8 +134,7 @@ fn unity_attributes_follow_declarations_and_outputs_keep_packed_semantics() -> R
         0x0304003f,0x10100a,2,
     ];
     let bytes = graphics_shader(0x10050, &inputs, &outputs, &body);
-    let result =
-        translate_unity_graphics(&bytes, UnityLayout::default())?.context("missing shader")?;
+    let result = named_graphics(&bytes, GraphicsLayout::default())?.context("missing shader")?;
     assert_eq!(result.attributes, [("float4", 0), ("float2", 1)]);
     assert!(result.msl.contains("v6_15 [[ attribute(0) ]]"));
     assert!(result.msl.contains("float2 v1_3 [[ user(TEXCOORD0) ]]"));
@@ -122,13 +145,13 @@ fn unity_attributes_follow_declarations_and_outputs_keep_packed_semantics() -> R
 }
 
 #[test]
-fn unity_relocates_before_swizzling_and_rejects_dynamic_aliases() -> Result<()> {
-    let layout = || UnityLayout {
+fn named_layout_relocates_before_swizzling_and_rejects_dynamic_aliases() -> Result<()> {
+    let layout = || GraphicsLayout {
         moves: [((0, 0, 2), 3)].into(),
         ..Default::default()
     };
     let emit = |src: &[u32]| {
-        translate_unity_graphics(
+        named_graphics(
             &pixel_shader(
                 &[
                     &[
@@ -195,7 +218,7 @@ fn vertex_stores_have_a_separate_non_rasterizing_entry() -> Result<()> {
     assert!(stores.contains("sizes[14] / 16u") && stores.contains("u2["));
     assert!(raster.contains("return out;") && raster.contains("out.o0"));
     assert!(!raster.contains("u2["));
-    assert!(translate_unity_graphics(&bytes, UnityLayout::default()).is_err());
+    assert!(named_graphics(&bytes, GraphicsLayout::default()).is_err());
     // With no early exit, control flow that only guards stores belongs to the prepass.
     let direct = translate(&code(&ops[4..]))?;
     let (stores, raster) = direct
@@ -1307,7 +1330,6 @@ fn dynamic_load_checks_the_last_swizzled_field_in_both_buffer_layouts() -> Resul
 
 #[test]
 fn pipeline_layout_keeps_resource_conventions_independent_of_stage() -> Result<()> {
-    use layout::{StageLayout, TextureSlots};
     #[rustfmt::skip]
     let resources = [
         0x040000a2, 0x107000, 0, 12,  // structured t0
@@ -1344,24 +1366,7 @@ fn pipeline_layout_keeps_resource_conventions_independent_of_stage() -> Result<(
 }
 
 #[test]
-fn unity_sampler_bits_are_checked_before_emission() -> Result<()> {
-    let bytes = shader(&[DECL, &[0x0300085a, 0x106000, 4, 0x0300005a, 0x106000, 7]].concat());
-    let emit = |state| translate_unity_compute(&bytes, [(4, state)].into());
-    let sampler = emit(256 | 2 | (1 << 2) | (2 << 4))?.context("missing compute shader")?;
-    assert!(sampler.msl.contains("constexpr sampler s4(compare_func::greater_equal, filter::linear, mip_filter::linear, s_address::clamp_to_edge, t_address::mirrored_repeat, r_address::repeat)"));
-    assert!(!sampler.bindings.contains_key("s4"));
-    assert_eq!(sampler.bindings["s7"], 0);
-    for state in [0, 259, 256 | 12, 256 | 48, 256 | 192, 768] {
-        assert!(
-            emit(state).is_err(),
-            "accepted invalid sampler state {state}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn unity_graphics_reserves_sparse_writable_textures_before_reads() -> Result<()> {
+fn named_graphics_reserves_sparse_writable_textures_before_reads() -> Result<()> {
     #[rustfmt::skip]
     let resources = [
         0x04001858, 0x107001, 0, 0x5555, // t0
@@ -1371,24 +1376,24 @@ fn unity_graphics_reserves_sparse_writable_textures_before_reads() -> Result<()>
     ];
     let fragment = graphics_shader(0x50, &[], &[], &resources);
     let shader =
-        translate_unity_graphics(&fragment, UnityLayout::default())?.context("missing fragment")?;
+        named_graphics(&fragment, GraphicsLayout::default())?.context("missing fragment")?;
     for (name, slot) in [("t0", 1), ("t2", 2), ("u0", 0), ("u3", 3)] {
         assert_eq!(shader.bindings[name], slot);
         assert!(shader.msl.contains(&format!(" {name} [[texture({slot})]]")));
     }
     let sparse = graphics_shader(0x50, &[], &[], &resources[12..]);
-    let pinned = translate_unity_graphics(&sparse, UnityLayout::default())?
-        .context("missing sparse fragment")?;
+    let pinned =
+        named_graphics(&sparse, GraphicsLayout::default())?.context("missing sparse fragment")?;
     assert_eq!(pinned.bindings["u3"], 3);
     assert_eq!(translate(&sparse)?.bindings["u3"], 0);
     Ok(())
 }
 
 #[test]
-fn unity_compute_keeps_declared_counters_without_an_allocation() -> Result<()> {
+fn fixed_kernel_keeps_declared_counters_without_an_allocation() -> Result<()> {
     let emit = |token| {
         let bytes = shader(&[DECL, &[token, 0x11e000, 2, 16]].concat());
-        translate_unity_compute(&bytes, BTreeMap::new())?.context("missing structured UAV")
+        fixed_kernel(&bytes)?.context("missing structured UAV")
     };
     let shader = emit(0x0480009e)?;
     assert_eq!(shader.bindings["u2"], 2);
@@ -1399,7 +1404,7 @@ fn unity_compute_keeps_declared_counters_without_an_allocation() -> Result<()> {
 }
 
 #[test]
-fn unity_structured_buffers_reserve_uavs_before_allocating_other_arguments() -> Result<()> {
+fn caller_checked_buffers_reserve_uavs_before_allocating_other_arguments() -> Result<()> {
     #[rustfmt::skip]
     let resources = [
         0x04000059, 0x208e46, 0, 1,           // cb0
@@ -1411,27 +1416,27 @@ fn unity_structured_buffers_reserve_uavs_before_allocating_other_arguments() -> 
         0x070000a8, 0x11e012, 0, 0x2000a, 0x2001a, 0x10001a, 0,
     ];
     let bytes = shader(&[DECL, &resources].concat());
-    let unity = translate_unity_compute(&bytes, BTreeMap::new())?.context("no device buffers")?;
-    assert_eq!(unity.strides["t7"], 12);
-    assert_eq!(unity.strides["u0"], 336);
+    let fixed = fixed_kernel(&bytes)?.context("no device buffers")?;
+    assert_eq!(fixed.strides["t7"], 12);
+    assert_eq!(fixed.strides["u0"], 336);
     // Both texture(0) and buffer(0) are valid here. Preserve the resource
     // class in memory and the existing register names in the probe protocol.
-    let typed = unity.bindings.typed().collect::<BTreeMap<_, _>>();
+    let typed = fixed.bindings.typed().collect::<BTreeMap<_, _>>();
     assert_eq!(typed[&Resource::WritableBuffer(0)], 0);
     assert_eq!(typed[&Resource::WritableTexture(3)], 0);
     assert_eq!(typed[&Resource::Buffer(7)], 3);
     assert_eq!(typed[&Resource::Counter(2)], 4);
     assert_eq!(
-        serde_json::to_value(&unity.bindings)?,
+        serde_json::to_value(&fixed.bindings)?,
         serde_json::json!({"u0":0,"b0":1,"u2":2,"t7":3,"u2_counter":4,"u3":0})
     );
     for (i, name) in ["u0", "b0", "u2", "t7", "u2_counter"].iter().enumerate() {
-        assert_eq!(unity.bindings[*name], i as u32);
+        assert_eq!(fixed.bindings[*name], i as u32);
     }
-    assert!(!unity.bindings.contains_key("sizes") && !unity.msl.contains("sizes["));
-    assert!(unity.msl.contains("tid.x < 134217728u"));
-    assert!(unity.msl.contains(&format!("tid.x < {}u", u32::MAX / 336)));
-    assert!(unity.msl.contains("tid.y < 336u && (tid.y & 3u) == 0u"));
+    assert!(!fixed.bindings.contains_key("sizes") && !fixed.msl.contains("sizes["));
+    assert!(fixed.msl.contains("tid.x < 134217728u"));
+    assert!(fixed.msl.contains(&format!("tid.x < {}u", u32::MAX / 336)));
+    assert!(fixed.msl.contains("tid.y < 336u && (tid.y & 3u) == 0u"));
     let standalone = translate(&bytes)?;
     assert_eq!(standalone.bindings["sizes"], 29);
     assert!(standalone.msl.contains("sizes[15] / 336u"));
@@ -1439,13 +1444,13 @@ fn unity_structured_buffers_reserve_uavs_before_allocating_other_arguments() -> 
 }
 
 #[test]
-fn unity_does_not_substitute_an_index_limit_for_a_buffer_length() -> Result<()> {
+fn caller_checked_buffer_does_not_substitute_an_index_limit_for_a_buffer_length() -> Result<()> {
     let code = [
         0x040000a2, 0x107000, 7, 12, 0x05000079, 0x100012, 0, 0x107006, 7,
     ];
     let bytes = shader(&[DECL, &code].concat());
     assert!(translate(&bytes)?.msl.contains("sizes[14] / 12u"));
-    let error = translate_unity_compute(&bytes, BTreeMap::new())
+    let error = fixed_kernel(&bytes)
         .err()
         .context("missing query diagnostic")?;
     assert!(error.root_cause().to_string().contains("view length"));
@@ -1598,12 +1603,12 @@ fn pointwise_volume_layout_keeps_the_logical_dispatch_contract() -> Result<()> {
     let output = emit(&[], &body)?;
     assert_eq!(output.threads, Some([4; 3]));
     assert_eq!(output.metal_threads, Some([8, 4, 1]));
-    let unity = translate_unity_compute(&shader(&[&decl[..], &body].concat()), BTreeMap::new())?
-        .context("missing volume kernel")?;
-    assert_eq!(unity.threads, Some([4; 3]));
-    assert_eq!(unity.metal_threads, None);
-    assert!(!unity.msl.contains("threads_per_grid"));
-    assert_eq!((unity.bindings["u3"], unity.bindings["t5"]), (0, 1));
+    let fixed =
+        fixed_kernel(&shader(&[&decl[..], &body].concat()))?.context("missing volume kernel")?;
+    assert_eq!(fixed.threads, Some([4; 3]));
+    assert_eq!(fixed.metal_threads, None);
+    assert!(!fixed.msl.contains("threads_per_grid"));
+    assert_eq!((fixed.bindings["u3"], fixed.bindings["t5"]), (0, 1));
     assert!(!output.msl.contains("threads_per_grid"));
     let guarded =
         |op, branch: &[u32]| emit(&[op, 0x2000a], &[branch, &[0x01000015]].concat()).map(|s| s.msl);

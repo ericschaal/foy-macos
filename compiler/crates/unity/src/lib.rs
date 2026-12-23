@@ -25,6 +25,7 @@ mod prepare;
 mod readback;
 #[cfg(feature = "packaging")]
 pub mod settings;
+pub mod translation;
 mod volume;
 #[cfg(feature = "packaging")]
 pub mod warmup;

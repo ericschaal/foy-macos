@@ -1,6 +1,7 @@
 //! Exercise precompiled D3D test vectors independently of our HLSL frontend.
 use super::*;
 use std::collections::BTreeSet;
+use unity_serialized::translation::{UnityLayout, translate_compute, translate_graphics};
 
 use dxbc::chunks::{
     WritableChunk,
@@ -145,8 +146,7 @@ fn fragment_mad() -> Vec<u8> {
 #[test]
 fn unity_graphics_mad_rounds_once() -> Result<()> {
     for code in [vertex_mad(), fragment_mad()] {
-        let unity = hlslcc::translate_unity_graphics(&code, Default::default())?
-            .context("missing stage")?;
+        let unity = translate_graphics(&code, Default::default())?.context("missing stage")?;
         assert_eq!(unity.msl.matches("fma(").count(), 2, "{:?}", unity.stage);
         assert!(!hlslcc::translate(&code)?.msl.contains("fma("));
     }
@@ -156,10 +156,10 @@ fn unity_graphics_mad_rounds_once() -> Result<()> {
 // The first MAD rounds -2048.5² to -4196352. Only a fused second MAD
 // recovers 0.25 in both the depth and color attachments.
 fn unity_graphics_mad() -> Result<()> {
-    let vertex = hlslcc::translate_unity_graphics(&vertex_mad(), Default::default())?
-        .context("missing vertex")?;
-    let fragment = hlslcc::translate_unity_graphics(&fragment_mad(), Default::default())?
-        .context("missing fragment")?;
+    let vertex =
+        translate_graphics(&vertex_mad(), Default::default())?.context("missing vertex")?;
+    let fragment =
+        translate_graphics(&fragment_mad(), Default::default())?.context("missing fragment")?;
     let cb = [2048.5f32, -2048.5, 2048.5, 2048.5, 0., 0., 0., 0.].map(f32::to_bits);
     for fast in [false, true] {
         verify(
@@ -181,11 +181,7 @@ enum Normal {
     Instance([u32; 3]),
 }
 
-fn normal_vertex(
-    name: &'static str,
-    transform: Normal,
-    shared: bool,
-) -> (Vec<u8>, hlslcc::UnityLayout) {
+fn normal_vertex(name: &'static str, transform: Normal, shared: bool) -> (Vec<u8>, UnityLayout) {
     let position = SignatureElement {
         rw_mask: 15,
         ..field("POSITION")
@@ -205,7 +201,7 @@ fn normal_vertex(
         ..field("TEXCOORD")
     };
     let mut inputs = vec![position, normal];
-    let mut layout = hlslcc::UnityLayout::default();
+    let mut layout = UnityLayout::default();
     let mut ops = vec![
         0x04000059, 0x208e46, 0, 3, 0x0300005f, 0x1010f2, 0, 0x0300005f, 0x101072, 1,
     ];
@@ -273,7 +269,7 @@ fn unity_only_guards_normalization_of_the_measured_normal() -> Result<()> {
         ("NORMAL", Normal::Instance([0, 1, 2]), false, true),
     ] {
         let (code, layout) = normal_vertex(name, rows, shared);
-        let unity = hlslcc::translate_unity_graphics(&code, layout)?.context("vertex")?;
+        let unity = translate_graphics(&code, layout)?.context("vertex")?;
         assert!(unity.msl.contains("rsqrt("));
         assert_eq!(
             unity.msl.contains("== 0.0f ? 1.0f"),
@@ -297,7 +293,7 @@ fragment float4 xlatMtlMain(Input i [[stage_in]]) { return i.normal; }"#;
         Normal::Instance([0, 1, 2]),
     ] {
         let (code, layout) = normal_vertex("NORMAL", rows, false);
-        let vertex = hlslcc::translate_unity_graphics(&code, layout)?.context("missing vertex")?;
+        let vertex = translate_graphics(&code, layout)?.context("missing vertex")?;
         let buffers = if matches!(rows, Normal::Instance(_)) {
             json!([vec![0; 12], matrix])
         } else {
@@ -344,12 +340,11 @@ vertex V xlatMtlMain(uint i [[vertex_id]]) {
     let mut buffer = vec![1f32.to_bits(); 16];
     buffer[8..12].fill(0.5f32.to_bits());
     for (flexible, start, want) in [(false, 0, 0.), (true, 0, 0.5), (true, 1, 0.)] {
-        let mut layout = hlslcc::UnityLayout::default();
+        let mut layout = UnityLayout::default();
         if flexible {
             layout.instances.insert(1, (0, 1));
         }
-        let shader =
-            hlslcc::translate_unity_graphics(&code, layout)?.context("missing fragment")?;
+        let shader = translate_graphics(&code, layout)?.context("missing fragment")?;
         verify(
             &format!("Unity array flexible={flexible} start={start}"),
             &json!({"vertex":vertex,"fragment":shader.msl,"color":[start,0,0,0],
@@ -932,6 +927,33 @@ fn structured_buffers() -> Result<()> {
     Ok(())
 }
 
+fn independent_compute_slots() -> Result<()> {
+    // D3D u0 and u3 become Metal buffer(0) and texture(0) in the same dispatch.
+    #[rustfmt::skip]
+    let ops = [
+        0x0400009b, 8, 1, 1, 0x0200005f, 0x20072,
+        0x0400009e, 0x11e000, 0, 16, 0x0400189c, 0x11e001, 3, 0x5555,
+        0x02000068, 1,
+        0x080000a7, 0x1000f2, 0, 0x2000a, 0x4001, 0, 0x11ee46, 0,
+        0x060000a4, 0x11e0f2, 3, 0x20246, 0x100e46, 0,
+        0x0100003e,
+    ];
+    let code = dxbc::build_dxbc(&[program(0x50050, &ops)]);
+    let kernel = translate_compute(&code, BTreeMap::new())?.context("missing compute shader")?;
+    assert_eq!((kernel.bindings["u0"], kernel.bindings["u3"]), (0, 0));
+    let data = (1..=32)
+        .map(|i| (i as f32 * 0.125).to_bits())
+        .collect::<Vec<_>>();
+    verify(
+        "Structured buffer to compacted writable texture",
+        &json!({
+            "kernel":kernel,"groups":[1,1,1],
+            "records":{"u0":{"data":data,"bytes":128}},
+            "textures":{"u3":{"size":[8,1,1],"channels":4,"data":([0;32]),"expected":data}}
+        }),
+    )
+}
+
 fn vertex_stores() -> Result<()> {
     let position = SignatureElement {
         system_value: 1,
@@ -1023,6 +1045,7 @@ fn vertex_stores() -> Result<()> {
 #[ignore = "requires the vkd3d 1.19 source tree and Metal"]
 fn conformance() -> Result<()> {
     vertex_stores()?;
+    independent_compute_slots()?;
     march::readback()?;
     unity_graphics_mad()?;
     unity_normals()?;

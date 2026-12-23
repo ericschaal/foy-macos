@@ -259,7 +259,7 @@ fn timing() -> Result<()> {
             .get(key)
             .with_context(|| format!("missing {id} from build 27436499"))?;
         let code = programs.get(*hash)?;
-        let shader = hlslcc::translate_unity_graphics(code, Default::default())?
+        let shader = unity_serialized::translation::translate_graphics(code, Default::default())?
             .context("unexpected fallback")?;
         pair_shader(&tools, temp.path(), &mut job, "fragment", code, shader)?;
         job["reference"]["vertex"] = job["vertex"].clone();

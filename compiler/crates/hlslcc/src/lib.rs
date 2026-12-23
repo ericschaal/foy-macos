@@ -1,4 +1,4 @@
-//! Experimental SM4/5 to Metal compiler. Accepts stripped DXBC.
+//! SM4/5 to Metal compiler. Accepts stripped DXBC.
 //! D3D register numbers identify resources independently of reflection names.
 mod alu;
 mod bindings;
@@ -7,7 +7,6 @@ mod graphics;
 pub mod layout;
 mod liveness;
 mod metal;
-mod unity;
 mod values;
 
 use anyhow::Result;
@@ -16,7 +15,6 @@ use std::collections::BTreeMap;
 
 pub use bindings::{Bindings, Resource};
 pub use layout::MetalLayout;
-pub use unity::{UnityLayout, translate_unity_compute, translate_unity_graphics};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

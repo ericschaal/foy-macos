@@ -21,7 +21,7 @@ use crate::{
 
 #[derive(Args)]
 pub struct Conversion {
-    /// Select the shader translator. Hybrid uses Rust for stages without device buffers.
+    /// Select the shader translator. Rust never falls back to the C++ worker.
     #[arg(long, value_enum, default_value = "cpp")]
     shader_backend: unity_packager::ShaderBackend,
     /// Embed the settings panel in the game executable and show it on Finder launch.
