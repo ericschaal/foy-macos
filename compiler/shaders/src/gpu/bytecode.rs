@@ -734,8 +734,11 @@ enum PairCase {
     Shared,
     OtherTexture,
     DependentGap,
+    ConvertedLod,
     FarReadsNear,
     MixedChannels(u32),
+    SignedBits,
+    UnsignedBits,
     EscapingNear,
     LayerWeights([usize; 3]),
 }
@@ -750,6 +753,10 @@ fn paired_array_arms(case: PairCase) -> Result<String> {
     near_arms(&mut ops, 0);
     // dfdx(position.x) selects mip 1 for the far samples.
     ops.extend([0x0500000b, 0x100012, 8, 0x10100a, 0]);
+    if matches!(case, PairCase::ConvertedLod) {
+        // The large explicit level clamps to mip 1 without entering the blend.
+        ops.extend([0x0500002b, 0x100012, 8, 0x10000a, 8]);
+    }
     if matches!(case, PairCase::DependentGap) {
         #[rustfmt::skip]
         ops.extend([
@@ -775,13 +782,27 @@ fn paired_array_arms(case: PairCase) -> Result<String> {
             0x09000032, 0x1000f2, out_reg, 0x4001, 1f32.to_bits(), 0x100e46, 12, 0x100e46, out_reg,
         ]);
     }
-    // r12/r13/r14 = weight * B + A.
+    // Replace selected channels of the near result with the external layer.
+    let mixed = match case {
+        PairCase::MixedChannels(mask) => Some((mask, None)),
+        PairCase::SignedBits => Some((0b1010, Some(0x0500002b))), // itof
+        PairCase::UnsignedBits => Some((0b1010, Some(0x05000056))), // utof
+        _ => None,
+    };
     for k in 0..3u32 {
-        if let PairCase::MixedChannels(mask) = case {
-            // Replace selected channels of the near result with the external layer.
+        if let Some((mask, cast)) = mixed {
+            ops.extend([
+                0x05000036,
+                0x100002 | (mask << 4),
+                5 + k,
+                LAYERS[k as usize],
+                1,
+            ]);
+            if let Some(op) = cast {
+                ops.extend([op, 0x1000f2, 5 + k, 0x100e46, 5 + k]);
+            }
             #[rustfmt::skip]
             ops.extend([
-                0x05000036, 0x100002 | (mask << 4), 5 + k, LAYERS[k as usize], 1,
                 0x07000000, 0x1000f2, 12 + k, 0x100e46, 9 + k, 0x100e46, 5 + k,
             ]);
             continue;
@@ -886,6 +907,8 @@ fn paired_array_arms_fuse_same_texture_pairs_and_hoist_independent_derivatives()
     let fold_pos = fused.find("if (d01_").context("fused Fold3Way")?;
     assert!(dfdx_pos < fold_pos);
     assert_eq!(shared_arm(&fused)?.matches("t0.sample(").count(), 6);
+    let converted = paired_array_arms(PairCase::ConvertedLod)?;
+    assert_eq!(shared_arm(&converted)?.matches("t0.sample(").count(), 6);
     Ok(())
 }
 
@@ -899,6 +922,16 @@ fn mixed_array_channels_share_the_two_layer_path() -> Result<()> {
             6,
             "mask {mask:04b}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn integer_reinterpretations_keep_serial_array_guards() -> Result<()> {
+    for case in [PairCase::SignedBits, PairCase::UnsignedBits] {
+        let msl = paired_array_arms(case)?;
+        assert_eq!(blend_layer_checks(&msl), 3);
+        assert!(!msl.contains(" | d02_"));
     }
     Ok(())
 }
@@ -961,10 +994,13 @@ fn array_arms_readback(vertex: &str) -> Result<()> {
     let next = [0usize, 2, 1];
     let scales = [1.0f32, 0.5, 0.25, 1.0];
     let lut: Vec<_> = scales.iter().flat_map(|s| [s.to_bits(), 0, 0, 0]).collect();
-    let mut base: Vec<_> = (1..=768).map(|i| (i as f32).to_bits()).collect();
-    for (i, red) in base.iter_mut().step_by(4).enumerate() {
-        *red = (next[i / 64] as f32 / 8.0).to_bits();
-    }
+    // Negative blue distinguishes signed from unsigned conversions.
+    let base: Vec<_> = (0..192)
+        .flat_map(|i| {
+            let p = (i * 4) as f32;
+            [next[i / 64] as f32 / 8.0, p + 2.0, -p - 3.0, p + 4.0].map(f32::to_bits)
+        })
+        .collect();
     let mip: Vec<_> = (1024..1024 + 192).map(|i| (i as f32).to_bits()).collect();
     let mut single = Vec::new();
     let mut extra = Vec::new();
@@ -973,6 +1009,8 @@ fn array_arms_readback(vertex: &str) -> Result<()> {
     let mut weighted = Vec::new();
     let mut cross = Vec::new();
     let mut mixed = Vec::new();
+    let mut signed = Vec::new();
+    let mut unsigned = Vec::new();
     for i in 0..64 {
         let [x, y] = [i % 8, i / 8].map(|p| p as f32 + 0.5);
         let layers = [
@@ -1017,6 +1055,10 @@ fn array_arms_readback(vertex: &str) -> Result<()> {
             mixed.push(sum(
                 [0, 1, 2].map(|k| b[k] + if ch == 3 { layers[k] as f32 } else { a[k] })
             ));
+            let bits =
+                [0, 1, 2].map(|k| if ch % 2 == 0 { a[k] } else { layers[k] as f32 }.to_bits());
+            signed.push(sum([0, 1, 2].map(|k| b[k] + bits[k] as i32 as f32)));
+            unsigned.push(sum([0, 1, 2].map(|k| b[k] + bits[k] as f32)));
         }
     }
 
@@ -1028,7 +1070,16 @@ fn array_arms_readback(vertex: &str) -> Result<()> {
             extra,
         ),
         ("dependent layer", dependent_array_arms()?, dependent),
-        ("paired mips", paired_array_arms(PairCase::Shared)?, paired),
+        (
+            "paired mips",
+            paired_array_arms(PairCase::Shared)?,
+            paired.clone(),
+        ),
+        (
+            "converted mip",
+            paired_array_arms(PairCase::ConvertedLod)?,
+            paired,
+        ),
         (
             "unequal weights",
             paired_array_arms(PairCase::LayerWeights([0, 1, 1]))?,
@@ -1043,6 +1094,16 @@ fn array_arms_readback(vertex: &str) -> Result<()> {
             "mixed channels",
             paired_array_arms(PairCase::MixedChannels(0b1000))?,
             mixed,
+        ),
+        (
+            "signed bits",
+            paired_array_arms(PairCase::SignedBits)?,
+            signed,
+        ),
+        (
+            "unsigned bits",
+            paired_array_arms(PairCase::UnsignedBits)?,
+            unsigned,
         ),
     ] {
         for fast in [false, true] {

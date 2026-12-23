@@ -146,6 +146,14 @@ fn arm_arithmetic(statement: &Statement) -> Option<(u32, Type, usize, &ValueKey)
         .then_some((id, ty, width, key))
 }
 
+fn converts_float_bits(key: &ValueKey) -> bool {
+    matches!(Op::from_u32(key.opcode), Op::Itof | Op::Utof)
+        && key.args[0]
+            .values()
+            .iter()
+            .any(|lane| matches!(lane, Lane::Value { ty: Float, .. }) && result_id(*lane).is_some())
+}
+
 fn is_derivative(statement: &Statement) -> bool {
     match statement {
         Statement::Texture(op) => matches!(op.as_ref(), TextureOp::Gradients { .. }),
@@ -789,10 +797,35 @@ impl<'a> ArrayAnalysis<'a> {
         self.build_three_way(arms.map(|a| a.layer), &[arms.map(|a| a.blend)])
     }
 
+    // Reinterpreted bits can dwarf the other blend inputs. Keep the serial
+    // guards when the first consumer converts or adds them (fast-math rounding).
+    fn needs_serial_order(&self, chain: &Chain) -> bool {
+        let first = self.uses[chain.id as usize].first;
+        let Some((_, _, _, key)) = self.stmts[first].arithmetic() else {
+            return false;
+        };
+        converts_float_bits(key)
+            || key
+                .args
+                .iter()
+                .flat_map(Source::values)
+                .copied()
+                .filter_map(result_id)
+                .filter_map(|id| self.defs.arithmetic(id))
+                .any(converts_float_bits)
+    }
+
     // Each row has three corresponding layers. A fused group has near, far
     // and combine rows, a standalone group has only its blends.
     fn build_three_way(&self, layers: [Lane; 3], rows: &[[Chain; 3]]) -> Option<Block> {
         let (results, inputs) = rows.split_last()?;
+        if rows
+            .iter()
+            .flatten()
+            .any(|chain| self.needs_serial_order(chain))
+        {
+            return None;
+        }
         let mut choices = Vec::new();
         let mut locals = Vec::new();
         let mut out = Block::default();
