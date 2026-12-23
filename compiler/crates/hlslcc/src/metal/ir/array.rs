@@ -671,10 +671,28 @@ fn stmt_def_id(statement: &Statement) -> Option<u32> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Uses {
+    first: usize,
+    last: usize,
+}
+
+fn reads_any(stmt: &Statement, ids: &[u32]) -> bool {
+    let mut found = false;
+    stmt.visit_inputs(|lanes| {
+        found |= lanes.iter().any(|lane| {
+            matches!(lane,
+                Lane::Value { base: Base::Result { id, .. }, .. } if ids.contains(id)
+            )
+        });
+    });
+    found
+}
+
 fn parse_arm(
     stmts: &[Statement],
     start: usize,
-    last_use: &[usize],
+    uses: &[Uses],
     exact_len: Option<usize>,
 ) -> Option<Arm> {
     let (first_id, first_view, _, layer) = array_read(&stmts[start])?;
@@ -697,25 +715,12 @@ fn parse_arm(
             defined.push(id);
             reads += 1;
         } else if let Some((id, ty, width, _)) = arm_arithmetic(stmt) {
-            let mut uses_local = false;
-            stmt.visit_inputs(|lanes| {
-                for lane in lanes {
-                    if let Lane::Value {
-                        base: Base::Result { id: src, .. },
-                        ..
-                    } = lane
-                        && defined.contains(src)
-                    {
-                        uses_local = true;
-                    }
-                }
-            });
-            if !uses_local {
+            if !reads_any(stmt, &defined) {
                 break;
             }
-            let closed = defined.iter().all(|&d| last_use[d as usize] <= j);
+            let closed = defined.iter().all(|&d| uses[d as usize].last <= j);
             defined.push(id);
-            if closed && last_use[id as usize] > j {
+            if closed && uses[id as usize].last > j {
                 let candidate = Arm {
                     start,
                     end: j,
@@ -841,44 +846,30 @@ fn parse_combine(
     start: usize,
     in_a: u32,
     in_b: u32,
-    last_use: &[usize],
+    uses: &[Uses],
     exact_len: Option<usize>,
 ) -> Option<Combine> {
     let mut defined = vec![in_a, in_b];
-    let mut used_a = false;
-    let mut used_b = false;
     let limit = match exact_len {
         Some(len) => start.checked_add(len)?.min(stmts.len()),
         None => (start + 6).min(stmts.len()),
     };
+    // Fusion runs corner zero before the other corners. Both inputs must
+    // be used exclusively by this combine, including their first use.
+    if [in_a, in_b]
+        .iter()
+        .any(|&id| !(start..limit).contains(&uses[id as usize].first))
+    {
+        return None;
+    }
     for (j, stmt) in stmts.iter().enumerate().take(limit).skip(start) {
         let (id, ty, width, _) = arm_arithmetic(stmt)?;
-        let mut uses_local = false;
-        stmt.visit_inputs(|lanes| {
-            for lane in lanes {
-                if let Lane::Value {
-                    base: Base::Result { id: src, .. },
-                    ..
-                } = lane
-                {
-                    if *src == in_a {
-                        used_a = true;
-                    }
-                    if *src == in_b {
-                        used_b = true;
-                    }
-                    if defined.contains(src) {
-                        uses_local = true;
-                    }
-                }
-            }
-        });
-        if !uses_local {
+        if !reads_any(stmt, &defined) {
             return None;
         }
-        let closed = used_a && used_b && defined.iter().all(|&d| last_use[d as usize] <= j);
+        let closed = defined.iter().all(|&d| uses[d as usize].last <= j);
         defined.push(id);
-        if closed && last_use[id as usize] > j {
+        if closed && uses[id as usize].last > j {
             let len = j - start + 1;
             if exact_len.is_none_or(|want| len == want) {
                 return Some(Combine {
@@ -978,42 +969,6 @@ fn combines_congruent(
                 .zip(&kb.args)
                 .all(|(xa, xb)| source_ok(xa, xb))
         {
-            return false;
-        }
-    }
-    true
-}
-
-fn gap_independent_of(
-    stmts: &[Statement],
-    ga_start: usize,
-    ga_end: usize,
-    gb_start: usize,
-) -> bool {
-    let mut ga_defs = Vec::new();
-    for s in &stmts[ga_start..=ga_end] {
-        if let Some(id) = stmt_def_id(s) {
-            ga_defs.push(id);
-        }
-    }
-    for s in &stmts[ga_end + 1..gb_start] {
-        if !is_hoistable_gap_stmt(s) {
-            return false;
-        }
-        let mut depends = false;
-        visit_stmt_inputs(s, &mut |lanes| {
-            for lane in lanes {
-                if let Lane::Value {
-                    base: Base::Result { id, .. },
-                    ..
-                } = lane
-                    && ga_defs.contains(id)
-                {
-                    depends = true;
-                }
-            }
-        });
-        if depends {
             return false;
         }
     }
@@ -1178,10 +1133,18 @@ fn push_combine_as_set(out: &mut Block, stmts: &[Statement], c: &Combine) {
 fn build_single_3way(
     stmts: &[Statement],
     arms: &[Arm],
+    uses: &[Uses],
     defs: &Definitions,
     reads: &HashMap<u32, (View, &Sample)>,
 ) -> Option<Fold3Way> {
-    if arms.len() != 3 || !arms_congruent(stmts, &arms[1], &arms[2], defs, reads) {
+    // All layer tests run before arm one. Keep the serial path when a
+    // later arm reads a result that has not been computed yet.
+    if arms.len() != 3
+        || arms
+            .iter()
+            .any(|arm| uses[arm.res_id as usize].first <= arms[2].end)
+        || !arms_congruent(stmts, &arms[1], &arms[2], defs, reads)
+    {
         return None;
     }
     let s1: Vec<&Statement> = stmts[arms[1].start..=arms[1].end].iter().collect();
@@ -1274,8 +1237,13 @@ impl Block {
             return false;
         }
         let n_defs = defs.0.len();
-        let mut last_use = vec![0usize; n_defs];
-        let mut first_use = vec![usize::MAX; n_defs];
+        let mut uses = vec![
+            Uses {
+                first: usize::MAX,
+                last: 0
+            };
+            n_defs
+        ];
         let mut deriv_prefix = vec![0usize; self.0.len() + 1];
         for (i, stmt) in self.0.iter().enumerate() {
             deriv_prefix[i + 1] = deriv_prefix[i] + usize::from(is_derivative(stmt));
@@ -1286,9 +1254,9 @@ impl Block {
                         ..
                     } = lane
                     {
-                        let idx = *id as usize;
-                        last_use[idx] = last_use[idx].max(i);
-                        first_use[idx] = first_use[idx].min(i);
+                        let usage = &mut uses[*id as usize];
+                        usage.last = i;
+                        usage.first = usage.first.min(i);
                     }
                 }
             });
@@ -1304,7 +1272,7 @@ impl Block {
         let mut raw_groups: Vec<Vec<Arm>> = Vec::new();
         let mut i = 0;
         while i < self.0.len() {
-            let Some(first) = parse_arm(&self.0, i, &last_use, None) else {
+            let Some(first) = parse_arm(&self.0, i, &uses, None) else {
                 i += 1;
                 continue;
             };
@@ -1316,7 +1284,7 @@ impl Block {
             let mut arms = vec![first];
             let mut next = i + len;
             while next < self.0.len() {
-                let Some(arm) = parse_arm(&self.0, next, &last_use, Some(len)) else {
+                let Some(arm) = parse_arm(&self.0, next, &uses, Some(len)) else {
                     break;
                 };
                 if arms.iter().any(|prev| prev.layer == arm.layer)
@@ -1355,31 +1323,28 @@ impl Block {
                         == [gb[0].layer, gb[1].layer, gb[2].layer]
                     && arms_congruent(&self.0, &ga[1], &ga[2], defs, &reads)
                     && arms_congruent(&self.0, &gb[1], &gb[2], defs, &reads)
-                    && gap_independent_of(&self.0, ga[0].start, ga[2].end, gb[0].start)
+                    && self.0[ga[2].end + 1..gb[0].start]
+                        .iter()
+                        .all(is_hoistable_gap_stmt)
                 {
                     let c_start = gb[2].end + 1;
-                    if let Some(c0) = parse_combine(
-                        &self.0,
-                        c_start,
-                        ga[0].res_id,
-                        gb[0].res_id,
-                        &last_use,
-                        None,
-                    ) {
+                    if let Some(c0) =
+                        parse_combine(&self.0, c_start, ga[0].res_id, gb[0].res_id, &uses, None)
+                    {
                         let clen = c0.end - c0.start + 1;
                         if let Some(c1) = parse_combine(
                             &self.0,
                             c0.end + 1,
                             ga[1].res_id,
                             gb[1].res_id,
-                            &last_use,
+                            &uses,
                             Some(clen),
                         ) && let Some(c2) = parse_combine(
                             &self.0,
                             c1.end + 1,
                             ga[2].res_id,
                             gb[2].res_id,
-                            &last_use,
+                            &uses,
                             Some(clen),
                         ) {
                             // Each proof assumes a different pair of equal layers.
@@ -1394,12 +1359,12 @@ impl Block {
                                 });
                             let earliest = [c0.res_id, c1.res_id, c2.res_id]
                                 .into_iter()
-                                .map(|id| first_use[id as usize])
+                                .map(|id| uses[id as usize].first)
                                 .min()
                                 .unwrap_or(self.0.len());
                             let crosses_deriv = earliest < self.0.len()
                                 && deriv_prefix[earliest] > deriv_prefix[c2.end + 1];
-                            if interchangeable && !crosses_deriv {
+                            if interchangeable && earliest > c2.end && !crosses_deriv {
                                 plans.push(FoldPlan::Paired {
                                     start: ga[0].start,
                                     end: c2.end,
@@ -1420,7 +1385,7 @@ impl Block {
                 let group_end = ga[ga.len() - 1].end;
                 let earliest_use = ga
                     .iter()
-                    .map(|a| first_use[a.res_id as usize])
+                    .map(|a| uses[a.res_id as usize].first)
                     .min()
                     .unwrap_or(self.0.len());
                 let crosses_derivative = earliest_use < self.0.len()
@@ -1465,7 +1430,7 @@ impl Block {
                 }
                 FoldPlan::Single { start, end, arms } => {
                     out.0.extend_from_slice(&self.0[cursor..*start]);
-                    if let Some(fold) = build_single_3way(&self.0, arms, defs, &reads) {
+                    if let Some(fold) = build_single_3way(&self.0, arms, &uses, defs, &reads) {
                         out.flow(Flow::Fold3Way(Box::new(fold)));
                     } else {
                         out.0

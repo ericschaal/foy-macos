@@ -591,30 +591,38 @@ fn array_layer_readback(vertex: &str) -> Result<()> {
     )
 }
 
-// Three triplanar-style arms whose UVs depend on a level-0 LUT lookup of each
-// layer. Congruence proves bits(L0) == bits(Lk) => bits(result0) == bits(resultk)
-// and folds each arm behind a layer check with nested L1 == L2 reuse.
-fn congruent_array_arms(last_lod: u32, before_combine: &[u32]) -> Result<String> {
+const LAYERS: [u32; 3] = [0x10000a, 0x10001a, 0x10002a]; // r1.x, r1.y, r1.z
+
+fn array_inputs(temps: u32, second_view: bool) -> Vec<u32> {
     #[rustfmt::skip]
     let mut ops = vec![
         0x04000059, 0x208e46, 0, 1, // dcl_constantbuffer cb0[1]
         0x0300005a, 0x106000, 0, // dcl_sampler s0
         0x04004058, 0x107000, 0, 0x5555, // dcl_resource_texture2darray t0
         0x04001858, 0x107000, 1, 0x5555, // dcl_resource_texture2d t1 (LUT)
+    ];
+    if second_view {
+        ops.extend([0x04004058, 0x107000, 2, 0x5555]); // t2
+    }
+    #[rustfmt::skip]
+    ops.extend([
         0x04002064, 0x101032, 0, 1, // dcl_input_ps_sv linearNoperspective v0.xy, position
         0x03000065, 0x1020f2, 0, // dcl_output o0.xyzw
-        0x02000068, 9, // dcl_temps 9
+        0x02000068, temps, // dcl_temps
         // r0.xy = v0.xy * 0.125 (base UV)
         0x07000038, 0x100032, 0, 0x101046, 0, 0x4001, 0.125f32.to_bits(),
         // r1.xy = floor(v0.xy * 0.375) -> layers L0 = r1.x, L1 = r1.y; L2 = cb0[0].x
         0x07000038, 0x100032, 1, 0x101046, 0, 0x4001, 0.375f32.to_bits(),
         0x05000041, 0x100032, 1, 0x100046, 1,
         0x06000036, 0x100042, 1, 0x20800a, 0, 0, // r1.z = cb0[0].x (L2)
-    ];
+    ]);
+    ops
+}
+
+fn scaled_uvs(ops: &mut Vec<u32>) {
     // For each corner k in 0..3: LUT u = layer * 0.25 + 0.125, scale = t1.sample(s0, (u, 0.5), 0).x,
     // scaled uv in r2/r3/r4.xy = r0.xy * scale.
-    let layer_swizzles = [0x10000a_u32, 0x10001a, 0x10002a]; // r1.x, r1.y, r1.z
-    for (k, &lsw) in layer_swizzles.iter().enumerate() {
+    for (k, &lsw) in LAYERS.iter().enumerate() {
         let reg = (k + 2) as u32;
         #[rustfmt::skip]
         ops.extend([
@@ -630,28 +638,56 @@ fn congruent_array_arms(last_lod: u32, before_combine: &[u32]) -> Result<String>
             0x05000036, 0x100042, reg, lsw, 1,
         ]);
     }
-    // Emit 3 congruent triplanar arms into r5, r6, r7 (each: 3 sample_l + 3 blend ops).
-    for k in 0..3u32 {
-        let uv_reg = k + 2;
-        let out_reg = k + 5;
-        let lod = if k == 2 { last_lod } else { 0 };
-        #[rustfmt::skip]
-        ops.extend([
-            // r8 = t0.sample(s0, (uv.x, uv.y), layer, lod)
-            0x0b000048, 0x1000f2, 8, 0x100246, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, lod,
-            // r{out} = t0.sample(s0, (uv.y, uv.x), layer, lod)
-            0x0b000048, 0x1000f2, out_reg, 0x100216, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, lod,
-            // r{out} = r{out} * 2.0
-            0x07000038, 0x1000f2, out_reg, 0x100e46, out_reg, 0x4001, 2f32.to_bits(),
-            // r{out} = mad(4.0, r8, r{out})
-            0x09000032, 0x1000f2, out_reg, 0x4001, 4f32.to_bits(), 0x100e46, 8, 0x100e46, out_reg,
-            // r8 = t0.sample(s0, (uv.x, uv.x), layer, lod)
-            0x0b000048, 0x1000f2, 8, 0x100206, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, lod,
-            // r{out} = mad(1.0, r8, r{out})
-            0x09000032, 0x1000f2, out_reg, 0x4001, 1f32.to_bits(), 0x100e46, 8, 0x100e46, out_reg,
-        ]);
+}
+
+fn triplanar_arm(ops: &mut Vec<u32>, uv_reg: u32, out_reg: u32, lod: u32, last_weight: f32) {
+    #[rustfmt::skip]
+    ops.extend([
+        // r8 = t0.sample(s0, (uv.x, uv.y), layer, lod)
+        0x0b000048, 0x1000f2, 8, 0x100246, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, lod,
+        // r{out} = t0.sample(s0, (uv.y, uv.x), layer, lod)
+        0x0b000048, 0x1000f2, out_reg, 0x100216, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, lod,
+        // r{out} = r{out} * 2.0
+        0x07000038, 0x1000f2, out_reg, 0x100e46, out_reg, 0x4001, 2f32.to_bits(),
+        // r{out} = mad(4.0, r8, r{out})
+        0x09000032, 0x1000f2, out_reg, 0x4001, 4f32.to_bits(), 0x100e46, 8, 0x100e46, out_reg,
+        // r8 = t0.sample(s0, (uv.x, uv.x), layer, lod)
+        0x0b000048, 0x1000f2, 8, 0x100206, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, lod,
+        // r{out} = mad(last_weight, r8, r{out})
+        0x09000032, 0x1000f2, out_reg, 0x4001, last_weight.to_bits(), 0x100e46, 8, 0x100e46, out_reg,
+    ]);
+}
+
+fn near_arms(ops: &mut Vec<u32>, last_lod: u32) {
+    scaled_uvs(ops);
+    for k in 0..3 {
+        triplanar_arm(ops, k + 2, k + 5, if k == 2 { last_lod } else { 0 }, 1.0);
     }
+}
+
+fn congruent_array_arms(last_lod: u32, before_combine: &[u32]) -> Result<String> {
+    let mut ops = array_inputs(9, false);
+    near_arms(&mut ops, last_lod);
     ops.extend_from_slice(before_combine);
+    blend_three(ops)
+}
+
+fn dependent_array_arms() -> Result<String> {
+    let mut ops = array_inputs(9, false);
+    // The third sample uses the second blend's red channel as its layer.
+    for (k, (src, reg)) in [(LAYERS[0], 1), (LAYERS[1], 1), (LAYERS[0], 6)]
+        .into_iter()
+        .enumerate()
+    {
+        let uv = k as u32 + 2;
+        ops.extend([0x05000036, 0x100032, uv, 0x100046, 0]);
+        ops.extend([0x05000036, 0x100042, uv, src, reg]);
+        triplanar_arm(&mut ops, uv, k as u32 + 5, 0, 2.0);
+    }
+    blend_three(ops)
+}
+
+fn blend_three(mut ops: Vec<u32>) -> Result<String> {
     // Combine r5 + 2*r6 + 4*r7 -> o0
     #[rustfmt::skip]
     ops.extend([
@@ -700,6 +736,7 @@ enum PairCase {
     Shared,
     OtherTexture,
     DependentGap,
+    FarReadsNear,
     EscapingNear,
     LayerWeights([usize; 3]),
 }
@@ -710,49 +747,8 @@ fn paired_array_arms(case: PairCase) -> Result<String> {
     } else {
         0
     };
-    #[rustfmt::skip]
-    let mut ops = vec![
-        0x04000059, 0x208e46, 0, 1, // dcl_constantbuffer cb0[1]
-        0x0300005a, 0x106000, 0, // dcl_sampler s0
-        0x04004058, 0x107000, 0, 0x5555, // dcl_resource_texture2darray t0
-        0x04001858, 0x107000, 1, 0x5555, // dcl_resource_texture2d t1 (LUT)
-        0x04004058, 0x107000, 2, 0x5555, // dcl_resource_texture2darray t2
-        0x04002064, 0x101032, 0, 1, // dcl_input_ps_sv linearNoperspective v0.xy, position
-        0x03000065, 0x1020f2, 0, // dcl_output o0.xyzw
-        0x02000068, 15, // dcl_temps 15
-        // r0.xy = v0.xy * 0.125 (base UV)
-        0x07000038, 0x100032, 0, 0x101046, 0, 0x4001, 0.125f32.to_bits(),
-        // r1.xy = floor(v0.xy * 0.375) -> layers L0 = r1.x, L1 = r1.y; L2 = cb0[0].x
-        0x07000038, 0x100032, 1, 0x101046, 0, 0x4001, 0.375f32.to_bits(),
-        0x05000041, 0x100032, 1, 0x100046, 1,
-        0x06000036, 0x100042, 1, 0x20800a, 0, 0, // r1.z = cb0[0].x (L2)
-    ];
-    let layer_swizzles = [0x10000a_u32, 0x10001a, 0x10002a]; // r1.x, r1.y, r1.z
-    for (k, &lsw) in layer_swizzles.iter().enumerate() {
-        let reg = (k + 2) as u32;
-        #[rustfmt::skip]
-        ops.extend([
-            0x09000032, 0x100012, reg, lsw, 1, 0x4001, 0.25f32.to_bits(), 0x4001, 0.125f32.to_bits(),
-            0x05000036, 0x100022, reg, 0x4001, 0.5f32.to_bits(),
-            0x0b000048, 0x1000f2, reg, 0x100046, reg, 0x107e46, 1, 0x106000, 0, 0x4001, 0,
-            0x07000038, 0x100032, reg, 0x100046, 0, 0x100006, reg,
-            0x05000036, 0x100042, reg, lsw, 1,
-        ]);
-    }
-    // Group A (near): 3 congruent triplanar arms on t0 into r5, r6, r7 at lod 0.
-    for k in 0..3u32 {
-        let uv_reg = k + 2;
-        let out_reg = k + 5;
-        #[rustfmt::skip]
-        ops.extend([
-            0x0b000048, 0x1000f2, 8, 0x100246, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, 0,
-            0x0b000048, 0x1000f2, out_reg, 0x100216, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, 0,
-            0x07000038, 0x1000f2, out_reg, 0x100e46, out_reg, 0x4001, 2f32.to_bits(),
-            0x09000032, 0x1000f2, out_reg, 0x4001, 4f32.to_bits(), 0x100e46, 8, 0x100e46, out_reg,
-            0x0b000048, 0x1000f2, 8, 0x100206, uv_reg, 0x107e46, 0, 0x106000, 0, 0x4001, 0,
-            0x09000032, 0x1000f2, out_reg, 0x4001, 1f32.to_bits(), 0x100e46, 8, 0x100e46, out_reg,
-        ]);
-    }
+    let mut ops = array_inputs(15, true);
+    near_arms(&mut ops, 0);
     // Intervening derivative LOD gap for Group B (in r8.x).
     #[rustfmt::skip]
     ops.extend([
@@ -764,13 +760,18 @@ fn paired_array_arms(case: PairCase) -> Result<String> {
             0x07000000, 0x100012, 8, 0x10000a, 8, 0x10000a, 5, // add r8.x, r8.x, r5.x
         ]);
     }
-    // Group B (far): 3 congruent triplanar arms on t{second_tex} into r9, r10, r11 at lod r8.x.
+    // Reading r6.x here requires the second near arm before the first far arm.
+    let first_lod = if matches!(case, PairCase::FarReadsNear) {
+        6
+    } else {
+        8
+    };
     for k in 0..3u32 {
         let uv_reg = k + 2;
         let out_reg = k + 9;
         #[rustfmt::skip]
         ops.extend([
-            0x0b000048, 0x1000f2, 12, 0x100256, uv_reg, 0x107e46, second_tex, 0x106000, 0, 0x10000a, 8,
+            0x0b000048, 0x1000f2, 12, 0x100256, uv_reg, 0x107e46, second_tex, 0x106000, 0, 0x10000a, first_lod,
             0x0b000048, 0x1000f2, out_reg, 0x100246, uv_reg, 0x107e46, second_tex, 0x106000, 0, 0x10000a, 8,
             0x07000038, 0x1000f2, out_reg, 0x100e46, out_reg, 0x4001, 2f32.to_bits(),
             0x09000032, 0x1000f2, out_reg, 0x4001, 4f32.to_bits(), 0x100e46, 12, 0x100e46, out_reg,
@@ -781,7 +782,7 @@ fn paired_array_arms(case: PairCase) -> Result<String> {
     // r12/r13/r14 = weight * B + A.
     for k in 0..3u32 {
         let (src, index) = match case {
-            PairCase::LayerWeights(weights) => (layer_swizzles[weights[k as usize]], 1),
+            PairCase::LayerWeights(weights) => (LAYERS[weights[k as usize]], 1),
             _ => (0x4001, 0.25f32.to_bits()),
         };
         #[rustfmt::skip]
@@ -809,6 +810,22 @@ fn paired_array_arms(case: PairCase) -> Result<String> {
         ]);
     }
     Ok(pixel(&ops, &[position_xy()], None)?.msl)
+}
+
+#[test]
+fn dependent_array_layers_keep_serial_order() -> Result<()> {
+    let msl = dependent_array_arms()?;
+    assert_eq!(blend_layer_checks(&msl), 3);
+    assert!(!msl.contains(" | d02_"));
+    Ok(())
+}
+
+#[test]
+fn paired_array_fusion_preserves_near_results_used_by_far_samples() -> Result<()> {
+    let msl = paired_array_arms(PairCase::FarReadsNear)?;
+    let far = msl.split("} else {").nth(1).context("folded far group")?;
+    assert_eq!(far.matches("t0.sample(").count(), 3);
+    Ok(())
 }
 
 #[test]
