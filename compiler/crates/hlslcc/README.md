@@ -111,8 +111,13 @@ starts after the last rewrite.
   checks which step results reach the exit block and which loop values
   can be observed after the last iteration.
 * [Array arm folding](src/metal/ir/array.rs) checks whether matching layer
-  bits imply matching blend results. Each proof caches successful lane pairs
-  by remaining depth so repeated inputs to a dot product share work.
+  bits imply matching blend results. A three-way fold proves each pair
+  separately. Equal outer layers tell us nothing about the middle layer.
+  Each proof caches successful lane pairs by remaining depth so repeated
+  inputs to a dot product share work. Near and far blends can share guards
+  when only their corresponding combine reads each result. If fusion fails,
+  each group remains eligible for an independent fold. A layer computed
+  by an earlier arm keeps its serial guard after that computation.
   [Texel reuse](src/metal/ir/texture.rs) then checks independent explicit
   mip reads. A different sampler, texture, position, mip level or texel
   offset prevents reuse.

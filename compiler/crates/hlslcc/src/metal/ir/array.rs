@@ -140,10 +140,9 @@ fn explicit_read(statement: &Statement) -> Option<(u32, View, &Sample)> {
         .then_some((*id, *view, sample))
 }
 
-fn arm_arithmetic(statement: &Statement) -> Option<(u32, Type, usize, &ValueKey)> {
+fn arm_arithmetic(statement: &Statement) -> Option<(u32, usize, &ValueKey)> {
     let (id, ty, width, key) = statement.arithmetic()?;
-    (ty == Float && !crate::alu::derivative(Op::from_u32(key.opcode)))
-        .then_some((id, ty, width, key))
+    (ty == Float && !crate::alu::derivative(Op::from_u32(key.opcode))).then_some((id, width, key))
 }
 
 fn converts_float_bits(key: &ValueKey) -> bool {
@@ -274,6 +273,25 @@ fn same_operation(a: &ValueKey, b: &ValueKey) -> bool {
         && a.args.len() == b.args.len()
 }
 
+fn matching_samples(
+    (va, a): (View, &Sample),
+    (vb, b): (View, &Sample),
+    mut same: impl FnMut(&Source, &Source) -> bool,
+) -> bool {
+    if va != vb || a.slot != b.slot || a.offset != b.offset {
+        return false;
+    }
+    let (Sampling::Level(la), Sampling::Level(lb)) = (&a.sampling, &b.sampling) else {
+        return false;
+    };
+    let layers_match = match (&a.layer, &b.layer) {
+        (None, None) => true,
+        (Some(x), Some(y)) => same(x, y),
+        _ => false,
+    };
+    layers_match && same(&a.position, &b.position) && same(la, lb)
+}
+
 fn matching_definitions(
     a: Lane,
     b: Lane,
@@ -323,23 +341,10 @@ fn matching_definitions(
                 .zip(&kb.args)
                 .all(|(xa, xb)| matching_sources(xa, xb, &mut lane_ok));
     }
-    if let (Some(&(va, sa)), Some(&(vb, sb))) = (reads.get(&id_a), reads.get(&id_b)) {
-        if comp_a != comp_b || va != vb || sa.slot != sb.slot || sa.offset != sb.offset {
-            return false;
-        }
-        let (Sampling::Level(lod_a), Sampling::Level(lod_b)) = (&sa.sampling, &sb.sampling) else {
-            return false;
-        };
-        let layer_ok = match (&sa.layer, &sb.layer) {
-            (None, None) => true,
-            (Some(xa), Some(xb)) => matching_sources(xa, xb, &mut lane_ok),
-            _ => false,
-        };
-        return layer_ok
-            && matching_sources(&sa.position, &sb.position, &mut lane_ok)
-            && matching_sources(lod_a, lod_b, lane_ok);
-    }
-    false
+    let (Some(&lhs), Some(&rhs)) = (reads.get(&id_a), reads.get(&id_b)) else {
+        return false;
+    };
+    comp_a == comp_b && matching_samples(lhs, rhs, |x, y| matching_sources(x, y, &mut lane_ok))
 }
 
 #[test]
@@ -448,7 +453,7 @@ fn parse_arm(
             }
             defined.push(id);
             reads += 1;
-        } else if let Some((id, _, width, _)) = arm_arithmetic(stmt) {
+        } else if let Some((id, width, _)) = arm_arithmetic(stmt) {
             if !reads_any(stmt, &defined) {
                 break;
             }
@@ -500,7 +505,7 @@ fn parse_combine(
         return None;
     }
     for (j, stmt) in stmts.iter().enumerate().take(limit).skip(start) {
-        let (id, _, width, _) = arm_arithmetic(stmt)?;
+        let (id, width, _) = arm_arithmetic(stmt)?;
         if !reads_any(stmt, &defined) {
             return None;
         }
@@ -668,20 +673,11 @@ impl<'a> ArrayAnalysis<'a> {
             if let (Some((ia, va, ra, _)), Some((ib, vb, rb, _))) =
                 (array_read(lhs), array_read(rhs))
             {
-                let (Sampling::Level(la), Sampling::Level(lb)) = (&ra.sampling, &rb.sampling)
-                else {
-                    return false;
-                };
-                if va != vb
-                    || ra.slot != rb.slot
-                    || ra.offset != rb.offset
-                    || !same(&ra.position, &rb.position)
-                    || !same(la, lb)
-                {
+                if !matching_samples((va, ra), (vb, rb), same) {
                     return false;
                 }
                 ids.push((ia, ib));
-            } else if let (Some((ia, _, wa, ka)), Some((ib, _, wb, kb))) =
+            } else if let (Some((ia, wa, ka)), Some((ib, wb, kb))) =
                 (arm_arithmetic(lhs), arm_arithmetic(rhs))
             {
                 if wa != wb
@@ -797,11 +793,11 @@ impl<'a> ArrayAnalysis<'a> {
         self.build_three_way(arms.map(|a| a.layer), &[arms.map(|a| a.blend)])
     }
 
-    // Reinterpreted bits can dwarf the other blend inputs. Keep the serial
-    // guards when the first consumer converts or adds them (fast-math rounding).
+    // Large integer conversions can change fast-math rounding. Check the
+    // blend's first consumer and its operands, leaving unrelated mip math alone.
     fn needs_serial_order(&self, chain: &Chain) -> bool {
         let first = self.uses[chain.id as usize].first;
-        let Some((_, _, _, key)) = self.stmts[first].arithmetic() else {
+        let Some((_, _, _, key)) = self.stmts.get(first).and_then(Statement::arithmetic) else {
             return false;
         };
         converts_float_bits(key)
@@ -863,7 +859,7 @@ impl<'a> ArrayAnalysis<'a> {
                         rhs: Expression::Arithmetic { key, .. },
                         ..
                     } => {
-                        let (_, _, _, other) = arm_arithmetic(b)?;
+                        let (_, _, other) = arm_arithmetic(b)?;
                         // DXBC operands may be consumed as integers. Select raw bits
                         // and let the normal ALU renderer apply the typed conversion.
                         for (x, y) in Rc::make_mut(key).args.iter_mut().zip(&other.args) {
