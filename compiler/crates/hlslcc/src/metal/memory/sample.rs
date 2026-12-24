@@ -1,7 +1,7 @@
 //! Sampling and gradient placement. A layer index selects a slice and never
 //! contributes to the derivatives of the spatial coordinates.
 use super::*;
-use ir::texture::{Comparison, Sample as SampleOp, Sampling};
+use ir::texture::{Comparison, Sample as SampleOp, SampleOffset, Sampling};
 
 impl Emitter {
     pub(super) fn sample(
@@ -13,7 +13,26 @@ impl Emitter {
     ) -> Result<()> {
         use Op::*;
         let TextureResult { id, status, .. } = result;
-        let [coords, resource, sampler, tail @ ..] = src else {
+        let (coords, args) = src.split_first().context("missing sample coordinates")?;
+        // Programmable gathers insert a two-lane offset before the resource.
+        let (opcode, programmable, args) = match opcode {
+            Gather4Po | Gather4PoC => {
+                ensure!(offset.is_none(), "multiple gather offsets");
+                let (op, args) = args.split_first().context("missing gather offset")?;
+                let xy = [self.uint(op, 0)?, self.uint(op, 1)?];
+                (
+                    if opcode == Gather4Po {
+                        Gather4
+                    } else {
+                        Gather4C
+                    },
+                    Some(xy),
+                    args,
+                )
+            }
+            _ => (opcode, None, args),
+        };
+        let [resource, sampler, tail @ ..] = args else {
             bail!("missing sampling operand")
         };
         // A read-only texture sample using a direct interpolant can execute
@@ -126,20 +145,20 @@ impl Emitter {
             }
             _ => bail!("invalid sampling operands"),
         };
-        let offset = match (opcode, offset) {
-            (Gather4, offset) => {
+        let offset = match (programmable, opcode, offset) {
+            (Some(xy), _, _) => {
+                ensure!(texture.kind.planar(), "expected 2D gather offset");
+                Some(SampleOffset::Programmable(xy))
+            }
+            (_, Gather4, offset) => {
                 let [x, y, z] = offset.unwrap_or_default();
                 ensure!(z == 0, "invalid gather offset");
-                Some([x, y])
+                Some(SampleOffset::Immediate([x, y]))
             }
-            (_, None) => None,
-            (_, Some([x, y, z])) if compare => {
-                ensure!(z == 0 && !texture.kind.cube(), "invalid compare offset");
-                Some([x, y])
-            }
-            (_, Some([x, y, z])) => {
+            (_, _, None) => None,
+            (_, _, Some([x, y, z])) => {
                 ensure!(z == 0 && texture.kind.planar(), "invalid sample offset");
-                Some([x, y])
+                Some(SampleOffset::Immediate([x, y]))
             }
         };
         let sample = Box::new(SampleOp {

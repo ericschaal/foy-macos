@@ -2038,6 +2038,27 @@ fn loop_preserves_iteration_state_and_rejects_unbalanced_edges() -> Result<()> {
 }
 
 #[test]
+fn programmable_gather_keeps_offset_producers_and_separates_array_layers() -> Result<()> {
+    let emit = |dimension, sampler| {
+        #[rustfmt::skip]
+        let code = [
+            0x04000059, 0x208e46, 0, 1, 0x0300005a, 0x106000, 0,
+            dimension, 0x107000, 0, 0x5555,
+            0x03000065, 0x1020f2, 0, 0x02000068, 1,
+            0x0800001e, 0x100032, 0, 0x208046, 0, 0, 0x4001, 1,
+            0x0c00007f, 0x1020f2, 0, 0x208246, 0, 0, 0x100046, 0, 0x107e46, 0, sampler, 0,
+        ];
+        translate(&pixel_shader(&code))
+    };
+    let msl = emit(0x04004058, 0x10602a)?.msl;
+    assert!(msl.contains("const uint2 ") && msl.contains("extract_bits(as_type<int2>(v"));
+    assert!(msl.contains("get_array_size()") && msl.contains("component::z"));
+    assert!(emit(0x04003058, 0x10602a).is_err()); // cube
+    assert!(emit(0x04004058, 0x106000).is_err()); // missing selector
+    Ok(())
+}
+
+#[test]
 fn typed_atomics_use_integer_texels_and_preserve_the_old_word() -> Result<()> {
     let emit = |format, op| {
         let uav = [0x0400189c, 0x11e001, 7, format]; // u7, texture2d

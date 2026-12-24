@@ -16,6 +16,7 @@ pub(super) fn feedback_op(op: Opcode) -> Option<Opcode> {
     use Opcode::*;
     Some(match op {
         Unknown(219) => Gather4,
+        Unknown(221) => Gather4Po,
         Unknown(223) => Ld,
         Unknown(225) => LdUavTyped,
         Unknown(228) => SampleL,
@@ -30,7 +31,16 @@ pub(super) fn sampling(op: Opcode) -> bool {
     use Opcode::*;
     matches!(
         op,
-        Sample | SampleL | SampleB | SampleD | SampleC | SampleCLz | Gather4 | Gather4C
+        Sample
+            | SampleL
+            | SampleB
+            | SampleD
+            | SampleC
+            | SampleCLz
+            | Gather4
+            | Gather4C
+            | Gather4Po
+            | Gather4PoC
     )
 }
 

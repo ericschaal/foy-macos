@@ -73,6 +73,12 @@ pub(in crate::metal) enum Sampling {
     Gather(Option<u8>), // Depth gathers have no component selector.
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(in crate::metal) enum SampleOffset {
+    Immediate([i8; 2]),
+    Programmable([Lane; 2]),
+}
+
 #[derive(Clone)]
 pub(in crate::metal) struct Sample {
     pub slot: u32,
@@ -80,7 +86,7 @@ pub(in crate::metal) struct Sample {
     pub layer: Option<Source>,
     pub sampling: Sampling,
     pub clamp: Option<Source>,
-    pub offset: Option<[i8; 2]>,
+    pub offset: Option<SampleOffset>,
 }
 
 impl Sample {
@@ -97,6 +103,15 @@ impl Sample {
             self.slot,
             self.position.display(Float)?
         )?;
+        if let Some(SampleOffset::Programmable(xy)) = self.offset {
+            // DXBC sign-extends six bits. Metal offsets allow only -8..7.
+            // A gather always addresses the base level, including on array views.
+            write!(
+                out,
+                " + float2(extract_bits({}, 0u, 6u)) / float2({tex}.get_width(), {tex}.get_height())",
+                operand(&xy, Type::Int)
+            )?;
+        }
         if let Some(layer) = &self.layer {
             write!(
                 out,
@@ -125,8 +140,10 @@ impl Sample {
         if let Some(min) = &self.clamp {
             write!(out, ", min_lod_clamp({})", min.display(Float)?)?;
         }
-        if let Some([x, y]) = self.offset {
-            write!(out, ", int2({x}, {y})")?;
+        match self.offset {
+            Some(SampleOffset::Immediate([x, y])) => write!(out, ", int2({x}, {y})")?,
+            Some(SampleOffset::Programmable(_)) => out.push_str(", int2(0)"),
+            None => (),
         }
         if let Sampling::Gather(Some(i)) = self.sampling {
             write!(out, ", component::{}", channel(i))?;

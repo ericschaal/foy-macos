@@ -60,11 +60,57 @@ pub(super) fn buffers(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> 
     )
 }
 
+fn gather_offsets(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> {
+    let vertex = &shaders["vs_mismatch_min16float.h:3"].msl;
+    let data: Vec<_> = (0..35).map(|i| (i * 17 % 37) as f32 / 64.0).collect();
+    let bits: Vec<_> = data.iter().map(|x| x.to_bits()).collect();
+    // Include sign extension at both six-bit limits and ignored high bits.
+    for (raw, [dx, dy], repeat) in [
+        ([1, -2], [1, -2], false),
+        ([95, 32], [31, -32], true),
+        ([46, 87], [-18, 23], true),
+    ] {
+        let address = |i: i32, size| {
+            if repeat {
+                i.rem_euclid(size)
+            } else {
+                i.clamp(0, size - 1)
+            }
+        };
+        for (line, compare) in [(5291, false), (5619, true)] {
+            let shader = &shaders[&format!("d3d12_shaders.c:{line}")];
+            let mut expected = Vec::new();
+            for i in 0..64 {
+                for (u, v) in [(0, 1), (1, 1), (1, 0), (0, 0)] {
+                    let x = address(i % 8 + dx + u, 7);
+                    let y = address(i / 8 + dy + v, 5);
+                    let tap = data[(y * 7 + x) as usize];
+                    let value = if compare { f32::from(tap > 0.25) } else { tap };
+                    expected.push(value.to_bits());
+                }
+            }
+            verify(
+                &format!("Proton gather {raw:?} compare={compare}"),
+                &json!({
+                    "vertex":vertex, "fragment":shader.msl, "fastFragmentMath":repeat,
+                    "color":[7,5,raw[0],raw[1],0.25f32.to_bits(),0,0,0],
+                    "samplers":1,"comparison":shader.comparison_samplers,
+                    "repeatSamplers":if repeat {vec![0]} else {vec![]},
+                    "textures":{"0":{"size":[7,5,1],"channels":1,"depth":compare,"data":bits}},
+                    "expected":expected
+                }),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn graphics(
     shaders: &BTreeMap<String, hlslcc::Shader>,
     probe: &Path,
     root: &Path,
 ) -> Result<()> {
+    gather_offsets(shaders)?;
     let pairs = [
         (
             "varying_mixed",
@@ -125,6 +171,7 @@ pub(super) fn graphics(
         "sample_grad",
         "sample_lod",
         "gather",
+        "gather_po",
     ] {
         let vs = &shaders["texture_feedback_vs.h:3"];
         let (vs, ps) = match name {

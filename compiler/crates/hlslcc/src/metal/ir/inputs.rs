@@ -212,6 +212,9 @@ impl TextureOp {
 impl texture::Sample {
     pub(in crate::metal) fn visit_inputs(&self, mut visit: impl FnMut(&[Lane])) {
         visit(self.position.values());
+        if let Some(texture::SampleOffset::Programmable(ref xy)) = self.offset {
+            visit(xy);
+        }
         for value in [&self.layer, &self.clamp].into_iter().flatten() {
             visit(value.values());
         }

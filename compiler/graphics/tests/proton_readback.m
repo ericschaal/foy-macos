@@ -134,7 +134,7 @@ static id<MTLTexture> sparseInput(id<MTLCommandQueue> queue, MTLSize tile) {
     return source;
 }
 
-static void checkSparse(id<MTLTexture> color, id<MTLTexture> flags, MTLSize tile, BOOL gather) {
+static void checkSparse(id<MTLTexture> color, id<MTLTexture> flags, MTLSize tile, BOOL gather, unsigned offset) {
     NSUInteger w = color.width, h = color.height;
     NSMutableData *rgba = [NSMutableData dataWithLength:w*h*16];
     NSMutableData *mask = [NSMutableData dataWithLength:w*h*4];
@@ -147,8 +147,8 @@ static void checkSparse(id<MTLTexture> color, id<MTLTexture> flags, MTLSize tile
         BOOL mapped = YES;
         for (int c = 0; c < 4; ++c) {
             // Gather returns the lower left, lower right, upper right, upper left taps.
-            NSUInteger u = MIN(w - 1, x + (gather && (c == 1 || c == 2)));
-            NSUInteger v = MIN(h - 1, y + (gather && c < 2));
+            NSUInteger u = MIN(w - 1, x + offset + (gather && (c == 1 || c == 2)));
+            NSUInteger v = MIN(h - 1, y + offset + (gather && c < 2));
             int value = tiles[u/tile.width + 4*(v/tile.height)];
             mapped &= value >= 0;
             uint32_t expected = value == 1 && (gather || c != 1) ? 0x3f800000 : 0;
@@ -386,12 +386,13 @@ int main(int argc, const char **argv) {
         id<MTLRenderCommandEncoder> encoder = [cmd renderCommandEncoderWithDescriptor:pass];
         [encoder setRenderPipelineState:state];
         id<MTLTexture> masks = nil;
+        unsigned offset = [mode isEqual:@"gather_po"] ? 17 : 0;
         if (atomicCoverage) {
             masks = atomicTexture(device, MTLPixelFormatR32Uint, 16);
             [encoder setFragmentTexture:masks atIndex:0];
             [encoder setViewport:(MTLViewport){0.5,0,16,16,0,1}];
         } else if (input) {
-            const float args[4] = {0};
+            const float args[4] = {offset,offset,0,0};
             [encoder setFragmentBytes:args length:sizeof(args) atIndex:0];
             [encoder setFragmentTexture:input atIndex:0];
             [encoder setFragmentSamplerState:[device newSamplerStateWithDescriptor:[MTLSamplerDescriptor new]] atIndex:0];
@@ -408,7 +409,7 @@ int main(int argc, const char **argv) {
         [encoder endEncoding];
         finish(cmd);
         if (msaa) checkSamples(queue, color, options, mode);
-        else checkSparse(color, flags, tile, [mode isEqual:@"gather"]);
+        else checkSparse(color, flags, tile, [mode hasPrefix:@"gather"], offset);
         if (masks) {
             uint32_t bits[16*16];
             [masks getBytes:bits bytesPerRow:64 fromRegion:MTLRegionMake2D(0,0,16,16) mipmapLevel:0];
