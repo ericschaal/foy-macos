@@ -1,5 +1,12 @@
 //! Validate stage declarations and assign Metal argument slots.
 use super::*;
+use ir::Ratio;
+
+// Keep the quotient and nonzero residuals normal. Preserve signed zero.
+const CHECKED_QUOTIENT: &str = "all((abs(d) >= T(0x1p-60f)) & (abs(d) < T(0x1p61f))) &&
+           all(((abs(x) >= T(0x1p-60f)) | (x == T(0.0f))) & (abs(x) < T(0x1p61f)))
+        ? select(y, q, x == T(0.0f)) : x / d;
+";
 
 fn single(args: &[Operand], reg: Reg) -> Result<&Operand> {
     let [arg] = args else {
@@ -413,7 +420,10 @@ inline T maskedSad(T ref, T src, T acc) {
 ",
             );
         }
-        if self.body.uses_ratio() {
+        if self
+            .body
+            .uses_ratio(&[Ratio::Bounded, Ratio::UniformDivisor])
+        {
             // One FMA correction with a correctly rounded reciprocal. See the
             // binary32 rounding bound in shaders/RESULTS.md.
             msl.push_str(
@@ -426,28 +436,31 @@ inline T refinedRatio(T x, T d) {
     const T y = fma(fma(-q, d, x), r, q);
     if (bounded) return y;
     // Keep the quotient and nonzero residuals normal. Preserve signed zero.
-    return all((abs(d) >= T(0x1p-60f)) & (abs(d) < T(0x1p61f))) &&
-           all(((abs(x) >= T(0x1p-60f)) | (x == T(0.0f))) & (abs(x) < T(0x1p61f)))
-        ? select(y, q, x == T(0.0f)) : x / d;
-}
-
-",
+    return ",
             );
-            if self.body.uses_blend_ratio() {
-                // Keep native fast-math rounding through normalization and the blend.
-                msl.push_str(
-                    "template<typename T>
+            msl.push_str(CHECKED_QUOTIENT);
+            msl.push_str("}\n\n");
+        }
+        if self.body.uses_ratio(&[Ratio::BlendWeight]) {
+            // Keep native fast-math rounding. In precise mode certify the
+            // reciprocal before using it. See shaders/RESULTS.md.
+            msl.push_str(
+                "template<typename T>
 inline T blendRatio(T x, T d) {
 #if defined(__FAST_MATH__) && __FAST_MATH__
     return x / d;
 #else
-    return refinedRatio<false>(x, d);
-#endif
-}
-
-",
-                );
-            }
+    #pragma METAL fp math_mode(safe)
+    const T seed = fast::divide(T(1.0f), d);
+    const T error = fma(-seed, d, T(1.0f));
+    const T r = fma(error, seed, seed);
+    const T q = x * r;
+    const T y = fma(fma(-q, d, x), r, q);
+    return all(abs(error) < T(0x1p-24f)) &&
+           ",
+            );
+            msl.push_str(CHECKED_QUOTIENT);
+            msl.push_str("#endif\n}\n\n");
         }
         if !self.immediate.is_empty() {
             writeln!(msl, "constant uint4 i0[{}] = {{", self.immediate.len())?;

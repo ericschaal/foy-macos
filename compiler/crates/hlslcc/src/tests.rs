@@ -1211,6 +1211,30 @@ fn refine_division_only_for_integer_inputs_and_a_uniform_unsigned_scale() -> Res
 #[test]
 #[cfg_attr(
     debug_assertions,
+    ignore = "exhaustive reciprocal check, run in release mode"
+)]
+fn corrected_reciprocals_require_a_strict_residual_bound() {
+    // Scale d into [1, 2). Only the two neighbors of 1/d can pass the bound.
+    const N: u64 = 1 << 23;
+    for b in N..2 * N {
+        let d = b as f32 / N as f32;
+        let expected = ((4 * N * N + b) / (2 * b)) as f32 / (2 * N) as f32;
+        for seed in [expected.next_down(), expected, expected.next_up()] {
+            let error = (-seed).mul_add(d, 1.);
+            if error.abs() < f32::EPSILON / 2. {
+                assert_eq!(error.mul_add(seed, seed), expected, "{d} with seed {seed}");
+            }
+        }
+    }
+    let d = 2f32.next_down();
+    let error = (-0.5f32).mul_add(d, 1.);
+    assert_eq!(error, f32::EPSILON / 2.);
+    assert_ne!(error.mul_add(0.5, 0.5), 1. / d);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
     ignore = "exhaustive midpoint check, run in release mode"
 )]
 fn corrected_quotients_near_binary32_midpoints() {

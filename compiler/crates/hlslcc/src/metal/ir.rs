@@ -17,7 +17,7 @@ pub(super) mod texture;
 mod vertex;
 use super::*;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Ratio {
     Bounded,
     UniformDivisor,
@@ -342,19 +342,10 @@ impl Block {
         })
     }
 
-    pub(super) fn uses_ratio(&self) -> bool {
-        self.any(&|s| matches!(s.expression(), Some(Expression::Ratio { .. })))
-    }
-
-    pub(super) fn uses_blend_ratio(&self) -> bool {
-        self.any(&|s| {
-            matches!(
-                s.expression(),
-                Some(Expression::Ratio {
-                    mode: Ratio::BlendWeight,
-                    ..
-                })
-            )
+    pub(super) fn uses_ratio(&self, modes: &[Ratio]) -> bool {
+        self.any(&|s| match s.expression() {
+            Some(Expression::Ratio { mode, .. }) => modes.contains(mode),
+            _ => false,
         })
     }
 

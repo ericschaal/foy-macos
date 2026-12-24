@@ -640,11 +640,40 @@ can cost time even when C++ is slower on the benchmark shader.
 ## Binary32 rounding
 
 The [Metal emitter](../crates/hlslcc/src/metal/declarations.rs) computes
-`r = 1/d`, `q = x*r`, then `fma(fma(-q,d,x),r,q)` in safe math mode.
+`q = x*r`, then `fma(fma(-q,d,x),r,q)` with a correctly rounded
+reciprocal `r` in safe math mode.
 This is a [Markstein correction](https://perso.ens-lyon.fr/jean-michel.muller/ASAP2010-a.pdf#page=4).
 The argument below assumes round-to-nearest, ties-to-even and correctly
 rounded operations. [Metal §§8.2 and 8.4](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=368)
 also allow devices with round-toward-zero behavior. Recheck on each target.
+
+### Reciprocal for a guarded blend
+
+The loop and compute paths use `1/d`. In a guarded blend the divisor is
+uniform, but the weight may only be evaluated once. With fast math off,
+the blend tries `s = fast::divide(1,d)` and `e = fma(-s,d,1)`. It uses
+`r = fma(e,s,s)` only if **every** component satisfies `|e| < 2⁻²⁴` and
+the range checks below pass. Otherwise it uses native division. With fast
+math on it always uses native division to preserve the original rounding.
+
+Here is why the strict inequality works. In the accepted range, a product
+of two binary32 values this close to one has spacing no finer than 2⁻⁴⁷.
+The residual fits exactly in binary32. Before the final rounding,
+`s + e*s = (1 − e²)/d`, so its relative error is below 2⁻⁴⁸.
+
+Scale the magnitude of the divisor to `B/N` with `N = 2²³` and
+`N ≤ B < 2N`. In units of `1/(2N)`, the reciprocal is `2N²/B`. Its
+distance to a half-integer is at least `1/(2B)` because an odd multiple
+of `B` cannot equal `4N²`. That is a relative distance of at least
+`1/(4N²) = 2⁻⁴⁸`. The correction cannot cross a rounding midpoint.
+
+Equality would fail for the float just below 2 with seed 0.5. The
+correction lands on a tie and rounds down. The exact reciprocal rounds
+up. The [release test](../crates/hlslcc/src/tests.rs)
+`corrected_reciprocals_require_a_strict_residual_bound` checks all
+8,388,608 divisor significands and the adjacent seeds.
+
+### Quotient correction
 
 Nonzero integer casts have magnitudes from 1 to 2³². For general float
 vectors the optimized path restricts nonzero magnitudes to [2⁻⁶⁰, 2⁶¹),
