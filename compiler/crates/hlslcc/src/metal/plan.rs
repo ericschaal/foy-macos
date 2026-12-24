@@ -1,6 +1,7 @@
 //! Normalize control flow before deriving instruction IDs and liveness.
 //! A derivative scheduling retry must use the exact same instructions and joins.
 use super::*;
+mod switches;
 mod unroll;
 
 pub(super) struct Plan {
@@ -15,7 +16,7 @@ pub(super) struct Plan {
 impl Plan {
     pub(super) fn new(stage: Stage, program: Program) -> Result<Self> {
         let mut body = program.instructions;
-        lower_switches(&mut body)?;
+        switches::run(&mut body)?;
         let raster_ordered = declarations::ordered_views(stage, &body)?;
         unroll::run(&mut body, &raster_ordered)?;
         if let Some(promoted) = tables::scalarize(&body) {
@@ -48,121 +49,6 @@ impl Plan {
             sampling_tail,
         })
     }
-}
-
-// Turn straight-line switch arms into the same nested branches used by if/else.
-// Each else restores the selector's original lanes, even if a case overwrites it.
-fn lower_switches(code: &mut Vec<Instruction>) -> Result<()> {
-    use Op::*;
-    if !code
-        .iter()
-        .any(|i| matches!(i.opcode, Switch | Case | Default | EndSwitch))
-    {
-        return Ok(());
-    }
-    let mut labels = BTreeSet::new();
-    let mut arms = 0;
-    let mut selector = None;
-    let mut ended = false;
-    let mut fallback = false;
-    for mut inst in std::mem::take(code) {
-        if matches!(
-            inst.opcode,
-            Switch | Case | Default | EndSwitch | Break | Nop
-        ) {
-            ensure!(
-                !inst.saturate && inst.precise_mask == 0,
-                "invalid switch modifier"
-            );
-        }
-        match (inst.opcode, inst.operands()) {
-            (Switch, [test]) if selector.is_none() => {
-                plain(test)?;
-                selector = Some(test.clone());
-                labels.clear();
-                arms = 0;
-                fallback = false;
-                ended = false;
-            }
-            (Case | Default, values) => {
-                let test = selector.as_ref().context("case outside switch")?;
-                ensure!(!fallback, "case after default");
-                if inst.opcode == Default {
-                    ensure!(values.is_empty() && arms != 0 && ended, "invalid default");
-                    fallback = true;
-                } else {
-                    let [label] = values else {
-                        bail!("invalid switch label")
-                    };
-                    plain(label)?;
-                    let [n] = label.immediate_values.as_slice() else {
-                        bail!("nonliteral case")
-                    };
-                    ensure!(
-                        label.reg_type == Reg::Immediate32
-                            && label.indices.is_empty()
-                            && label.components == Select::OneComponent
-                            && labels.insert(*n)
-                            && labels.len() <= 64,
-                        "invalid, repeated or excessive cases"
-                    );
-                    if arms != 0 && !ended {
-                        // Consecutive labels share a body. Never duplicate its effects.
-                        let Some(Instruction {
-                            opcode: Case,
-                            kind: Kind::Generic { operands },
-                            ..
-                        }) = code.last_mut()
-                        else {
-                            bail!("unsupported switch fallthrough")
-                        };
-                        operands.push(label.clone());
-                        continue;
-                    }
-                    inst.kind = Kind::Generic {
-                        operands: [test.clone(), label.clone()].into_iter().collect(),
-                    };
-                }
-                if arms != 0 {
-                    let mut otherwise = inst.clone();
-                    otherwise.opcode = Else;
-                    otherwise.kind = Kind::Generic {
-                        operands: std::default::Default::default(),
-                    };
-                    code.push(otherwise);
-                }
-                if !fallback {
-                    code.push(inst);
-                    arms += 1;
-                }
-                ended = false;
-            }
-            (EndSwitch, []) if selector.take().is_some() => {
-                ensure!(ended && arms != 0, "unterminated switch arm");
-                inst.opcode = EndIf;
-                code.extend(std::iter::repeat_n(inst, arms));
-            }
-            (Nop, []) => (),
-            (Switch | EndSwitch, _) => bail!("invalid or nested switch"),
-            _ if selector.is_some() => {
-                ensure!(
-                    arms != 0
-                        && !ended
-                        && !matches!(inst.opcode, If | Else | EndIf | Loop | EndLoop | Breakc),
-                    "unsupported switch control flow"
-                );
-                ended = matches!(inst.opcode, Break | Ret);
-                if inst.opcode == Break {
-                    ensure!(inst.operands().is_empty(), "invalid switch break");
-                } else {
-                    code.push(inst);
-                }
-            }
-            _ => code.push(inst),
-        }
-    }
-    ensure!(selector.is_none(), "unclosed switch");
-    Ok(())
 }
 
 // Turn an outermost "if (...) { ...; return; } <suffix>" into an if/else,

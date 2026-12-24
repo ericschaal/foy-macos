@@ -60,6 +60,54 @@ pub(super) fn buffers(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> 
     )
 }
 
+fn nested_switches(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> {
+    let vertex = &shaders["vs_mismatch_min16float.h:3"].msl;
+    for ([x, y, z, w, flag], pixel) in [
+        ([u32::MAX, 0, 0, 0, 1], [1u32, 0, 0, 0]),
+        ([0, 0, 0, 0, 0], [2, 0, 0, 0]),
+        ([1, 0, 0, 0, 7], [0; 4]),
+        ([2, 0, 0, 0, 0], [2, 0, 0, 0]),
+        ([3, 0, 0, 0, 0], [0; 4]),
+        ([4, 0, 9, 0, 0], [128; 4]),
+        ([4, 0, 0x80000007, 0, 1], [14; 4]),
+        ([4, 1, 0, 9, 1], [255; 4]),
+        ([4, 2, 0, 0, 1], [0, 0, 1, 1]),
+        ([4, 3, 7, 9, 1], [14; 4]),
+        ([4, 4, 0, 0, 1], [1; 4]),
+        ([5, 0, 7, 0, 1], [0; 4]),
+    ] {
+        verify(
+            &format!("Proton nested switch {x} {y} {flag}"),
+            &json!({
+                "vertex":vertex, "fragment":shaders["d3d12_shaders.c:2170"].msl,
+                "uint":true, "color":[x,y,z,w,flag,0,0,0], "expected":pixel.repeat(64)
+            }),
+        )?;
+    }
+
+    // Each inner case returns a different texel. Either default uses the center.
+    let texels: Vec<_> = (0..256).map(|i| (i as f32).to_bits()).collect();
+    for (x, y) in (-1..=1)
+        .flat_map(|x| (-2..=2).map(move |y| (x, y)))
+        .chain([(2, 1), (-1, 3)])
+    {
+        let (u, v) = if (-1..=1).contains(&x) && (-2..=2).contains(&y) {
+            (3 + x, 3 + y)
+        } else {
+            (3, 3)
+        };
+        let start = (8 * v + u) as usize * 4;
+        verify(
+            &format!("Proton nested offset {x} {y}"),
+            &json!({
+                "vertex":vertex, "fragment":shaders["d3d12_shaders.c:5018"].msl,
+                "color":[x,y,3,3], "input":texels, "expected":texels[start..start+4].repeat(64)
+            }),
+        )?;
+    }
+    Ok(())
+}
+
 fn sample_positions(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> {
     let pixel = &shaders["d3d12_shaders.c:12159"];
     let slot = pixel.bindings["t0_positions"].to_string();
@@ -139,6 +187,7 @@ pub(super) fn graphics(
     probe: &Path,
     root: &Path,
 ) -> Result<()> {
+    nested_switches(shaders)?;
     sample_positions(shaders)?;
     gather_offsets(shaders)?;
     let pairs = [

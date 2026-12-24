@@ -2066,6 +2066,34 @@ fn switch_arms_read_the_original_selector_and_merge_their_results() -> Result<()
 }
 
 #[test]
+fn switch_breaks_guard_only_the_current_arm() -> Result<()> {
+    let start = [0x0200004c, 0x2000a, 0x03000006, 0x4001, 0]; // switch tid.x, case 0
+    let write = [0x060000a4, 0x11e0f2, 3, 0x20246, 0x4001, 9];
+    let end = [0x01000002, 0x01000017]; // break, endswitch
+    let emit = |body: &[u32]| translate(&shader(&[DECL, &start, body, &end].concat()));
+    let cond = [0x02040003, 0x2001a]; // breakc_nz tid.y
+    let inner = [0x01000030, 0x01000002, 0x01000016]; // loop, break, endloop
+    let code = [&cond[..], &inner, &start, &write, &end].concat();
+    let msl = emit(&code)?.msl;
+    assert!(
+        msl.contains("if (tid.y == 0u)") && msl.matches("break;").count() == 1,
+        "{msl}"
+    );
+    assert_eq!(msl.matches(".write(").count(), 1);
+    let branch = [0x0204001f, 0x2001a, 0x01000012, 0x01000002, 0x01000015]; // if Y, else break
+    let other = emit(&[&branch[..], &write].concat())?.msl;
+    assert!(
+        other.contains("if (tid.y != 0u)") && other.matches(".write(").count() == 1,
+        "{other}"
+    );
+    assert!(emit(&[&inner[..1], &end].concat()).is_err());
+    assert!(emit(&[&start[..], &write, &end[1..]].concat()).is_err()); // inner fallthrough
+    assert!(emit(&[0x01002002]).is_err()); // saturated break
+    assert!(emit(&start.repeat(65)).is_err());
+    Ok(())
+}
+
+#[test]
 fn switch_case_writes_require_a_mutable_table() -> Result<()> {
     #[rustfmt::skip]
     let body = [
