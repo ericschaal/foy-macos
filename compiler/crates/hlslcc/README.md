@@ -70,6 +70,25 @@ and counters. The writing vertex entry returns void as required by the
 Unity has one draw. Its [paired pass](../unity/src/point.rs) moves only
 proven deterministic inputless point stores to the matching fragment.
 
+When `vertex_capture` is present, run `xlatMtlMain` once with rasterization
+disabled and no fragment function. These standalone stages have no raster
+position. Use a non-indexed point draw for the vertex range to process.
+The [vertex and instance IDs](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm)
+start at zero within the draw. Vertex attributes use the actual draw offsets.
+
+* An empty list needs only the shader's own resources. UAV effects, including
+  atomics, execute in this pass.
+* Otherwise bind `vertex_count` to the 32-bit vertex count per instance.
+  Bind `vertex_output` to a separate writable buffer and set its byte length
+  in `sizes` at that binding's slot. Use `strides.vertex_output` bytes per
+  vertex. Each record contains one 16-byte vector per listed register in
+  order, with unused lanes zeroed. Instances occupy consecutive blocks of
+  `vertex_count` records. The shader skips an instance if its full block
+  would exceed the view.
+
+Capture exposes the vertex results to the caller. Any downstream geometry
+or tessellation stage still needs its own implementation.
+
 ## Follow a shader
 
 | Phase | Responsibility | Read first |
@@ -82,8 +101,10 @@ proven deterministic inputless point stores to the matching fragment.
 
 The [decoder](src/decode.rs) checks the re-encoded bytes. It recognizes
 empty modifiers and declared minimum precision at direct operands only.
-Labels sharing a switch body become one condition in the plan. A label
-after executable code without a terminating break or return still fails.
+The [switch pass](src/metal/plan/switches.rs) gives nested switches separate
+labels and break targets. Consecutive labels share one body. A conditional
+break guards the remaining instructions of the arm. A label after executable
+code without a terminating break or return still fails.
 [Table promotion](src/metal/tables.rs) runs before liveness. It can expose
 literal addresses in a small counted loop when the counter starts at zero,
 advances by one and has no other writes. Only tables whose references all

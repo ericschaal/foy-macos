@@ -64,6 +64,9 @@ static NSString *compileTarget(id<MTLDevice> device, MTLCompileOptions *options,
         if ([stage[@"vertex_prepass"] isKindOfClass:NSString.class]) {
             if (checkPrepass) prepass = stage[@"vertex_prepass"];
             stage = @"vertex";
+        } else if ([stage[@"rasterization_disabled"] isEqual:@"vertex"]) {
+            if (!checkPrepass) return @"Non-rasterizing vertex stage cannot be paired";
+            stage = @"vertex";
         } else if (![stage[@"metal_3_1"] isEqual:@"compute"] && ![stage[@"metal_3_1"] isEqual:@"fragment"]) {
             return @"Unknown shader target";
         } else if (@available(macOS 14.0, *)) {

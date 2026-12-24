@@ -91,20 +91,16 @@ pub(super) fn run(data: &Path, check_metal: bool) -> Result<()> {
                 );
                 coverage.translated += 1;
                 let key = Digest::of(shader.msl.as_bytes());
+                let target = compare::target(stage, &shader);
                 match stage {
-                    Stage::Vertex => {
+                    Stage::Vertex if shader.vertex_capture.is_none() => {
                         graphics.insert(input, (key, shader.attributes, shader.point_size));
                     }
                     Stage::Fragment => {
                         graphics.insert(input, (key, shader.targets, false));
                     }
-                    Stage::Compute => {}
+                    Stage::Vertex | Stage::Compute => {}
                 }
-                let target = compare::target(
-                    stage,
-                    !shader.atomic_textures.is_empty(),
-                    shader.vertex_prepass,
-                );
                 if sources.insert(key, target).is_none()
                     && let Some(dir) = &msl
                 {

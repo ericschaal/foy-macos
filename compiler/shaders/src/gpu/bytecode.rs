@@ -691,11 +691,7 @@ fn check(
             match hlslcc::translate(&bytes) {
                 Ok(shader) => {
                     let key = Digest::of(shader.msl.as_bytes());
-                    let target = compare::target(
-                        shader.stage,
-                        !shader.atomic_textures.is_empty(),
-                        shader.vertex_prepass,
-                    );
+                    let target = compare::target(shader.stage, &shader);
                     if sources.insert(key, target).is_none() {
                         fs::write(dir.join(format!("{key}.metal")), &shader.msl)?;
                     }
@@ -997,7 +993,7 @@ fn vertex_stores() -> Result<()> {
     let dir = root.path().join("msl");
     fs::create_dir(&dir)?;
     let key = Digest::of(vertex.msl.as_bytes());
-    let target = compare::target(vertex.stage, false, vertex.vertex_prepass);
+    let target = compare::target(vertex.stage, &vertex);
     fs::write(dir.join(format!("{key}.metal")), &vertex.msl)?;
     fs::write(
         dir.join("sources.json"),
@@ -1063,7 +1059,7 @@ fn conformance() -> Result<()> {
     let shaders = check(
         tempfile::tempdir()?.path(),
         vec![path],
-        [(48, 50), (161, 193)],
+        [(49, 50), (173, 193)],
     )?;
     let shader = |line: usize| &shaders[&format!("d3d12.c:{line}")];
 
@@ -1220,7 +1216,7 @@ fn proton() -> Result<()> {
         }
     }
     files.sort();
-    let shaders = check(temp.path(), files, [(32, 34), (563, 581)])?;
+    let shaders = check(temp.path(), files, [(33, 34), (568, 581)])?;
     proton::buffers(&shaders)?;
     // Test all sixteen masks and every byte alignment, including a zero source byte.
     let mut samples = Vec::new();

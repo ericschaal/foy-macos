@@ -60,6 +60,81 @@ pub(super) fn buffers(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> 
     )
 }
 
+fn vertex_only(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> {
+    // Deliberately offset both ranges. Attributes include the leading vertices,
+    // while the shader IDs and the output record index start at zero.
+    let draw = |id: &str| {
+        let vs = &shaders[id];
+        assert!(vs.vertex_capture.is_some() && vs.vertex_prepass.is_none());
+        json!({"vertex":vs, "vertexStart":2, "vertexCount":5, "baseInstance":7, "instances":3})
+    };
+    verify(
+        "Proton empty control point",
+        &draw("control_point_phase_vs.h:3"),
+    )?;
+    for (index, sum) in [(1, 7), (2, 0xfffffff8u32)] {
+        let mut test = draw("execute_indirect_tier11_draw.h:3");
+        test["buffers"] = json!([[index, 0, 0, 0]]);
+        test["records"] = json!({"u0":{
+            "bytes":8, "data":[11,0xfffffff8u32,33], "expected":[11,sum,33]
+        }});
+        verify(&format!("Proton vertex atomic {index}"), &test)?;
+    }
+    let capture = |id: &str, input: Vec<u32>, mut expected: Vec<u32>| -> Result<()> {
+        let vs = &shaders[id];
+        let stride = vs.strides["vertex_output"] as usize;
+        let slots = vs
+            .vertex_capture
+            .as_ref()
+            .context("missing capture layout")?;
+        assert_eq!(stride, 16 * slots.len());
+        assert_eq!(expected.len() * 4, 15 * stride);
+        let mut test = draw(id);
+        let sentinel = 0xcafef00du32;
+        expected.extend([sentinel; 4]);
+        test["input"] = json!(input);
+        test["records"] = json!({"vertex_output":{
+            "bytes":15*stride, "data":vec![sentinel;expected.len()], "expected":expected
+        }});
+        verify(&format!("Proton captured {id}"), &test)?;
+        // A short view must not write a partial instance, even into allocated memory.
+        test["records"]["vertex_output"]["bytes"] = json!(15 * stride - 1);
+        expected[10 * stride / 4..].fill(sentinel);
+        test["records"]["vertex_output"]["expected"] = json!(expected);
+        verify(&format!("Proton bounded capture {id}"), &test)
+    };
+    let ids = || (0..3u32).flat_map(|i| (0..5u32).map(move |v| (v, i)));
+    capture(
+        "d3d12_shaders.c:10407",
+        (0..7).flat_map(|i| [101 + i, 13, 14, 15]).collect(),
+        ids().flat_map(|(v, i)| [103 + v, i, v, 0]).collect(),
+    )?;
+    capture(
+        "d3d12_geometry_shader.c:1108",
+        vec![],
+        ids().flat_map(|(v, _)| [v, 0, 0, 0]).collect(),
+    )?;
+    capture(
+        "vs_prim_id_read.h:3",
+        vec![],
+        ids().flat_map(|(_, i)| [i, 0, 0, 0]).collect(),
+    )?;
+    let coords = |i: u32| [i as f32 * 2.0, -4.0, 3.0, 1.0];
+    let mut expected = Vec::new();
+    for (v, i) in ids() {
+        let [x, y, z, w] = coords(v + 2).map(|p| p * 0.5);
+        for (dx, dy) in [(-0.5, -0.5), (0.5, -0.5), (-0.5, 0.5), (0.5, 0.5)] {
+            expected.extend([x + dx, y + dy, z, w].map(f32::to_bits));
+        }
+        expected.extend([i, 0, 0, 0]);
+    }
+    capture(
+        "dcl_index_range_vs_complex.h:3",
+        (0..7).flat_map(|i| coords(i).map(f32::to_bits)).collect(),
+        expected,
+    )
+}
+
 fn nested_switches(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> {
     let vertex = &shaders["vs_mismatch_min16float.h:3"].msl;
     for ([x, y, z, w, flag], pixel) in [
@@ -187,6 +262,7 @@ pub(super) fn graphics(
     probe: &Path,
     root: &Path,
 ) -> Result<()> {
+    vertex_only(shaders)?;
     nested_switches(shaders)?;
     sample_positions(shaders)?;
     gather_offsets(shaders)?;

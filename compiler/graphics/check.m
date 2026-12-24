@@ -2,43 +2,16 @@
 // contains only the MSL source files for this run and the JSON manifest.
 #import "metal_source.h"
 
-// A prepass has no fragment partner. Link it once per source, including
-// vertex programs that never appear in a matched graphics pair.
-static NSString *linkPrepass(id<MTLDevice> device, id<MTLFunction> fn) {
-    MTLRenderPipelineDescriptor *pipeline = [MTLRenderPipelineDescriptor new];
-    pipeline.vertexFunction = fn;
-    pipeline.rasterizationEnabled = NO;
-    MTLVertexDescriptor *layout = [MTLVertexDescriptor vertexDescriptor];
-    NSUInteger stride = 0;
-    for (MTLVertexAttribute *input in fn.vertexAttributes) {
-        if (!input.active) continue;
-        if (input.attributeIndex >= 31) return @"Invalid vertex attribute index";
-        MTLVertexAttributeDescriptor *attr = layout.attributes[input.attributeIndex];
-        switch (input.attributeType) {
-            case MTLDataTypeFloat4: attr.format = MTLVertexFormatFloat4; break;
-            case MTLDataTypeInt4: attr.format = MTLVertexFormatInt4; break;
-            case MTLDataTypeUInt4: attr.format = MTLVertexFormatUInt4; break;
-            default: return @"Unexpected prepass vertex attribute";
-        }
-        attr.offset = stride;
-        attr.bufferIndex = 30;
-        stride += 16;
-    }
-    if (stride) {
-        layout.layouts[30].stride = stride;
-        pipeline.vertexDescriptor = layout;
-    }
-    NSError *error = nil;
-    id<MTLRenderPipelineState> state = [device newRenderPipelineStateWithDescriptor:pipeline error:&error];
-    return state ? nil : (error.localizedDescription ?: @"Metal prepass link failed");
-}
 
 static NSString *validate(id<MTLDevice> device, MTLCompileOptions *options,
                           NSString *key, id stage) {
     id<MTLFunction> fn = nil;
     NSString *issue = compileTarget(device, options, @".", key, stage, YES, &fn);
     if (issue) return issue;
-    if ([stage isKindOfClass:NSDictionary.class] && stage[@"vertex_prepass"]) return linkPrepass(device, fn);
+    if ([stage isKindOfClass:NSDictionary.class] && (stage[@"vertex_prepass"] || stage[@"rasterization_disabled"])) {
+        id<MTLRenderPipelineState> state;
+        return vertexOnlyPipeline(device, fn, &state);
+    }
     if (fn.functionType == MTLFunctionTypeKernel) {
         NSError *error = nil;
         id<MTLComputePipelineState> pipeline = [device newComputePipelineStateWithFunction:fn

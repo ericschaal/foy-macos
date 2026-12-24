@@ -66,6 +66,8 @@ impl Emitter {
                 | Resource::Buffer(_)
                 | Resource::WritableBuffer(_)
                 | Resource::ViewSizes
+                | Resource::VertexOutput
+                | Resource::VertexCount
                 | Resource::SamplePositions(_)
                 | Resource::Counter(_) => "buffer",
             };
@@ -93,10 +95,12 @@ impl Emitter {
             )?;
         }
         let mut strides = BTreeMap::new();
-        if self
-            .buffers
-            .values()
-            .any(|b| matches!(b.storage, Storage::Device(_)))
+        let capture = self.interface.capture && self.interface.has_outputs();
+        if capture
+            || self
+                .buffers
+                .values()
+                .any(|b| matches!(b.storage, Storage::Device(_)))
         {
             bind(Resource::ViewSizes, 29, "constant uint*")?;
         }
@@ -152,6 +156,13 @@ impl Emitter {
                 bail!("counter on a non-UAV")
             };
             bind(Resource::Counter(reg), auxiliary()?, "device atomic_uint*")?;
+        }
+        if capture {
+            ensure!(!external, "vertex capture requires buffer lengths");
+            bind(Resource::VertexOutput, auxiliary()?, "device Output*")?;
+            bind(Resource::VertexCount, auxiliary()?, "constant uint&")?;
+            let registers = self.interface.output_slots(self.stage).len();
+            strides.insert(Resource::VertexOutput.to_string(), (registers * 16) as u32);
         }
         let mut sampler_slot = 0;
         let mut comparison_samplers = Vec::new();

@@ -295,6 +295,10 @@ impl Job<'_> {
                 row["metal"] = json!(Digest::of(result.msl.as_bytes()));
                 row["attributes"] = json!(result.attributes);
                 row["targets"] = json!(result.targets);
+                row["compile_target"] = json!(crate::compare::target(self.stage, &result));
+                if let Some(slots) = &result.vertex_capture {
+                    row["vertex_capture"] = json!(slots);
+                }
                 if let Some(entry) = result.vertex_prepass {
                     row["vertex_prepass"] = json!(entry);
                 }
@@ -522,11 +526,7 @@ pub fn compile(root: &Path, library: &Library, dest: &Path, mode: Mode) -> Resul
         *counts.entry(status.to_owned()).or_insert(0usize) += 1;
         if survey && status == "translated" {
             let key = row["metal"].as_str().context("missing digest")?;
-            let target = crate::compare::target(
-                job.stage,
-                row.get("atomic_textures").is_some(),
-                row["vertex_prepass"].as_str(),
-            );
+            let target = &row["compile_target"];
             if sources.insert(key.to_owned(), target).is_none() {
                 fs::copy(
                     dir.join(format!("{}.metal", job.id)),
@@ -540,7 +540,7 @@ pub fn compile(root: &Path, library: &Library, dest: &Path, mode: Mode) -> Resul
                 .0
                 .to_owned();
             match job.stage {
-                Stage::Vertex if job.geometry.is_none() => {
+                Stage::Vertex if job.geometry.is_none() && row.get("vertex_capture").is_none() => {
                     vertices.insert(
                         pair,
                         (

@@ -114,7 +114,7 @@ impl Emitter {
             self.stage != Stage::Vertex
                 || (matches!(self.interface.layout.stage, StageLayout::Standalone)
                     && inst.opcode != Op::DclUnorderedAccessViewTyped),
-            "vertex UAV requires a standalone buffer prepass"
+            "vertex UAV requires a standalone buffer binding"
         );
         let slot = index(single(inst.operands(), Reg::Uav)?, Reg::Uav)?;
         ensure!(slot < 64, "invalid UAV u{slot}");
@@ -520,6 +520,7 @@ inline T blendRatio(T x, T d) {
         }
         let mut prepass = None;
         if self.stage == Stage::Vertex
+            && !self.interface.capture
             && self.buffers.keys().any(|key| matches!(key, View::Uav(_)))
             && let Some(stores) = self.body.split_vertex_stores(&self.definitions)?
         {
@@ -529,6 +530,10 @@ inline T blendRatio(T x, T d) {
         }
         self.body.render(&mut body)?;
         msl.reserve(body.len() + 512);
+        let vertex_capture = self
+            .interface
+            .capture
+            .then(|| self.interface.output_slots(self.stage).collect());
         if self.stage == Stage::Compute {
             let tile = layout.render(&mut params);
             let args = params.join(",\n    ");
@@ -538,12 +543,19 @@ inline T blendRatio(T x, T d) {
                 body
             )?;
         } else {
-            self.interface
-                .finish(self.stage, params, &body, prepass.as_deref(), &mut msl)?;
+            self.interface.finish(
+                self.stage,
+                params,
+                &body,
+                prepass.as_deref(),
+                &bindings,
+                &mut msl,
+            )?;
         }
         Ok(Shader {
             stage: self.stage,
             vertex_prepass: prepass.map(|_| crate::VERTEX_PREPASS),
+            vertex_capture,
             point_size,
             constants: self
                 .constants

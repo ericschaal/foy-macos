@@ -100,6 +100,7 @@ pub fn signatures(
     layout: crate::MetalLayout,
 ) -> Result<Interface> {
     let mut interface = Interface {
+        capture: stage == Stage::Vertex && layout.graphics().is_none(),
         layout,
         ..Interface::default()
     };
@@ -201,6 +202,9 @@ pub fn signatures(
             // FXC can keep a user varying in OSGN while omitting its declaration
             // from a variant. Output masks mark lanes that are never written.
             if stage == Stage::Vertex && i == 1 {
+                if f.system_value != 0 || f.semantic_name.eq_ignore_ascii_case("SV_Position") {
+                    interface.capture = false;
+                }
                 if f.system_value != 0 || f.rw_mask & f.mask != f.mask {
                     interface.unwritten &= !(1 << f.register);
                 } else if *mask == 0 {
@@ -226,6 +230,7 @@ pub fn signatures(
                 && f.mask == 15
             {
                 interface.legacy_position = Some(f.register);
+                interface.capture = false;
             }
         }
     }
@@ -243,6 +248,8 @@ pub fn signatures(
 #[derive(Clone, Default)]
 pub struct Interface {
     pub(crate) layout: crate::MetalLayout,
+    // Only standalone vertex stages with no raster interface can capture outputs.
+    pub(crate) capture: bool,
     pub(crate) semantics: semantics::Semantics,
     inputs: BTreeMap<u32, u8>,
     outputs: BTreeMap<u32, u8>,
@@ -445,6 +452,7 @@ impl Interface {
         }
         match (stage, sv) {
             (Stage::Vertex, Some("position")) => {
+                self.capture = false;
                 ensure!(
                     ty == Type::Float
                         && op.components == ComponentSelect::Mask(15)
@@ -558,6 +566,12 @@ impl Interface {
         })
     }
 
+    pub fn output_slots(&self, stage: Stage) -> impl ExactSizeIterator<Item = Slot> + '_ {
+        self.outputs
+            .keys()
+            .map(move |&s| (self.output_type(stage, s), s))
+    }
+
     pub fn slots(&self, stage: Stage) -> (Vec<Slot>, Vec<Slot>) {
         match stage {
             Stage::Vertex if self.layout.graphics().is_some() => (self.named_attributes(), vec![]),
@@ -567,13 +581,7 @@ impl Interface {
                     .collect(),
                 vec![],
             ),
-            Stage::Fragment => (
-                vec![],
-                self.outputs
-                    .keys()
-                    .map(|&s| (self.output_type(stage, s), s))
-                    .collect(),
-            ),
+            Stage::Fragment => (vec![], self.output_slots(stage).collect()),
             Stage::Compute => (vec![], vec![]),
         }
     }
@@ -636,12 +644,63 @@ impl Interface {
         Ok(())
     }
 
+    fn capture_vertex(
+        &self,
+        mut params: Vec<String>,
+        body: &str,
+        bindings: &crate::Bindings,
+        code: &mut String,
+    ) -> Result<()> {
+        ensure!(
+            self.signature[1]
+                .iter()
+                .all(|(s, (mask, _))| self.outputs.get(s) == Some(mask)),
+            "incomplete vertex capture signature"
+        );
+        let mut prologue = String::new();
+        for (id, base) in [
+            (Symbol::VertexId, "base_vertex"),
+            (Symbol::InstanceId, "base_instance"),
+        ] {
+            let used = self.builtins.values().any(|&v| v == id);
+            if !used && !self.has_outputs() {
+                continue;
+            }
+            if !used {
+                params.push(format!("uint sys_{id} [[{id}]]"));
+            }
+            params.push(format!("uint sys_{base} [[{base}]]"));
+            writeln!(prologue, "    sys_{id} -= sys_{base};")?;
+        }
+        if self.has_outputs() {
+            writeln!(code, "struct Output {{")?;
+            for (ty, slot) in self.output_slots(Stage::Vertex) {
+                writeln!(code, "    {ty} o{slot};")?;
+            }
+            writeln!(code, "}};\n")?;
+            let slot = bindings
+                .get("vertex_output")
+                .context("missing capture binding")?;
+            writeln!(prologue,
+                "    if (sys_vertex_id >= vertex_count || sys_instance_id >= sizes[{slot}] / sizeof(Output) / vertex_count) return;
+    device Output& out = vertex_output[sys_instance_id * vertex_count + sys_vertex_id];
+    out = Output{{}};")?;
+        }
+        let args = params.join(",\n    ");
+        writeln!(
+            code,
+            "vertex void xlatMtlMain(\n    {args}) {{\n{prologue}{body}}}"
+        )?;
+        Ok(())
+    }
+
     pub fn finish(
         self,
         stage: Stage,
         mut params: Vec<String>,
         body: &str,
         prepass: Option<&str>,
+        bindings: &crate::Bindings,
         code: &mut String,
     ) -> Result<()> {
         self.check_writes()?;
@@ -660,6 +719,7 @@ impl Interface {
         let position = self.position.or(self.legacy_position);
         ensure!(
             !vertex
+                || self.capture
                 || position
                     .is_some_and(|s| self.outputs.get(&s) == Some(&15)
                         && self.signature[1][&s].1 == Type::Float),
@@ -729,6 +789,9 @@ impl Interface {
             }
             writeln!(code, "}};")?;
             params.push("Input in [[stage_in]]".into());
+        }
+        if self.capture {
+            return self.capture_vertex(params, body, bindings, code);
         }
         let args = params.join(",\n    ");
         if let Some(stores) = prepass {

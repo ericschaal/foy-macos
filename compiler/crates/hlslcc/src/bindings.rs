@@ -13,6 +13,8 @@ pub enum Resource {
     Counter(u32),
     /// One normalized Metal float2 per sample of texture tN, in sample order.
     SamplePositions(u32),
+    VertexOutput,
+    VertexCount,
     Sampler(u32),
     ViewSizes,
 }
@@ -25,6 +27,8 @@ impl fmt::Display for Resource {
             Self::WritableBuffer(i) | Self::WritableTexture(i) => write!(out, "u{i}"),
             Self::Counter(i) => write!(out, "u{i}_counter"),
             Self::SamplePositions(i) => write!(out, "t{i}_positions"),
+            Self::VertexOutput => out.write_str("vertex_output"),
+            Self::VertexCount => out.write_str("vertex_count"),
             Self::Sampler(i) => write!(out, "s{i}"),
             Self::ViewSizes => out.write_str("sizes"),
         }

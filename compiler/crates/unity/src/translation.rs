@@ -108,7 +108,7 @@ fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
         "graphics stage disagrees with bytecode"
     );
     ensure!(
-        shader.vertex_prepass.is_none(),
+        shader.vertex_prepass.is_none() && shader.vertex_capture.is_none(),
         "Unity requires a single graphics draw"
     );
     ensure!(
@@ -123,7 +123,11 @@ fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
             Resource::Buffer(i) => (params::BUFFER, i),
             Resource::WritableBuffer(i) | Resource::WritableTexture(i) => (params::UAV, i),
             Resource::Sampler(i) => (params::SAMPLER, i),
-            Resource::Counter(_) | Resource::ViewSizes | Resource::SamplePositions(_) => {
+            Resource::Counter(_)
+            | Resource::ViewSizes
+            | Resource::SamplePositions(_)
+            | Resource::VertexOutput
+            | Resource::VertexCount => {
                 bail!("unexpected graphics binding {resource}")
             }
         };

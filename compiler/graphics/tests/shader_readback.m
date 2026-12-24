@@ -141,6 +141,43 @@ static BOOL checkRecords(NSDictionary *records, Buffers *buffers, NSError **erro
     return YES;
 }
 
+static BOOL capture(id<MTLCommandQueue> queue, NSDictionary *test, id<MTLFunction> fn,
+                    Resources *resources, NSError **error) {
+    NSDictionary *vertex = test[@"vertex"], *slots = vertex[@"bindings"];
+    NSUInteger start = [test[@"vertexStart"] unsignedIntegerValue];
+    NSUInteger count = [test[@"vertexCount"] unsignedIntegerValue];
+    NSUInteger base = [test[@"baseInstance"] unsignedIntegerValue];
+    NSUInteger instances = [test[@"instances"] unsignedIntegerValue];
+    if (test[@"fragment"] || test[@"batch"] || test[@"reference"] || !count || !instances ||
+        count > 1024 || instances > 1024 || start > UINT32_MAX-count || base > UINT32_MAX-instances) return NO;
+    id<MTLRenderPipelineState> state;
+    NSString *issue = vertexOnlyPipeline(queue.device, fn, &state);
+    if (issue) { NSLog(@"%@",issue); return NO; }
+    Constants *constants = [NSMutableDictionary dictionary];
+    Buffers *buffers = [NSMutableDictionary dictionary];
+    for (NSArray *v in test[@"buffers"]) constants[@(constants.count)] = words(v);
+    if (slots[@"vertex_count"]) constants[slots[@"vertex_count"]] = words(@[@(count)]);
+    if (!uploadRecords(queue.device, resources, slots, test[@"records"], buffers, constants)) return NO;
+    NSData *input = words(test[@"input"]);
+    if (input.length != [vertex[@"attributes"] count] * (start + count) * 16 || input.length > 4096) return NO;
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.renderTargetWidth = pass.renderTargetHeight = pass.defaultRasterSampleCount = 1;
+    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+    id<MTLRenderCommandEncoder> encoder = [cmd renderCommandEncoderWithDescriptor:pass];
+    [encoder setRenderPipelineState:state];
+    if (input.length) [encoder setVertexBytes:input.bytes length:input.length atIndex:30];
+    for (NSNumber *i in constants)
+        [encoder setVertexBytes:constants[i].bytes length:constants[i].length atIndex:i.unsignedIntegerValue];
+    for (NSString *key in buffers)
+        [encoder setVertexBuffer:buffers[key] offset:0 atIndex:[slots[key] unsignedIntegerValue]];
+    [encoder drawPrimitives:MTLPrimitiveTypePoint vertexStart:start vertexCount:count instanceCount:instances baseInstance:base];
+    [encoder endEncoding];
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    if (cmd.status != MTLCommandBufferStatusCompleted) { *error = cmd.error; return NO; }
+    return checkRecords(test[@"records"], buffers, error);
+}
+
 static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resources,
                  NSData *__strong *pairColor, Encode *encode, NSError **error) {
     id<MTLDevice> device = queue.device;
@@ -154,6 +191,7 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     p.vertexFunction = compile(device, source, graphicsEntry(source),
                                NO, [test[@"fastVertexMath"] boolValue], error);
     if (!p.vertexFunction) return NO;
+    if (vertex[@"vertex_capture"]) return capture(queue, test, p.vertexFunction, resources, error);
     p.fragmentFunction = compile(device, test[@"fragment"], graphicsEntry(test[@"fragment"]),
                                  NO, [test[@"fastFragmentMath"] boolValue], error);
     if (!p.fragmentFunction) return NO;

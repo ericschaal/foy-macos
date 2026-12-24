@@ -93,7 +93,7 @@ impl Emitter {
                     self.interface.check_writes()?;
                     if self.stage == Stage::Vertex && self.interface.layout.graphics().is_some() {
                         ReturnValue::PackedVertex
-                    } else if self.interface.has_outputs() {
+                    } else if self.interface.has_outputs() && !self.interface.capture {
                         ReturnValue::Output
                     } else {
                         ReturnValue::Void

@@ -235,6 +235,41 @@ fn vertex_stores_have_a_separate_non_rasterizing_entry() -> Result<()> {
 }
 
 #[test]
+fn vertex_capture_keeps_registers_and_uavs_separate() -> Result<()> {
+    let field3 = SignatureElement {
+        register: 3,
+        ..field("VALUE")
+    };
+    #[rustfmt::skip]
+    let body = [
+        0x04000059, 0x208e46, 0, 1, // cb0
+        0x0400009e, 0x11e000, 2, 16, // u2
+        0x03000065, 0x1020f2, 3, // o3
+        0x06000036, 0x1020f2, 3, 0x208e46, 0, 0, // o3 = cb0[0]
+        0x0404003f, 0x20801a, 0, 0, // retc_nz cb0[0].y
+        0x0c0000a8, 0x11e032, 2, 0x20800a, 0, 0, 0x20802a, 0, 0, 0x208e46, 0, 0,
+    ];
+    let code = graphics_shader(0x10050, &[], std::slice::from_ref(&field3), &body);
+    let shader = translate(&code)?;
+    assert_eq!(shader.vertex_capture, Some(vec![("float4", 3)]));
+    assert_eq!(shader.strides["vertex_output"], 16);
+    assert!(shader.vertex_prepass.is_none() && !shader.point_size);
+    assert_eq!(shader.bindings["u2"], 14);
+    assert_eq!(shader.bindings["vertex_output"], 15);
+    assert_eq!(shader.bindings["vertex_count"], 16);
+    assert!(shader.msl.contains("sizes[15]") && shader.msl.contains("out.o3 = b0[0]"));
+    assert!(shader.msl.contains("u2[") && !shader.msl.contains("return out"));
+    assert!(named_graphics(&code, GraphicsLayout::default()).is_err());
+    assert!(translate(&graphics_shader(0x10050, &[], &[field3], &[])).is_err());
+    let pos = SignatureElement {
+        system_value: 1,
+        ..field("SV_Position")
+    };
+    assert!(translate(&graphics_shader(0x10050, &[], &[pos], &[])).is_err());
+    Ok(())
+}
+
+#[test]
 fn vertex_preserves_unwritten_user_varyings_without_relaxing_position() -> Result<()> {
     let emit = |rw_mask, body: &[u32]| {
         let outputs = [

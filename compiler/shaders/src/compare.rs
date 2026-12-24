@@ -21,14 +21,19 @@ pub(super) enum Target<S = Stage> {
     Default(S),
     Metal31 { metal_3_1: S },
     VertexPrepass { vertex_prepass: String },
+    NonRaster { rasterization_disabled: S },
 }
 
-pub(super) fn target<S>(stage: S, texture_atomics: bool, prepass: Option<&str>) -> Target<S> {
-    if let Some(entry) = prepass {
+pub(super) fn target<S>(stage: S, shader: &hlslcc::Shader) -> Target<S> {
+    if shader.vertex_capture.is_some() {
+        Target::NonRaster {
+            rasterization_disabled: stage,
+        }
+    } else if let Some(entry) = shader.vertex_prepass {
         Target::VertexPrepass {
             vertex_prepass: entry.to_owned(),
         }
-    } else if texture_atomics {
+    } else if !shader.atomic_textures.is_empty() {
         Target::Metal31 { metal_3_1: stage }
     } else {
         Target::Default(stage)
@@ -205,7 +210,7 @@ pub fn run(dir: &Path, cases: &[Value]) -> Result<()> {
             .context("missing suffix")?;
         let input: Digest = serde_json::from_value(row["dxbc"].clone())?;
         let key = results[&input]["cpp"].as_str().filter(|s| cpp.contains(*s));
-        if stage == "vertex" {
+        if stage == "vertex" && row.get("vertex_capture").is_none() {
             vertices.insert(name, (key, row["point_size"] == true));
         } else if stage == "fragment"
             && let Some((v, point)) = vertices.remove(name)

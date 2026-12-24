@@ -36,6 +36,10 @@ pub struct Shader {
     /// using the same draw, vertex inputs and resource bindings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vertex_prepass: Option<&'static str>,
+    /// Run xlatMtlMain once with rasterization disabled. The output record
+    /// contains these four-lane registers in order, or none for side effects.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vertex_capture: Option<Vec<Slot>>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub point_size: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
