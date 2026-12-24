@@ -26,16 +26,7 @@ impl Statement {
     // Limit motion to immutable reads and pure expressions in one straight line.
     fn movable_id(&self) -> Option<(u32, bool)> {
         match self {
-            Self::Define {
-                id,
-                rhs: Expression::Arithmetic { key, .. },
-                ..
-            } if !crate::alu::derivative(key.opcode) => Some((*id, false)),
-            Self::Define {
-                id,
-                rhs: Expression::Ratio { .. },
-                ..
-            } => Some((*id, false)),
+            Self::Define { id, .. } if self.pure_arithmetic() => Some((*id, false)),
             Self::Texture(_) => self.simple_sample_id().map(|id| (id, true)),
             _ => None,
         }
@@ -122,17 +113,13 @@ impl Block {
             let mut s = statement.clone();
             if moved.last() == Some(&i) {
                 moved.pop();
-                // A conditional divide no longer amortizes a speculative reciprocal.
-                if let Statement::Define { rhs, .. } = &mut s
-                    && let Expression::Ratio {
-                        key,
-                        bounded: false,
-                    } = rhs
+                if let Statement::Define {
+                    rhs: Expression::Ratio { mode, .. },
+                    ..
+                } = &mut s
+                    && matches!(mode, Ratio::UniformDivisor)
                 {
-                    *rhs = Expression::Arithmetic {
-                        key: key.clone(),
-                        in_loop: true,
-                    };
+                    *mode = Ratio::BlendWeight;
                 }
                 body.0.push(s);
             } else {

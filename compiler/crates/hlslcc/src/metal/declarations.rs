@@ -433,6 +433,21 @@ inline T refinedRatio(T x, T d) {
 
 ",
             );
+            if self.body.uses_blend_ratio() {
+                // Keep native fast-math rounding through normalization and the blend.
+                msl.push_str(
+                    "template<typename T>
+inline T blendRatio(T x, T d) {
+#if defined(__FAST_MATH__) && __FAST_MATH__
+    return x / d;
+#else
+    return refinedRatio<false>(x, d);
+#endif
+}
+
+",
+                );
+            }
         }
         if !self.immediate.is_empty() {
             writeln!(msl, "constant uint4 i0[{}] = {{", self.immediate.len())?;

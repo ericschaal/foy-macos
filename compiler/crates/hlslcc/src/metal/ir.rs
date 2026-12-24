@@ -17,10 +17,17 @@ pub(super) mod texture;
 mod vertex;
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum Ratio {
+    Bounded,
+    UniformDivisor,
+    BlendWeight,
+}
+
 #[derive(Clone)]
 pub(super) enum Expression {
     Arithmetic { key: Rc<ValueKey>, in_loop: bool },
-    Ratio { key: Rc<ValueKey>, bounded: bool },
+    Ratio { key: Rc<ValueKey>, mode: Ratio },
     NormalScale(Lane),
     Clamped(Rc<(Source, Source)>),
     Select(Rc<lookup::Selection>),
@@ -59,10 +66,15 @@ impl Expression {
                 if cast {
                     write!(out, "as_type<{ty}>(")?;
                 }
-                if let Self::Ratio { bounded, .. } = self {
+                if let Self::Ratio { mode, .. } = self {
+                    let function = match mode {
+                        Ratio::Bounded => "refinedRatio<true>",
+                        Ratio::UniformDivisor => "refinedRatio<false>",
+                        Ratio::BlendWeight => "blendRatio",
+                    };
                     write!(
                         out,
-                        "refinedRatio<{bounded}>({}, {})",
+                        "{function}({}, {})",
                         key.args[0].display(Float)?,
                         key.args[1].display(Float)?
                     )?;
@@ -188,6 +200,12 @@ enum Statement {
 }
 
 impl Statement {
+    fn pure_arithmetic(&self) -> bool {
+        matches!(self, Self::Define {
+            rhs: Expression::Arithmetic { key, .. } | Expression::Ratio { key, .. }, ..
+        } if !crate::alu::derivative(key.opcode))
+    }
+
     fn arithmetic(&self) -> Option<(u32, Type, usize, &ValueKey)> {
         let Statement::Define { id, ty, width, rhs } = self else {
             return None;
@@ -326,6 +344,18 @@ impl Block {
 
     pub(super) fn uses_ratio(&self) -> bool {
         self.any(&|s| matches!(s.expression(), Some(Expression::Ratio { .. })))
+    }
+
+    pub(super) fn uses_blend_ratio(&self) -> bool {
+        self.any(&|s| {
+            matches!(
+                s.expression(),
+                Some(Expression::Ratio {
+                    mode: Ratio::BlendWeight,
+                    ..
+                })
+            )
+        })
     }
 
     pub(super) fn render(&self, out: &mut String) -> Result<()> {

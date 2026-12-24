@@ -92,21 +92,21 @@ impl Block {
                 continue;
             }
             // A loop-invariant vector divisor can share its reciprocal across iterations.
-            let eligible = match compute {
-                Some(defs) => integer_ratio(defs, x, d),
-                None => {
-                    *in_loop
-                        && d.values().len() > 1
-                        && d.values().iter().all(Lane::uniform)
-                        && !x.values().iter().all(Lane::uniform)
+            let mode = match compute {
+                Some(defs) if integer_ratio(defs, x, d) => Ratio::Bounded,
+                None if *in_loop
+                    && d.values().len() > 1
+                    && d.values().iter().all(Lane::uniform)
+                    && !x.values().iter().all(Lane::uniform) =>
+                {
+                    Ratio::UniformDivisor
                 }
+                _ => continue,
             };
-            if eligible {
-                *rhs = Expression::Ratio {
-                    key: key.clone(),
-                    bounded: compute.is_some(),
-                };
-            }
+            *rhs = Expression::Ratio {
+                key: key.clone(),
+                mode,
+            };
         }
     }
 

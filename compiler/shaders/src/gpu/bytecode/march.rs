@@ -6,6 +6,7 @@ use super::*;
 enum Case {
     SharedPredicate,
     BlendCoordinate,
+    BlendWeight,
     Dependent,
     Independent,
     Carry,
@@ -17,6 +18,7 @@ enum Case {
 const CASES: &[Case] = &[
     Case::SharedPredicate,
     Case::BlendCoordinate,
+    Case::BlendWeight,
     Case::Dependent,
     Case::Independent,
     Case::Carry,
@@ -31,9 +33,13 @@ fn shader(case: Case) -> Result<hlslcc::Shader> {
     let (temps, predicate) = match case {
         Case::SharedPredicate => (4, [0x10000a, 3]), // r3.x, also a sample coordinate
         Case::BlendCoordinate => (7, [0x10000a, 1]),
+        Case::BlendWeight => (7, [0x10001a, 1]),
         _ => (3, [0x10001a, 1]), // r1.y
     };
     let mut ops = vec![0x0300005a, 0x106000, 0];
+    if matches!(case, Case::BlendWeight) {
+        ops.extend([0x04000059, 0x208e46, 0, 1]);
+    }
     for t in 0..if split { 3 } else { 1 } {
         ops.extend([0x04001858, 0x107000, t, 0x5555]);
     }
@@ -61,6 +67,16 @@ fn shader(case: Case) -> Result<hlslcc::Shader> {
             0x08000000, 0x1000f2, 5, 0x80101e46, 0x41, 0, 0x4001, 0.25f32.to_bits(),
             0x09000032, 0x1000f2, 6, 0x100006, 3, 0x100e46, 5, 0x101e46, 0, // blend
             0x09000045, 0x100042, 0, 0x100046, 6, 0x107e46, 0, 0x106000, 0,
+        ]),
+        Case::BlendWeight => ops.extend([
+            0x09000045, 0x1000f2, 3, 0x100006, 0, 0x107e46, 1, 0x106000, 0,
+            0x09000045, 0x1000f2, 4, 0x100006, 0, 0x107e46, 2, 0x106000, 0,
+            0x07000000, 0x100032, 3, 0x1000e6, 3, 0x100046, 4, // r3.xy = t1.zw + t2.xy
+            0x0800000e, 0x100032, 3, 0x100046, 3, 0x208046, 0, 0, // divide by cb0[0].xy
+            0x07002038, 0x100012, 3, 0x10000a, 3, 0x10001a, 3, // saturate(r3.x * r3.y)
+            0x08000000, 0x1000f2, 5, 0x80101e46, 0x41, 0, 0x4001, 0.25f32.to_bits(),
+            0x09000032, 0x1000f2, 6, 0x100006, 3, 0x100e46, 5, 0x101e46, 0, // blend
+            0x05000036, 0x100042, 0, 0x10002a, 6, // r0.z = r6.z
         ]),
         Case::Dependent => ops.extend([
             0x09000045, 0x100042, 0, 0x100006, 0, 0x107e46, 1, 0x106000, 0,
@@ -96,6 +112,12 @@ fn deferred_shading_preserves_hit_inputs_and_rejects_dependent_reads() -> Result
         );
         assert_eq!(code.contains("hasEarly"), defer, "{case:?}");
         assert_eq!(code.contains("simd_any(hit"), defer, "{case:?}");
+        if matches!(case, Case::BlendWeight) {
+            let (_, blend) = code
+                .split_once("if (quad_any(any(")
+                .context("missing blend guard")?;
+            assert!(blend.contains("blendRatio("));
+        }
         if matches!(case, Case::SharedPredicate) {
             let (before, _) = code.split_once("bool active").context("missing march")?;
             assert!(before.contains("in.v0.x + in.v0.y"));
@@ -130,6 +152,7 @@ vertex V xlatMtlMain(uint i [[vertex_id]]) {
                 // Mixing coordinates from different steps selects mip 1 instead of mip 0.
                 let (early, late): (f32, f32) = match case {
                     Case::Dependent => (1., 1.),
+                    Case::BlendWeight => (1.125 / 7. * 0.25, 1.875 / 7. * 0.25),
                     Case::Carry => (1.125, 2.125),
                     Case::SharedPosition => (1.375, 2.375),
                     Case::LateMiss => (1.125, 0.),
@@ -166,13 +189,27 @@ vertex V xlatMtlMain(uint i [[vertex_id]]) {
         };
         let fragment = shader(case)?;
         for fast in [false, true] {
-            verify(
-                &format!("March {case:?} (fast={fast})"),
-                &json!({
-                    "vertex":vertex, "fragment":fragment.msl, "textures":textures, "expected":expected,
-                    "samplers":1, "mipSamplers":[0], "fastVertexMath":fast, "fastFragmentMath":fast
-                }),
-            )?;
+            let mut test = json!({
+                "vertex":vertex, "fragment":fragment.msl, "textures":textures,
+                "samplers":1, "mipSamplers":[0], "fastVertexMath":fast, "fastFragmentMath":fast
+            });
+            if matches!(case, Case::BlendWeight) {
+                test["color"] = json!([7f32, 1., 0., 0.].map(f32::to_bits));
+            }
+            if fast && matches!(case, Case::BlendWeight) {
+                // Native fast division can round differently from a corrected quotient.
+                let reference = r#"#include <metal_stdlib>
+using namespace metal;
+fragment float4 xlatMtlMain(float4 p [[position]], constant float4 &scale [[buffer(0)]]) {
+    float x = uint(p.y) % 2 == 0 ? 1.875f : 1.125f;
+    return float4(x / scale.x * 0.25f);
+}"#;
+                test["compareColor"] = json!(true);
+                test["reference"] = json!({"vertex":vertex, "fragment":reference});
+            } else {
+                test["expected"] = json!(expected);
+            }
+            verify(&format!("March {case:?} (fast={fast})"), &test)?;
         }
     }
     Ok(())

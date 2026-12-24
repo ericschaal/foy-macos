@@ -44,7 +44,7 @@ impl Inputs {
                     self.samples.push((id, ty));
                     read(s, &mut self.coordinates);
                 }
-                Statement::Define { id, .. } if arithmetic(s) => {
+                Statement::Define { id, .. } if s.pure_arithmetic() => {
                     if self.coordinates.contains(id) {
                         read(s, &mut self.coordinates);
                     }

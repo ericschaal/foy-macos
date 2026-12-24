@@ -28,11 +28,6 @@ fn flow(s: &Statement) -> Option<&Flow> {
     }
 }
 
-fn arithmetic(s: &Statement) -> bool {
-    matches!(s, Statement::Define {rhs:Expression::Arithmetic {key,..},..}
-        if !crate::alu::derivative(key.opcode))
-}
-
 #[derive(Default)]
 struct Uses {
     heads: BTreeSet<u32>,
@@ -127,7 +122,7 @@ impl March {
             || work.iter().filter_map(Statement::simple_sample_id).count() != 1
             || work
                 .iter()
-                .any(|s| !arithmetic(s) && s.simple_sample_id().is_none())
+                .any(|s| !s.pure_arithmetic() && s.simple_sample_id().is_none())
         {
             return None;
         }
@@ -135,7 +130,7 @@ impl March {
             .iter()
             .take_while(|s| matches!(s, Statement::Snapshot(_)))
             .count();
-        if !head[count..].iter().all(arithmetic) {
+        if !head[count..].iter().all(Statement::pure_arithmetic) {
             return None;
         }
 
@@ -154,7 +149,7 @@ impl March {
                     hit_writes.insert(*id, (i, *value));
                 }
                 Some(Flow::Blend { .. }) => (),
-                None if arithmetic(s) || s.simple_sample_id().is_some() => (),
+                None if s.pure_arithmetic() || s.simple_sample_id().is_some() => (),
                 _ => return None,
             }
         }
@@ -183,7 +178,7 @@ impl March {
         uses.read(flag);
         let mut remove = BTreeSet::new();
         for s in advance {
-            if arithmetic(s) {
+            if s.pure_arithmetic() {
                 step.0.push(s.clone());
             } else {
                 let Flow::Assign {
