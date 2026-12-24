@@ -3,10 +3,12 @@
 Measured on 18 December 2026 on macOS 27.2.1 using the macOS 26.5 SDK,
 Apple Clang 21 and Rust 1.100.1. Rust commit `cd8af92` and the bundled
 C++ worker received the same verified DXBC. These are standalone
-offscreen workloads. The Unity converter defaults to C++ and now offers
-an opt-in [hybrid build](#fountain-of-youth).
+offscreen workloads. The Unity converter defaults to C++ and also offers
+[hybrid and Rust-only builds](#fountain-of-youth).
 The [23 December follow-up](#shared-memory-and-split-rays) covers two later
 optimizations and a fresh [Windows player survey](#sons-of-the-forest).
+The [24 December comparison](#independent-metal-comparison) adds two
+independent paths from DXBC to Metal and [mixed-color ray timings](#mixed-color-rays).
 
 **Rust used 18.79% less GPU time across 14 workloads without the selection
 outline.** The nine runs ranged from -18.99% to -18.66% relative to C++.
@@ -421,6 +423,136 @@ The FXC replay retained two front-end failures. Metal accepted all
 linked all 1,253 pairs. The Proton suite passed 96 readback invocations
 including validation variants. The [march cases](src/gpu/bytecode/march.rs)
 also passed with fast math off and on.
+
+## Independent Metal comparison
+
+On 24 December 2026 the M5 Pro ran Rust `c1502d0` and two paths through
+[Khronos SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross/tree/vulkan-sdk-1.4.370.0).
+Each path used the same DXBC as the standalone compiler. The first used
+[DXVK's pinned dxbc-spirv](#valve-proton-and-vkd3d-proton) with
+`dxbc-compiler --spv`. The second used vkd3d 1.19 with
+`vkd3d-compiler -x dxbc-tpf -b spirv-binary`. SPIRV-Tools 2026.4 validated
+the modules with `spirv-val --target-env spv1.6`. Running `spirv-opt -O`
+and validating again left the acceptance counts unchanged.
+[Apple's Metal shader converter](https://developer.apple.com/metal/shader-converter/)
+uses DXIL as its standard input, so it falls outside this DXBC comparison.
+
+| Backend | FXC inputs / 1,290 | FXC pairs / 1,253 | Proton inputs / 615 |
+| --- | ---: | ---: | ---: |
+| Rust HLSLcc | 1,290 | 1,253 | 579 |
+| dxbc-spirv → SPIRV-Cross | 1,290 | 1,253 | 593 |
+| vkd3d → SPIRV-Cross | 1,283 | 1,236 | 587 |
+| Bundled C++ HLSLcc | 1,276 | 1,253 | 103 |
+
+The [Metal check](../graphics/check.m) compiles each stage and creates
+compute pipelines. The [link check](../graphics/links.m) uses the same
+vertex formats, topology and attachments for all four paths. The two
+FXC front-end failures produced no DXBC. The C++ Proton number comes
+from the [earlier stripped-input survey](#valve-proton-and-vkd3d-proton).
+These counts measure compiler acceptance. They cannot establish pixel
+correctness or compatibility with a player's bindings.
+
+The SPIRV-Cross runs targeted MSL 2.3 and renamed the entry points to
+match the probes. For triangles, `enable_point_size_builtin = false` avoided
+exporting a point size. For each narrower fragment input,
+`add_msl_shader_input` supplied its vertex width by location **and**
+component. This raised dxbc-spirv links from 861 to 1,253. The compute
+adapter supplied `gl_WorkGroupSize` as a header definition from the three
+fixed `LocalSizeId` constants, after checking none was specialized.
+Without that definition the dxbc-spirv path passed 1,256 FXC and 591
+Proton inputs. The other path failed to emit SPIR-V for seven vertex
+inputs that write a layer, affecting 17 pairs.
+
+On Proton, Rust and the adapted dxbc-spirv path accepted 572 of the
+same inputs. Rust alone accepted seven sparse texture feedback shaders.
+The dxbc-spirv path alone accepted 21, including offset gathers, switches
+and fragment storage operations. Five of the 21 lack a vertex position
+and need a suitable downstream stage or a pipeline without rasterization.
+Both paths rejected 15.
+
+### GPU time across the library
+
+The [standard suite](src/gpu/fxc.rs) ran five times per comparison.
+Each round takes the geometric mean of the paired Rust-to-reference
+time ratios with equal weight per workload. The table shows the median
+of those five means. All columns exclude the selection outline.
+
+| Rust GPU time relative to | 14 workloads | 12 without foveation | 4 ray, volume and wave workloads |
+| --- | ---: | ---: | ---: |
+| Bundled C++ HLSLcc | −19.34% | −11.24% | −24.66% |
+| dxbc-spirv → SPIRV-Cross | −19.14% | −11.30% | −23.75% |
+| dxbc-spirv → SPIRV-Cross with `-O` | −19.20% | −11.44% | −23.69% |
+| vkd3d → SPIRV-Cross | −22.08% | −13.48% | −29.53% |
+| vkd3d → SPIRV-Cross with `-O` | −20.90% | −13.67% | −30.97% |
+| Rust versus itself | −0.07% | −0.08% | +0.10% |
+
+The 14-workload C++ comparison ranged from −20.23% to −18.73%.
+Rust versus itself ranged from −0.31% to +0.73%. The two 48³ volume
+kernels used about 29% and 24% less GPU time than either independent
+path. Several simple draws were within the measurement noise.
+
+The probes checked the expected outputs before timing. Each backend
+used its own bindings. Rust used its recommended physical threadgroups
+for independent texels. The other paths used the original DXBC group
+sizes. For Gerstner, vkd3d exposes the wave records as texel buffers.
+SPIRV-Cross used `--msl-texture-buffer-native`, with the same input words
+uploaded as R32Uint texels. These are offscreen Metal pipelines. The
+timings do not measure games running through DXVK or vkd3d.
+
+## Mixed-color rays
+
+All rows below use **one** FXC fragment, `Preview3DSDF-L28`, with its
+matching vertex stage at 256 × 256. The table shows median fragment
+time relative to C++ in five rounds on 24 December. Negative means
+less GPU time. Both independent paths use SPIRV-Cross. The last two
+columns include `spirv-opt -O`.
+
+| Input | Rust `8c3a147` | Rust `c1502d0` | dxbc-spirv | vkd3d | dxbc-spirv -O | vkd3d -O |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| MixedColor | +0.72% | +0.32% | +3.96% | +2.97% | +4.51% | +2.76% |
+| MixedColorFull | +0.92% | +0.36% | +4.29% | +3.14% | +4.02% | +3.04% |
+| SteppedColor | −4.32% | −5.97% | +2.21% | +1.65% | +2.03% | +1.71% |
+| Mixed | +0.08% | +0.30% | +4.53% | +3.08% | +4.30% | +3.16% |
+| MixedZ | +0.13% | +0.09% | +4.17% | +2.58% | +3.71% | +2.40% |
+| Changing | +1.43% | +1.58% | +6.83% | +5.61% | +6.44% | +5.95% |
+| Standard | −17.37% | −16.63% | −0.32% | +0.30% | −0.32% | +0.29% |
+| Immediate hit | −17.37% | −16.42% | −0.18% | +0.42% | −0.21% | +0.48% |
+| Miss | +0.34% | +0.94% | +5.03% | +3.54% | +5.87% | +3.94% |
+| Long | +0.01% | +0.23% | +1.14% | +0.67% | +1.28% | +0.73% |
+| Far | −4.35% | −4.76% | +1.78% | +1.74% | +2.15% | +1.80% |
+
+Rust is close to C++ on both mixed-color controls. The split-color
+case improved, with small costs on first hits and misses. Changing step
+lengths still favor C++. With fast math enabled, Rust's mixed-color
+deltas were −0.29% and −0.25%. Treat differences this small as ties.
+
+Five more rounds directly paired the two Rust revisions. The newer
+compiler used 2.00% less fragment time on SteppedColor. MixedColor
+and MixedColorFull were effectively unchanged at −0.09% and −0.20%.
+Standard, immediate hit and miss cost 0.64%, 0.72% and 1.36% more.
+The [new schedule](RESEARCH.md#quad-derivatives-and-ray-marching)
+helps rays that finish on different steps more than coherent rays.
+
+An offscreen probe used Metal timestamps at the start and end of each
+fragment stage. Each command buffer alternated 16 groups of four
+passes in ABBA/BAAB order. After six warm-up blocks it took the median
+of each block's 16 paired geometric time ratios, then the median of
+42 blocks. The largest deviation in 65 C++ versus itself runs was under
+0.36%. Other GPU work was present. Stage measurements and the ordinary
+whole-command benchmarks have different sources of noise.
+
+The five standard `make bench-fxc-controls` runs gave medians of +0.27%
+and +0.26% on the two mixed-color cases. Individual runs ranged from
+−0.56% to +12.24% and from −6.66% to +0.63% respectively. The 21 controls
+together used 11.53% less GPU time than C++ at the median.
+
+Across 3,078 archived inputs only this fragment changed emission.
+All translation decisions and reflection matched. On another 1,024
+generated fields, Rust before and after the change agreed bit for bit
+on 2,737,152 pixels of RGBA and depth across both math modes. The first
+128 fields also agreed with Metal validation on. This differential
+check supplements the [CPU expectations](src/gpu/preview.rs) and
+[split-quad regressions](src/gpu/bytecode/march.rs).
 
 ## Local Unity players
 

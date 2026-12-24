@@ -133,25 +133,42 @@ span less than one texel. The other quads span over 1.68 texels. Moving
 the surface in column 3 forces a later hit next to a retired neighbor.
 
 Rust matched the expected colors and depth with bytecode from both frontends.
-In a separate FXC probe C++ agreed on the uniform surface but differed at
-four pixels on the stepped surface. That case checks a deliberate Rust
-policy for divergent sampling. It does not establish a universal D3D
-answer and does not enter the timing average. Forcing a fixed mip level
-failed on both surfaces.
+On the uniform surface, C++ and both [SPIRV-Cross paths](RESULTS.md#independent-metal-comparison)
+also agreed with the FXC fixture. On the stepped surface all three first
+differed from Rust at pixel 18, choosing the coarse mip. The result held
+with Metal validation on and off. This fixture checks Rust's policy
+for divergent sampling. It does not establish a universal D3D answer
+and stays outside the timing average. Forcing a fixed mip level failed
+on both surfaces.
 
 The [deferred schedule](../crates/hlslcc/src/metal/ir/march/deferred.rs)
-handles exits with at least two independent implicit samples. It marches
-to the first hit without carrying texels. If rays finish on different
-steps, each early read uses that step's coordinates across the quad.
-The compiler saves texels for the hit pixels and preserves step values
-used only for shading. The last read happens before selecting saved
-texels, so earlier colors cannot change its mip level. Shading runs once.
+handles exits with at least two independent implicit samples. It searches
+without carrying texels. A quad can stop when it runs out of active rays.
+The first hit anywhere in the SIMD group moves **all remaining quads**
+to the next phase. Checking only for a local hit at that point would drop
+neighbors that still need to march. Keeping every quad active until the
+last one finishes wastes reads on fields with changing step lengths.
+
+If rays finish on different steps, each early read uses that step's
+coordinates across the quad. The compiler saves texels for hit pixels
+and preserves step values used only for shading. The last read happens
+before selecting saved texels, so earlier colors cannot change its mip
+level. Shading runs once.
 
 The [split-quad tests](src/gpu/bytecode/march.rs) cover shared hit
-predicates, early hits followed by misses, and carried values. If an
-earlier sample or a guarded blend supplies a later coordinate, or a step
-value is needed for both shading and coordinates, the compiler keeps
-per-hit shading. That also keeps the original scopes of the loop tests.
+predicates, neighboring quads that finish on different steps, early hits
+followed by misses, and carried values. If an earlier sample or a
+guarded blend supplies a later coordinate, or a step value is needed
+for both shading and coordinates, the compiler keeps per-hit shading.
+That also keeps the original scopes of the loop tests.
+
+The [SteppedColor fixture](src/gpu/preview.rs) puts a neutral early hit
+beside a colored late hit in one quad. The late hit needs the full blend
+weight. A separate `BlendWeight` case uses a divisor of seven to catch
+one-bit rounding changes. A division moved into the blend keeps its
+[checked quotient](RESULTS.md#reciprocal-for-a-guarded-blend) in safe math
+and uses native Metal division in fast math. See the
+[mixed-color measurements](RESULTS.md#mixed-color-rays).
 
 The cost of saving state is visible on first hits.
 See [Apple's M5 profiling guide](https://developer.apple.com/videos/play/tech-talks/111431/)
