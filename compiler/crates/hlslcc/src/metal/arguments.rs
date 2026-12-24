@@ -66,6 +66,7 @@ impl Emitter {
                 | Resource::Buffer(_)
                 | Resource::WritableBuffer(_)
                 | Resource::ViewSizes
+                | Resource::SamplePositions(_)
                 | Resource::Counter(_) => "buffer",
             };
             let order = match resource {
@@ -133,20 +134,24 @@ impl Emitter {
             bind(resource, slot, &format!("device {ty}*"))?;
             strides.insert(resource.to_string(), buf.stride);
         }
-        for (i, view) in self.counters.iter().enumerate() {
-            let slot = if external {
-                ensure!(
-                    self.stage == Stage::Compute,
-                    "fixed graphics slots cannot bind a UAV counter"
-                );
-                allocate()?
-            } else {
-                self.device_slot(strides.len() + i)?
-            };
+        let mut next = strides.len();
+        let mut auxiliary = || {
+            if external {
+                return allocate();
+            }
+            let slot = self.device_slot(next)?;
+            next += 1;
+            Ok(slot)
+        };
+        for view in &self.counters {
+            ensure!(
+                !external || self.stage == Stage::Compute,
+                "fixed graphics slots cannot bind a UAV counter"
+            );
             let View::Uav(reg) = *view else {
                 bail!("counter on a non-UAV")
             };
-            bind(Resource::Counter(reg), slot, "device atomic_uint*")?;
+            bind(Resource::Counter(reg), auxiliary()?, "device atomic_uint*")?;
         }
         let mut sampler_slot = 0;
         let mut comparison_samplers = Vec::new();
@@ -189,7 +194,16 @@ impl Emitter {
                 atomic_textures.insert(slot, format);
             }
             let resource = match *name {
-                View::Resource(reg) => Resource::Texture(reg),
+                View::Resource(reg) => {
+                    if tex.sample_positions {
+                        bind(
+                            Resource::SamplePositions(reg),
+                            auxiliary()?,
+                            "constant float2*",
+                        )?;
+                    }
+                    Resource::Texture(reg)
+                }
                 View::Uav(reg) => Resource::WritableTexture(reg),
                 View::Shared(_) => bail!("threadgroup texture in Metal arguments"),
             };

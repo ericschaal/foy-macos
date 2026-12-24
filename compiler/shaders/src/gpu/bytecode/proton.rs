@@ -60,6 +60,35 @@ pub(super) fn buffers(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> 
     )
 }
 
+fn sample_positions(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> {
+    let pixel = &shaders["d3d12_shaders.c:12159"];
+    let slot = pixel.bindings["t0_positions"].to_string();
+    assert_eq!(pixel.bindings["t0"], 0);
+    // The destination is single-sampled. Use a nonstandard source pattern.
+    let pattern = [[1u32, 6], [12, 14], [6, 11], [10, 2]];
+    let positions = pattern
+        .as_flattened()
+        .iter()
+        .map(|&n| (n as f32 / 16.0).to_bits())
+        .collect::<Vec<_>>();
+    for i in [0u32, 1, 2, 3, 4, u32::MAX] {
+        let [x, y] = pattern
+            .get(i as usize)
+            .copied()
+            .unwrap_or([8, 8])
+            .map(|n| (n as f32 / 16.0 - 0.5).to_bits());
+        verify(
+            &format!("Proton sample position {i}"),
+            &json!({
+                "vertex":shaders["vs_mismatch_min16float.h:3"].msl, "fragment":pixel.msl,
+                "color":[i,0,0,0], "positionSlot":slot, "fragmentBuffers":{(slot.clone()):positions},
+                "expected":([x,y,0,0].repeat(64))
+            }),
+        )?;
+    }
+    Ok(())
+}
+
 fn gather_offsets(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> {
     let vertex = &shaders["vs_mismatch_min16float.h:3"].msl;
     let data: Vec<_> = (0..35).map(|i| (i * 17 % 37) as f32 / 64.0).collect();
@@ -110,6 +139,7 @@ pub(super) fn graphics(
     probe: &Path,
     root: &Path,
 ) -> Result<()> {
+    sample_positions(shaders)?;
     gather_offsets(shaders)?;
     let pairs = [
         (

@@ -178,6 +178,7 @@ impl TextureOp {
             Self::Gradients { position, .. } => visit(position.values()),
             Self::Dimensions { level, .. } => visit(&[*level]),
             Self::SampleCount { .. } => (),
+            Self::SamplePosition { index, .. } => visit(&[*index]),
             Self::ReuseLayer {
                 sample,
                 layers,

@@ -496,7 +496,7 @@ impl Emitter {
                 Uint,
             );
         }
-        if let (SampleInfo, [resource]) = (opcode, src) {
+        if let (SampleInfo | SamplePos, [resource, args @ ..]) = (opcode, src) {
             plain(resource)?;
             let view = if resource.reg_type == Reg::Rasterizer {
                 ensure!(
@@ -505,21 +505,38 @@ impl Emitter {
                 );
                 None
             } else {
-                let tex = View::Resource(index(resource, Reg::Resource)?);
-                ensure!(
-                    self.textures
-                        .get(&tex)
-                        .is_some_and(|t| t.kind.multisampled()),
-                    "expected multisample resource"
-                );
-                Some(tex)
+                let slot = index(resource, Reg::Resource)?;
+                let texture = self
+                    .textures
+                    .get_mut(&View::Resource(slot))
+                    .context("undeclared texture")?;
+                ensure!(texture.kind.multisampled(), "expected multisample resource");
+                texture.sample_positions |= opcode == SamplePos;
+                Some(slot)
             };
-            let ty = if inst.resinfo_return_type == Some(1) {
-                Uint
+            let ty = if opcode == SampleInfo {
+                ensure!(args.is_empty(), "unexpected sample count operands");
+                let ty = if inst.resinfo_return_type == Some(1) {
+                    Uint
+                } else {
+                    Float
+                };
+                self.body.texture(TextureOp::SampleCount { id, view, ty });
+                ty
             } else {
+                let (sample, pad) = args.split_first().context("missing sample index")?;
+                // FXC can append one zero token after the scalar index.
+                ensure!(
+                    pad.is_empty()
+                        || matches!(pad, [p] if p.reg_type == Reg::Temp
+                    && p.components == Select::ZeroComponent && p.indices.is_empty() && plain(p).is_ok()),
+                    "invalid sample position padding"
+                );
+                let index = self.uint(sample, 0)?;
+                self.body
+                    .texture(TextureOp::SamplePosition { id, view, index });
                 Float
             };
-            self.body.texture(TextureOp::SampleCount { id, view, ty });
             return self.texture_result(result, resource, ty);
         }
         if let (Resinfo, [level, resource]) = (opcode, src) {

@@ -1934,6 +1934,34 @@ fn depth_and_coverage_require_independent_writes_on_each_exit() -> Result<()> {
 }
 
 #[test]
+fn sample_positions_distinguish_texture_patterns_from_the_rasterizer() -> Result<()> {
+    let query = |decl: &[u32], source: &[u32], pad: &[u32]| {
+        let len = (source.len() + 5 + pad.len()) as u32;
+        let args = [&[len << 24 | 0x6e, 0x1000f2, 0], source, &[0x4001, 2], pad].concat();
+        translate(&shader(&[DECL, decl, &args].concat()))
+    };
+    let ms = [0x04004858, 0x107000, 5, 0x5555]; // Texture2DMSArray t5
+    let source = [0x107e46, 5];
+    let result = query(&ms, &source, &[])?;
+    assert_eq!(result.bindings["t5_positions"], 14);
+    assert!(result.msl.contains("2u < t5.get_num_samples()"));
+    assert!(result.msl.contains("t5_positions[2u] - 0.5f"));
+    assert!(query(&ms, &source, &[0x1000]).is_err());
+    assert!(query(&[0x04001858, 0x107000, 5, 0x5555], &source, &[]).is_err());
+    assert!(query(&[], &[0xe046], &[]).is_err()); // no rasterizer in a kernel
+    let pixel = pixel_shader(&[
+        0x03000065, 0x1020f2, 0, 0x0600006e, 0x1020f2, 0, 0xee46, 0x4001, 1,
+    ]);
+    let ps = translate(&pixel)?;
+    assert!(
+        ps.msl
+            .contains("1u < get_num_samples() ? float4(get_sample_position(1u)")
+    );
+    assert_eq!(ps.bindings.typed().count(), 0);
+    Ok(())
+}
+
+#[test]
 fn sample_info_rejects_resource_extensions() -> Result<()> {
     let ms = [0x04002058, 0x107001, 5, 0x5555]; // Texture2DMS t5
     let args = [0x1000f2, 0, 0x107e46, 5];

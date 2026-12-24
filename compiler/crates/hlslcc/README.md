@@ -25,6 +25,12 @@ parameter and its [resource binding](src/bindings.rs) together. Use
 `shader.bindings.typed()` to distinguish a texture from a buffer in the
 same D3D register class. Named lookup and the JSON slot map are unchanged.
 
+For `sample_pos` on a multisampled texture `tN`, bind the reflected
+`tN_positions` buffer to one Metal `float2` per sample in index order. Use the
+normalized positions from the pass that produced the texture, or the device's
+default pattern for its sample count. Metal exposes only the active pass to
+`get_sample_position`. Rasterizer queries use that built-in directly.
+
 The [Unity adapter](../unity/src/translation.rs) owns packed sampler words,
 instance mode, fixed dispatch geometry and Unity reflection. Rust callers
 can now import `UnityLayout`, `translate_graphics` and `translate_compute`

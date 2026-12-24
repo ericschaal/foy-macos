@@ -49,7 +49,14 @@ pub(super) fn resource_read(op: Opcode) -> bool {
     sampling(op)
         || matches!(
             op,
-            Ld | LdMs | LdUavTyped | LdRaw | LdStructured | Resinfo | BufInfo | SampleInfo
+            Ld | LdMs
+                | LdUavTyped
+                | LdRaw
+                | LdStructured
+                | Resinfo
+                | BufInfo
+                | SampleInfo
+                | SamplePos
         )
         || feedback_op(op).is_some()
 }
@@ -206,7 +213,9 @@ pub(super) fn decode(
             let len = ((token >> 24) & 0x7f) as usize;
             ensure!(
                 (1..=32).contains(&len)
-                    && (token >> 31 == 0 || (op != Opcode::SampleInfo && resource_read(op))),
+                    && (token >> 31 == 0
+                        || (!matches!(op, Opcode::SampleInfo | Opcode::SamplePos)
+                            && resource_read(op))),
                 "invalid length or unsupported instruction extension {op:?}"
             );
             len

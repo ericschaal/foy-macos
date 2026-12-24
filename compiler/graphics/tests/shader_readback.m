@@ -223,17 +223,22 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
         pass.depthAttachment.loadAction = MTLLoadActionClear;
         pass.depthAttachment.storeAction = MTLStoreActionStore;
     }
-    if (slices) {
+    NSString *positionSlot = test[@"positionSlot"];
+    NSData *positions = positionSlot ? words(test[@"fragmentBuffers"][positionSlot]) : nil;
+    if (slices || positions) {
         d.pixelFormat = MTLPixelFormatR32Float;
-        d.textureType = slices == 1 ? MTLTextureType2DMultisample : MTLTextureType2DMultisampleArray;
-        d.sampleCount = 4;
+        d.textureType = slices > 1 ? MTLTextureType2DMultisampleArray : MTLTextureType2DMultisample;
+        d.sampleCount = positions ? positions.length / sizeof(MTLSamplePosition) : 4;
+        if (positions && (positions.length != d.sampleCount * sizeof(MTLSamplePosition)
+            || d.sampleCount < 2 || ![device supportsTextureSampleCount:d.sampleCount])) return NO;
         d.storageMode = MTLStorageModePrivate;
-        d.arrayLength = slices;
+        d.arrayLength = MAX(1, slices);
         d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         multisampled = texture(resources, @"msaa", device, d);
         if (!multisampled) return NO;
-        for (NSUInteger i = 0; i < slices; ++i) {
+        for (NSUInteger i = 0; i < d.arrayLength; ++i) {
             MTLRenderPassDescriptor *clear = [MTLRenderPassDescriptor renderPassDescriptor];
+            if (positions) [clear setSamplePositions:positions.bytes count:d.sampleCount];
             clear.colorAttachments[0].texture = multisampled;
             clear.colorAttachments[0].slice = i;
             clear.colorAttachments[0].loadAction = MTLLoadActionClear;
@@ -328,7 +333,7 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
             for (NSString *key in buffers)
                 [encoder setVertexBuffer:buffers[key] offset:0 atIndex:[slots[key] unsignedIntegerValue]];
             if (!writes) {
-                if (slices) [encoder setFragmentTexture:multisampled atIndex:0];
+                if (multisampled) [encoder setFragmentTexture:multisampled atIndex:0];
                 if (depth) [encoder setDepthStencilState:depth];
                 for (NSNumber *i in fragment)
                     [encoder setFragmentBytes:fragment[i].bytes length:fragment[i].length atIndex:i.unsignedIntegerValue];

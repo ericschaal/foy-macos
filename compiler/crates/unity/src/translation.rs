@@ -123,7 +123,7 @@ fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
             Resource::Buffer(i) => (params::BUFFER, i),
             Resource::WritableBuffer(i) | Resource::WritableTexture(i) => (params::UAV, i),
             Resource::Sampler(i) => (params::SAMPLER, i),
-            Resource::Counter(_) | Resource::ViewSizes => {
+            Resource::Counter(_) | Resource::ViewSizes | Resource::SamplePositions(_) => {
                 bail!("unexpected graphics binding {resource}")
             }
         };

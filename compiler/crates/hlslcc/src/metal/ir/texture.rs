@@ -211,8 +211,13 @@ pub(in crate::metal) enum TextureOp {
     },
     SampleCount {
         id: u32,
-        view: Option<View>,
+        view: Option<u32>,
         ty: Type,
+    },
+    SamplePosition {
+        id: u32,
+        view: Option<u32>,
+        index: Lane,
     },
     Dimensions {
         id: u32,
@@ -354,9 +359,26 @@ impl TextureOp {
                 let v = ty.vector(4);
                 write!(out, "const {v} v{id} = {v}(")?;
                 if let Some(tex) = view {
-                    write!(out, "{tex}.")?;
+                    write!(out, "t{tex}.")?;
                 }
                 out.push_str("get_num_samples(), 0, 0, 0);");
+            }
+            Self::SamplePosition { id, view, index } => {
+                let i = operand(std::slice::from_ref(&index), Uint);
+                write!(out, "const float4 v{id} = ")?;
+                if let Some(reg) = view {
+                    let positions = crate::Resource::SamplePositions(reg);
+                    write!(
+                        out,
+                        "!is_null_texture(t{reg}) && {i} < t{reg}.get_num_samples() ? float4({positions}[{i}]"
+                    )?;
+                } else {
+                    write!(
+                        out,
+                        "{i} < get_num_samples() ? float4(get_sample_position({i})"
+                    )?;
+                }
+                out.push_str(" - 0.5f, 0.0f, 0.0f) : float4(0.0f);");
             }
             Self::Dimensions {
                 id,
