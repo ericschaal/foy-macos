@@ -47,8 +47,38 @@ static NSString *compileProgram(id<MTLDevice> device, MTLCompileOptions *options
     return nil;
 }
 
-static inline NSString *compileStage(id<MTLDevice> device, MTLCompileOptions *options,
-                                    NSString *directory, NSString *key, MTLFunctionType stage,
-                                    id<MTLFunction> *result) {
-    return compileProgram(device, options, directory, key, stage, nil, result);
+static inline NSDictionary *shaderTargets(NSString *directory) {
+    NSString *path = [directory stringByAppendingPathComponent:@"sources.json"];
+    NSData *bytes = [NSData dataWithContentsOfFile:path];
+    id manifest = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL] : nil;
+    return [manifest isKindOfClass:NSDictionary.class] ? manifest : nil;
+}
+
+// The standalone checker, pipeline linker and device probes use the same target.
+static NSString *compileTarget(id<MTLDevice> device, MTLCompileOptions *options,
+                               NSString *directory, NSString *key, id stage,
+                               BOOL checkPrepass, id<MTLFunction> *result) {
+    NSString *prepass = nil;
+    if ([stage isKindOfClass:NSDictionary.class]) {
+        if ([stage count] != 1) return @"Unknown shader target";
+        if ([stage[@"vertex_prepass"] isKindOfClass:NSString.class]) {
+            if (checkPrepass) prepass = stage[@"vertex_prepass"];
+            stage = @"vertex";
+        } else if (![stage[@"metal_3_1"] isEqual:@"compute"] && ![stage[@"metal_3_1"] isEqual:@"fragment"]) {
+            return @"Unknown shader target";
+        } else if (@available(macOS 14.0, *)) {
+            options = [options copy];
+            options.languageVersion = MTLLanguageVersion3_1;
+            stage = stage[@"metal_3_1"];
+        } else {
+            return @"Texture atomics require Metal 3.1";
+        }
+    }
+    MTLFunctionType type;
+    if ([stage isEqual:@"vertex"]) type = MTLFunctionTypeVertex;
+    else if ([stage isEqual:@"fragment"]) type = MTLFunctionTypeFragment;
+    else if ([stage isEqual:@"compute"]) type = MTLFunctionTypeKernel;
+    else return @"Unknown shader stage";
+
+    return compileProgram(device, options, directory, key, type, prepass, result);
 }

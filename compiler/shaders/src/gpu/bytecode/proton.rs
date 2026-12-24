@@ -59,3 +59,124 @@ pub(super) fn buffers(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> 
         &test,
     )
 }
+
+pub(super) fn graphics(
+    shaders: &BTreeMap<String, hlslcc::Shader>,
+    probe: &Path,
+    root: &Path,
+) -> Result<()> {
+    let pairs = [
+        (
+            "varying_mixed",
+            "vs_varying_mixed.h:3",
+            "ps_varying_mixed.h:3",
+        ),
+        ("interstage", "vs_interstage.h:3", "ps_interstage.h:3"),
+        (
+            "mismatch_min16float",
+            "vs_mismatch_min16float.h:3",
+            "ps_mismatch_min16float.h:3",
+        ),
+        (
+            "atomic_coverage",
+            "texture_feedback_vs.h:3",
+            "d3d12_shaders.c:11772",
+        ),
+    ];
+    let mut requests = Vec::new();
+    for (name, vertex, fragment) in pairs {
+        let vs = &shaders[vertex];
+        let ps = &shaders[fragment];
+        requests.push(json!([
+            name,
+            Digest::of(vs.msl.as_bytes()),
+            Digest::of(ps.msl.as_bytes()),
+            vs.attributes,
+            ps.targets,
+            vs.point_size
+        ]));
+    }
+    fs::write(
+        root.join("link-requests.json"),
+        serde_json::to_vec(&requests)?,
+    )?;
+    let linked = compare::link(root, &probe.with_file_name("check-links"))?;
+    assert_eq!(linked.len(), pairs.len(), "linked {linked:?}");
+
+    for name in [
+        "derivatives",
+        "rov",
+        "rov_loop",
+        "rov_unrolled",
+        "rov_sample",
+        "atomic_draw",
+        "atomic_early",
+        "atomic_coverage",
+        "msaa",
+        "sample_count",
+        "eval_sample",
+        "eval_centroid",
+        "coverage",
+        "stencil",
+        "ld",
+        "ld_uav",
+        "sample",
+        "sample_bias",
+        "sample_grad",
+        "sample_lod",
+        "gather",
+    ] {
+        let vs = &shaders["texture_feedback_vs.h:3"];
+        let (vs, ps) = match name {
+            "derivatives" => {
+                let ps = &shaders["ps_derivative_hoisting.h:3"];
+                assert_eq!(
+                    (ps.bindings["b0"], ps.bindings["u0"], ps.bindings["sizes"]),
+                    (0, 14, 29)
+                );
+                (&shaders["vs_derivative_hoisting.h:3"], ps)
+            }
+            "rov" => (vs, &shaders["d3d12_rov.c:356"]),
+            "rov_loop" => (vs, &shaders["d3d12_rov.c:436"]),
+            "rov_unrolled" => (vs, &shaders["d3d12_rov.c:527"]),
+            "rov_sample" => (vs, &shaders["d3d12_rov.c:637"]),
+            "atomic_draw" => (vs, &shaders["draw_uav_only.h:3"]),
+            "atomic_early" => (vs, &shaders["ps_early_depth_stencil.h:3"]),
+            "atomic_coverage" => (vs, &shaders["d3d12_shaders.c:11772"]),
+            "msaa" => (vs, &shaders["ps_multisample_color.h:3"]),
+            "sample_count" => (vs, &shaders["d3d12_shaders.c:12012"]),
+            "eval_sample" => (
+                &shaders["d3d12_shaders.c:12553"],
+                &shaders["d3d12_shaders.c:12459"],
+            ),
+            "eval_centroid" => (
+                &shaders["d3d12_shaders.c:12553"],
+                &shaders["d3d12_shaders.c:12645"],
+            ),
+            "coverage" => (vs, &shaders["ps_export_coverage.h:3"]),
+            "stencil" => (vs, &shaders["ps_stencil_export.h:3"]),
+            _ => (vs, &shaders[&format!("texture_feedback_{name}.h:3")]),
+        };
+        if name.starts_with("atomic_") {
+            let format = if name == "atomic_coverage" {
+                "r32Uint"
+            } else {
+                "r32Sint"
+            };
+            assert_eq!(ps.atomic_textures, BTreeMap::from([(0, format)]));
+        }
+        let mut command = Command::new(probe.with_file_name("proton_readback"));
+        command
+            .current_dir(root.join("msl"))
+            .arg(name)
+            .arg(Digest::of(vs.msl.as_bytes()).to_string())
+            .arg(Digest::of(ps.msl.as_bytes()).to_string());
+        let label = format!("Proton {name}");
+        verify_instrumented(&label, &mut command, true)?;
+        // Instrumentation changes how Metal schedules ordered writes under MSAA.
+        if name.starts_with("rov") || !ps.atomic_textures.is_empty() {
+            verify_instrumented(&label, &mut command, false)?;
+        }
+    }
+    Ok(())
+}

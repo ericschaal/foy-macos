@@ -239,6 +239,7 @@ pub struct Interface {
     scalars: u8,
     declared_scalars: u8,
     coverage_input: bool,
+    early_tests: bool,
     front_face: Option<(u32, u8)>,
     builtins: BTreeMap<u32, (u8, Symbol)>,
     interpolation: BTreeMap<u32, &'static str>,
@@ -568,6 +569,15 @@ impl Interface {
         self.scalars != 0 || !self.outputs.is_empty()
     }
 
+    pub fn force_early_tests(&mut self) -> Result<()> {
+        ensure!(
+            self.scalars & (DEPTH_MODES | STENCIL) == 0,
+            "early fragment tests cannot export depth or stencil"
+        );
+        self.early_tests = true;
+        Ok(())
+    }
+
     pub fn merge_writes(&mut self, other: &BTreeMap<u32, u8>, uniform_vertex: bool) {
         // Draw-wide modes can leave unused user varyings at their zero initializer.
         // Position, clip, layer and fragment outputs must be defined on every path.
@@ -703,6 +713,13 @@ impl Interface {
                 crate::VERTEX_PREPASS
             )?;
         }
+        let qualifier = if vertex {
+            "vertex"
+        } else if self.early_tests {
+            "[[early_fragment_tests]] fragment"
+        } else {
+            "fragment"
+        };
         if !self.has_outputs() {
             ensure!(
                 !vertex && self.signature[1].is_empty(),
@@ -710,7 +727,7 @@ impl Interface {
             );
             writeln!(
                 code,
-                "fragment void xlatMtlMain(\n    {args}) {{\n{prologue}{body}}}"
+                "{qualifier} void xlatMtlMain(\n    {args}) {{\n{prologue}{body}}}"
             )?;
             return Ok(());
         }
@@ -760,7 +777,6 @@ impl Interface {
         if self.scalars & STENCIL != 0 {
             writeln!(code, "    uint stencil [[stencil]];")?;
         }
-        let qualifier = if vertex { "vertex" } else { "fragment" };
         writeln!(
             code,
             "}};\n\n{qualifier} Output xlatMtlMain(\n    {args}) {{\n    Output out = {{}};\n{prologue}{body}    return out;\n}}"

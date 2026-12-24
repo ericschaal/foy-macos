@@ -160,6 +160,63 @@ static void checkSparse(id<MTLTexture> color, id<MTLTexture> flags, MTLSize tile
     }
 }
 
+static id<MTLTexture> atomicTexture(id<MTLDevice> device, MTLPixelFormat format, unsigned side) {
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                                                         width:side height:side mipmapped:NO];
+    if (@available(macOS 14.0, *))
+        d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageShaderAtomic;
+    else check(NO, @"texture atomics require Metal 3.1");
+    d.storageMode = MTLStorageModeShared;
+    id<MTLTexture> texture = [device newTextureWithDescriptor:d];
+    check(texture != nil, @"atomic texture");
+    uint32_t data[16*16] = {0};
+    check(side <= 16, @"invalid atomic texture size");
+    [texture replaceRegion:MTLRegionMake2D(0,0,side,side) mipmapLevel:0 withBytes:data bytesPerRow:4*side];
+    return texture;
+}
+
+// The second draw fails the strict depth test. Its side effects are visible
+// only when the shader has not requested early tests.
+static void checkAtomicDepth(id<MTLCommandQueue> queue, MTLRenderPipelineDescriptor *pipeline, BOOL early) {
+    NSError *error = nil;
+    pipeline.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+    id<MTLRenderPipelineState> state = [queue.device newRenderPipelineStateWithDescriptor:pipeline error:&error];
+    check(state != nil, error);
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                                                         width:8 height:8 mipmapped:NO];
+    d.storageMode = MTLStorageModePrivate;
+    d.usage = MTLTextureUsageRenderTarget;
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.depthAttachment.texture = [queue.device newTextureWithDescriptor:d];
+    pass.depthAttachment.loadAction = MTLLoadActionClear;
+    pass.depthAttachment.clearDepth = 1;
+    MTLDepthStencilDescriptor *depth = [MTLDepthStencilDescriptor new];
+    depth.depthWriteEnabled = YES;
+    depth.depthCompareFunction = MTLCompareFunctionLess;
+    id<MTLTexture> counter = atomicTexture(queue.device, MTLPixelFormatR32Sint, 1);
+    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+    id<MTLRenderCommandEncoder> encoder = [cmd renderCommandEncoderWithDescriptor:pass];
+    [encoder setRenderPipelineState:state];
+    [encoder setDepthStencilState:[queue.device newDepthStencilStateWithDescriptor:depth]];
+    [encoder setFragmentTexture:counter atIndex:0];
+    for (unsigned i = 0; i < 2; ++i)
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [encoder endEncoding];
+    finish(cmd);
+    int32_t count;
+    [counter getBytes:&count bytesPerRow:4 fromRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0];
+    check(count == (early ? 64 : 128), [NSString stringWithFormat:@"atomic fragment count %d", count]);
+}
+
+// The viewport starts half a pixel into column zero in the coverage probes.
+static unsigned rightHalfMask(id<MTLDevice> device) {
+    MTLSamplePosition positions[4];
+    [device getDefaultSamplePositions:positions count:4];
+    unsigned mask = 0;
+    for (unsigned s = 0; s < 4; ++s) if (positions[s].x >= 0.5) mask |= 1u << s;
+    return mask;
+}
+
 // Read every sample separately. Resolving would hide a permutation of the sample IDs.
 static void checkSamples(id<MTLCommandQueue> queue, id<MTLTexture> color, MTLCompileOptions *options,
                          NSString *mode) {
@@ -184,11 +241,14 @@ static void checkSamples(id<MTLCommandQueue> queue, id<MTLTexture> color, MTLCom
     [e endEncoding];
     finish(cmd);
     const uint32_t *pixels = data.contents;
+    unsigned partial = rightHalfMask(queue.device);
     for (unsigned i = 0; i < 16*16*4; ++i) for (unsigned c = 0; c < 4; ++c) {
         float expected = c == 3 || c == i%4;
         if ([mode isEqual:@"coverage"]) {
             unsigned mask = (i / 4) % 16;
             expected = (mask & (1u << (i%4))) ? (c != 3) : (9 - c);
+        } else if ([mode isEqual:@"atomic_coverage"]) {
+            expected = ((i / 4) % 16 || (partial & (1u << (i%4)))) ? (c == 1 || c == 3) : (9 - c);
         } else if ([mode isEqual:@"sample_count"]) {
             expected = 4;
         } else if ([mode hasPrefix:@"eval_"]) {
@@ -237,13 +297,12 @@ static void checkRasterOrder(id<MTLCommandQueue> queue, MTLRenderPipelineDescrip
     }
     [encoder endEncoding];
     finish(cmd);
-    MTLSamplePosition positions[4];
-    [queue.device getDefaultSamplePositions:positions count:samples];
+    unsigned partial = samples == 1 ? 1 : rightHalfMask(queue.device);
     for (unsigned s = 0; s < samples; ++s) {
         [tex getBytes:data bytesPerRow:32 bytesPerImage:sizeof(data) fromRegion:region mipmapLevel:0 slice:s];
         for (unsigned i = 0; i < 64; ++i) {
             float value = 64*s + i;
-            if (i%8 || positions[s].x >= 0.5)
+            if (i%8 || (partial & (1u << s)))
                 for (unsigned n = 1; n <= 8; ++n) value = value*2 + n;
             if (data[i] != value)
                 check(NO, [NSString stringWithFormat:@"ordered write %u:%u expected %g got %g", s,i,value,data[i]]);
@@ -260,10 +319,11 @@ int main(int argc, const char **argv) {
         MTLCompileOptions *options = [MTLCompileOptions new];
         options.languageVersion = MTLLanguageVersion2_3;
         options.fastMathEnabled = NO;
+        NSDictionary *targets = shaderTargets(@".");
         id<MTLFunction> vs = nil, ps = nil;
-        NSString *issue = compileStage(device, options, @".", @(argv[2]), MTLFunctionTypeVertex, &vs);
+        NSString *issue = compileTarget(device, options, @".", @(argv[2]), targets[@(argv[2])], NO, &vs);
         check(issue == nil, issue);
-        issue = compileStage(device, options, @".", @(argv[3]), MTLFunctionTypeFragment, &ps);
+        issue = compileTarget(device, options, @".", @(argv[3]), targets[@(argv[3])], NO, &ps);
         check(issue == nil, issue);
 
         MTLRenderPipelineDescriptor *pipeline = [MTLRenderPipelineDescriptor new];
@@ -272,6 +332,10 @@ int main(int argc, const char **argv) {
         NSString *mode = @(argv[1]);
         if ([mode hasPrefix:@"rov"]) {
             checkRasterOrder(queue, pipeline, [mode isEqual:@"rov"] ? 1 : 4);
+            return 0;
+        }
+        if ([mode isEqual:@"atomic_draw"] || [mode isEqual:@"atomic_early"]) {
+            checkAtomicDepth(queue, pipeline, [mode isEqual:@"atomic_early"]);
             return 0;
         }
         if ([mode isEqual:@"derivatives"]) {
@@ -283,7 +347,8 @@ int main(int argc, const char **argv) {
             return 0;
         }
         BOOL coverage = [mode isEqual:@"coverage"];
-        BOOL msaa = coverage || [mode isEqual:@"msaa"] || [mode isEqual:@"sample_count"]
+        BOOL atomicCoverage = [mode isEqual:@"atomic_coverage"];
+        BOOL msaa = coverage || atomicCoverage || [mode isEqual:@"msaa"] || [mode isEqual:@"sample_count"]
                    || [mode hasPrefix:@"eval_"];
         MTLSize tile = [device sparseTileSizeWithTextureType:MTLTextureType2D
                          pixelFormat:MTLPixelFormatRGBA8Unorm sampleCount:1];
@@ -320,7 +385,12 @@ int main(int argc, const char **argv) {
         id<MTLCommandBuffer> cmd = [queue commandBuffer];
         id<MTLRenderCommandEncoder> encoder = [cmd renderCommandEncoderWithDescriptor:pass];
         [encoder setRenderPipelineState:state];
-        if (input) {
+        id<MTLTexture> masks = nil;
+        if (atomicCoverage) {
+            masks = atomicTexture(device, MTLPixelFormatR32Uint, 16);
+            [encoder setFragmentTexture:masks atIndex:0];
+            [encoder setViewport:(MTLViewport){0.5,0,16,16,0,1}];
+        } else if (input) {
             const float args[4] = {0};
             [encoder setFragmentBytes:args length:sizeof(args) atIndex:0];
             [encoder setFragmentTexture:input atIndex:0];
@@ -339,6 +409,13 @@ int main(int argc, const char **argv) {
         finish(cmd);
         if (msaa) checkSamples(queue, color, options, mode);
         else checkSparse(color, flags, tile, [mode isEqual:@"gather"]);
+        if (masks) {
+            uint32_t bits[16*16];
+            [masks getBytes:bits bytesPerRow:64 fromRegion:MTLRegionMake2D(0,0,16,16) mipmapLevel:0];
+            unsigned partial = rightHalfMask(device);
+            for (unsigned i = 0; i < 16*16; ++i)
+                check(bits[i] == (i%16 ? 15 : partial), @"atomic coverage");
+        }
     }
     return 0;
 }

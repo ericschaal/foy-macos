@@ -229,10 +229,6 @@ impl Emitter {
             _ => bail!("invalid atomic operands"),
         };
         if let Some(texture) = self.textures.get_mut(&name) {
-            ensure!(
-                self.stage == Stage::Compute,
-                "texture atomics require a compute shader"
-            );
             let texture = texture.use_as(Access::ReadWrite)?;
             ensure!(
                 match op {

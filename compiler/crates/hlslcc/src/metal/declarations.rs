@@ -338,16 +338,20 @@ impl Emitter {
                     "invalid texture {key}"
                 );
             }
-            Kind::DclGlobalFlags { flags }
-                if flags.iter().all(|&s| {
-                    matches!(
-                        s,
+            Kind::DclGlobalFlags { flags } => {
+                for &flag in flags {
+                    match flag {
                         "refactoringAllowed"
-                            | "enableMinPrecision"
-                            | "enableRawAndStructuredBuffers"
-                            | "enable11_1ShaderExtensions"
-                    )
-                }) => {}
+                        | "enableMinPrecision"
+                        | "enableRawAndStructuredBuffers"
+                        | "enable11_1ShaderExtensions" => (),
+                        "forceEarlyDepthStencil" if self.stage == Stage::Fragment => {
+                            self.interface.force_early_tests()?;
+                        }
+                        _ => bail!("unsupported shader flag {flag}"),
+                    }
+                }
+            }
             _ => bail!("unsupported declaration {:?}", inst.opcode),
         }
         Ok(())

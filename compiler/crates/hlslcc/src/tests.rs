@@ -1888,6 +1888,15 @@ fn depth_and_coverage_require_independent_writes_on_each_exit() -> Result<()> {
     let depth = &[0x04000036, 0xc001, 0x4001, 0][..];
     let msl = translate(&pixel(&[declare, coverage, depth].concat()))?.msl;
     assert!(msl.contains("out.coverage = 5u") && msl.contains("out.depth = "));
+    let early = &[0x0100206a][..];
+    assert!(translate(&pixel(&[early, declare, coverage, depth].concat())).is_err());
+    assert!(translate(&shader(&[early, DECL].concat())).is_err());
+    let empty = graphics_shader(0x50, &[], &[], early);
+    assert!(
+        translate(&empty)?
+            .msl
+            .contains("[[early_fragment_tests]] fragment void")
+    );
     for (first, last) in [(coverage, depth), (depth, coverage)] {
         let branch = &[0x0304001f, 0x4001, 1][..];
         let incomplete = [declare, first, branch, last, &[0x01000015]].concat();

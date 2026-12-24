@@ -111,6 +111,10 @@ fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
         shader.vertex_prepass.is_none(),
         "Unity requires a single graphics draw"
     );
+    ensure!(
+        shader.atomic_textures.is_empty(),
+        "Unity cannot bind atomic textures in a graphics draw"
+    );
     let mut bindings = Vec::new();
     for (resource, slot) in shader.bindings.typed() {
         let (kind, reg) = match resource {

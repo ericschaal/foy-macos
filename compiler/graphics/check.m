@@ -35,33 +35,11 @@ static NSString *linkPrepass(id<MTLDevice> device, id<MTLFunction> fn) {
 
 static NSString *validate(id<MTLDevice> device, MTLCompileOptions *options,
                           NSString *key, id stage) {
-    NSString *prepass = nil;
-    if ([stage isKindOfClass:NSDictionary.class]) {
-        if ([stage count] != 1) return @"Unknown shader target";
-        if ([stage[@"vertex_prepass"] isKindOfClass:NSString.class]) {
-            prepass = stage[@"vertex_prepass"];
-            stage = @"vertex";
-        } else if (![stage[@"metal_3_1"] isEqual:@"compute"]) {
-            return @"Unknown shader target";
-        } else if (@available(macOS 14.0, *)) {
-            options = [options copy];
-            options.languageVersion = MTLLanguageVersion3_1;
-            stage = stage[@"metal_3_1"];
-        } else {
-            return @"Texture atomics require Metal 3.1";
-        }
-    }
-    MTLFunctionType type;
-    if ([stage isEqual:@"vertex"]) type = MTLFunctionTypeVertex;
-    else if ([stage isEqual:@"fragment"]) type = MTLFunctionTypeFragment;
-    else if ([stage isEqual:@"compute"]) type = MTLFunctionTypeKernel;
-    else return @"Unknown shader stage";
-
     id<MTLFunction> fn = nil;
-    NSString *issue = compileProgram(device, options, @".", key, type, prepass, &fn);
+    NSString *issue = compileTarget(device, options, @".", key, stage, YES, &fn);
     if (issue) return issue;
-    if (prepass) return linkPrepass(device, fn);
-    if (type == MTLFunctionTypeKernel) {
+    if ([stage isKindOfClass:NSDictionary.class] && stage[@"vertex_prepass"]) return linkPrepass(device, fn);
+    if (fn.functionType == MTLFunctionTypeKernel) {
         NSError *error = nil;
         id<MTLComputePipelineState> pipeline = [device newComputePipelineStateWithFunction:fn
                                                                                   error:&error];
@@ -75,9 +53,8 @@ static NSString *validate(id<MTLDevice> device, MTLCompileOptions *options,
 int main(void) {
     @autoreleasepool {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-        NSData *bytes = [NSData dataWithContentsOfFile:@"sources.json"];
-        NSDictionary *manifest = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL] : nil;
-        if (!device || ![manifest isKindOfClass:NSDictionary.class] || !manifest.count) return 2;
+        NSDictionary *manifest = shaderTargets(@".");
+        if (!device || !manifest.count) return 2;
         NSArray *keys = manifest.allKeys;
         NSUInteger workers = MIN(8, keys.count);
         __block NSUInteger completed = 0, failures = 0;
