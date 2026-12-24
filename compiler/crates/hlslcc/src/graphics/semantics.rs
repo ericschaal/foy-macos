@@ -78,7 +78,7 @@ impl Interface {
         let has_id = self
             .builtins
             .values()
-            .any(|&(_, name)| name == Symbol::InstanceId);
+            .any(|&name| name == Symbol::InstanceId);
         if vertex
             && has_id
             && let Some(symbol) = layout.relative_instance_if
@@ -171,7 +171,7 @@ impl Interface {
                 writeln!(prologue, "    in.v{slot} = src.v{slot};")?;
                 continue;
             }
-            let mut used = self.inputs[&slot] & !self.builtins.get(&slot).map_or(0, |&(m, _)| m);
+            let mut used = self.varying_mask(slot);
             for f in self.fields(0).filter(|f| f.slot == slot) {
                 if f.mask & used == 0 {
                     continue;

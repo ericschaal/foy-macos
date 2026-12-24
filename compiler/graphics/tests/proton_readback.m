@@ -160,6 +160,49 @@ static void checkSparse(id<MTLTexture> color, id<MTLTexture> flags, MTLSize tile
     }
 }
 
+// The flat float pair shares a DXBC register with the primitive ID.
+static void checkPrimitiveID(id<MTLCommandQueue> queue, MTLRenderPipelineDescriptor *pipeline) {
+    MTLVertexDescriptor *layout = [MTLVertexDescriptor vertexDescriptor];
+    layout.attributes[0].format = MTLVertexFormatFloat4;
+    layout.attributes[0].bufferIndex = 30;
+    layout.layouts[30].stride = 16;
+    pipeline.vertexDescriptor = layout;
+    const MTLPixelFormat formats[] = {MTLPixelFormatRGBA32Float, MTLPixelFormatRG32Float, MTLPixelFormatRGBA32Uint};
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    for (unsigned i = 0; i < 3; ++i) {
+        pipeline.colorAttachments[i].pixelFormat = formats[i];
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:formats[i]
+                                                                             width:2 height:1 mipmapped:NO];
+        d.usage = MTLTextureUsageRenderTarget;
+        d.storageMode = MTLStorageModeShared;
+        pass.colorAttachments[i].texture = [queue.device newTextureWithDescriptor:d];
+        pass.colorAttachments[i].storeAction = MTLStoreActionStore;
+    }
+    NSError *error = nil;
+    id<MTLRenderPipelineState> state = [queue.device newRenderPipelineStateWithDescriptor:pipeline error:&error];
+    check(state != nil, error);
+    const float vertices[][4] = {
+        {-1,-1,0,1},{0,-1,0,1},{-1,3,0,1}, {0,-1,0,1},{1,-1,0,1},{0,3,0,1}
+    };
+    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+    id<MTLRenderCommandEncoder> encoder = [cmd renderCommandEncoderWithDescriptor:pass];
+    [encoder setRenderPipelineState:state];
+    [encoder setVertexBytes:vertices length:sizeof(vertices) atIndex:30];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+    [encoder endEncoding];
+    finish(cmd);
+    const float a[] = {1,2,3,0, 1,2,3,0}, b[] = {4,5, 4,5};
+    const uint32_t c[] = {6,7,8,9, 7,8,9,10};
+    const void *expected[] = {a,b,c};
+    for (unsigned i = 0; i < 3; ++i) {
+        uint32_t result[8];
+        size_t bytes = i == 1 ? sizeof(b) : sizeof(a);
+        [pass.colorAttachments[i].texture getBytes:result bytesPerRow:bytes
+                                          fromRegion:MTLRegionMake2D(0,0,2,1) mipmapLevel:0];
+        check(!memcmp(result, expected[i], bytes), @"packed primitive ID");
+    }
+}
+
 static id<MTLTexture> atomicTexture(id<MTLDevice> device, MTLPixelFormat format, unsigned side) {
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                                                                          width:side height:side mipmapped:NO];
@@ -330,6 +373,10 @@ int main(int argc, const char **argv) {
         pipeline.vertexFunction = vs;
         pipeline.fragmentFunction = ps;
         NSString *mode = @(argv[1]);
+        if ([mode isEqual:@"primitive_id"]) {
+            checkPrimitiveID(queue, pipeline);
+            return 0;
+        }
         if ([mode hasPrefix:@"rov"]) {
             checkRasterOrder(queue, pipeline, [mode isEqual:@"rov"] ? 1 : 4);
             return 0;

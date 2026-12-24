@@ -1220,7 +1220,7 @@ fn proton() -> Result<()> {
         }
     }
     files.sort();
-    let shaders = check(temp.path(), files, [(32, 34), (560, 581)])?;
+    let shaders = check(temp.path(), files, [(32, 34), (561, 581)])?;
     proton::buffers(&shaders)?;
     // Test all sixteen masks and every byte alignment, including a zero source byte.
     let mut samples = Vec::new();

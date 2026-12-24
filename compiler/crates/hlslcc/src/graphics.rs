@@ -160,24 +160,33 @@ pub fn signatures(
                     "invalid render target array index"
                 );
             }
-            if i == 0 && stage == Stage::Fragment && f.system_value == 9 {
+            ensure!(f.register < 32, "invalid {tag} register");
+            let scalar = match (i, stage, f.system_value) {
+                (0, Stage::Fragment, 7) => Some(Symbol::PrimitiveId),
+                (0, Stage::Fragment, 9) => Some(Symbol::FrontFacing),
+                (0, Stage::Fragment, 10) => Some(Symbol::SampleId),
+                _ => None,
+            };
+            if let Some(name) = scalar {
                 ensure!(
                     f.component_type == 1
                         && f.mask.is_power_of_two()
-                        && interface.front_face.replace((f.register, f.mask)).is_none(),
-                    "invalid front face signature"
+                        && !interface.builtins.values().any(|&v| v == name)
+                        && interface
+                            .builtins
+                            .insert((f.register, f.mask), name)
+                            .is_none(),
+                    "invalid {name} signature"
                 );
+                continue;
             }
             let ty = match (f.component_type, f.system_value) {
                 (3, _) => Type::Float,
                 (1, 0 | 4) => Type::Uint,
-                (1, 9) if i == 0 && stage == Stage::Fragment => Type::Uint,
                 (1, 6 | 8) if i == 0 && f.mask == 1 => Type::Uint,
-                (1, 7 | 10) if i == 0 && stage == Stage::Fragment && f.mask == 1 => Type::Uint,
                 (2, 0) => Type::Int,
                 _ => bail!("unsupported {tag} signature"),
             };
-            ensure!(f.register < 32, "invalid {tag} register");
             if interface.layout.graphics().is_some() {
                 interface.semantics.field(i, &f, ty)?;
             }
@@ -220,6 +229,14 @@ pub fn signatures(
             }
         }
     }
+    // Built-ins occupy DXBC lanes, but never determine the Metal varying's type.
+    for &(slot, mask) in interface.builtins.keys() {
+        let (used, _) = interface.signature[0]
+            .entry(slot)
+            .or_insert((0, Type::Uint));
+        ensure!(*used & mask == 0, "overlapping input fields");
+        *used |= mask;
+    }
     Ok(interface)
 }
 
@@ -240,8 +257,7 @@ pub struct Interface {
     declared_scalars: u8,
     coverage_input: bool,
     early_tests: bool,
-    front_face: Option<(u32, u8)>,
-    builtins: BTreeMap<u32, (u8, Symbol)>,
+    builtins: BTreeMap<(u32, u8), Symbol>,
     interpolation: BTreeMap<u32, &'static str>,
     pulled: u32,
 }
@@ -262,12 +278,18 @@ fn declare(fields: &mut BTreeMap<u32, u8>, op: &Operand, reg: RegisterType) -> R
 }
 
 impl Interface {
-    // A flat varying can share a DXBC input register with a system value.
+    fn varying_mask(&self, slot: u32) -> u8 {
+        self.builtins
+            .keys()
+            .filter(|(s, _)| *s == slot)
+            .fold(self.inputs[&slot], |used, (_, mask)| used & !mask)
+    }
+
     fn stage_inputs(&self) -> impl Iterator<Item = u32> + '_ {
-        self.inputs.iter().filter_map(|(&slot, &mask)| {
-            let system = self.builtins.get(&slot).map_or(0, |&(m, _)| m);
-            (mask & !system != 0).then_some(slot)
-        })
+        self.inputs
+            .keys()
+            .copied()
+            .filter(|&slot| self.varying_mask(slot) != 0)
     }
 
     pub fn pull(&mut self, input: &Operand) -> Result<()> {
@@ -324,28 +346,30 @@ impl Interface {
         let ComponentSelect::Mask(mask) = op.components else {
             bail!("missing input mask");
         };
-        if self
-            .front_face
-            .is_some_and(|(s, m)| s == slot && m & mask != 0)
-        {
-            ensure!(
-                builtin == Some(Symbol::FrontFacing),
-                "front face declared as a varying"
-            );
-        }
         if let Some(name) = builtin {
-            let matches = if name == Symbol::FrontFacing {
-                self.front_face == Some((slot, mask))
+            if matches!(
+                name,
+                Symbol::PrimitiveId | Symbol::FrontFacing | Symbol::SampleId
+            ) {
+                ensure!(
+                    self.builtins.get(&(slot, mask)) == Some(&name),
+                    "invalid {name} input"
+                );
             } else {
-                mask == 1 && self.signature[0][&slot].0 == 1
-            };
-            ensure!(
-                matches && !self.builtins.values().any(|&(_, v)| v == name),
-                "invalid {name} input"
-            );
-            self.builtins.insert(slot, (mask, name));
+                ensure!(
+                    mask == 1
+                        && self.signature[0][&slot].0 == 1
+                        && !self.builtins.values().any(|&v| v == name)
+                        && self.builtins.insert((slot, mask), name).is_none(),
+                    "invalid {name} input"
+                );
+            }
             return Ok(());
         }
+        ensure!(
+            self.varying_mask(slot) & mask == mask,
+            "system input declared as a varying"
+        );
         match (stage, sv, interpolation) {
             (Stage::Vertex, None, None) if slot < 31 => {
                 if self.layout.graphics().is_some() && !self.semantics.attributes.contains(&slot) {
@@ -455,9 +479,7 @@ impl Interface {
                 .is_some_and(|mask| mask & (1 << c) != 0),
             "undeclared input"
         );
-        if let Some(&(mask, name)) = self.builtins.get(&slot)
-            && mask & (1 << c) != 0
-        {
+        if let Some(&name) = self.builtins.get(&(slot, 1 << c)) {
             return Ok(Lane::Value {
                 base: Base::Builtin(name),
                 ty: Type::Uint,
@@ -652,7 +674,10 @@ impl Interface {
         if self.coverage_input {
             params.push("uint sys_sample_mask [[sample_mask]]".into());
         }
-        for (_, name) in self.builtins.values() {
+        for (&(slot, mask), name) in &self.builtins {
+            if !self.inputs.get(&slot).is_some_and(|used| used & mask != 0) {
+                continue;
+            }
             let ty = if *name == Symbol::FrontFacing {
                 "bool"
             } else {

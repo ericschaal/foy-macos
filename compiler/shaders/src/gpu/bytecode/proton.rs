@@ -148,6 +148,7 @@ pub(super) fn graphics(
             "ps_varying_mixed.h:3",
         ),
         ("interstage", "vs_interstage.h:3", "ps_interstage.h:3"),
+        ("primitive_id", "vs_mismatch.h:3", "ps_mismatch_sv_6.h:3"),
         (
             "mismatch_min16float",
             "vs_mismatch_min16float.h:3",
@@ -189,6 +190,7 @@ pub(super) fn graphics(
         "atomic_early",
         "atomic_coverage",
         "msaa",
+        "primitive_id",
         "sample_count",
         "eval_sample",
         "eval_centroid",
@@ -220,6 +222,10 @@ pub(super) fn graphics(
             "atomic_draw" => (vs, &shaders["draw_uav_only.h:3"]),
             "atomic_early" => (vs, &shaders["ps_early_depth_stencil.h:3"]),
             "atomic_coverage" => (vs, &shaders["d3d12_shaders.c:11772"]),
+            "primitive_id" => (
+                &shaders["vs_mismatch.h:3"],
+                &shaders["ps_mismatch_sv_6.h:3"],
+            ),
             "msaa" => (vs, &shaders["ps_multisample_color.h:3"]),
             "sample_count" => (vs, &shaders["d3d12_shaders.c:12012"]),
             "eval_sample" => (

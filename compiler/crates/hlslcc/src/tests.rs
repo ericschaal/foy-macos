@@ -303,6 +303,47 @@ fn packed_front_face_keeps_the_flat_varying_in_its_own_lane() -> Result<()> {
 }
 
 #[test]
+fn packed_system_lanes_preserve_the_varying_type_in_either_signature_order() -> Result<()> {
+    let system = |name, system_value, mask| SignatureElement {
+        system_value,
+        component_type: 1,
+        mask,
+        ..field(name)
+    };
+    let mut inputs = [
+        system("SV_PrimitiveID", 7, 4),
+        system("SV_IsFrontFace", 9, 8),
+        SignatureElement {
+            mask: 3,
+            ..field("ARG")
+        },
+    ];
+    let pixel = |inputs: &[SignatureElement], id| {
+        #[rustfmt::skip]
+        let code = [
+            0x03000862, 0x101032, 0,
+            0x04000863, 0x101042, 0, id,
+            0x04000863, 0x101082, 0, 9,
+            0x03000065, 0x1020f2, 0,
+            0x05000036, 0x1020f2, 0, 0x101e46, 0,
+        ];
+        graphics_shader(0x50, inputs, &[field("SV_Target")], &code)
+    };
+    let bytes = pixel(&inputs, 7);
+    let msl = translate(&bytes)?.msl;
+    assert!(msl.contains("float4 v0 [[user(locn0), flat]]"));
+    assert!(msl.contains("sys_primitive_id") && msl.contains("sys_front_facing"));
+    let named = named_graphics(&bytes, GraphicsLayout::default())?.context("missing fragment")?;
+    assert!(named.msl.contains("float2 v0_3 [[ user(ARG0)"));
+    inputs.reverse();
+    assert_eq!(translate(&pixel(&inputs, 7))?.msl, msl);
+    assert!(translate(&pixel(&inputs, 10)).is_err());
+    inputs[0].mask = 7;
+    assert!(translate(&pixel(&inputs, 7)).is_err());
+    Ok(())
+}
+
+#[test]
 fn saturated_rounding_clamps_after_the_operation() -> Result<()> {
     for (op, method) in [
         (0x40, "rint"),
