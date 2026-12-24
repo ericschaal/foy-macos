@@ -68,7 +68,15 @@ impl Emitter {
                 | Resource::ViewSizes
                 | Resource::Counter(_) => "buffer",
             };
-            params.push(format!("{ty} {resource} [[{space}({slot})]]"));
+            let order = match resource {
+                Resource::WritableBuffer(i) | Resource::WritableTexture(i)
+                    if self.raster_ordered.contains(&View::Uav(i)) =>
+                {
+                    ", raster_order_group(0)"
+                }
+                _ => "",
+            };
+            params.push(format!("{ty} {resource} [[{space}({slot}){order}]]"));
             bindings.insert(resource, slot)
         };
         // Keep non-conflicting constants in place and reserve slot 30 for vertex data.

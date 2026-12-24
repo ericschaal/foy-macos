@@ -1,10 +1,12 @@
 //! Normalize control flow before deriving instruction IDs and liveness.
 //! A derivative scheduling retry must use the exact same instructions and joins.
 use super::*;
+mod unroll;
 
 pub(super) struct Plan {
     pub stage: Stage,
     pub body: Vec<Instruction>,
+    pub raster_ordered: BTreeSet<View>,
     pub mutable_tables: BTreeSet<u32>,
     pub live: crate::liveness::Liveness,
     pub sampling_tail: Option<usize>,
@@ -14,6 +16,8 @@ impl Plan {
     pub(super) fn new(stage: Stage, program: Program) -> Result<Self> {
         let mut body = program.instructions;
         lower_switches(&mut body)?;
+        let raster_ordered = declarations::ordered_views(stage, &body)?;
+        unroll::run(&mut body, &raster_ordered)?;
         if let Some(promoted) = tables::scalarize(&body) {
             body = promoted;
         }
@@ -38,6 +42,7 @@ impl Plan {
         Ok(Self {
             stage,
             body,
+            raster_ordered,
             mutable_tables,
             live,
             sampling_tail,

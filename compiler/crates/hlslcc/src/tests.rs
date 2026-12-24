@@ -1505,7 +1505,8 @@ fn large_buffer_sets_share_free_slots_with_counters_and_respect_fixed_bindings()
     }
     assert!(translate(&make(27, 63)).is_err()); // counter exceeds the Metal limit
     assert!(fixed_kernel(&make(0, 30)).is_err());
-    assert_eq!(fixed_kernel(&make(0, 29))?.unwrap().bindings["u29"], 29);
+    let fixed = fixed_kernel(&make(0, 29))?.context("missing pinned UAV")?;
+    assert_eq!(fixed.bindings["u29"], 29);
     Ok(())
 }
 
@@ -1582,6 +1583,50 @@ fn structured_reads_share_a_checked_record_only_in_scope() -> Result<()> {
     .concat();
     assert_eq!(emit(&sibling)?.msl.matches("t0[tid.x]").count(), 3);
     assert!(emit(&[load(0, 0), load(0, 12)].concat()).is_err());
+    Ok(())
+}
+
+#[test]
+fn only_raster_ordered_fragment_views_share_an_order_group() -> Result<()> {
+    #[rustfmt::skip]
+    let ps = |flags: u32| graphics_shader(0x50, &[], &[], &[
+        0x0400189c | (flags << 16), 0x11e001, 1, 0x5555,
+        0x0400189c, 0x11e001, 2, 0x5555,
+        0x0302009d, 0x11e000, 3,
+        0x0402009e, 0x11e000, 4, 16,
+    ]);
+    let code = translate(&ps(2))?.msl;
+    for (name, space) in [
+        ("u1", "texture(0)"),
+        ("u3", "buffer(14)"),
+        ("u4", "buffer(15)"),
+    ] {
+        assert!(code.contains(&format!("{name} [[{space}, raster_order_group(0)]]")));
+    }
+    assert!(code.contains("u2 [[texture(1)]]"));
+    for flags in [1, 3, 0x80] {
+        assert!(translate(&ps(flags)).is_err());
+    }
+    let mut compute = DECL.to_vec();
+    compute[4] |= 2 << 16;
+    assert!(translate(&shader(&compute)).is_err());
+    // A runtime exit cannot be expanded into individually ordered writes.
+    #[rustfmt::skip]
+    let looped = graphics_shader(0x50, &[], &[], &[
+        0x04000059, 0x208e46, 0, 1,
+        0x0402189c, 0x11e001, 0, 0x5555,
+        0x01000030,
+        0x04040003, 0x20800a, 0, 0,
+        0x070000a4, 0x11e0f2, 0, 0x4001, 0, 0x4001, 1,
+        0x01000016,
+    ]);
+    assert!(
+        translate(&looped)
+            .err()
+            .context("unbounded ordered loop accepted")?
+            .to_string()
+            .contains("raster-ordered")
+    );
     Ok(())
 }
 

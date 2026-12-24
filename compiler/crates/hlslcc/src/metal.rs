@@ -118,6 +118,7 @@ enum Producer {
 struct Emitter {
     buffers: BTreeMap<View, Buffer>,
     atomic_views: BTreeSet<View>,
+    raster_ordered: BTreeSet<View>,
     counters: BTreeSet<View>,
     stage: Stage,
     interface: Interface,
@@ -541,6 +542,7 @@ fn lower(
     let body = &plan.body;
     let mut emitter = Emitter {
         stage: plan.stage,
+        raster_ordered: plan.raster_ordered.clone(),
         interface,
         promote,
         definitions: Definitions::new(body.len()),

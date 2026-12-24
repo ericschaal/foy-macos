@@ -17,6 +17,30 @@ fn single(args: &[Operand], reg: Reg) -> Result<&Operand> {
     Ok(arg)
 }
 
+// Decode the UAV memory contract before planning loops or allocating arguments.
+pub(super) fn ordered_views(stage: Stage, code: &[Instruction]) -> Result<BTreeSet<View>> {
+    let mut ordered = BTreeSet::new();
+    for inst in code {
+        let flags = match inst.kind {
+            Kind::DclUavStructured { flags: 0x80, .. } => continue,
+            Kind::DclUavTyped { flags, .. }
+            | Kind::DclUavRaw { flags, .. }
+            | Kind::DclUavStructured { flags, .. } => flags,
+            _ => continue,
+        };
+        // dxbc decodes declaration bits 16..23 as the low byte.
+        match flags {
+            0 => (),
+            2 if stage == Stage::Fragment => {
+                let slot = index(single(inst.operands(), Reg::Uav)?, Reg::Uav)?;
+                ordered.insert(View::Uav(slot));
+            }
+            _ => bail!("unsupported UAV flags {flags:#x} for {stage:?}"),
+        }
+    }
+    Ok(ordered)
+}
+
 impl Emitter {
     pub(super) fn shared(&mut self, ops: &[Operand]) -> Result<()> {
         let [reg, sizes @ ..] = ops else {
@@ -77,29 +101,31 @@ impl Emitter {
         Ok(())
     }
 
-    fn declared_view(&self, opcode: Op, operands: &[Operand]) -> Result<View> {
-        let (key, valid) = if matches!(
-            opcode,
+    fn declared_view(&mut self, inst: &Instruction) -> Result<View> {
+        if matches!(
+            inst.opcode,
             Op::DclResource | Op::DclResourceRaw | Op::DclResourceStructured
         ) {
-            let slot = index(single(operands, Reg::Resource)?, Reg::Resource)?;
-            (View::Resource(slot), slot < 128)
-        } else {
-            ensure!(
-                self.stage != Stage::Vertex
-                    || (matches!(self.interface.layout.stage, StageLayout::Standalone)
-                        && opcode != Op::DclUnorderedAccessViewTyped),
-                "vertex UAV requires a standalone buffer prepass"
-            );
-            let slot = index(single(operands, Reg::Uav)?, Reg::Uav)?;
-            (View::Uav(slot), slot < 64)
-        };
-        if matches!(opcode, Op::DclResource | Op::DclUnorderedAccessViewTyped) {
-            ensure!(valid, "invalid texture {key}");
-        } else {
-            ensure!(valid, "invalid buffer declaration");
+            let slot = index(single(inst.operands(), Reg::Resource)?, Reg::Resource)?;
+            ensure!(slot < 128, "invalid resource t{slot}");
+            return Ok(View::Resource(slot));
         }
-        Ok(key)
+        ensure!(
+            self.stage != Stage::Vertex
+                || (matches!(self.interface.layout.stage, StageLayout::Standalone)
+                    && inst.opcode != Op::DclUnorderedAccessViewTyped),
+            "vertex UAV requires a standalone buffer prepass"
+        );
+        let slot = index(single(inst.operands(), Reg::Uav)?, Reg::Uav)?;
+        ensure!(slot < 64, "invalid UAV u{slot}");
+        let view = View::Uav(slot);
+        // Kernel reflection includes counters even without a surviving append.
+        if self.stage == Stage::Compute
+            && matches!(inst.kind, Kind::DclUavStructured { flags: 0x80, .. })
+        {
+            self.counters.insert(view);
+        }
+        Ok(view)
     }
 
     pub(super) fn declare(
@@ -234,15 +260,10 @@ impl Emitter {
                     "invalid cbuffer b{slot}"
                 );
             }
-            Kind::DclResourceRaw { operands }
-            | Kind::DclUavRaw { operands, flags: 0 }
-            | Kind::DclResourceStructured { operands, .. }
-            | Kind::DclUavStructured {
-                // dxbc decodes the order-preserving counter bit (23) at bit 7.
-                operands,
-                flags: 0 | 0x80,
-                ..
-            } => {
+            Kind::DclResourceRaw { .. }
+            | Kind::DclUavRaw { .. }
+            | Kind::DclResourceStructured { .. }
+            | Kind::DclUavStructured { .. } => {
                 let stride = match &inst.kind {
                     Kind::DclResourceStructured { stride, .. }
                     | Kind::DclUavStructured { stride, .. } => {
@@ -254,14 +275,7 @@ impl Emitter {
                     }
                     _ => 0,
                 };
-                let key = self.declared_view(inst.opcode, operands)?;
-                // A compute kernel's reflection includes declared counters even
-                // when this variant has no surviving append/consume instruction.
-                if self.stage == Stage::Compute
-                    && matches!(inst.kind, Kind::DclUavStructured { flags: 0x80, .. })
-                {
-                    self.counters.insert(key);
-                }
+                let key = self.declared_view(inst)?;
                 let storage = if self.interface.layout.buffers == BufferSlots::CallerChecked {
                     // D3D11 limits buffers to 2^27 elements and a 32-bit ByteWidth.
                     // Reject impossible indices before computing a flat word address.
@@ -297,16 +311,14 @@ impl Emitter {
             Kind::DclResource {
                 dimension,
                 return_type,
-                operands,
                 ..
             }
             | Kind::DclUavTyped {
                 dimension,
                 return_type,
-                operands,
-                flags: 0,
+                ..
             } => {
-                let key = self.declared_view(inst.opcode, operands)?;
+                let key = self.declared_view(inst)?;
                 let texture = Texture::new(dimension, return_type)?;
                 if let Kind::DclResource { sample_count, .. } = &inst.kind {
                     ensure!(

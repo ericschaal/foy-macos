@@ -1220,7 +1220,7 @@ fn proton() -> Result<()> {
         }
     }
     files.sort();
-    let shaders = check(temp.path(), files, [(32, 34), (549, 581)])?;
+    let shaders = check(temp.path(), files, [(32, 34), (553, 581)])?;
     proton::buffers(&shaders)?;
     // Test all sixteen masks and every byte alignment, including a zero source byte.
     let mut samples = Vec::new();
@@ -1405,6 +1405,10 @@ fn proton() -> Result<()> {
 
     for name in [
         "derivatives",
+        "rov",
+        "rov_loop",
+        "rov_unrolled",
+        "rov_sample",
         "msaa",
         "sample_count",
         "eval_sample",
@@ -1429,6 +1433,10 @@ fn proton() -> Result<()> {
                 );
                 (&shaders["vs_derivative_hoisting.h:3"], ps)
             }
+            "rov" => (vs, &shaders["d3d12_rov.c:356"]),
+            "rov_loop" => (vs, &shaders["d3d12_rov.c:436"]),
+            "rov_unrolled" => (vs, &shaders["d3d12_rov.c:527"]),
+            "rov_sample" => (vs, &shaders["d3d12_rov.c:637"]),
             "msaa" => (vs, &shaders["ps_multisample_color.h:3"]),
             "sample_count" => (vs, &shaders["d3d12_shaders.c:12012"]),
             "eval_sample" => (
@@ -1443,15 +1451,18 @@ fn proton() -> Result<()> {
             "stencil" => (vs, &shaders["ps_stencil_export.h:3"]),
             _ => (vs, &shaders[&format!("texture_feedback_{name}.h:3")]),
         };
-        verify_instrumented(
-            &format!("Proton {name}"),
-            Command::new(probe.with_file_name("proton_readback"))
-                .current_dir(temp.path().join("msl"))
-                .arg(name)
-                .arg(Digest::of(vs.msl.as_bytes()).to_string())
-                .arg(Digest::of(ps.msl.as_bytes()).to_string()),
-            true,
-        )?;
+        let mut command = Command::new(probe.with_file_name("proton_readback"));
+        command
+            .current_dir(temp.path().join("msl"))
+            .arg(name)
+            .arg(Digest::of(vs.msl.as_bytes()).to_string())
+            .arg(Digest::of(ps.msl.as_bytes()).to_string());
+        let label = format!("Proton {name}");
+        verify_instrumented(&label, &mut command, true)?;
+        // Instrumentation changes how Metal schedules ordered writes under MSAA.
+        if name.starts_with("rov") {
+            verify_instrumented(&label, &mut command, false)?;
+        }
     }
     let vertex = &shaders["vs_mismatch_min16float.h:3"].msl;
     mixed_depth(vertex)?;

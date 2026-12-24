@@ -200,6 +200,57 @@ static void checkSamples(id<MTLCommandQueue> queue, id<MTLTexture> color, MTLCom
     }
 }
 
+// A noncommutative recurrence exposes both dropped and reordered updates.
+static void checkRasterOrder(id<MTLCommandQueue> queue, MTLRenderPipelineDescriptor *pipeline,
+                             unsigned samples) {
+    NSError *error = nil;
+    pipeline.rasterSampleCount = samples;
+    id<MTLRenderPipelineState> state = [queue.device newRenderPipelineStateWithDescriptor:pipeline error:&error];
+    check(state != nil, error);
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float
+                                                                         width:8 height:8 mipmapped:NO];
+    d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    d.storageMode = MTLStorageModeShared;
+    if (samples > 1) d.textureType = MTLTextureType2DArray;
+    d.arrayLength = samples;
+    id<MTLTexture> tex = [queue.device newTextureWithDescriptor:d];
+    check(tex != nil, @"raster order texture");
+    MTLRegion region = MTLRegionMake2D(0,0,8,8);
+    float data[64];
+    for (unsigned s = 0; s < samples; ++s) {
+        for (unsigned i = 0; i < 64; ++i) data[i] = 64*s + i;
+        [tex replaceRegion:region mipmapLevel:0 slice:s withBytes:data bytesPerRow:32 bytesPerImage:sizeof(data)];
+    }
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.defaultRasterSampleCount = samples;
+    pass.renderTargetWidth = pass.renderTargetHeight = 8;
+    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+    id<MTLRenderCommandEncoder> encoder = [cmd renderCommandEncoderWithDescriptor:pass];
+    [encoder setRenderPipelineState:state];
+    [encoder setFragmentTexture:tex atIndex:0];
+    // At 4x, cover only the right half of the first column.
+    if (samples > 1) [encoder setViewport:(MTLViewport){0.5,0,8,8,0,1}];
+    for (unsigned n = 1; n <= 8; ++n) {
+        const float args[8] = {0,0,0,0, 2,n,0,0};
+        [encoder setFragmentBytes:args length:sizeof(args) atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    }
+    [encoder endEncoding];
+    finish(cmd);
+    MTLSamplePosition positions[4];
+    [queue.device getDefaultSamplePositions:positions count:samples];
+    for (unsigned s = 0; s < samples; ++s) {
+        [tex getBytes:data bytesPerRow:32 bytesPerImage:sizeof(data) fromRegion:region mipmapLevel:0 slice:s];
+        for (unsigned i = 0; i < 64; ++i) {
+            float value = 64*s + i;
+            if (i%8 || positions[s].x >= 0.5)
+                for (unsigned n = 1; n <= 8; ++n) value = value*2 + n;
+            if (data[i] != value)
+                check(NO, [NSString stringWithFormat:@"ordered write %u:%u expected %g got %g", s,i,value,data[i]]);
+        }
+    }
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         if (argc != 4) return 2;
@@ -219,6 +270,10 @@ int main(int argc, const char **argv) {
         pipeline.vertexFunction = vs;
         pipeline.fragmentFunction = ps;
         NSString *mode = @(argv[1]);
+        if ([mode hasPrefix:@"rov"]) {
+            checkRasterOrder(queue, pipeline, [mode isEqual:@"rov"] ? 1 : 4);
+            return 0;
+        }
         if ([mode isEqual:@"derivatives"]) {
             checkDerivatives(queue, pipeline);
             return 0;
