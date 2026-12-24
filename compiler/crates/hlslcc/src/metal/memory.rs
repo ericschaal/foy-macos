@@ -409,6 +409,7 @@ impl Emitter {
             "unexpected texture offset"
         );
         let width = lanes.len();
+        let nullable = !self.interface.layout.bound_textures;
         if let (BufInfo, [resource]) = (opcode, src) {
             let key = view(resource)?;
             let count = if let Some(buffer) = self.buffers.get(&key) {
@@ -423,7 +424,10 @@ impl Emitter {
                         .is_some_and(|tex| tex.kind == Dimension::Buffer),
                     "expected a buffer"
                 );
-                ViewLength::Texture(key)
+                ViewLength::Texture {
+                    view: key,
+                    nullable,
+                }
             };
             self.body.buffer(BufferOp::Length { id, count });
             return self.texture_result(result, resource, Uint);
@@ -520,7 +524,12 @@ impl Emitter {
                 } else {
                     Float
                 };
-                self.body.texture(TextureOp::SampleCount { id, view, ty });
+                self.body.texture(TextureOp::SampleCount {
+                    id,
+                    view,
+                    nullable,
+                    ty,
+                });
                 ty
             } else {
                 let (sample, pad) = args.split_first().context("missing sample index")?;
@@ -532,8 +541,12 @@ impl Emitter {
                     "invalid sample position padding"
                 );
                 let index = self.uint(sample, 0)?;
-                self.body
-                    .texture(TextureOp::SamplePosition { id, view, index });
+                self.body.texture(TextureOp::SamplePosition {
+                    id,
+                    view,
+                    nullable,
+                    index,
+                });
                 Float
             };
             return self.texture_result(result, resource, ty);
@@ -551,6 +564,7 @@ impl Emitter {
             self.body.texture(TextureOp::Dimensions {
                 id,
                 view: tex,
+                nullable,
                 kind: texture.kind,
                 ty,
                 level,

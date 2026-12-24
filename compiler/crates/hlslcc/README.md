@@ -25,6 +25,11 @@ parameter and its [resource binding](src/bindings.rs) together. Use
 `shader.bindings.typed()` to distinguish a texture from a buffer in the
 same D3D register class. Named lookup and the JSON slot map are unchanged.
 
+By default, size and sample queries on a null texture return zero. Set
+`bound_textures` only when the caller provides a real texture for every
+query, as required by the Unity adapter. Other texture operations still
+require valid bindings in either mode.
+
 For `sample_pos` on a multisampled texture `tN`, bind the reflected
 `tN_positions` buffer to one Metal `float2` per sample in index order. Use the
 normalized positions from the pass that produced the texture, or the device's

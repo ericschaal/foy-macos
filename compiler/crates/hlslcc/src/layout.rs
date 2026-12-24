@@ -9,6 +9,8 @@ pub struct MetalLayout {
     pub stage: StageLayout,
     pub buffers: BufferSlots,
     pub textures: TextureSlots,
+    /// The caller binds a valid texture at every size and sample query.
+    pub bound_textures: bool,
     pub samplers: SamplerSlots,
 }
 

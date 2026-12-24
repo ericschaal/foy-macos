@@ -160,7 +160,7 @@ pub(super) enum Storage {
 pub(super) enum ViewLength {
     Device { slot: u32, stride: u32 },
     Threadgroup { bytes: u32, stride: u32 },
-    Texture(View),
+    Texture { view: View, nullable: bool },
 }
 
 pub(super) enum AccessLimit {
@@ -180,7 +180,12 @@ impl std::fmt::Display for AccessLimit {
 impl std::fmt::Display for ViewLength {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let stride = match self {
-            Self::Texture(view) => return write!(out, "{view}.get_width()"),
+            Self::Texture { view, nullable } => {
+                if *nullable {
+                    write!(out, "is_null_texture({view}) ? 0u : ")?;
+                }
+                return write!(out, "{view}.get_width()");
+            }
             Self::Device { slot, stride } => {
                 write!(out, "sizes[{slot}]")?;
                 *stride

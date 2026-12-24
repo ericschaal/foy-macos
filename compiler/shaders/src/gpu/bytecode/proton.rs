@@ -39,6 +39,31 @@ pub(super) fn buffers(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> 
         }),
     )?;
 
+    // Repeat with every queried texture unbound and zero-length buffer views.
+    // Structured sizes are zero, but their declared stride remains available.
+    let expected = [
+        [0, 0, x, 0],
+        [0; 4],
+        [0, x, x, x],
+        [0, x, x, x],
+        [0, 4, x, x],
+        [0, 0, x, x],
+        [0, 0, 0, x],
+        [0, x, x, x],
+        [0, x, x, x],
+        [0, 4, x, x],
+    ]
+    .concat();
+    verify(
+        "Proton null descriptor dimensions",
+        &json!({
+            "kernel":shaders["null_descriptor_resinfo.h:3"],"groups":[1,1,1],
+            "records":{
+                "u10":{"bytes":160,"data":vec![17;40],"expected":expected}
+            }
+        }),
+    )?;
+
     let mut test = json!({
         "kernel":shaders["undefined_structured_raw_read_typed.h:3"],"groups":[1,1,1]
     });

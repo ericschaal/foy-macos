@@ -2567,8 +2567,22 @@ fn resinfo_converts_the_whole_dimension_vector() -> Result<()> {
             .contains("float4(uint4(0u < t5.get_num_mip_levels()")
     );
     query[4] |= 2 << 11;
-    let integer = translate(&shader(&[DECL, &query].concat()))?;
-    assert!(integer.msl.contains("const uint4 v5 = uint4("));
+    let bytes = shader(&[DECL, &query].concat());
+    let integer = translate(&bytes)?;
+    assert!(
+        integer
+            .msl
+            .contains("const uint4 v5 = is_null_texture(t5) ? uint4(0) : uint4(")
+    );
+    let bound = translate_with_layout(
+        &bytes,
+        MetalLayout {
+            bound_textures: true,
+            ..Default::default()
+        },
+    )?
+    .context("expected compute")?;
+    assert!(bound.msl.contains("const uint4 v5 = uint4("));
     Ok(())
 }
 

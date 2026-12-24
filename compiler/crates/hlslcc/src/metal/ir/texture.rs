@@ -212,16 +212,19 @@ pub(in crate::metal) enum TextureOp {
     SampleCount {
         id: u32,
         view: Option<u32>,
+        nullable: bool,
         ty: Type,
     },
     SamplePosition {
         id: u32,
         view: Option<u32>,
+        nullable: bool,
         index: Lane,
     },
     Dimensions {
         id: u32,
         view: View,
+        nullable: bool,
         ty: Type,
         kind: Dimension,
         level: Lane,
@@ -355,22 +358,38 @@ impl TextureOp {
                 }
                 out.push(';');
             }
-            Self::SampleCount { id, view, ty } => {
+            Self::SampleCount {
+                id,
+                view,
+                nullable,
+                ty,
+            } => {
                 let v = ty.vector(4);
                 write!(out, "const {v} v{id} = {v}(")?;
                 if let Some(tex) = view {
+                    if nullable {
+                        write!(out, "is_null_texture(t{tex}) ? 0u : ")?;
+                    }
                     write!(out, "t{tex}.")?;
                 }
                 out.push_str("get_num_samples(), 0, 0, 0);");
             }
-            Self::SamplePosition { id, view, index } => {
+            Self::SamplePosition {
+                id,
+                view,
+                nullable,
+                index,
+            } => {
                 let i = operand(std::slice::from_ref(&index), Uint);
                 write!(out, "const float4 v{id} = ")?;
                 if let Some(reg) = view {
                     let positions = crate::Resource::SamplePositions(reg);
+                    if nullable {
+                        write!(out, "!is_null_texture(t{reg}) && ")?;
+                    }
                     write!(
                         out,
-                        "!is_null_texture(t{reg}) && {i} < t{reg}.get_num_samples() ? float4({positions}[{i}]"
+                        "{i} < t{reg}.get_num_samples() ? float4({positions}[{i}]"
                     )?;
                 } else {
                     write!(
@@ -383,6 +402,7 @@ impl TextureOp {
             Self::Dimensions {
                 id,
                 view,
+                nullable,
                 ty,
                 kind,
                 level,
@@ -400,7 +420,12 @@ impl TextureOp {
                     Dimension::D3 => format!("{view}.get_depth({mip})"),
                     _ => "0u".to_owned(),
                 };
-                write!(out, "const {} v{id} = ", ty.vector(4))?;
+                // Metal does not define member calls on a null texture (MSL §6.13).
+                let vector = ty.vector(4);
+                write!(out, "const {vector} v{id} = ")?;
+                if nullable {
+                    write!(out, "is_null_texture({view}) ? {vector}(0) : ")?;
+                }
                 if ty == Float {
                     out.push_str("float4(");
                 }

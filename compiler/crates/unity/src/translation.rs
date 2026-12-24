@@ -59,6 +59,7 @@ pub fn translate_graphics(bytes: &[u8], layout: UnityLayout) -> Result<Option<Sh
             }),
             buffers: BufferSlots::CallerChecked,
             textures: TextureSlots::FixedWrites,
+            bound_textures: true,
             samplers: samplers(layout.samplers)?,
         },
     )
@@ -72,6 +73,7 @@ pub fn translate_compute(bytes: &[u8], states: BTreeMap<u32, u32>) -> Result<Opt
             stage: StageLayout::FixedKernel,
             buffers: BufferSlots::CallerChecked,
             textures: TextureSlots::WritableFirst,
+            bound_textures: true,
             samplers: samplers(states)?,
         },
     )
