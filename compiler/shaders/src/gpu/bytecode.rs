@@ -10,6 +10,7 @@ use dxbc::chunks::{
 
 mod array;
 mod march;
+mod proton;
 
 fn field(name: &'static str) -> SignatureElement<'static> {
     SignatureElement {
@@ -1219,7 +1220,8 @@ fn proton() -> Result<()> {
         }
     }
     files.sort();
-    let shaders = check(temp.path(), files, [(32, 34), (546, 581)])?;
+    let shaders = check(temp.path(), files, [(32, 34), (549, 581)])?;
+    proton::buffers(&shaders)?;
     // Test all sixteen masks and every byte alignment, including a zero source byte.
     let mut samples = Vec::new();
     let mut scores = Vec::new();

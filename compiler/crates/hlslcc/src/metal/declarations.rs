@@ -92,7 +92,7 @@ impl Emitter {
                 "vertex UAV requires a standalone buffer prepass"
             );
             let slot = index(single(operands, Reg::Uav)?, Reg::Uav)?;
-            (View::Uav(slot), slot < 8)
+            (View::Uav(slot), slot < 64)
         };
         if matches!(opcode, Op::DclResource | Op::DclUnorderedAccessViewTyped) {
             ensure!(valid, "invalid texture {key}");
@@ -270,14 +270,12 @@ impl Emitter {
                         max_records: records.min(1 << 27),
                     }
                 } else {
-                    let slot = 14
-                        + self
-                            .buffers
-                            .values()
-                            .filter(|b| matches!(b.storage, Storage::Device(_)))
-                            .count() as u32;
-                    ensure!(slot < 29, "invalid buffer declaration");
-                    Storage::Device(slot)
+                    let index = self
+                        .buffers
+                        .values()
+                        .filter(|b| matches!(b.storage, Storage::Device(_)))
+                        .count();
+                    Storage::Device(self.device_slot(index)?)
                 };
                 let atomic = self.atomic_views.contains(&key);
                 ensure!(

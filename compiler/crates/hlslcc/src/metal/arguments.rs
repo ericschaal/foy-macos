@@ -12,6 +12,15 @@ pub(super) struct Arguments {
 }
 
 impl Emitter {
+    // Keep the published layout for the first 15 views. Overflow views and
+    // append counters share the remaining slots below the byte-length table.
+    pub(super) fn device_slot(&self, index: usize) -> Result<u32> {
+        (14..29)
+            .chain((0..14).filter(|n| !self.constants.contains_key(n)))
+            .nth(index)
+            .context("no free Metal buffer slot")
+    }
+
     pub(super) fn inline_samplers(&self, code: &mut String) -> Result<()> {
         let SamplerSlots::Compact(states) = &self.interface.layout.samplers else {
             return Ok(());
@@ -91,7 +100,10 @@ impl Emitter {
             let slot = match buf.storage {
                 Storage::Device(slot) => slot,
                 Storage::External { .. } => match key {
-                    View::Uav(reg) => reg,
+                    View::Uav(reg) => {
+                        ensure!(reg < 30, "cannot pin {key} to a Metal buffer slot");
+                        reg
+                    }
                     _ => allocate()?,
                 },
                 Storage::Threadgroup(_) => continue,
@@ -121,9 +133,7 @@ impl Emitter {
                 );
                 allocate()?
             } else {
-                let slot = 14 + (strides.len() + i) as u32;
-                ensure!(slot < 29, "no Metal buffer slot for {view} counter");
-                slot
+                self.device_slot(strides.len() + i)?
             };
             let View::Uav(reg) = *view else {
                 bail!("counter on a non-UAV")

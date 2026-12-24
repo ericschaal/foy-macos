@@ -550,7 +550,10 @@ fn lower(
     emitter.body.reserve(body.len());
     emitter.available.reserve(body.len());
     for inst in body {
-        if let Some(target) = memory::atomic_target(inst.opcode) {
+        if matches!(inst.kind, Kind::DclConstantBuffer { .. }) {
+            // Reserve constant slots even when a buffer is declared before them.
+            emitter.declare(inst, &plan.mutable_tables)?;
+        } else if let Some(target) = memory::atomic_target(inst.opcode) {
             let dst = inst
                 .operands()
                 .get(target)
@@ -643,6 +646,7 @@ fn lower(
                     emitter.instruction(id, inst, operands)
                 }
             }
+            Kind::DclConstantBuffer { .. } if !started => Ok(()),
             _ if !started => emitter.declare(inst, &plan.mutable_tables),
             _ => bail!("late declaration at {i}"),
         };

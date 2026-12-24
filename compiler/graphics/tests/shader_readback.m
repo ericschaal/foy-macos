@@ -44,10 +44,11 @@ static id<MTLTexture> upload(Resources *resources, NSString *key, id<MTLDevice> 
                              NSDictionary *input, NSString *atomicFormat) {
     MTLSize size = sizeOfGrid(input[@"size"]);
     NSUInteger channels = [input[@"channels"] unsignedIntValue];
-    MTLPixelFormat format = channels == 4 ? MTLPixelFormatRGBA32Float :
+    BOOL integer = [input[@"uint"] boolValue];
+    MTLPixelFormat format = channels == 4 ? (integer ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRGBA32Float) :
                             channels == 2 ? MTLPixelFormatRG32Float :
                             [input[@"depth"] boolValue] ? MTLPixelFormatDepth32Float :
-                            [input[@"uint"] boolValue] ? MTLPixelFormatR32Uint : MTLPixelFormatR32Float;
+                            integer ? MTLPixelFormatR32Uint : MTLPixelFormatR32Float;
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
                                        width:size.width height:size.height mipmapped:NO];
     if ([input[@"buffer"] boolValue]) {

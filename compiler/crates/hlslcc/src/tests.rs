@@ -1482,6 +1482,34 @@ fn caller_checked_buffer_does_not_substitute_an_index_limit_for_a_buffer_length(
 }
 
 #[test]
+fn large_buffer_sets_share_free_slots_with_counters_and_respect_fixed_bindings() -> Result<()> {
+    let make = |count, uav| {
+        let mut code = DECL.to_vec();
+        for n in 0..count {
+            code.extend([0x040000a2, 0x107000, n, 4]);
+        }
+        code.extend([0x0480009e, 0x11e000, uav, 16]);
+        code.extend([0x04000059, 0x208e46, 0, 1]); // b0 declared last
+        shader(&code)
+    };
+    let shader = translate(&make(26, 63))?;
+    for (name, slot) in [
+        ("b0", 0),
+        ("t14", 28),
+        ("t15", 1),
+        ("u63", 12),
+        ("u63_counter", 13),
+        ("sizes", 29),
+    ] {
+        assert_eq!(shader.bindings[name], slot);
+    }
+    assert!(translate(&make(27, 63)).is_err()); // counter exceeds the Metal limit
+    assert!(fixed_kernel(&make(0, 30)).is_err());
+    assert_eq!(fixed_kernel(&make(0, 29))?.unwrap().bindings["u29"], 29);
+    Ok(())
+}
+
+#[test]
 fn structured_counters_get_distinct_bindings_and_require_a_scalar_result() -> Result<()> {
     let emit = |decl, dst| {
         translate(&shader(
@@ -1562,8 +1590,8 @@ fn textures_and_buffers_obey_the_same_register_limits() -> Result<()> {
     for (mut decl, limit) in [
         (vec![0x04001858, 0x107001, 0, 0x5555], 128), // texture2d
         (vec![0x030000a1, 0x107000, 0], 128),         // raw buffer
-        (vec![0x0400189c, 0x11e001, 0, 0x5555], 8),   // writable texture2d
-        (vec![0x0300009d, 0x11e000, 0], 8),           // writable raw buffer
+        (vec![0x0400189c, 0x11e001, 0, 0x5555], 64),  // writable texture2d
+        (vec![0x0300009d, 0x11e000, 0], 64),          // writable raw buffer
     ] {
         decl[2] = limit - 1;
         translate(&shader(&[DECL, &decl].concat()))?;
