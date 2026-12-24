@@ -36,6 +36,13 @@ normalized positions from the pass that produced the texture, or the device's
 default pattern for its sample count. Metal exposes only the active pass to
 `get_sample_position`. Rasterizer queries use that built-in directly.
 
+For fragment or compute shaders with `atomic_textures`, target Metal 3.1 or
+later and bind each listed texture slot with `shaderAtomic` usage and the
+reflected R32 format. Ordered fragment views share raster order group zero.
+The [loop pass](src/metal/plan/unroll.rs) expands small, proven trip counts
+before liveness. A loop that still contains an ordered access fails translation
+because a multisampled draw can repeat the write for each covered sample.
+
 The [Unity adapter](../unity/src/translation.rs) owns packed sampler words,
 instance mode, fixed dispatch geometry and Unity reflection. Rust callers
 can now import `UnityLayout`, `translate_graphics` and `translate_compute`

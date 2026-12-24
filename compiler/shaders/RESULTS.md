@@ -348,7 +348,7 @@ left 615 distinct inputs. Of these, 182 overlap the vkd3d 1.19 tests
 and 433 are additional. Each success below required Metal compilation
 and, for compute, pipeline creation.
 
-| Independent inputs | Total | Rust before Proton | Rust now | Bundled C++ |
+| Independent inputs | Total | Rust before Proton | First Proton survey | Bundled C++ |
 | --- | ---: | ---: | ---: | ---: |
 | SM4.0 and SM4.1 vertex and fragment | 34 | 25 | 32 | 9 |
 | SM5.0 vertex, fragment and compute | 581 | 500 | 546 | 94 |
@@ -463,16 +463,57 @@ Without that definition the dxbc-spirv path passed 1,256 FXC and 591
 Proton inputs. The other path failed to emit SPIR-V for seven vertex
 inputs that write a layer, affecting 17 pairs.
 
-On Proton, Rust and the adapted dxbc-spirv path accepted 572 of the
+At `c1502d0`, Rust and the adapted dxbc-spirv path accepted 572 of the
 same inputs. Rust alone accepted seven sparse texture feedback shaders.
 The dxbc-spirv path alone accepted 21, including offset gathers, switches
-and fragment storage operations. Five of the 21 lack a vertex position
+and fragment storage operations. Six of the 21 lack a vertex position
 and need a suitable downstream stage or a pipeline without rasterization.
 Both paths rejected 15.
 
+### Closing the Proton coverage gap
+
+On 24 December the M5 Pro ran the same 615 inputs again. Rust at
+`68241d0` passed **603**, including all 21 previous misses. Matching
+by DXBC digest gives the following breakdown against the adapted
+dxbc-spirv → SPIRV-Cross path.
+
+| Rust revision | Both accepted | Rust only | SPIRV-Cross only | Both rejected |
+| --- | ---: | ---: | ---: | ---: |
+| `c1502d0` | 572 | 7 | 21 | 15 |
+| `68241d0` | 593 | 10 | 0 | 12 |
+
+Rust also covered all 587 inputs accepted through vkd3d → SPIRV-Cross.
+The two reference sets together contained 595 inputs and stayed the same
+with `spirv-opt -O`. Rust gained two kernels with 32 buffer views from the
+vkd3d set and one sparse gather with programmable offsets outside both
+sets. The 12 remaining failures involve double precision (5), buffer or
+sparse feedback (5), conservative rasterization (1) and cull distance (1).
+
+Run `make test-proton` in the compiler directory. Metal accepted 33/34 SM4
+and 570/581 SM5 stages, compiling 582 distinct programs and linking all
+five selected pairs. The [GPU tests](src/gpu/bytecode/proton.rs)
+executed all 21 targeted shaders, covering ordered writes, early depth,
+atomics, packed inputs, nested switches, offset gathers, sample positions
+and view sizes. Six vertex stages ran with rasterization disabled. The
+tests checked their outputs or side effects where present. The full suite
+passed 151 readbacks and 22 repeats with API validation alone. Buffer
+tests use valid views and check null queries separately. They do not
+establish behavior for undefined resource aliasing.
+
+The [binding contract](../crates/hlslcc/README.md#pipeline-contract)
+describes the source sample pattern, argument buffers and vertex capture.
+Rust used MSL 3.1 for texture atomics and 2.3 otherwise. The reference
+paths used 2.3 throughout. The separate `make test-bytecode` run on
+vkd3d 1.19 passed 49/50 SM4 and 173/193 SM5 inputs.
+
+Across 3,078 archived DXBC inputs, Rust translated 3,018, up from 2,991
+at `c4fc586`. All previous successes retained their reflection. The only
+source differences in those programs were null guards on texture queries
+in 73 standalone shaders.
+
 ### GPU time across the library
 
-The [standard suite](src/gpu/fxc.rs) ran five times per comparison.
+The [standard suite](src/gpu/fxc.rs) ran five times per comparison at `c1502d0`.
 Each round takes the geometric mean of the paired Rust-to-reference
 time ratios with equal weight per workload. The table shows the median
 of those five means. All columns exclude the selection outline.
@@ -604,6 +645,12 @@ translation experiment assumed pixel centers and got past all 68 cases.
 Every one read the position. The ordinary compiler has no guarantee of
 single-sample rendering, so those cases remain outside the success count.
 
+On 24 December the [Proton changes](#closing-the-proton-coverage-gap)
+raised translation to 5,097/5,270. The gains were 14 vertex stages without a
+raster position, six fragments and one compute shader. Metal compiled all
+4,770 distinct sources and linked 3,818/3,818 distinct render pipelines.
+Vertex capture stages are checked separately and excluded from render pairs.
+
 ### Big Ambitions
 
 The macOS build of **Big Ambitions** (Unity 2022.3.62f2) provided 25,240
@@ -612,6 +659,13 @@ studying which features ship in a Mac player. It contributes no translator
 inputs. Neither survey tests game rendering, frame rate or C++ parity.
 
 ### Fountain of Youth
+
+On 24 December the [Proton changes](#closing-the-proton-coverage-gap)
+preserved all 29,004 standalone translations and 31,734 render links.
+A fresh `unity-mac build --backend rust` translated 28,943 selected jobs
+without cache hits. All 13 asset files matched the existing 27436499 pack
+byte for byte. The pack matched the installed port. Metal checked 25,545
+packed programs and linked all 27,035 requested render pipelines.
 
 #### Rust-only conversion on 23 December
 
