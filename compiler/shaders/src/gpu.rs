@@ -285,6 +285,7 @@ fn corpus_readback() -> Result<()> {
     for mode in [
         preview::Volume::Sdf,
         preview::Volume::Stepped,
+        preview::Volume::SteppedColor,
         preview::Volume::Slices,
     ] {
         let id = if mode == preview::Volume::Slices {

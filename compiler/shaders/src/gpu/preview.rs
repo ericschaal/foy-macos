@@ -33,6 +33,7 @@ pub(super) enum Volume {
     Slices,
     Sdf,
     Stepped,
+    SteppedColor,
     Mixed,
     MixedZ,
     MixedColor,
@@ -108,6 +109,16 @@ pub(super) fn volume(mode: Volume, side: usize) -> Value {
         frame[52] = 0;
     }
     let (mode, mut ramp, rim) = match mode {
+        Volume::Stepped => {
+            frame[52] = 0; // Isolate Z to show the two ramp colors directly.
+            (mode, slice, false)
+        }
+        Volume::SteppedColor => {
+            // Project out Z. A late hit needs the full rim weight even when
+            // its neighbor in the same quad hit the neutral ramp earlier.
+            frame[62] = 0;
+            (Volume::Stepped, slice, true)
+        }
         Volume::MixedZ => (Volume::Mixed, neutral, false),
         Volume::MixedColor => (Volume::Mixed, slice, false),
         Volume::MixedColorFull => (Volume::Mixed, slice, true),
@@ -119,17 +130,20 @@ pub(super) fn volume(mode: Volume, side: usize) -> Value {
         }
         other => (other, neutral, false),
     };
-    let mut colors = ramp.map(f32::to_bits).to_vec();
+    let colors = if mode == Volume::Stepped {
+        [neutral, ramp, ramp, ramp]
+            .into_iter()
+            .flatten()
+            .map(f32::to_bits)
+            .collect()
+    } else {
+        ramp.map(f32::to_bits).to_vec()
+    };
     if rim {
         // At weight one the subtraction still rounds before the final add.
         for c in &mut ramp[..3] {
             *c += 0.1 - *c;
         }
-    }
-    if mode == Volume::Stepped {
-        // Isolate the Z normal so the ramp distinguishes early and late hits exactly.
-        frame[52] = 0;
-        colors.extend(slice.map(f32::to_bits).repeat(3));
     }
     let slices = if mode == Volume::Changing { 32 } else { 4 };
     let mut field = Vec::new();
@@ -150,6 +164,8 @@ pub(super) fn volume(mode: Volume, side: usize) -> Value {
                 Volume::Changing => 0.25 + ((x + 3 * y + 5 * z) % 12) as f32 / 16.,
                 Volume::Far if z == 3 => 0.,
                 Volume::Hit if z == 0 => 0.,
+                // Clear the near slice before a ray can cross its left edge.
+                Volume::Stepped if rim => 1.5,
                 Volume::Stepped | Volume::Mixed => 1.,
                 Volume::Long | Volume::Far => 0.25,
                 _ => 32.,
@@ -167,9 +183,10 @@ pub(super) fn volume(mode: Volume, side: usize) -> Value {
         let color = match mode {
             Volume::Slices => slice,
             Volume::Hit | Volume::Far => ramp,
-            Volume::Sdf | Volume::Stepped if (2 * x + 1) * 16 < side * 13 => ramp,
-            Volume::Stepped if x < side / 2 => slice,
-            Volume::Mixed | Volume::Changing | Volume::Long if x < side / 2 => ramp,
+            Volume::Sdf | Volume::Stepped if (2 * x + 1) * 16 < side * 13 => neutral,
+            Volume::Stepped | Volume::Mixed | Volume::Changing | Volume::Long if x < side / 2 => {
+                ramp
+            }
             _ => [0.; 4],
         };
         depth.push(if color[3] == 1. { 0.25f32.to_bits() } else { 0 });

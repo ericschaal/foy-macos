@@ -161,6 +161,7 @@ fn paired(survey: &Survey, run: Run) -> Result<()> {
         for (mode, case) in [
             (Volume::Sdf, "mixed quad"),
             (Volume::Stepped, "multiple steps"),
+            (Volume::SteppedColor, "split neutral and colored hits"),
             (Volume::Changing, "changing step lengths"),
             (Volume::Mixed, "mixed hits"),
             (Volume::MixedZ, "mixed hits without X"),
