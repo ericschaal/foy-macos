@@ -117,6 +117,8 @@ enum Producer {
 #[derive(Default)]
 struct Emitter {
     buffers: BTreeMap<View, Buffer>,
+    indirect_buffers: bool,
+    sample_positions: BTreeSet<u32>,
     atomic_views: BTreeSet<View>,
     raster_ordered: BTreeSet<View>,
     counters: BTreeSet<View>,
@@ -551,30 +553,7 @@ fn lower(
     let mut started = false;
     emitter.body.reserve(body.len());
     emitter.available.reserve(body.len());
-    for inst in body {
-        if matches!(inst.kind, Kind::DclConstantBuffer { .. }) {
-            // Reserve constant slots even when a buffer is declared before them.
-            emitter.declare(inst, &plan.mutable_tables)?;
-        } else if let Some(target) = memory::atomic_target(inst.opcode) {
-            let dst = inst
-                .operands()
-                .get(target)
-                .context("missing atomic destination")?;
-            if matches!(inst.opcode, Op::ImmAtomicAlloc | Op::ImmAtomicConsume) {
-                emitter.counters.insert(memory::writable(dst)?);
-            } else {
-                emitter.atomic_views.insert(memory::writable(dst)?);
-            }
-        } else if matches!(inst.opcode, Op::Eval_sampleIndex | Op::Eval_centroid) {
-            ensure!(
-                emitter.stage == Stage::Fragment,
-                "interpolation outside fragment"
-            );
-            emitter
-                .interface
-                .pull(inst.operands().get(1).context("missing interpolant")?)?;
-        }
-    }
+    emitter.reserve_arguments(plan)?;
     let mut instructions = body.iter().enumerate();
     while let Some((i, inst)) = instructions.next() {
         let id = u32::try_from(i)?;

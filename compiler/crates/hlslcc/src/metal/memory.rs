@@ -508,10 +508,9 @@ impl Emitter {
                 let slot = index(resource, Reg::Resource)?;
                 let texture = self
                     .textures
-                    .get_mut(&View::Resource(slot))
+                    .get(&View::Resource(slot))
                     .context("undeclared texture")?;
                 ensure!(texture.kind.multisampled(), "expected multisample resource");
-                texture.sample_positions |= opcode == SamplePos;
                 Some(slot)
             };
             let ty = if opcode == SampleInfo {

@@ -3,20 +3,90 @@ use super::*;
 use crate::layout::{AddressMode, Filter, SamplerSlots, TextureSlots};
 use crate::{Bindings, Resource};
 
+pub(super) const CONSTANT_SLOTS: u32 = 14;
+const SIZES_SLOT: u32 = 29;
+
 pub(super) struct Arguments {
     pub params: Vec<String>,
     pub bindings: Bindings,
+    pub buffer_arguments: Bindings,
     pub strides: BTreeMap<String, u32>,
     pub comparison_samplers: Vec<u32>,
     pub atomic_textures: BTreeMap<u32, &'static str>,
 }
 
 impl Emitter {
+    // All resources must have stable access types and length indices before
+    // lowering the first load, regardless of declaration order.
+    pub(super) fn reserve_arguments(&mut self, plan: &plan::Plan) -> Result<()> {
+        let mut device_views = 0;
+        for inst in &plan.body {
+            if matches!(inst.kind, Kind::DclConstantBuffer { .. }) {
+                // Reserve constant slots even when a buffer is declared before them.
+                self.declare(inst, &plan.mutable_tables)?;
+            } else if matches!(
+                inst.kind,
+                Kind::DclResourceRaw { .. }
+                    | Kind::DclResourceStructured { .. }
+                    | Kind::DclUavRaw { .. }
+                    | Kind::DclUavStructured { .. }
+            ) {
+                device_views += 1;
+                // Kernel reflection includes counters even without a surviving append.
+                if plan.stage == Stage::Compute
+                    && let Kind::DclUavStructured {
+                        flags: 0x80,
+                        ref operands,
+                        ..
+                    } = inst.kind
+                {
+                    let dst = operands.first().context("missing counter UAV")?;
+                    self.counters.insert(memory::writable(dst)?);
+                }
+            } else if inst.opcode == Op::SamplePos {
+                let resource = inst
+                    .operands()
+                    .get(1)
+                    .context("missing sample position source")?;
+                if resource.reg_type == Reg::Resource {
+                    self.sample_positions
+                        .insert(index(resource, Reg::Resource)?);
+                }
+            } else if let Some(target) = memory::atomic_target(inst.opcode) {
+                let dst = inst
+                    .operands()
+                    .get(target)
+                    .context("missing atomic destination")?;
+                if matches!(inst.opcode, Op::ImmAtomicAlloc | Op::ImmAtomicConsume) {
+                    self.counters.insert(memory::writable(dst)?);
+                } else {
+                    self.atomic_views.insert(memory::writable(dst)?);
+                }
+            } else if matches!(inst.opcode, Op::Eval_sampleIndex | Op::Eval_centroid) {
+                ensure!(
+                    self.stage == Stage::Fragment,
+                    "interpolation outside fragment"
+                );
+                self.interface
+                    .pull(inst.operands().get(1).context("missing interpolant")?)?;
+            }
+        }
+        let pointers = device_views + self.counters.len() + self.sample_positions.len();
+        self.indirect_buffers = plan.stage == Stage::Compute
+            && matches!(self.interface.layout.stage, StageLayout::Standalone)
+            && self.interface.layout.buffers == BufferSlots::WithSizes
+            && pointers + self.constants.len() > SIZES_SLOT as usize;
+        Ok(())
+    }
+
     // Keep the published layout for the first 15 views. Overflow views and
     // append counters share the remaining slots below the byte-length table.
     pub(super) fn device_slot(&self, index: usize) -> Result<u32> {
-        (14..29)
-            .chain((0..14).filter(|n| !self.constants.contains_key(n)))
+        if self.indirect_buffers {
+            return Ok(u32::try_from(index)?);
+        }
+        (CONSTANT_SLOTS..SIZES_SLOT)
+            .chain((0..CONSTANT_SLOTS).filter(|n| !self.constants.contains_key(n)))
             .nth(index)
             .context("no free Metal buffer slot")
     }
@@ -53,12 +123,32 @@ impl Emitter {
         Ok(())
     }
 
-    pub(super) fn arguments(&self) -> Result<Arguments> {
+    pub(super) fn arguments(
+        &self,
+        declarations: &mut String,
+        prologue: &mut String,
+    ) -> Result<Arguments> {
         let layout = &self.interface.layout;
         let external = layout.buffers == BufferSlots::CallerChecked;
         let mut bindings = Bindings::default();
+        let mut members = BTreeMap::new();
         let mut params = Vec::new();
         let mut bind = |resource: Resource, slot, ty: &str| {
+            if self.indirect_buffers
+                && matches!(
+                    resource,
+                    Resource::Buffer(_)
+                        | Resource::WritableBuffer(_)
+                        | Resource::Counter(_)
+                        | Resource::SamplePositions(_)
+                )
+            {
+                ensure!(
+                    members.insert(slot, (resource, ty.to_owned())).is_none(),
+                    "duplicate buffer argument ID"
+                );
+                return Ok(());
+            }
             let space = match resource {
                 Resource::Texture(_) | Resource::WritableTexture(_) => "texture",
                 Resource::Sampler(_) => "sampler",
@@ -66,6 +156,7 @@ impl Emitter {
                 | Resource::Buffer(_)
                 | Resource::WritableBuffer(_)
                 | Resource::ViewSizes
+                | Resource::ViewTable
                 | Resource::VertexOutput
                 | Resource::VertexCount
                 | Resource::SamplePositions(_)
@@ -102,7 +193,7 @@ impl Emitter {
                 .values()
                 .any(|b| matches!(b.storage, Storage::Device(_)))
         {
-            bind(Resource::ViewSizes, 29, "constant uint*")?;
+            bind(Resource::ViewSizes, SIZES_SLOT, "constant uint*")?;
         }
         // Preserve the published lexical slot order (t10 before t2).
         let mut buffers: Vec<_> = self.buffers.iter().collect();
@@ -206,7 +297,7 @@ impl Emitter {
             }
             let resource = match *name {
                 View::Resource(reg) => {
-                    if tex.sample_positions {
+                    if self.sample_positions.contains(&reg) {
                         bind(
                             Resource::SamplePositions(reg),
                             auxiliary()?,
@@ -224,9 +315,22 @@ impl Emitter {
                 &format!("{kind}<{}, access::{access}>", tex.ty.vector(1)),
             )?;
         }
+        let mut buffer_arguments = Bindings::default();
+        if self.indirect_buffers {
+            bind(Resource::ViewTable, CONSTANT_SLOTS, "constant DeviceViews&")?;
+            writeln!(declarations, "struct DeviceViews {{")?;
+            // Metal requires increasing member IDs, independent of register names.
+            for (id, (resource, ty)) in members {
+                writeln!(declarations, "    {ty} {resource} [[id({id})]];")?;
+                writeln!(prologue, "    const auto {resource} = views.{resource};")?;
+                buffer_arguments.insert(resource, id)?;
+            }
+            writeln!(declarations, "}};\n")?;
+        }
         Ok(Arguments {
             params,
             bindings,
+            buffer_arguments,
             strides,
             comparison_samplers,
             atomic_textures,

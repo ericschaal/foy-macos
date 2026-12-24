@@ -125,6 +125,7 @@ fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
             Resource::Sampler(i) => (params::SAMPLER, i),
             Resource::Counter(_)
             | Resource::ViewSizes
+            | Resource::ViewTable
             | Resource::SamplePositions(_)
             | Resource::VertexOutput
             | Resource::VertexCount => {

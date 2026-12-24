@@ -892,33 +892,41 @@ fn structured_buffers() -> Result<()> {
     )?;
     // Thread order is unspecified. Writing the returned index to its own
     // record makes duplicates, skipped records and off-by-one errors visible.
-    for (op, start, end, n) in [
-        (0x050000b2, 2, 10, 8),
-        (0x050000b3, 10, 2, 8),
-        (0x050000b2, u32::MAX, 0, 1),
-        (0x050000b3, 0, u32::MAX, 1),
+    for (op, start, end, n, inputs) in [
+        (0x050000b2, 2, 10, 8, 0),
+        (0x050000b3, 10, 2, 8, 0),
+        (0x050000b2, u32::MAX, 0, 1, 0),
+        (0x050000b3, 0, u32::MAX, 1, 0),
+        // The extra counter requires an argument buffer even with only 29 views.
+        (0x050000b2, 2, 10, 8, 28),
     ] {
+        let mut code = Vec::new();
+        let mut records = json!({});
+        for i in 0..inputs {
+            code.extend([0x030000a1, 0x107000, i]); // dcl_resource_raw tN
+            records[format!("t{i}")] = json!({"bytes":4,"data":[i]});
+        }
         #[rustfmt::skip]
-        let counter = compute_shader(&[
+        code.extend([
             0x0400009e,0x11e000,1,4, 0x02000068,1, 0x0400009b,n,1,1,
             op,0x100012,0,0x11e000,1,
             0x090000a8,0x11e012,1,0x10000a,0,0x4001,0,0x10000a,0,
             0x0100003e,
-        ])?;
+        ]);
+        let counter = compute_shader(&code)?;
+        assert_eq!(counter.bindings.contains_key("views"), inputs != 0);
         let mut expected = [SENTINEL; 12];
         if n == 8 {
             for i in 2..10 {
                 expected[i as usize] = i;
             }
         }
+        records["u1"] = json!({"bytes":48,"data":vec![SENTINEL;12],"expected":expected});
+        records["u1_counter"] =
+            json!({"bytes":4,"data":[start,SENTINEL],"expected":[end,SENTINEL]});
         verify(
-            &format!("UAV counter {start} to {end}"),
-            &json!({
-               "kernel":counter,"groups":[1,1,1],"records":{
-                  "u1":{"bytes":48,"data":vec![SENTINEL;12],"expected":expected},
-                  "u1_counter":{"bytes":4,"data":[start,SENTINEL],"expected":[end,SENTINEL]}
-               }
-            }),
+            &format!("UAV counter {start} to {end}, {inputs} inputs"),
+            &json!({"kernel":counter,"groups":[1,1,1],"records":records}),
         )?;
     }
     Ok(())
@@ -1216,7 +1224,7 @@ fn proton() -> Result<()> {
         }
     }
     files.sort();
-    let shaders = check(temp.path(), files, [(33, 34), (568, 581)])?;
+    let shaders = check(temp.path(), files, [(33, 34), (570, 581)])?;
     proton::buffers(&shaders)?;
     // Test all sixteen masks and every byte alignment, including a zero source byte.
     let mut samples = Vec::new();

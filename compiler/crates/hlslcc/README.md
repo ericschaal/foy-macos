@@ -53,6 +53,14 @@ call `Bytecode::translate_rust`.
 ### Buffer lengths and vertex writes
 
 The standalone layout binds real view byte lengths at `buffer(29)`.
+If a standalone kernel has more pointers than available slots, bind a
+[Metal argument buffer](https://developer.apple.com/documentation/metal/managing-groups-of-resources-with-argument-buffers)
+at `bindings.views`. The `buffer_arguments` map gives its member IDs.
+Use these IDs for the corresponding entries in `sizes`. Constant buffers,
+textures and samplers keep their direct bindings. The
+[device tests](../../graphics/tests/shader_readback.m) use a Tier 2 device,
+an argument encoder and `useResource` for each indirect allocation.
+
 Unity supplies no such table. Its caller must keep structured accesses
 inside each allocation. The compiler checks alignment, record boundaries,
 the [D3D11 element limit](https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-resources-limits)

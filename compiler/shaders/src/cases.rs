@@ -316,6 +316,9 @@ impl Job<'_> {
                     row["metal_threads"] = json!(size);
                 }
                 row["bindings"] = json!(result.bindings);
+                if !result.buffer_arguments.is_empty() {
+                    row["buffer_arguments"] = json!(result.buffer_arguments);
+                }
                 row["status"] = json!("translated");
             }
         }

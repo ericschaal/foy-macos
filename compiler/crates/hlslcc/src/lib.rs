@@ -67,6 +67,9 @@ pub struct Shader {
     /// D3D register to Metal slot. When bound, sizes[slot] gives the buffer view length in bytes.
     /// An append/consume UAV uN also needs a separate 32-bit buffer at uN_counter.
     pub bindings: Bindings,
+    /// Metal argument IDs inside bindings["views"]. Each ID also indexes sizes.
+    #[serde(skip_serializing_if = "Bindings::is_empty")]
+    pub buffer_arguments: Bindings,
     pub msl: String,
 }
 

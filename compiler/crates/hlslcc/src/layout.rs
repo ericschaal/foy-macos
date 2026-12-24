@@ -38,6 +38,7 @@ pub struct GraphicsLayout {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum BufferSlots {
     /// Device buffers at 14..29 then unused constant slots. Byte lengths in buffer(29).
+    /// Oversized standalone kernel layouts use a reflected Metal argument buffer.
     #[default]
     WithSizes,
     /// Pin uN to buffer(N). The caller must guarantee in-bounds structured access.

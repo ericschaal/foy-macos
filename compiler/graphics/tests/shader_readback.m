@@ -105,16 +105,20 @@ static BOOL mismatch(NSError **error) {
 typedef NSMutableDictionary<NSString *, id<MTLBuffer>> Buffers;
 typedef NSMutableDictionary<NSNumber *, NSData *> Constants;
 
-static BOOL uploadRecords(id<MTLDevice> device, Resources *resources, NSDictionary *slots,
+static BOOL uploadRecords(id<MTLDevice> device, Resources *resources, NSDictionary *shader,
                           NSDictionary *records, Buffers *buffers, Constants *constants) {
+    NSDictionary *slots = shader[@"bindings"], *members = shader[@"buffer_arguments"];
+    NSDictionary *indices = members ?: slots;
     if (records.count || slots[@"sizes"]) {
-        uint32_t sizes[29] = {0};
+        NSUInteger count = members ? members.count : 29;
+        if (!count || count > 256) return NO;
+        NSMutableData *sizes = [NSMutableData dataWithLength:count * sizeof(uint32_t)];
         for (NSString *key in records) {
-            NSUInteger slot = [slots[key] unsignedIntegerValue];
+            NSUInteger slot = [indices[key] unsignedIntegerValue];
             NSData *data = words(records[key][@"data"]);
             NSUInteger length = [records[key][@"bytes"] unsignedIntegerValue];
-            if (!slots[key] || slot >= 29 || length > data.length || !data.length) return NO;
-            sizes[slot] = (uint32_t)length;
+            if (!indices[key] || slot >= count || length > UINT32_MAX || length > data.length || !data.length) return NO;
+            ((uint32_t *)sizes.mutableBytes)[slot] = (uint32_t)length;
             id<MTLBuffer> buffer = (id<MTLBuffer>)resources[key];
             if (!buffer) {
                 buffer = [device newBufferWithLength:data.length options:MTLResourceStorageModeShared];
@@ -124,7 +128,7 @@ static BOOL uploadRecords(id<MTLDevice> device, Resources *resources, NSDictiona
             memcpy(buffer.contents, data.bytes, data.length);
             buffers[key] = buffer;
         }
-        if (slots[@"sizes"]) constants[slots[@"sizes"]] = [NSData dataWithBytes:sizes length:sizeof(sizes)];
+        if (slots[@"sizes"]) constants[slots[@"sizes"]] = sizes;
     }
     return YES;
 }
@@ -157,7 +161,7 @@ static BOOL capture(id<MTLCommandQueue> queue, NSDictionary *test, id<MTLFunctio
     Buffers *buffers = [NSMutableDictionary dictionary];
     for (NSArray *v in test[@"buffers"]) constants[@(constants.count)] = words(v);
     if (slots[@"vertex_count"]) constants[slots[@"vertex_count"]] = words(@[@(count)]);
-    if (!uploadRecords(queue.device, resources, slots, test[@"records"], buffers, constants)) return NO;
+    if (!uploadRecords(queue.device, resources, vertex, test[@"records"], buffers, constants)) return NO;
     NSData *input = words(test[@"input"]);
     if (input.length != [vertex[@"attributes"] count] * (start + count) * 16 || input.length > 4096) return NO;
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -298,7 +302,7 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     NSDictionary *slots = vertex[@"bindings"];
     // Additional attributes in this probe use the standalone length-table slot.
     if (slots[@"sizes"] && count > 1) return NO;
-    if (!uploadRecords(device, resources, slots, test[@"records"], buffers, constants)) return NO;
+    if (!uploadRecords(device, resources, vertex, test[@"records"], buffers, constants)) return NO;
     NSMutableDictionary<NSNumber *, NSData *> *fragment = [NSMutableDictionary dictionary];
     if (test[@"color"]) fragment[@0] = words(test[@"color"]);
     for (NSString *key in test[@"fragmentBuffers"])
@@ -514,7 +518,20 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
     }
     Buffers *buffers = [NSMutableDictionary dictionary];
     NSDictionary *records = test[@"records"];
-    if (!uploadRecords(queue.device, resources, slots, records, buffers, constants)) return NO;
+    if (!uploadRecords(queue.device, resources, kernel, records, buffers, constants)) return NO;
+    NSDictionary *members = kernel[@"buffer_arguments"];
+    id<MTLBuffer> views = nil;
+    if (members) {
+        if (!slots[@"views"] || members.count != buffers.count ||
+            queue.device.argumentBuffersSupport != MTLArgumentBuffersTier2) return NO;
+        id<MTLArgumentEncoder> args = [fn newArgumentEncoderWithBufferIndex:[slots[@"views"] unsignedIntegerValue]];
+        if (!args.encodedLength) return NO;
+        views = [queue.device newBufferWithLength:args.encodedLength options:MTLResourceStorageModeShared];
+        if (!views) return NO;
+        [args setArgumentBuffer:views offset:0];
+        for (NSString *key in buffers)
+            [args setBuffer:buffers[key] offset:0 atIndex:[members[key] unsignedIntegerValue]];
+    }
     NSMutableDictionary *textures = [NSMutableDictionary dictionary];
     NSDictionary *inputs = test[@"textures"];
     for (NSString *key in inputs) {
@@ -548,8 +565,15 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
             NSData *data = constants[slot];
             [encoder setBytes:data.bytes length:data.length atIndex:slot.unsignedIntegerValue];
         }
-        for (NSString *key in buffers)
-            [encoder setBuffer:buffers[key] offset:0 atIndex:[slots[key] unsignedIntValue]];
+        if (views) [encoder setBuffer:views offset:0 atIndex:[slots[@"views"] unsignedIntegerValue]];
+        for (NSString *key in buffers) {
+            if (views) {
+                MTLResourceUsage usage = [key hasPrefix:@"u"] ? MTLResourceUsageRead | MTLResourceUsageWrite : MTLResourceUsageRead;
+                [encoder useResource:buffers[key] usage:usage];
+            } else {
+                [encoder setBuffer:buffers[key] offset:0 atIndex:[slots[key] unsignedIntValue]];
+            }
+        }
         for (NSString *key in textures)
             [encoder setTexture:textures[key] atIndex:[slots[key] unsignedIntValue]];
         for (NSUInteger k = 0; k < count; ++k) {

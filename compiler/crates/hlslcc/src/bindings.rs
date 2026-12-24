@@ -17,6 +17,7 @@ pub enum Resource {
     VertexCount,
     Sampler(u32),
     ViewSizes,
+    ViewTable,
 }
 
 impl fmt::Display for Resource {
@@ -31,6 +32,7 @@ impl fmt::Display for Resource {
             Self::VertexCount => out.write_str("vertex_count"),
             Self::Sampler(i) => write!(out, "s{i}"),
             Self::ViewSizes => out.write_str("sizes"),
+            Self::ViewTable => out.write_str("views"),
         }
     }
 }
@@ -49,6 +51,10 @@ struct Binding {
 pub struct Bindings(BTreeMap<String, Binding>);
 
 impl Bindings {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub(crate) fn insert(&mut self, resource: Resource, slot: u32) -> anyhow::Result<()> {
         let previous = self
             .0

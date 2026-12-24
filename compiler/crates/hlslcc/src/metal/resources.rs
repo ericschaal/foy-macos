@@ -57,7 +57,6 @@ pub(super) struct Texture {
     pub ty: Type,
     pub format: ReturnType,
     pub access: Option<Access>,
-    pub sample_positions: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,7 +95,6 @@ impl Texture {
             ty,
             format: types[0],
             access: None,
-            sample_positions: false,
         })
     }
 

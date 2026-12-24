@@ -101,7 +101,7 @@ impl Emitter {
         Ok(())
     }
 
-    fn declared_view(&mut self, inst: &Instruction) -> Result<View> {
+    fn declared_view(&self, inst: &Instruction) -> Result<View> {
         if matches!(
             inst.opcode,
             Op::DclResource | Op::DclResourceRaw | Op::DclResourceStructured
@@ -118,14 +118,7 @@ impl Emitter {
         );
         let slot = index(single(inst.operands(), Reg::Uav)?, Reg::Uav)?;
         ensure!(slot < 64, "invalid UAV u{slot}");
-        let view = View::Uav(slot);
-        // Kernel reflection includes counters even without a surviving append.
-        if self.stage == Stage::Compute
-            && matches!(inst.kind, Kind::DclUavStructured { flags: 0x80, .. })
-        {
-            self.counters.insert(view);
-        }
-        Ok(view)
+        Ok(View::Uav(slot))
     }
 
     pub(super) fn declare(
@@ -254,7 +247,7 @@ impl Emitter {
                     bail!("invalid cbuffer")
                 };
                 ensure!(
-                    *slot < 14
+                    *slot < arguments::CONSTANT_SLOTS
                         && (1..=4096).contains(size)
                         && self.constants.insert(*slot, *size).is_none(),
                     "invalid cbuffer b{slot}"
@@ -395,13 +388,17 @@ impl Emitter {
                 *size = (*size).max(target + 1);
             }
         }
+        let mut msl = String::with_capacity(self.body.len() * 48 + 512);
+        msl.push_str("#include <metal_stdlib>\nusing namespace metal;\n\n");
+        let mut body = String::new();
         let arguments::Arguments {
             mut params,
             bindings,
+            buffer_arguments,
             strides,
             comparison_samplers,
             atomic_textures,
-        } = self.arguments()?;
+        } = self.arguments(&mut msl, &mut body)?;
         if self.grid != 0 {
             params.push("uint3 tid [[thread_position_in_grid]]".into());
         }
@@ -415,8 +412,6 @@ impl Emitter {
             params.push("uint gi [[thread_index_in_threadgroup]]".into());
         }
         let (attributes, targets) = self.interface.slots(self.stage);
-        let mut msl = String::with_capacity(self.body.len() * 48 + 512);
-        msl.push_str("#include <metal_stdlib>\nusing namespace metal;\n\n");
         self.inline_samplers(&mut msl)?;
         if self.body.uses_any(&[Op::Msad]) {
             msl.push_str(
@@ -483,7 +478,6 @@ inline T blendRatio(T x, T d) {
             }
             msl.push_str("};\n");
         }
-        let mut body = String::new();
         let tables = std::mem::take(&mut self.tables);
         for (&reg, table) in &tables {
             if let TableRows::Mutable { size, .. } = table.rows {
@@ -570,6 +564,7 @@ inline T blendRatio(T x, T d) {
             threads: self.threads,
             metal_threads: layout.metal_threads(),
             bindings,
+            buffer_arguments,
             msl,
         })
     }

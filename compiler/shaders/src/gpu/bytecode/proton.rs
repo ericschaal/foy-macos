@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) fn buffers(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> {
+    many_views(shaders)?;
     // Bind distinct sizes for every view. Raw lengths are bytes, structured
     // lengths are element counts, and only SRVs report their mip count here.
     let texture = |w: usize, h, d| {
@@ -58,6 +59,54 @@ pub(super) fn buffers(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> 
         "Proton sixteen typed inputs and sixteen structured outputs",
         &test,
     )
+}
+
+fn many_views(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> {
+    // Supply valid, independent views. The two programs consume the same
+    // sequence of raw and structured rows, with different output layouts.
+    for (name, expand) in [
+        ("undefined_typed_read_structured_raw.h:3", true),
+        ("undefined_structured_raw_alias.h:3", false),
+    ] {
+        let shader = &shaders[name];
+        assert_eq!(shader.buffer_arguments.typed().count(), 32);
+        let mut test = json!({"kernel":shader, "groups":[1,1,1], "records":{}});
+        for i in 0..16usize {
+            let width = i % 8 / 2 + 1;
+            let out_width = if expand { 4 } else { width };
+            let readable = 32 + i;
+            let writable = 63 - i;
+            let data: Vec<_> = (0..64 * width)
+                .map(|w| ((i + 1) * 1000 + w) as u32)
+                .collect();
+            let sentinel = 0xcafef00du32;
+            let mut expected = vec![sentinel; 64 * out_width];
+            for (row, dst) in expected
+                .chunks_exact_mut(out_width)
+                .take(writable)
+                .enumerate()
+            {
+                for (lane, word) in dst.iter_mut().enumerate() {
+                    let value = if row < readable {
+                        data[row * width + lane.min(width - 1)]
+                    } else {
+                        0
+                    };
+                    *word = if expand {
+                        value
+                    } else {
+                        value | ((row as u32) << 24)
+                    };
+                }
+            }
+            test["records"][format!("t{i}")] = json!({"bytes":readable*width*4,"data":data});
+            test["records"][format!("u{i}")] = json!({
+                "bytes":writable*out_width*4, "data":vec![sentinel;expected.len()],"expected":expected
+            });
+        }
+        verify(&format!("Proton argument buffer {name}"), &test)?;
+    }
+    Ok(())
 }
 
 fn vertex_only(shaders: &BTreeMap<String, hlslcc::Shader>) -> Result<()> {

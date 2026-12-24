@@ -1579,7 +1579,23 @@ fn large_buffer_sets_share_free_slots_with_counters_and_respect_fixed_bindings()
     ] {
         assert_eq!(shader.bindings[name], slot);
     }
-    assert!(translate(&make(27, 63)).is_err()); // counter exceeds the Metal limit
+    assert!(shader.buffer_arguments.is_empty());
+    // The counter pushes this kernel past the direct limit. Bind all views
+    // indirectly and keep b0 and the length table in their original slots.
+    let large = translate(&make(27, 63))?;
+    assert_eq!(large.bindings["b0"], 0);
+    assert_eq!(large.bindings["views"], 14);
+    assert_eq!(large.bindings["sizes"], 29);
+    assert!(!large.bindings.contains_key("t0"));
+    assert_eq!(large.buffer_arguments["t0"], 0);
+    assert_eq!(large.buffer_arguments["u63"], 27);
+    assert_eq!(large.buffer_arguments["u63_counter"], 28);
+    assert!(
+        large
+            .msl
+            .contains("device atomic_uint* u63_counter [[id(28)]]")
+    );
+    assert!(translate(&make(27, 64)).is_err());
     assert!(fixed_kernel(&make(0, 30)).is_err());
     let fixed = fixed_kernel(&make(0, 29))?.context("missing pinned UAV")?;
     assert_eq!(fixed.bindings["u29"], 29);
