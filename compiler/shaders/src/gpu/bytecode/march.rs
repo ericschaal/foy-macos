@@ -112,6 +112,7 @@ fn deferred_shading_preserves_hit_inputs_and_rejects_dependent_reads() -> Result
         );
         assert_eq!(code.contains("hasEarly"), defer, "{case:?}");
         assert_eq!(code.contains("simd_any(hit"), defer, "{case:?}");
+        assert!(!code.contains("simd_any(active"), "{case:?}");
         if matches!(case, Case::BlendWeight) {
             let (_, blend) = code
                 .split_once("if (quad_any(any(")

@@ -150,17 +150,17 @@ impl March {
         let (a, h) = (self.active, self.hit);
         let pad = " ".repeat(indent);
 
-        // Search together until the first hit. Quads with no hit yet must
-        // also enter the next phase and finish their own active rays.
+        // Empty quads can retire. The first hit hands all remaining quads
+        // to the next phase, including those still searching for a hit.
         self.advance(out, indent)?;
         writeln!(out, "{pad}bool groupHit = simd_any(hit{h});")?;
-        writeln!(out, "{pad}if (!groupHit & simd_any(active{a})) {{")?;
+        writeln!(out, "{pad}if (!groupHit & quad_any(active{a})) {{")?;
         writeln!(out, "{pad}    while (true) {{")?;
         self.advance(out, indent + 8)?;
         writeln!(out, "{pad}        groupHit = simd_any(hit{h});")?;
         writeln!(
             out,
-            "{pad}        if (groupHit | !simd_any(active{a})) break;"
+            "{pad}        if (groupHit | !quad_any(active{a})) break;"
         )?;
         writeln!(out, "{pad}    }}\n{pad}}}")?;
         writeln!(out, "{pad}if (groupHit) {{")?;
