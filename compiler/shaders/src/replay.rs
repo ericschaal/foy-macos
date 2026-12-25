@@ -60,7 +60,7 @@ pub fn references(root: &Path) -> Result<Vec<Reference>> {
                 cases: saved
                     .cases
                     .iter()
-                    .filter(|c| c.dxbc == id)
+                    .filter(|c| c.jobs().any(|(dxbc, _)| dxbc == id))
                     .map(|c| c.id)
                     .collect(),
             });
@@ -69,35 +69,53 @@ pub fn references(root: &Path) -> Result<Vec<Reference>> {
     Ok(references)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Pipeline {
+    Vertex(&'static str),
+    Fragment(&'static str),
+    Linked {
+        vertex: &'static str,
+        fragment: &'static str,
+    },
+}
+
 #[derive(Clone, Copy)]
 struct Case {
     id: &'static str,
-    dxbc: &'static str,
-    stage: Stage,
+    pipeline: Pipeline,
     batch: usize,
     draw: fn(usize) -> Value,
 }
 
 impl Case {
-    fn key(&self) -> &'static str {
-        if self.stage == Stage::Vertex {
-            "vertex"
-        } else {
-            "fragment"
-        }
+    fn jobs(&self) -> impl Iterator<Item = (&'static str, Stage)> + use<> {
+        let (vertex, fragment) = match self.pipeline {
+            Pipeline::Vertex(v) => (Some(v), None),
+            Pipeline::Fragment(f) => (None, Some(f)),
+            Pipeline::Linked { vertex, fragment } => (Some(vertex), Some(fragment)),
+        };
+        vertex
+            .into_iter()
+            .map(|id| (id, Stage::Vertex))
+            .chain(fragment.map(|id| (id, Stage::Fragment)))
     }
 
     fn fixture(&self) -> Value {
         let side = 320;
         let mut data = (self.draw)(side);
-        let (fixed, math) = if self.stage == Stage::Vertex {
-            ("fragment", "fastVertexMath")
-        } else {
-            ("vertex", "fastFragmentMath")
-        };
-        data["reference"][fixed] = data[fixed].clone();
+        match self.pipeline {
+            Pipeline::Vertex(_) => data["reference"]["fragment"] = data["fragment"].clone(),
+            Pipeline::Fragment(_) => data["reference"]["vertex"] = data["vertex"].clone(),
+            Pipeline::Linked { .. } => (),
+        }
+        for (_, stage) in self.jobs() {
+            data[if stage == Stage::Vertex {
+                "fastVertexMath"
+            } else {
+                "fastFragmentMath"
+            }] = json!(true);
+        }
         data["compareColor"] = json!(true);
-        data[math] = json!(true);
         data["side"] = json!(side);
         data
     }
@@ -141,7 +159,16 @@ fn profile_pair(
     result.capture(&paths)?;
     let report = &mut result.report;
     for (name, path) in ["rust", key].into_iter().zip(paths) {
-        let source = Digest::deserialize(&report["inputs"][case.key()][name])?;
+        let inputs = &report["inputs"];
+        let hash = |stage: &str| Digest::deserialize(&inputs[stage][name]);
+        let source = match case.pipeline {
+            Pipeline::Vertex(_) => hash("vertex")?,
+            Pipeline::Fragment(_) => hash("fragment")?,
+            Pipeline::Linked { .. } => {
+                let key = format!("{}{}", hash("vertex")?, hash("fragment")?);
+                Digest::of(key.as_bytes())
+            }
+        };
         let profile = profile::read(&profile::Trace::open(&path)?, None)
             .with_context(|| format!("profiling {} ({name})", case.id))?;
         let (vs, fs) = profile.verify_draw(
@@ -149,15 +176,17 @@ fn profile_pair(
             report["batch"].as_u64().context("missing batch size")?,
             source,
         )?;
-        let c = if case.stage == Stage::Vertex {
-            &vs.counters
-        } else {
-            &fs.counters
-        };
-        println!(
-            "  {name}  {} instructions, {} texture reads, {} temp registers, {} spilled bytes",
-            c["Instructions"], c["Texture reads"], c["Temp registers"], c["Spilled bytes"]
-        );
+        for (_, stage) in case.jobs() {
+            let c = if stage == Stage::Vertex {
+                &vs.counters
+            } else {
+                &fs.counters
+            };
+            println!(
+                "  {name} {stage:?}  {} instructions, {} texture reads, {} temp registers, {} spilled bytes",
+                c["Instructions"], c["Texture reads"], c["Temp registers"], c["Spilled bytes"]
+            );
+        }
         report["profiles"][name] = json!({
             "trace":path.strip_prefix(dir)?,
             "profile":profile
@@ -202,36 +231,42 @@ pub fn run(root: &Path, output: &Path, options: Options) -> Result<()> {
             Baseline::Rust => ("frozen_rust", "frozen Rust"),
         };
         for case in selected {
-            let shader = &saved.shaders[case.dxbc];
-            let dxbc = shader.job.bytecode;
-            if let std::collections::btree_map::Entry::Vacant(slot) = compiled.entry(dxbc) {
-                let product =
-                    unity_serialized::translation::rust_graphics(&shader.job, &shader.code)?
-                        .context("Rust translation requires a fallback")?;
-                product.validate(&shader.job)?;
-                let digest = Digest::of(product.msl.as_bytes());
-                fs::write(dir.join(format!("{digest}.metal")), &product.msl)?;
-                slot.insert((product.msl, digest));
-            }
-            let (msl, digest) = &compiled[&dxbc];
-            let reference = match baseline {
-                Baseline::Cpp => &shader.cpp,
-                Baseline::Rust => &shader.rust,
-            };
             let mut draw = case.fixture();
             let stimulus = Digest::of_record(&draw)?;
-            let stage = case.key();
-            if draw[stage].is_object() {
-                draw["reference"][stage] = draw[stage].clone();
-                draw[stage]["msl"] = json!(msl);
-                draw["reference"][stage]["msl"] = json!(reference);
-            } else {
-                draw[stage] = json!(msl);
-                draw["reference"][stage] = json!(reference);
+            for (id, stage) in case.jobs() {
+                let shader = &saved.shaders[id];
+                let dxbc = shader.job.bytecode;
+                if let std::collections::btree_map::Entry::Vacant(slot) = compiled.entry(dxbc) {
+                    let product =
+                        unity_serialized::translation::rust_graphics(&shader.job, &shader.code)?
+                            .context("Rust translation requires a fallback")?;
+                    product.validate(&shader.job)?;
+                    let digest = Digest::of(product.msl.as_bytes());
+                    fs::write(dir.join(format!("{digest}.metal")), &product.msl)?;
+                    slot.insert((product.msl, digest));
+                }
+                let (msl, digest) = &compiled[&dxbc];
+                let reference = match baseline {
+                    Baseline::Cpp => &shader.cpp,
+                    Baseline::Rust => &shader.rust,
+                };
+                let stage = if stage == Stage::Vertex {
+                    "vertex"
+                } else {
+                    "fragment"
+                };
+                if draw[stage].is_object() {
+                    draw["reference"][stage] = draw[stage].clone();
+                    draw[stage]["msl"] = json!(msl);
+                    draw["reference"][stage]["msl"] = json!(reference);
+                } else {
+                    draw[stage] = json!(msl);
+                    draw["reference"][stage] = json!(reference);
+                }
+                draw["inputs"][stage] = json!({
+                    "dxbc":dxbc, "rust":digest, (key):Digest::of(reference.as_bytes())
+                });
             }
-            draw["inputs"][stage] = json!({
-                "dxbc":dxbc, "rust":digest, (key):Digest::of(reference.as_bytes())
-            });
             #[cfg(test)]
             islands::verify_controls(&case, &draw)?;
             probe::verify(case.id, &draw)?;

@@ -1,10 +1,9 @@
 # Metal profiling and shader replay
 
 Use a captured frame to find expensive programs, then measure one compiler
-change at a time. The first set covers five prepared graphics jobs from
-Survival Fountain of Youth build 27436499. It runs fifteen offscreen draws
-with deterministic synthetic inputs. Neither profiling nor replay launches
-the game.
+change at a time. The first set covers seven prepared graphics jobs from
+Survival Fountain of Youth build 27436499. It runs twenty offscreen draws
+with deterministic synthetic inputs. Both tools work without launching the game.
 
 ## Freeze once
 
@@ -28,8 +27,8 @@ converter and saves the DXBC plus both translators' Metal. It does not fetch
 the shader corpus. Replay only needs the bundle, `shader-library` and the
 adjacent `shader_readback` executable. It checks the hashes, jobs and input
 recipes before translating the saved bytes with the current Rust compiler.
-A version 1 bundle still runs its original eleven cases. Freeze a new
-bundle for the three additional reflection controls and five-card mesh.
+Bundles from versions 1 and 2 still run their original eleven and fifteen
+cases respectively. Freeze a version 3 bundle to include linked draws.
 
 ## Test a compiler change
 
@@ -104,10 +103,13 @@ jq -r '.cases[] | [.id, .quartiles_us[0][1], .quartiles_us[1][1],
   (100 * (.paired_ratio - 1))] | @tsv' "$work/cpp/report.json"
 ```
 
-Each [case](src/replay/islands.rs) uses a 320 × 320 target and measures
-one stage with the other fixed. Both sides share the Metal allocations.
+Each [case](src/replay/islands.rs) uses a 320 × 320 target. The first
+fifteen measure one stage with the other fixed. The last five measure
+the actual vertex and fragment shaders together. The linked draws use
+the five-card mesh with four reflection settings and the shadow cutout.
+Both sides share the Metal allocations.
 Readbacks must be finite, nonconstant and bit-identical in all four RGBA32F
-channels with shader instrumentation on and off. Both grass vertex cases
+channels with shader instrumentation on and off. Both isolated grass vertex cases
 also check the instance owning every pixel against a CPU map. The cards
 use five independent quads per instance, alongside the denser grid. The
 mask sweep uses box projection and zero blend weight. At 50% coverage,
@@ -124,7 +126,9 @@ and `fixture_sha256` when the generated sources should also be identical.
 
 With `--profile`, each case includes trace paths and per-stage instructions,
 texture reads, registers and spills. The probe checks the captured batch's
-pixels, pipeline source label, device and draw count. Timeline counters and
+pixels, pipeline source label, device and draw count. For a linked draw,
+the label hashes the concatenated vertex and fragment source digests
+in that order. Timeline counters and
 bandwidth describe the whole replay. Sampled cost helps choose work to
 investigate. Use paired measurements for isolated changes and uncaptured
 frame timings for gameplay claims.

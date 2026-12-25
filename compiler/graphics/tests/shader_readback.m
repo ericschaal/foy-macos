@@ -209,8 +209,14 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
                                  NO, [test[@"fastFragmentMath"] boolValue], NO, error);
     if (!p.fragmentFunction) return NO;
     if (pairColor) {
-        NSString *measured = test[@"inputs"][@"vertex"] ? source : test[@"fragment"];
-        p.label = sourceDigest([measured dataUsingEncoding:NSUTF8StringEncoding]);
+        NSDictionary *inputs = test[@"inputs"];
+        NSString *measured = inputs[@"vertex"] ? source : test[@"fragment"];
+        NSString *label = sourceDigest([measured dataUsingEncoding:NSUTF8StringEncoding]);
+        if (inputs[@"vertex"] && inputs[@"fragment"]) {
+            NSString *fragment = sourceDigest([test[@"fragment"] dataUsingEncoding:NSUTF8StringEncoding]);
+            label = sourceDigest([[label stringByAppendingString:fragment] dataUsingEncoding:NSUTF8StringEncoding]);
+        }
+        p.label = label;
     }
     MTLPixelFormat format = [test[@"uint"] boolValue] ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRGBA32Float;
     NSUInteger channels = [test[@"channels"] unsignedIntValue] ?: 4;

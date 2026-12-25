@@ -1,6 +1,6 @@
 use super::*;
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +26,8 @@ struct Stimulus {
     id: String,
     dxbc: String,
     stage: Stage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    linked_fragment: Option<String>,
     batch: usize,
     stimulus_sha256: Digest,
 }
@@ -34,10 +36,13 @@ fn stimuli(recipes: &[Case]) -> Result<Vec<Stimulus>> {
     recipes
         .iter()
         .map(|case| {
+            let mut jobs = case.jobs();
+            let (dxbc, stage) = jobs.next().context("missing replay stage")?;
             Ok(Stimulus {
                 id: case.id.into(),
-                dxbc: case.dxbc.into(),
-                stage: case.stage,
+                dxbc: dxbc.into(),
+                stage,
+                linked_fragment: jobs.next().map(|(id, _)| id.into()),
                 batch: case.batch,
                 stimulus_sha256: Digest::of_record(&case.fixture())?,
             })
@@ -65,10 +70,11 @@ pub(super) fn freeze(data: &Path, dir: &Path) -> Result<()> {
         .map(|job| (job.bytecode.to_string(), job))
         .collect();
     let mut shaders = Vec::new();
-    let cases = stimuli(&islands::cases())?;
-    for (id, stage) in cases
+    let recipes = islands::cases();
+    let cases = stimuli(&recipes)?;
+    for (id, stage) in recipes
         .iter()
-        .map(|c| (&c.dxbc, c.stage))
+        .flat_map(Case::jobs)
         .collect::<BTreeMap<_, _>>()
     {
         let job = *inputs
@@ -138,14 +144,14 @@ pub(super) fn load<'a>(dir: &Path, recipes: &'a [Case]) -> Result<Bundle<'a>> {
     let saved: Manifest = serde_json::from_slice(&bytes)?;
     let cases = match saved.version {
         1 => recipes.get(..11).context("missing version 1 fixtures")?,
+        2 => recipes.get(..15).context("missing version 2 fixtures")?,
         VERSION => recipes,
         other => anyhow::bail!("unsupported replay bundle version {other}"),
     };
     ensure!(saved.cases == stimuli(cases)?, "replay fixtures changed");
-    let mut expected = saved
-        .cases
+    let mut expected = cases
         .iter()
-        .map(|c| (&c.dxbc, c.stage))
+        .flat_map(Case::jobs)
         .collect::<BTreeMap<_, _>>();
     let metal = |hash: Digest| -> Result<_> {
         Ok(String::from_utf8(cases::verified_input(
@@ -157,7 +163,7 @@ pub(super) fn load<'a>(dir: &Path, recipes: &'a [Case]) -> Result<Bundle<'a>> {
     for Frozen { job, rust, cpp } in saved.shaders {
         let id = job.bytecode.to_string();
         ensure!(
-            plain_graphics(&job) && expected.remove(&id) == Some(job.stage),
+            plain_graphics(&job) && expected.remove(id.as_str()) == Some(job.stage),
             "unexpected replay job {id}"
         );
         let code = cases::verified_input(&dir.join(format!("{id}.dxbc")), job.bytecode)?;
@@ -185,8 +191,9 @@ fn verifies_jobs_and_stimuli_before_running_metal() -> Result<()> {
     let dir = temp.path();
     let mut cases = [Case {
         id: "test",
-        dxbc: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-        stage: Stage::Fragment,
+        pipeline: Pipeline::Fragment(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ),
         batch: 1,
         draw: |_| json!({"vertex":"vs"}),
     }];
@@ -215,15 +222,21 @@ fn verifies_jobs_and_stimuli_before_running_metal() -> Result<()> {
     let mut saved = json!(manifest);
     write(&saved)?;
     let bundle = load(dir, &cases)?;
-    assert_eq!(bundle.shaders[cases[0].dxbc].cpp, "reference");
+    assert_eq!(bundle.shaders[&manifest.cases[0].dxbc].cpp, "reference");
     assert_eq!(bundle.digest, Digest::of(saved.to_string().as_bytes()));
     saved["version"] = json!(1);
     write(&saved)?;
-    let expanded = [cases[0]; 15];
+    let expanded = [cases[0]; 16];
     assert!(load(dir, &expanded).is_err());
     saved["cases"] = json!(stimuli(&expanded[..11])?);
     write(&saved)?;
     assert_eq!(load(dir, &expanded)?.cases.len(), 11);
+    saved["version"] = json!(2);
+    write(&saved)?;
+    assert!(load(dir, &expanded).is_err());
+    saved["cases"] = json!(stimuli(&expanded[..15])?);
+    write(&saved)?;
+    assert_eq!(load(dir, &expanded)?.cases.len(), 15);
     saved["version"] = json!(VERSION);
     write(&saved)?;
     assert!(load(dir, &expanded).is_err());
@@ -247,5 +260,33 @@ fn verifies_jobs_and_stimuli_before_running_metal() -> Result<()> {
     saved["shaders"][0]["job"]["stage"] = json!("vertex");
     write(&saved)?;
     assert!(load(dir, &cases).is_err());
+    Ok(())
+}
+
+#[test]
+fn linked_cases_pin_both_shader_stages() -> Result<()> {
+    let linked = Case {
+        id: "pair",
+        pipeline: Pipeline::Linked {
+            vertex: "vs",
+            fragment: "fs",
+        },
+        batch: 1,
+        draw: |_| json!({"vertex":{"bindings":{}}}),
+    };
+    let fixtures = stimuli(&[linked])?;
+    assert_eq!(fixtures[0].stage, Stage::Vertex);
+    assert_eq!(fixtures[0].dxbc, "vs");
+    assert_eq!(fixtures[0].linked_fragment.as_deref(), Some("fs"));
+    let mut other = linked;
+    other.pipeline = Pipeline::Linked {
+        vertex: "vs",
+        fragment: "other",
+    };
+    assert!(fixtures != stimuli(&[other])?);
+    let draw = linked.fixture();
+    assert_eq!(draw["fastVertexMath"], true);
+    assert_eq!(draw["fastFragmentMath"], true);
+    assert!(draw.get("reference").is_none());
     Ok(())
 }

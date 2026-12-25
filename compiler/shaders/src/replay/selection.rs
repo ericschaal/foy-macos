@@ -53,7 +53,8 @@ pub(super) fn narrow(
     );
     let mut matched = BTreeMap::new();
     let mut costs = BTreeMap::new();
-    for id in cases.iter().map(|case| case.dxbc).collect::<BTreeSet<_>>() {
+    let jobs = cases.iter().flat_map(Case::jobs).map(|(id, _)| id);
+    for id in jobs.collect::<BTreeSet<_>>() {
         let shader = &shaders[id];
         // A job can have several stimuli and both translators can emit identical source.
         let hashes = [&shader.rust, &shader.cpp].map(|s| Digest::of(s.as_bytes()));
@@ -67,12 +68,13 @@ pub(super) fn narrow(
             }
         }
     }
-    cases.retain(|c| costs.contains_key(c.dxbc));
+    let cost = |case: &Case| case.jobs().filter_map(|(id, _)| costs.get(id)).sum::<f64>();
+    cases.retain(|c| c.jobs().any(|(id, _)| costs.contains_key(id)));
     ensure!(
         !cases.is_empty(),
         "profile has no verified source match for the selected cases"
     );
-    cases.sort_by(|a, b| costs[b.dxbc].total_cmp(&costs[a.dxbc]));
+    cases.sort_by(|a, b| cost(b).total_cmp(&cost(a)));
     Ok(Selection {
         capture_sha256: report.capture_sha256,
         profile_sha256: Digest::of(&bytes),
@@ -82,8 +84,7 @@ pub(super) fn narrow(
 
 #[test]
 fn selects_by_source_not_by_untrusted_case_names() -> Result<()> {
-    let stage = Stage::Fragment;
-    let row = |msl: &str, cost| {
+    let row = |stage: Stage, msl: &str, cost| {
         let hash = Digest::of(msl.as_bytes());
         json!({"symbol":stage.metal_entry(hash), "stage":stage, "cost_pct":cost,
             "msl_sha256":hash, "invocations":1,"pipelines":1,"replay":[{"cases":["unrelated"]}]})
@@ -99,27 +100,53 @@ fn selects_by_source_not_by_untrusted_case_names() -> Result<()> {
         )
     };
     let mut cases: Vec<_> = islands::cases().into_iter().take(3).collect();
-    let shaders = [(&cases[0], "blur", "blur"), (&cases[1], "ambient", "old")]
-        .map(|(case, name, cpp)| {
-            (
-                case.dxbc.to_owned(),
-                bundle::Shader {
-                    job: Job {
-                        stage,
-                        bytecode: Digest::of(name.as_bytes()),
-                        moves: vec![],
-                        samplers: vec![],
-                        instances: vec![],
-                    },
-                    code: vec![],
-                    rust: name.into(),
-                    cpp: cpp.into(),
+    let make = |case: &Case, name: &str, cpp: &str| -> Result<_> {
+        let (id, stage) = case.jobs().next().context("missing stage")?;
+        Ok((
+            id.to_owned(),
+            bundle::Shader {
+                job: Job {
+                    stage,
+                    bytecode: Digest::of(name.as_bytes()),
+                    moves: vec![],
+                    samplers: vec![],
+                    instances: vec![],
                 },
-            )
-        })
-        .into();
-    let blur = row("blur", 2);
-    let ambient = row("ambient", 3);
+                code: vec![],
+                rust: name.into(),
+                cpp: cpp.into(),
+            },
+        ))
+    };
+    let vertex = Case {
+        pipeline: Pipeline::Vertex("vertex"),
+        ..cases[0]
+    };
+    let linked = Case {
+        id: "linked",
+        pipeline: Pipeline::Linked {
+            vertex: "vertex",
+            fragment: cases[0].jobs().next().context("missing fragment")?.0,
+        },
+        ..cases[0]
+    };
+    let shaders = [
+        make(&cases[0], "blur", "blur")?,
+        make(&cases[1], "ambient", "old")?,
+        make(&vertex, "position", "position")?,
+    ]
+    .into();
+    let blur = row(Stage::Fragment, "blur", 2);
+    let ambient = row(Stage::Fragment, "ambient", 3);
+    let position = row(Stage::Vertex, "position", 2);
+    let mut both = vec![cases[0], cases[1], linked];
+    write(json!([blur, ambient, position]))?;
+    narrow(path.path(), &shaders, &mut both)?;
+    assert_eq!(both[0].id, linked.id);
+    write(json!([position]))?;
+    narrow(path.path(), &shaders, &mut both)?;
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].id, linked.id);
     write(json!([blur, ambient]))?;
     let selected = narrow(path.path(), &shaders, &mut cases)?;
     assert_eq!(selected.matched.len(), 2);
@@ -138,7 +165,7 @@ fn selects_by_source_not_by_untrusted_case_names() -> Result<()> {
     assert!(narrow(path.path(), &shaders, &mut cases).is_err());
     write(json!([blur, blur]))?;
     assert!(narrow(path.path(), &shaders, &mut cases).is_err());
-    write(json!([row("unknown", 80)]))?;
+    write(json!([row(Stage::Fragment, "unknown", 80)]))?;
     assert!(narrow(path.path(), &shaders, &mut cases).is_err());
     Ok(())
 }

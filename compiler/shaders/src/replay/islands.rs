@@ -4,19 +4,29 @@ use super::*;
 
 const GRASS: &str = "9500a6ef1dcc913762f520c8a79632a61c6a4668afa5d34f508642f04bfbfa61";
 const GRASS_SHADOW: &str = "3fce3cd37d4a9e22c223fddf055a79dd88023f42abc722ba4a78da09f56967cb";
+const GRASS_VERTEX: &str = "3b39d35693a5713eed5ac87adb8396cfba7970daf85693a762759cd04f759714";
+const GRASS_CUTOUT: &str = "914f63247133c72427894d6bfa07623d048c58aba13d1a0f2933541e2af1a1f0";
 const TERRAIN: &str = "6b4886714a5ee60fcbc55f2ec544b6282fc71946540a10eefefde9fa0ffeace1";
 const CUBE: &str = "16dcda6b38977bf6f74a4dd4dcc4c8b32bbd10141b88d50eb9a8cba29d149c13";
 const AO: &str = "c26ae178f4b3680a2b017910c4e498bbf7d777cb81752699b47b749cc8406af6";
 
-pub(super) fn cases() -> [Case; 15] {
+pub(super) fn cases() -> [Case; 20] {
     use Layers::*;
     use Probes::*;
     use Surface::*;
     let case = |id, dxbc, batch, draw: fn(usize) -> Value| Case {
         id,
-        dxbc,
-        stage: Stage::Fragment,
+        pipeline: Pipeline::Fragment(dxbc),
         batch,
+        draw,
+    };
+    let linked = |id, draw: fn(usize) -> Value| Case {
+        id,
+        pipeline: Pipeline::Linked {
+            vertex: GRASS_VERTEX,
+            fragment: GRASS,
+        },
+        batch: 16,
         draw,
     };
     [
@@ -50,8 +60,7 @@ pub(super) fn cases() -> [Case; 15] {
         }),
         Case {
             id: "Instanced grass shadows",
-            dxbc: GRASS_SHADOW,
-            stage: Stage::Vertex,
+            pipeline: Pipeline::Vertex(GRASS_SHADOW),
             batch: 24,
             draw: |side| grass_shadow(side, Mesh::Grid),
         },
@@ -66,10 +75,22 @@ pub(super) fn cases() -> [Case; 15] {
         }),
         Case {
             id: "Instanced grass cards",
-            dxbc: GRASS_SHADOW,
-            stage: Stage::Vertex,
+            pipeline: Pipeline::Vertex(GRASS_SHADOW),
             batch: 128,
             draw: |side| grass_shadow(side, Mesh::Cards),
+        },
+        linked("Grass cards boxed", |side| grass_color(side, Boxed(0.))),
+        linked("Grass cards sky", |side| grass_color(side, Sky)),
+        linked("Grass cards blended", |side| grass_color(side, Boxed(0.4))),
+        linked("Grass cards single", |side| grass_color(side, Boxed(1.))),
+        Case {
+            id: "Grass cards cutout",
+            pipeline: Pipeline::Linked {
+                vertex: GRASS_SHADOW,
+                fragment: GRASS_CUTOUT,
+            },
+            batch: 128,
+            draw: |side| grass_instances(side, Mesh::Cards, GrassPass::Cutout),
         },
     ]
 }
@@ -79,7 +100,21 @@ enum Mesh {
     Cards,
 }
 
+enum GrassPass {
+    Inspect,
+    Cutout,
+    Color(Probes),
+}
+
 fn grass_shadow(side: usize, mesh: Mesh) -> Value {
+    grass_instances(side, mesh, GrassPass::Inspect)
+}
+
+fn grass_color(side: usize, probes: Probes) -> Value {
+    grass_instances(side, Mesh::Cards, GrassPass::Color(probes))
+}
+
+fn grass_instances(side: usize, mesh: Mesh, pass: GrassPass) -> Value {
     let fragment = r#"#include <metal_stdlib>
 using namespace metal;
 struct V {
@@ -129,14 +164,6 @@ fragment float4 xlatMtlMain(V i [[stage_in]], float4 p [[position]]) {
         m[15] = 1.;
         matrices.extend(m.map(f32::to_bits));
     }
-    // Clip-space Y points up. The CPU checks which instance owns every pixel.
-    let expected: Vec<_> = (0..side * side)
-        .map(|p| {
-            let x = p % side * 32 / side;
-            let y = 31 - p / side * 32 / side;
-            tile_ids[32 * y + x]
-        })
-        .collect();
     let mut volume = rgba(8, 8, 8, |x, y| [x as f32 / 8., (y % 8) as f32 / 8., 0., 1.]);
     volume["volume"] = json!(true);
     let mut positions = Vec::new();
@@ -172,19 +199,69 @@ fragment float4 xlatMtlMain(V i [[stage_in]], float4 p [[position]]) {
         }
     }
     let attr = |v: [f32; 4]| v.map(f32::to_bits).repeat(positions.len() / 4);
-    json!({
-        "vertex":{"bindings":{"t2":5,"t3":6}}, "fragment":fragment,
-        "indirect":{"positions":positions, "indices":triangles},
-        "baseInstance":5, "instances":1024, "expectedRed":expected,
-        "records":{"t2":{"bytes":indices.len()*4,"data":indices},
-                   "t3":{"bytes":matrices.len()*4,"data":matrices}},
-        "buffers":[material.as_flattened().iter().map(|v|v.to_bits()).collect::<Vec<_>>(),
-            [0,1f32.to_bits(),0,0],light.map(f32::to_bits),
-            camera.as_flattened().iter().map(|v|v.to_bits()).collect::<Vec<_>>(),[3,0,0,0]],
-        "attributes":[attr([0.,0.,1.,0.]),uv,
-            attr([0.,0.,0.,0.]),attr([1.,0.5,0.25,1.])],
-        "vertexTextures":[pattern(0,1),volume], "samplers":2, "linearSamplers":[0,1]
-    })
+    let mut attributes = vec![
+        attr([0., 0., 1., 0.]),
+        uv,
+        attr([0.; 4]),
+        attr([1., 0.5, 0.25, 1.]),
+    ];
+    let words = |v: &[[f32; 4]]| {
+        v.as_flattened()
+            .iter()
+            .map(|x| x.to_bits())
+            .collect::<Vec<_>>()
+    };
+    let mut draw = if let GrassPass::Color(probes) = pass {
+        let mut projection = [0; 24];
+        projection[20] = 1f32.to_bits();
+        let mut lighting = [[0f32; 4]; 46];
+        lighting[42..].fill([0.04, 0.18, 0.21, 0.23]);
+        let mut world = [0; 40];
+        world[39] = 1f32.to_bits();
+        attributes.insert(0, attr([1., 0., 0., 1.]));
+        let mut color = surface(Surface::Grass(50, probes));
+        color["vertex"] = json!({"bindings":{"t2":6,"t3":7}});
+        color["buffers"] = json!([
+            words(&material),
+            projection,
+            words(&lighting),
+            world.as_slice(),
+            words(&camera),
+            [3, 0, 0, 0]
+        ]);
+        color
+    } else {
+        let mut shadow = json!({
+            "vertex":{"bindings":{"t2":5,"t3":6}},
+            "buffers":[words(&material),[0,1f32.to_bits(),0,0],light.map(f32::to_bits),words(&camera),[3,0,0,0]],
+            "samplers":2, "linearSamplers":[0,1]
+        });
+        if matches!(pass, GrassPass::Inspect) {
+            // Clip-space Y points up. Only the diagnostic fragment returns instance IDs.
+            let expected: Vec<_> = (0..side * side)
+                .map(|p| {
+                    let x = p % side * 32 / side;
+                    let y = 31 - p / side * 32 / side;
+                    tile_ids[32 * y + x]
+                })
+                .collect();
+            shadow["fragment"] = json!(fragment);
+            shadow["expectedRed"] = json!(expected);
+        } else {
+            shadow["textures"]["0"] = grass_mask(50);
+        }
+        shadow
+    };
+    draw["indirect"] = json!({"positions":positions, "indices":triangles});
+    draw["baseInstance"] = json!(5);
+    draw["instances"] = json!(1024);
+    draw["records"] = json!({
+        "t2":{"bytes":indices.len()*4,"data":indices},
+        "t3":{"bytes":matrices.len()*4,"data":matrices}
+    });
+    draw["attributes"] = json!(attributes);
+    draw["vertexTextures"] = json!([pattern(0, 1), volume]);
+    draw
 }
 
 fn vertex(fields: &str, values: &str) -> String {
@@ -314,6 +391,14 @@ enum Surface {
     Grass(usize, Probes),
 }
 
+fn grass_mask(mask: usize) -> Value {
+    rgba(64, 64, 1, |x, y| {
+        // Odd multipliers permute 0..64 in each row, before filtering.
+        let alpha = f32::from(((x * 37) ^ (y * 19)) % 64 < 64 * mask / 100);
+        [alpha, 0.32, 0.46, 0.91]
+    })
+}
+
 fn surface(kind: Surface) -> Value {
     // Material, camera, lighting, fog, view and reflection probe constants.
     let mut buffers = [20, 5, 42, 26, 12, 8].map(|n| vec![[0.21f32, 0.34, 0.23, 0.49]; n]);
@@ -397,11 +482,7 @@ fn surface(kind: Surface) -> Value {
              d [[user(COLOR0)]]; float3 e [[user(TEXCOORD4)]]; float4 f [[user(TEXCOORD6)]];",
             "uv,float4(1,0,0,xy.x),float4(0,1,0,xy.y),float4(0,0,1,xy.x+xy.y),float4(0.81f,0.24f,0.61f,0.93f),
              float3(0.15f,0.23f,0.16f),float4(uv,0.25f,1)"));
-            job["textures"]["2"] = rgba(64, 64, 1, |x, y| {
-                // Odd multipliers permute 0..64 in each row, before filtering.
-                let alpha = f32::from(((x * 37) ^ (y * 19)) % 64 < 64 * mask / 100);
-                [alpha, 0.32, 0.46, 0.91]
-            });
+            job["textures"]["2"] = grass_mask(mask);
             job["linearSamplers"] = json!([0, 1, 2, 3, 4, 5, 6]);
             job["repeatSamplers"] = json!([3, 4, 5, 6]);
         }
@@ -439,7 +520,7 @@ fn each_visible_instance_has_one_tile_in_the_shadow_map() -> Result<()> {
 // Exercise the disabled arms separately, without changing the timed stimulus.
 #[cfg(test)]
 pub(super) fn verify_controls(case: &Case, draw: &Value) -> Result<()> {
-    if case.dxbc != GRASS_SHADOW {
+    if case.pipeline != Pipeline::Vertex(GRASS_SHADOW) {
         return Ok(());
     }
     let mut control = draw.clone();
@@ -477,7 +558,7 @@ fn independent_cards_cover_the_same_instances_as_the_grid() -> Result<()> {
 fn ambient_occlusion_preserves_the_release_stimulus() -> Result<()> {
     let ao = cases()
         .into_iter()
-        .find(|c| c.dxbc == AO)
+        .find(|c| c.pipeline == Pipeline::Fragment(AO))
         .context("missing ambient occlusion")?;
     assert_eq!(
         Digest::of_record(&ao.fixture())?.to_string(),

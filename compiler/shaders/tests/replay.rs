@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::{env, fs, process::Command};
+use std::{env, fs, path::Path, process::Command};
 use unity_shader_plan::Digest;
 
 #[test]
@@ -11,7 +11,6 @@ fn frozen_rust_round_trip() -> Result<()> {
         env::var_os("PLAYER_DATA").context("set PLAYER_DATA to the Windows Data directory")?;
     let temp = tempfile::tempdir()?;
     let bundle = temp.path().join("bundle");
-    let out = temp.path().join("result");
     assert!(
         Command::new(tool)
             .arg("freeze-islands")
@@ -20,12 +19,19 @@ fn frozen_rust_round_trip() -> Result<()> {
             .status()?
             .success()
     );
-    let case = "Instanced grass shadows";
+    for (case, stages) in [("Instanced grass shadows", 1), ("Grass cards blended", 2)] {
+        let out = temp.path().join(case);
+        check_capture(tool, &bundle, &out, case, stages)?;
+    }
+    Ok(())
+}
+
+fn check_capture(tool: &str, bundle: &Path, out: &Path, case: &str, stages: usize) -> Result<()> {
     assert!(
         Command::new(tool)
             .arg("replay")
-            .arg(&bundle)
-            .arg(&out)
+            .arg(bundle)
+            .arg(out)
             .args(["--baseline", "rust", "--case", case, "--profile"])
             .status()?
             .success()
@@ -44,8 +50,13 @@ fn frozen_rust_round_trip() -> Result<()> {
         anyhow::bail!("expected exactly one draw case");
     };
     assert_eq!(draw["id"], case);
-    let inputs = &draw["inputs"]["vertex"];
-    assert_eq!(inputs["rust"], inputs["frozen_rust"]);
+    let inputs = draw["inputs"].as_object().context("missing input hashes")?;
+    assert_eq!(inputs.len(), stages);
+    for stage in ["vertex", "fragment"].iter().take(stages) {
+        let hashes = &inputs[*stage];
+        assert!(hashes["rust"].is_string());
+        assert_eq!(hashes["rust"], hashes["frozen_rust"]);
+    }
     for side in ["rust", "frozen_rust"] {
         let captured = &draw["profiles"][side];
         let path = out.join(captured["trace"].as_str().context("missing trace")?);
