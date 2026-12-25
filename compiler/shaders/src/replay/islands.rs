@@ -517,9 +517,24 @@ fn each_visible_instance_has_one_tile_in_the_shadow_map() -> Result<()> {
     Ok(())
 }
 
-// Exercise the disabled arms separately, without changing the timed stimulus.
+// Check boundary inputs without changing the timed stimulus.
 #[cfg(test)]
 pub(super) fn verify_controls(case: &Case, draw: &Value) -> Result<()> {
+    if case.pipeline == Pipeline::Fragment(GRASS) {
+        let mut control = draw.clone();
+        control["fastFragmentMath"] = json!(false);
+        probe::verify(&format!("{} safe math", case.id), &control)?;
+
+        // Only positive zero may take the specialized path in fast math.
+        if draw["fragmentBuffers"]["5"][7] == 0 {
+            let mut control = draw.clone();
+            for weight in [-0.0, -0.25, f32::MIN_POSITIVE, 0.99999] {
+                control["fragmentBuffers"]["5"][7] = json!(weight.to_bits());
+                probe::verify(&format!("{} weight {weight:?}", case.id), &control)?;
+            }
+        }
+        return Ok(());
+    }
     if case.pipeline != Pipeline::Vertex(GRASS_SHADOW) {
         return Ok(());
     }
