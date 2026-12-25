@@ -72,11 +72,22 @@ fn grouped(rows: &[profile::Shader]) -> Result<BTreeMap<&str, Function>> {
 }
 
 pub fn describe(
-    frame: profile::Profile,
+    trace: &profile::Trace,
+    embedded: Option<u32>,
     metal: Option<&Path>,
     bundle: Option<&Path>,
 ) -> Result<Scene> {
+    let frame = profile::read(trace, embedded)?;
     let mut groups = grouped(&frame.shaders)?;
+    if metal.is_some() || bundle.is_some() {
+        let active = groups.keys().copied().collect();
+        trace.sources(&active, |symbol, stage, digest| {
+            groups
+                .get_mut(symbol)
+                .context("unknown graphics symbol")?
+                .bind(stage, digest)
+        })?;
+    }
     if let Some(path) = metal {
         let data = unity_mac::paths::metal(path)?;
         unity_serialized::named_snapshot(&data, None, |name, stage, _, text| {
@@ -87,7 +98,9 @@ pub fn describe(
                 let symbol = header
                     .strip_prefix("#define xlatMtlMain ")
                     .context("missing Unity symbol")?;
-                if let Some(f) = groups.get_mut(symbol) {
+                if let Some(f) = groups.get_mut(symbol)
+                    && f.msl_sha256.is_some()
+                {
                     f.bind(stage, Digest::of(source.as_bytes()))?;
                     f.unity_shaders.insert(name.to_owned());
                 }
@@ -98,7 +111,9 @@ pub fn describe(
     if let Some(path) = bundle {
         for reference in replay::references(path)? {
             let symbol = Stage::Fragment.metal_entry(reference.msl_sha256);
-            if let Some(f) = groups.get_mut(symbol.as_str()) {
+            if let Some(f) = groups.get_mut(symbol.as_str())
+                && f.msl_sha256.is_some()
+            {
                 f.bind(Stage::Fragment, reference.msl_sha256)?;
                 f.replay.push(reference);
             }

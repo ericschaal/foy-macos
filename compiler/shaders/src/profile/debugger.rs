@@ -8,10 +8,10 @@ use unity_mac::run_bounded;
 
 const LIMIT: u64 = 64 * 1024 * 1024;
 
-pub(super) struct Trace {
+pub struct Trace {
     scratch: tempfile::TempDir,
     path: PathBuf,
-    pub digest: Digest,
+    pub(super) digest: Digest,
 }
 
 impl Trace {
@@ -56,7 +56,7 @@ impl Trace {
         })
     }
 
-    fn query(&self, commands: &[&str]) -> Result<Vec<Value>> {
+    pub(super) fn query(&self, commands: &[&str]) -> Result<Vec<Value>> {
         let mut out = tempfile::tempfile()?;
         let mut cmd = Command::new("/usr/bin/gpudebug");
         cmd.current_dir(self.scratch.path())
@@ -79,7 +79,7 @@ impl Trace {
         documents(&text)
     }
 
-    pub fn collect(&self) -> Result<u32> {
+    pub(super) fn collect(&self) -> Result<u32> {
         let docs = self.query(&[
             "profile",
             "profile run --gpu-state default --exec overlapping --embed",
@@ -107,7 +107,7 @@ impl Trace {
         Ok(index)
     }
 
-    pub fn load(&self, index: u32, commands: &[&str]) -> Result<Vec<Value>> {
+    pub(super) fn load(&self, index: u32, commands: &[&str]) -> Result<Vec<Value>> {
         let load = format!("profile load {index}");
         let mut items = vec!["status", load.as_str(), "wait", "profile"];
         items.extend_from_slice(commands);

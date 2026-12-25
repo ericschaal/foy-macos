@@ -239,8 +239,9 @@ fn main() -> Result<()> {
                 metal,
                 bundle,
             } => {
-                let frame = profile::read(&trace, embedded)?;
-                let report = scene::describe(frame, metal.as_deref(), bundle.as_deref())?;
+                let trace = profile::Trace::open(&trace)?;
+                let report =
+                    scene::describe(&trace, embedded, metal.as_deref(), bundle.as_deref())?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
         }

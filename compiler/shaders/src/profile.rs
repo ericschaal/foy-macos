@@ -7,8 +7,10 @@ use std::collections::BTreeSet;
 use unity_shader_plan::Stage;
 
 mod debugger;
+mod source;
 #[cfg(test)]
 mod tests;
+pub use debugger::Trace;
 
 #[derive(Debug, Serialize)]
 pub struct Profile {
@@ -260,8 +262,7 @@ fn report(digest: Digest, docs: &[Value], rows: &[Value]) -> Result<Profile> {
     })
 }
 
-pub fn read(path: &Path, embedded: Option<u32>) -> Result<Profile> {
-    let trace = debugger::Trace::open(path)?;
+pub fn read(trace: &Trace, embedded: Option<u32>) -> Result<Profile> {
     let index = match embedded {
         Some(i) => i,
         None => trace.collect()?,
