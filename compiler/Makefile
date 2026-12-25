@@ -94,12 +94,14 @@ test-source: source
 	trap 'rm -rf -- "$$work"' EXIT; \
 	tar -xzf "$$kit" -C "$$work"; \
 	$(MAKE) -C "$$work" test; \
-	$(MAKE) -C "$$work" test-native
+	$(MAKE) -C "$$work" test-native; \
+	$(MAKE) -C "$$work" replay-tools
 
 source:
 	sh export.sh unity-mac .gitignore Cargo.toml Cargo.lock CMakeLists.txt Makefile export.sh \
 		crates/core/src/lib.rs crates/cli/src/main.rs crates/unity/src/lib.rs \
 		crates/hlslcc/src/lib.rs shaders/src/main.rs shaders/sources.json \
+		shaders/PROFILING.md shaders/tests/replay.rs \
 		graphics/tests/shader_readback.m graphics/tests/proton_readback.m \
 		shaders/fixtures/structured.hlsl shaders/fixtures/flow.hlsl shaders/fixtures/indexed.hlsl \
 		shaders/fixtures/shadow.hlsl shaders/fixtures/ratio.hlsl \

@@ -111,9 +111,9 @@ descriptor and inventory. Each pair has a separate cache key.
 
 ## Tests
 
-* In a Git checkout, `make test-source` exports the committed framework and
-  runs `test` and `test-native` from an isolated temporary directory. This
-  catches build inputs accidentally left outside the kit.
+* In a Git checkout, `make test-source` exports the committed framework,
+  runs `test` and `test-native`, and builds `replay-tools` in an isolated
+  temporary directory. This catches build inputs missing from the kit.
 * `make test` runs formatting, Clippy, workspace tests and Rust examples.
 * `UNITY_MAC_CACHE=/absolute/path/to/cache make test-runtime` checks the
   pinned player and managed libraries offline, using a populated cache.
@@ -125,6 +125,9 @@ descriptor and inventory. Each pair has a separate cache key.
   render pipeline linking on a local GPU. The [draw tests](crates/unity/src/tests/native/draws.rs)
   read programs back from the packed assets. They check seven sampler states
   and 80 storage draws per backend under Metal API and shader validation.
+* `make test-replay PLAYER_DATA="/path/to/Survival Fountain of Youth_Data"`
+  checks the [capture and replay loop](shaders/PROFILING.md) end to end
+  with a frozen Rust reference and two real GPU captures.
 
 ## Commands
 
