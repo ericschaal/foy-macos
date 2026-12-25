@@ -9,11 +9,5 @@ fn timing() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let bundle = temp.path().join("islands");
     replay::freeze(&data, &bundle)?;
-    replay::run(
-        &bundle,
-        &temp.path().join("results"),
-        replay::Baseline::Cpp,
-        None,
-        false,
-    )
+    replay::run(&bundle, &temp.path().join("results"), Default::default())
 }

@@ -7,10 +7,27 @@ use unity_shader_plan::{Job, Stage};
 
 mod bundle;
 mod islands;
+mod selection;
 
-#[derive(Clone, Copy, clap::ValueEnum, Serialize)]
+#[derive(Default, clap::Args)]
+pub struct Options {
+    #[arg(long, value_enum, default_value_t = Baseline::Cpp)]
+    baseline: Baseline,
+    /// Only replay this exact case name.
+    #[arg(long)]
+    case: Option<String>,
+    /// Run only jobs with frozen Metal source present in a saved profile, hottest first.
+    #[arg(long)]
+    from_profile: Option<PathBuf>,
+    /// After timing, save and profile a Metal capture of each side of each pair.
+    #[arg(long)]
+    profile: bool,
+}
+
+#[derive(Clone, Copy, Default, clap::ValueEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Baseline {
+enum Baseline {
+    #[default]
     Cpp,
     Rust,
 }
@@ -119,14 +136,14 @@ fn profile_pair(
     Ok(())
 }
 
-pub fn run(
-    root: &Path,
-    output: &Path,
-    baseline: Baseline,
-    only: Option<&str>,
-    profile: bool,
-) -> Result<()> {
+pub fn run(root: &Path, output: &Path, options: Options) -> Result<()> {
     let root = root.canonicalize()?;
+    let Options {
+        baseline,
+        case,
+        profile,
+        from_profile,
+    } = options;
     publish(output, &root, |dir| {
         let tools = || -> Result<_> {
             Ok([
@@ -137,16 +154,22 @@ pub fn run(
         let binaries = tools()?;
         let cases = islands::cases();
         let saved = bundle::load(&root, &cases)?;
+        let mut selected: Vec<_> = cases
+            .into_iter()
+            .filter(|c| case.as_ref().is_none_or(|id| id == c.id))
+            .collect();
+        let frame = from_profile
+            .as_deref()
+            .map(|path| selection::narrow(path, &saved, &mut selected))
+            .transpose()?;
+        ensure!(!selected.is_empty(), "no matching replay case");
         let mut reports = Vec::new();
         let mut compiled = BTreeMap::new();
         let (key, label) = match baseline {
             Baseline::Cpp => ("cpp", "C++"),
             Baseline::Rust => ("frozen_rust", "frozen Rust"),
         };
-        for case in cases
-            .into_iter()
-            .filter(|c| only.is_none_or(|id| id == c.id))
-        {
+        for case in selected {
             let shader = &saved[case.fragment];
             let dxbc = shader.job.bytecode;
             if let std::collections::btree_map::Entry::Vacant(slot) = compiled.entry(dxbc) {
@@ -178,7 +201,6 @@ pub fn run(
             println!("GPU_RESULT {}", result.report);
             reports.push(result);
         }
-        ensure!(!reports.is_empty(), "no matching replay case");
         // Keep profiling overhead and debugger replays out of every timed pair.
         if profile {
             for (index, result) in reports.iter_mut().enumerate() {
@@ -192,7 +214,7 @@ pub fn run(
             "replay tools changed during measurement"
         );
         let report = json!({
-            "version":1, "baseline":baseline, "cases":reports,
+            "version":1, "baseline":baseline, "cases":reports, "from_profile":frame,
             "probe_sha256":binaries[0], "compiler_sha256":binaries[1],
         });
         fs::write(dir.join("report.json"), serde_json::to_vec_pretty(&report)?)?;

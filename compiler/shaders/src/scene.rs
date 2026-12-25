@@ -11,15 +11,17 @@ pub struct Scene {
     graphics: Vec<Function>,
 }
 
-#[derive(Serialize)]
-struct Function {
-    symbol: String,
-    stage: Stage,
-    cost_pct: f64,
+#[derive(Serialize, Deserialize)]
+pub struct Function {
+    pub symbol: String,
+    pub stage: Stage,
+    pub cost_pct: f64,
     invocations: u64,
     pipelines: usize,
-    msl_sha256: Option<Digest>,
+    pub msl_sha256: Option<Digest>,
+    #[serde(skip_deserializing)]
     unity_shaders: BTreeSet<String>,
+    #[serde(skip_deserializing)]
     replay: Vec<replay::Reference>,
 }
 

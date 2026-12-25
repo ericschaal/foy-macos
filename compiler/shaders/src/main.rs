@@ -80,14 +80,8 @@ enum Action {
         bundle: PathBuf,
         /// New directory for raw samples, comparisons and generated Metal.
         output: PathBuf,
-        #[arg(long, value_enum, default_value_t = replay::Baseline::Cpp)]
-        baseline: replay::Baseline,
-        /// Only replay this exact case name.
-        #[arg(long)]
-        case: Option<String>,
-        /// After timing, save and profile a Metal capture of each side of each pair.
-        #[arg(long)]
-        profile: bool,
+        #[command(flatten)]
+        options: replay::Options,
     },
     /// Replay a local Metal frame and emit Xcode's timeline and ranked shader costs as JSON.
     Profile {
@@ -227,11 +221,9 @@ fn main() -> Result<()> {
             Action::Replay {
                 bundle,
                 output,
-                baseline,
-                case,
-                profile,
+                options,
             } => {
-                replay::run(&bundle, &output, baseline, case.as_deref(), profile)?;
+                replay::run(&bundle, &output, options)?;
             }
             Action::Profile {
                 trace,
