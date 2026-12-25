@@ -22,17 +22,6 @@ fn gather(ids: &mut BTreeSet<u32>, lanes: &[Lane]) {
     ids.extend(lanes.iter().copied().filter_map(Lane::result_id));
 }
 
-impl Statement {
-    // Limit motion to immutable reads and pure expressions in one straight line.
-    fn movable_id(&self) -> Option<(u32, bool)> {
-        match self {
-            Self::Define { id, .. } if self.pure_arithmetic() => Some((*id, false)),
-            Self::Texture(_) => self.simple_sample_id().map(|id| (id, true)),
-            _ => None,
-        }
-    }
-}
-
 impl Block {
     pub(super) fn guard_blend(
         &self,

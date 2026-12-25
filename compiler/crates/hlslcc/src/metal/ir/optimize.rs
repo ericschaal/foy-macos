@@ -46,6 +46,10 @@ impl Block {
             self.schedule_march();
             let folded = self.fold_array_arms(defs);
             self.reuse_array_samples(folded);
+            // Folded array arms already keep several projections live at once.
+            if !folded {
+                self.overlap_samples();
+            }
         }
     }
 

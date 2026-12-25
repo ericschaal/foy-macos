@@ -510,6 +510,46 @@ fn array_samples_keep_the_slice_out_of_explicit_gradients() -> Result<()> {
 }
 
 #[test]
+fn overlap_only_independent_reads_across_uniform_sampling_branches() -> Result<()> {
+    let decl = [
+        0x04000059, 0x208e46, 0, 1, // b0
+        0x0300005a, 0x106000, 0, // s0
+        0x04001858, 0x107000, 0, 0x5555, // t0
+        0x04001858, 0x107000, 1, 0x5555, // t1
+        0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x02000068, 2,
+    ];
+    let uniform = [0x0404001f, 0x20800a, 0, 0]; // if_nz b0[0].x
+    let varying = [0x0304001f, 0x10100a, 0];
+    let read = [
+        0x0b000048, 0x1000f2, 0, 0x101046, 0, 0x107e46, 0, 0x106000, 0, 0x4001, 0, // sample_l
+    ];
+    let after = [
+        0x01000012, 0x05000036, 0x1000f2, 0, 0x4001, 0, 0x01000015, // else r0 = 0
+        0x07000038, 0x1000f2, 0, 0x100e46, 0, 0x101e46, 0, // consumer of the merge
+    ];
+    let end = [
+        0x09000045, 0x1000f2, 1, 0x100046, 1, 0x107e46, 1, 0x106000,
+        0, // r1 = sample(t1, r1.xy)
+        0x07000000, 0x1020f2, 0, 0x100e46, 0, 0x100e46, 1,
+    ];
+    let emit = |test: &[u32], effect: &[u32], source| -> Result<bool> {
+        let coords = [0x07000000, 0x100032, 1, source, 0, 0x101046, 0];
+        let body = [&decl[..], test, &read, effect, &after, &coords, &end].concat();
+        let msl = translate(&pixel_shader(&body))?.msl;
+        let (before, branch) = msl.split_once("if (").context("missing sample branch")?;
+        assert!(branch.contains("t0.sample("));
+        assert_eq!(msl.matches("t1.sample(").count(), 1);
+        Ok(before.contains("t1.sample("))
+    };
+    assert!(emit(&uniform, &[], 0x101046)?);
+    assert!(!emit(&uniform, &[], 0x100046)?); // merge-dependent coordinates
+    assert!(!emit(&varying, &[], 0x101046)?);
+    let discard = [0x0304000d, 0x10101a, 0];
+    assert!(!emit(&uniform, &discard, 0x101046)?);
+    Ok(())
+}
+
+#[test]
 fn gradient_dependencies_survive_a_nested_join_but_cannot_cross_a_phi() -> Result<()> {
     let before = [
         0x0300005a, 0x106000, 0, // s0

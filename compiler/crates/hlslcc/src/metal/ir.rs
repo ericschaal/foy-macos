@@ -13,6 +13,7 @@ mod optimize;
 mod pair;
 pub(super) use pair::Pair;
 pub(super) mod ranges;
+mod schedule;
 pub(super) mod texture;
 mod vertex;
 use super::*;
@@ -204,6 +205,15 @@ impl Statement {
         matches!(self, Self::Define {
             rhs: Expression::Arithmetic { key, .. } | Expression::Ratio { key, .. }, ..
         } if !crate::alu::derivative(key.opcode))
+    }
+
+    // Only immutable samples and pure arithmetic may move within a block.
+    fn movable_id(&self) -> Option<(u32, bool)> {
+        match self {
+            Self::Define { id, .. } if self.pure_arithmetic() => Some((*id, false)),
+            Self::Texture(_) => self.simple_sample_id().map(|id| (id, true)),
+            _ => None,
+        }
     }
 
     fn arithmetic(&self) -> Option<(u32, Type, usize, &ValueKey)> {
