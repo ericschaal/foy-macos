@@ -36,8 +36,11 @@ impl Block {
         if let Some(size) = threads {
             self.prove_shared_bounds(size, defs);
         }
-        if stage == Stage::Vertex && normals != 0 && self.uses_any(&[Op::Rsq]) {
-            self.guard_normals(normals, rows, &mut Live::new(defs));
+        if stage == Stage::Vertex {
+            if normals != 0 && self.uses_any(&[Op::Rsq]) {
+                self.guard_normals(normals, rows, &mut Live::new(defs));
+            }
+            self.overlap_vertex_products();
         }
         if stage == Stage::Fragment {
             if self.uses_any(&[Op::Movc, Op::Mad]) {

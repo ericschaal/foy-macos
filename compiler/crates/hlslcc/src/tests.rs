@@ -518,6 +518,49 @@ const TWO_TEXTURES: &[u32] = &[
 ];
 
 #[test]
+fn vertex_products_cross_only_independent_sample_consumers() -> Result<()> {
+    let inputs = [field("POSITION")];
+    let outputs = [SignatureElement {
+        system_value: 1,
+        ..field("SV_Position")
+    }];
+    #[rustfmt::skip]
+    let header = [
+        0x0300005f,0x1010f2,0, 0x04000067,0x1020f2,0,1, 0x02000068,6,
+        0x0b000048,0x1000f2,0,0x101046,0,0x107e46,0,0x106000,0,0x4001,0,
+    ];
+    let emit = |source, reg, coords| -> Result<_> {
+        #[rustfmt::skip]
+        let tail = [
+            0x0b000048,0x1000f2,1,coords,0,0x107e46,1,0x106000,0,0x4001,0,
+            0x07000000,0x1000f2,2,0x100e46,0,0x100e46,1, // add r2, r0, r1
+            0x07000038,0x1000f2,2,0x100e46,2,0x100e46,0, // mul r2, r2, r0
+            0x0700004d,0x1000f2,4,0x1000f2,5,0x100e46,2, // sincos r4, r5, r2
+            0x07000011,0x100012,3,source,reg,0x101e46,0, // dp4 r3.x
+            0x08000011,0x100022,3,0x101e46,0,0x208e46,0,0, // dp4 r3.y
+            0x07000000,0x1000f2,2,0x100e46,4,0x100e46,5,
+            0x07000000,0x1020f2,0,0x100e46,2,0x100446,3,
+        ];
+        let dxbc = graphics_shader(
+            0x10050,
+            &inputs,
+            &outputs,
+            &[&TWO_TEXTURES[..15], &header, &tail].concat(),
+        );
+        let code = translate(&dxbc)?.msl;
+        let (_, after) = code.split_once("t1.sample(").context("missing read")?;
+        let (before, _) = after.split_once("sincos(").context("missing sincos")?;
+        Ok(before.matches("dot(").count())
+    };
+    assert_eq!(emit(0x101e46, 0, 0x101046)?, 2);
+    assert_eq!(emit(0x101e46, 0, 0x100046)?, 0);
+    for reg in [0, 1, 2, 4, 5] {
+        assert_eq!(emit(0x100e46, reg, 0x101046)?, 0);
+    }
+    Ok(())
+}
+
+#[test]
 fn overlap_only_independent_reads_across_uniform_sampling_branches() -> Result<()> {
     let uniform = [0x0404001f, 0x20800a, 0, 0]; // if_nz b0[0].x
     let varying = [0x0304001f, 0x10100a, 0];
