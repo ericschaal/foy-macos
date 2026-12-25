@@ -51,7 +51,9 @@ for each side after all timing finishes. It requires Xcode's `gpudebug`
 (tested with 1.0) and a device supporting GPU trace documents. Run
 `make test-replay PLAYER_DATA="$data"` for a temporary capture test or
 `make bench-islands PLAYER_DATA="$data"` for a fresh C++ comparison without
-debugger profiling. Neither command retains artifacts.
+debugger profiling. The latter also checks both shadow meshes without wind
+and with a tilted transform and no normal bias, outside the timed batches.
+Neither command retains artifacts.
 
 ## Start from a frame
 

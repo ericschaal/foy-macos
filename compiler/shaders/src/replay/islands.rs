@@ -436,6 +436,25 @@ fn each_visible_instance_has_one_tile_in_the_shadow_map() -> Result<()> {
     Ok(())
 }
 
+// Exercise the disabled arms separately, without changing the timed stimulus.
+#[cfg(test)]
+pub(super) fn verify_controls(case: &Case, draw: &Value) -> Result<()> {
+    if case.dxbc != GRASS_SHADOW {
+        return Ok(());
+    }
+    let mut control = draw.clone();
+    control["buffers"][0][22 * 4 + 1] = json!(0);
+    probe::verify(&format!("{} without wind", case.id), &control)?;
+
+    // A tilted transform catches one-ULP errors from regrouping dot products.
+    let mut control = draw.clone();
+    for (column, z) in [(7, 0.01f32), (8, 0.0075), (10, 0.045)] {
+        control["buffers"][0][column * 4 + 2] = json!(z.to_bits());
+    }
+    control["buffers"][2][5 * 4 + 2] = json!(0);
+    probe::verify(&format!("{} tilted without bias", case.id), &control)
+}
+
 #[test]
 fn independent_cards_cover_the_same_instances_as_the_grid() -> Result<()> {
     let mut cards = grass_shadow(64, Mesh::Cards);

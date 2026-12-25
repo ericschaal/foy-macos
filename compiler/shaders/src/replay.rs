@@ -232,6 +232,8 @@ pub fn run(root: &Path, output: &Path, options: Options) -> Result<()> {
             draw["inputs"][stage] = json!({
                 "dxbc":dxbc, "rust":digest, (key):Digest::of(reference.as_bytes())
             });
+            #[cfg(test)]
+            islands::verify_controls(&case, &draw)?;
             probe::verify(case.id, &draw)?;
             let mut result = probe::timed(case.id, draw, case.batch, label)?
                 .context("reference did not match")?;
