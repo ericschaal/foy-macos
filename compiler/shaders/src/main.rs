@@ -4,7 +4,9 @@ mod cases;
 mod compare;
 mod index;
 mod player;
+mod probe;
 mod profile;
+mod replay;
 
 use std::{
     collections::BTreeMap,
@@ -65,6 +67,24 @@ struct Args {
 
 #[derive(clap::Subcommand)]
 enum Action {
+    /// Freeze Fountain of Youth fragment jobs and Rust and C++ outputs for offline replay.
+    FreezeIslands {
+        /// Local Windows build 27436499 Data directory.
+        data: PathBuf,
+        /// New private bundle directory.
+        output: PathBuf,
+    },
+    /// Validate and time the current Rust compiler against frozen Metal output.
+    Replay {
+        bundle: PathBuf,
+        /// New directory for raw samples, comparisons and generated Metal.
+        output: PathBuf,
+        #[arg(long, value_enum, default_value_t = replay::Baseline::Cpp)]
+        baseline: replay::Baseline,
+        /// Only replay this exact case name.
+        #[arg(long)]
+        case: Option<String>,
+    },
     /// Replay a local Metal frame and emit Xcode's timeline and ranked shader costs as JSON.
     Profile {
         /// A .gputrace package. The original is never modified.
@@ -193,6 +213,15 @@ fn main() -> Result<()> {
     let args = Args::parse();
     if let Some(action) = args.action {
         match action {
+            Action::FreezeIslands { data, output } => replay::freeze(&data, &output)?,
+            Action::Replay {
+                bundle,
+                output,
+                baseline,
+                case,
+            } => {
+                replay::run(&bundle, &output, baseline, case.as_deref())?;
+            }
             Action::Profile { trace, embedded } => {
                 let report = profile::read(&trace, embedded)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);

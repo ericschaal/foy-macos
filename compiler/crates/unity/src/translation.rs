@@ -79,7 +79,8 @@ pub fn translate_compute(bytes: &[u8], states: BTreeMap<u32, u32>) -> Result<Opt
     )
 }
 
-fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
+/// Translate a prepared graphics job from the player or a verified offline replay.
+pub fn rust_graphics(job: &Job, code: &[u8]) -> Result<Option<Product>> {
     let layout = UnityLayout {
         moves: job
             .moves

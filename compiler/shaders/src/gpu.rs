@@ -1,19 +1,22 @@
 //! CPU expectations for the pinned shaders. Choose dyadic values so every
 //! channel can be checked exactly, including pixels outside the active volume.
 use super::*;
+use crate::probe::{verify, verify_instrumented};
 use serde_json::{Value, json};
-use std::{
-    env,
-    io::{BufWriter, Write},
-};
+use std::env;
 
 mod bytecode;
 mod fxc;
 mod player;
 mod preview;
-mod timing;
 
-use timing::measure;
+fn measure(id: &str, data: Value, batch: usize) -> Result<Option<f64>> {
+    let Some((ratio, report)) = probe::timed(id, data, batch, "C++")? else {
+        return Ok(None);
+    };
+    println!("GPU_RESULT {report}");
+    Ok(Some(ratio))
+}
 
 const SENTINEL: u32 = 0xdead_beef;
 const WHITE_FRAGMENT: &str = "#include <metal_stdlib>\nusing namespace metal;
@@ -159,66 +162,6 @@ fn regression() -> Result<tempfile::TempDir> {
     Ok(temp)
 }
 
-fn fixture(data: &Value) -> Result<tempfile::NamedTempFile> {
-    let file = tempfile::NamedTempFile::new()?;
-    let mut buffer = BufWriter::new(file.as_file());
-    serde_json::to_writer(&mut buffer, data)?;
-    buffer.flush()?;
-    drop(buffer);
-    Ok(file)
-}
-
-fn verify(id: &str, data: &Value) -> Result<()> {
-    let probe = env::var_os("SHADER_READBACK").context("missing Metal probe")?;
-    let test = fixture(data)?;
-    let mut command = Command::new(probe);
-    command.arg(test.path());
-    verify_instrumented(id, &mut command, true)?;
-    // Shader instrumentation can change fast-math reassociation in either stage.
-    if data["fastVertexMath"] == true || data["fastFragmentMath"] == true {
-        verify_instrumented(id, &mut command, false)?;
-    }
-    Ok(())
-}
-
-fn verify_instrumented(id: &str, command: &mut Command, instrument: bool) -> Result<()> {
-    let output = command
-        .env("MTL_DEBUG_LAYER", "1")
-        .env("MTL_SHADER_VALIDATION", if instrument { "1" } else { "0" })
-        .env("MTL_SHADER_VALIDATION_REPORT_TO_STDERR", "1")
-        .env("MTL_SHADER_VALIDATION_ENABLE_ERROR_REPORTING", "1")
-        .output()
-        .with_context(|| format!("running Metal probe for {id}"))?;
-    let log = String::from_utf8_lossy(&output.stderr);
-    // Shader validation can double the FFT's 24 KiB of threadgroup storage.
-    // Retry only that specific capacity failure, keeping API validation and the oracle.
-    if instrument && output.status.code() == Some(4) {
-        eprintln!("{id} exceeds the device limit with instrumentation\n{log}");
-        return verify_instrumented(id, command, false);
-    }
-    ensure!(output.status.success(), "{id}: {}\n{log}", output.status);
-    let messages = log.to_lowercase();
-    ensure!(
-        messages.contains("metal api validation enabled")
-            && messages.contains("metal gpu validation enabled") == instrument,
-        "{id}: unexpected Metal validation state\n{log}"
-    );
-    for issue in [
-        "invalid metal usage",
-        "shader validation error",
-        "errors validation",
-    ] {
-        ensure!(!messages.contains(issue), "{id}: {log}");
-    }
-    let note = if instrument {
-        ""
-    } else {
-        " (API validation only)"
-    };
-    println!("{id} readback passed{note}");
-    Ok(())
-}
-
 #[test]
 #[ignore = "requires cached sources, vkd3d-compiler and Metal"]
 fn corpus_readback() -> Result<()> {
@@ -337,17 +280,7 @@ fn pair(
     key: &str,
     code: &[u8],
 ) -> Result<()> {
-    pair_shader(tools, dir, data, key, code, hlslcc::translate(code)?)
-}
-
-fn pair_shader(
-    tools: &unity_mac::Toolchain,
-    dir: &Path,
-    data: &mut Value,
-    key: &str,
-    code: &[u8],
-    rust: hlslcc::Shader,
-) -> Result<()> {
+    let rust = hlslcc::translate(code)?;
     use unity_shader_plan::{ComputeBinding, Job, Reflection, Stage};
     let (stage, expected) = match key {
         "vertex" => (Stage::Vertex, hlslcc::Stage::Vertex),

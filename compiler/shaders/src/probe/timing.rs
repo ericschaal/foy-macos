@@ -2,7 +2,7 @@
 use super::*;
 
 struct Timing {
-    ratio: f64,
+    paired: [f64; 3],
     quartiles: [[f64; 3]; 2],
 }
 
@@ -19,10 +19,10 @@ fn summarize(report: &Value) -> Result<Timing> {
         "bad GPU timestamps"
     );
     // Keep the original pairs together before sorting either backend.
-    let [rust, cpp] = samples.each_ref().map(|times| times.as_chunks::<2>().0);
+    let [rust, reference] = samples.each_ref().map(|times| times.as_chunks::<2>().0);
     let mut ratios: Vec<_> = rust
         .iter()
-        .zip(cpp)
+        .zip(reference)
         .map(|(r, c)| ((r[0] * r[1]) / (c[0] * c[1])).sqrt())
         .collect();
     ensure!(
@@ -40,20 +40,30 @@ fn summarize(report: &Value) -> Result<Timing> {
         ]
     });
     Ok(Timing {
-        ratio: ratios[BLOCKS / 2],
+        paired: [
+            ratios[BLOCKS / 4],
+            ratios[BLOCKS / 2],
+            ratios[3 * BLOCKS / 4],
+        ],
         quartiles,
     })
 }
 
-pub(super) fn measure(id: &str, mut data: Value, batch: usize) -> Result<Option<f64>> {
-    let probe = env::var_os("SHADER_READBACK").context("missing Metal probe")?;
+pub fn timed(
+    id: &str,
+    mut data: Value,
+    batch: usize,
+    reference: &str,
+) -> Result<Option<(f64, Value)>> {
     data["batch"] = json!(batch);
     let test = fixture(&data)?;
-    let result = Command::new(probe)
-        .arg(test.path())
-        .env("MTL_DEBUG_LAYER", "0")
-        .env("MTL_SHADER_VALIDATION", "0")
-        .output()?;
+    let result = execute(
+        Command::new(path()?)
+            .arg(test.path())
+            .env("MTL_DEBUG_LAYER", "0")
+            .env("MTL_SHADER_VALIDATION", "0")
+            .env("MTL_CAPTURE_ENABLED", "0"),
+    )?;
     let log = String::from_utf8_lossy(&result.stderr);
     if result.status.code() == Some(3) && data["compareColor"] != true {
         eprintln!("{id} Rust matched CPU, C++ mismatch excluded from timing\n{log}");
@@ -91,18 +101,21 @@ pub(super) fn measure(id: &str, mut data: Value, batch: usize) -> Result<Option<
     } else {
         "pass"
     };
-    let Timing { ratio, quartiles } = summarize(&report)?;
+    let Timing { paired, quartiles } = summarize(&report)?;
+    let ratio = paired[1];
     report["unit"] = json!(unit);
     report["fixture_sha256"] = json!(Digest::read(fs::File::open(test.path())?)?);
-    for (backend, [q1, median, q3]) in ["Rust", "C++"].into_iter().zip(quartiles) {
+    report["paired_ratio"] = json!(ratio);
+    report["paired_quartiles"] = json!(paired);
+    report["quartiles_us"] = json!(quartiles);
+    for (backend, [q1, median, q3]) in ["Rust", reference].into_iter().zip(quartiles) {
         println!("{id} {backend} median {median:.3} us/{unit} (quartiles {q1:.3}, {q3:.3})");
     }
     println!(
-        "{id} paired Rust vs C++ GPU time {:+.2}%",
+        "{id} paired Rust vs {reference} GPU time {:+.2}%",
         (ratio - 1.) * 100.
     );
-    println!("GPU_RESULT {report}");
-    Ok(Some(ratio))
+    Ok(Some((ratio, report)))
 }
 
 #[test]
@@ -115,11 +128,11 @@ fn median_uses_paired_blocks_before_sorting() -> Result<()> {
         "samples_us":[rust, cpp],
     });
     let timing = summarize(&report)?;
-    assert_eq!(timing.ratio, 1.);
+    assert_eq!(timing.paired, [1.; 3]);
     assert_eq!(timing.quartiles, [[1., 2.5, 8.], [2., 3., 4.]]);
     report["samples_us"] = json!([vec![1.; 42], vec![2.; 42]]);
     report["samples_us"][0][0] = json!(1000.);
-    assert_eq!(summarize(&report)?.ratio, 0.5);
+    assert_eq!(summarize(&report)?.paired, [0.5; 3]);
     Ok(())
 }
 

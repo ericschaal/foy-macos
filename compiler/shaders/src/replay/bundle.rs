@@ -1,0 +1,204 @@
+use super::*;
+use std::collections::BTreeSet;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Frozen {
+    job: Job,
+    cpp: Digest,
+    rust: Digest,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    version: u32,
+    shaders: Vec<Frozen>,
+    cases: Vec<Stimulus>,
+}
+
+#[derive(PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stimulus {
+    id: String,
+    fragment: String,
+    batch: usize,
+    stimulus_sha256: Digest,
+}
+
+fn stimuli(recipes: &[Case]) -> Result<Vec<Stimulus>> {
+    recipes
+        .iter()
+        .map(|case| {
+            Ok(Stimulus {
+                id: case.id.into(),
+                fragment: case.fragment.into(),
+                batch: case.batch,
+                stimulus_sha256: Digest::of_record(&case.fixture())?,
+            })
+        })
+        .collect()
+}
+
+fn fragment(job: &Job) -> bool {
+    job.stage == Stage::Fragment
+        && job.moves.is_empty()
+        && job.samplers.is_empty()
+        && job.instances.is_empty()
+}
+
+pub(super) fn freeze(data: &Path, dir: &Path) -> Result<()> {
+    let tools = unity_mac::Toolchain::load(probe::path()?.parent())?;
+    let (inventory, programs) = unity_serialized::prepare_with_instancing(data, true)?;
+    let inputs: BTreeMap<_, _> = inventory
+        .assets
+        .iter()
+        .flat_map(|file| &file.objects)
+        .flat_map(|object| &object.programs)
+        .filter(|job| fragment(job))
+        .map(|job| (job.bytecode.to_string(), job))
+        .collect();
+    let mut shaders = Vec::new();
+    let cases = stimuli(&islands::cases())?;
+    for id in cases.iter().map(|c| &c.fragment).collect::<BTreeSet<_>>() {
+        let job = *inputs
+            .get(id)
+            .with_context(|| format!("missing {id} from build 27436499"))?;
+        let code = programs.get(job.bytecode)?;
+        fs::write(dir.join(format!("{}.dxbc", job.bytecode)), code)?;
+        let save = |output: unity_shader_plan::Product| -> Result<_> {
+            output.validate(job)?;
+            let digest = Digest::of(output.msl.as_bytes());
+            fs::write(dir.join(format!("{digest}.metal")), output.msl)?;
+            Ok(digest)
+        };
+        let rust = save(
+            programs
+                .translate_rust(job)?
+                .context("Rust translation requires a fallback")?,
+        )?;
+        let cpp = save(unity_mac::translate_dxbc(&tools, dir, job, code)?)?;
+        shaders.push(Frozen {
+            job: job.clone(),
+            rust,
+            cpp,
+        });
+    }
+    tools.check()?;
+    let manifest = Manifest {
+        version: 1,
+        shaders,
+        cases,
+    };
+    fs::write(
+        dir.join("bundle.json"),
+        serde_json::to_vec_pretty(&manifest)?,
+    )?;
+    Ok(())
+}
+
+pub(super) struct Shader {
+    pub job: Job,
+    pub code: Vec<u8>,
+    pub rust: String,
+    pub cpp: String,
+}
+
+pub(super) fn load(dir: &Path, recipes: &[Case]) -> Result<BTreeMap<String, Shader>> {
+    let path = dir.join("bundle.json");
+    let info = path.symlink_metadata()?;
+    ensure!(
+        info.is_file() && info.len() <= 1024 * 1024,
+        "invalid replay manifest"
+    );
+    let saved: Manifest = serde_json::from_slice(&fs::read(path)?)?;
+    ensure!(
+        saved.version == 1 && saved.cases == stimuli(recipes)?,
+        "replay fixtures changed"
+    );
+    let mut expected = saved
+        .cases
+        .iter()
+        .map(|c| &c.fragment)
+        .collect::<BTreeSet<_>>();
+    let metal = |hash: Digest| -> Result<_> {
+        Ok(String::from_utf8(cases::verified_input(
+            &dir.join(format!("{hash}.metal")),
+            hash,
+        )?)?)
+    };
+    let mut shaders = BTreeMap::new();
+    for Frozen { job, rust, cpp } in saved.shaders {
+        let id = job.bytecode.to_string();
+        ensure!(
+            fragment(&job) && expected.remove(&id),
+            "unexpected replay job {id}"
+        );
+        let code = cases::verified_input(&dir.join(format!("{id}.dxbc")), job.bytecode)?;
+        shaders.insert(
+            id,
+            Shader {
+                job,
+                code,
+                rust: metal(rust)?,
+                cpp: metal(cpp)?,
+            },
+        );
+    }
+    ensure!(expected.is_empty(), "missing replay jobs");
+    Ok(shaders)
+}
+
+#[test]
+fn verifies_jobs_and_stimuli_before_running_metal() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    let mut cases = [Case {
+        id: "test",
+        fragment: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        batch: 1,
+        draw: |_| json!({"vertex":"vs"}),
+    }];
+    let job = Job {
+        stage: Stage::Fragment,
+        bytecode: Digest::of(b"abc"),
+        moves: vec![],
+        samplers: vec![],
+        instances: vec![],
+    };
+    let dxbc = dir.join(format!("{}.dxbc", job.bytecode));
+    fs::write(&dxbc, "abc")?;
+    let rust = Digest::of(b"candidate");
+    let cpp = Digest::of(b"reference");
+    let metal = dir.join(format!("{rust}.metal"));
+    fs::write(&metal, "candidate")?;
+    fs::write(dir.join(format!("{cpp}.metal")), "reference")?;
+    let manifest = Manifest {
+        version: 1,
+        cases: stimuli(&cases)?,
+        shaders: vec![Frozen { job, rust, cpp }],
+    };
+    let write = |v: &Value| fs::write(dir.join("bundle.json"), v.to_string());
+    let mut saved = json!(manifest);
+    write(&saved)?;
+    assert_eq!(load(dir, &cases)?[cases[0].fragment].cpp, "reference");
+    cases[0].batch = 2;
+    assert!(load(dir, &cases).is_err());
+    cases[0].batch = 1;
+    for (path, old) in [(&metal, "candidate"), (&dxbc, "abc")] {
+        fs::write(path, "altered")?;
+        assert!(load(dir, &cases).is_err());
+        fs::write(path, old)?;
+    }
+    let shader = saved["shaders"][0].clone();
+    for invalid in [json!([]), json!([shader, shader])] {
+        saved["shaders"] = invalid;
+        write(&saved)?;
+        assert!(load(dir, &cases).is_err());
+    }
+    saved["shaders"] = json!([shader]);
+    saved["shaders"][0]["job"]["stage"] = json!("vertex");
+    write(&saved)?;
+    assert!(load(dir, &cases).is_err());
+    Ok(())
+}
