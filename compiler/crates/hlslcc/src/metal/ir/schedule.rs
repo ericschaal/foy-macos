@@ -9,7 +9,8 @@ fn can_cross(s: &Statement) -> bool {
             Flow::Merge { .. } | Flow::Assign { mask: None, .. } => true,
             _ => false,
         },
-        _ => s.movable_id().is_some(),
+        // Moving across implicit sampling changed fast-math rounding on M5 Pro.
+        _ => s.pure_arithmetic() || s.explicit_read().is_some(),
     }
 }
 
@@ -18,7 +19,7 @@ fn sampling_branch(s: &Statement) -> bool {
         && can_cross(s)
         && s.children().all(|b| !b.any(&|stmt| !can_cross(stmt)))
         && s.children()
-            .any(|b| b.any(&|stmt| stmt.simple_sample_id().is_some()))
+            .any(|b| b.any(&|stmt| stmt.explicit_read().is_some()))
 }
 
 // Take only a contiguous chain rooted in stage inputs and constants. In

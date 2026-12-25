@@ -532,20 +532,23 @@ fn overlap_only_independent_reads_across_uniform_sampling_branches() -> Result<(
         0, // r1 = sample(t1, r1.xy)
         0x07000000, 0x1020f2, 0, 0x100e46, 0, 0x100e46, 1,
     ];
-    let emit = |test: &[u32], effect: &[u32], source| -> Result<bool> {
+    let emit = |test: &[u32], sample: &[u32], effect: &[u32], source| -> Result<bool> {
         let coords = [0x07000000, 0x100032, 1, source, 0, 0x101046, 0];
-        let body = [&decl[..], test, &read, effect, &after, &coords, &end].concat();
+        let body = [&decl[..], test, sample, effect, &after, &coords, &end].concat();
         let msl = translate(&pixel_shader(&body))?.msl;
         let (before, branch) = msl.split_once("if (").context("missing sample branch")?;
         assert!(branch.contains("t0.sample("));
         assert_eq!(msl.matches("t1.sample(").count(), 1);
         Ok(before.contains("t1.sample("))
     };
-    assert!(emit(&uniform, &[], 0x101046)?);
-    assert!(!emit(&uniform, &[], 0x100046)?); // merge-dependent coordinates
-    assert!(!emit(&varying, &[], 0x101046)?);
+    assert!(emit(&uniform, &read, &[], 0x101046)?);
+    assert!(!emit(&uniform, &read, &[], 0x100046)?); // merge-dependent coordinates
+    assert!(!emit(&varying, &read, &[], 0x101046)?);
     let discard = [0x0304000d, 0x10101a, 0];
-    assert!(!emit(&uniform, &discard, 0x101046)?);
+    assert!(!emit(&uniform, &read, &discard, 0x101046)?);
+    let mut implicit = read[..9].to_vec();
+    implicit[0] = 0x09000045;
+    assert!(!emit(&uniform, &implicit, &[], 0x101046)?);
     Ok(())
 }
 

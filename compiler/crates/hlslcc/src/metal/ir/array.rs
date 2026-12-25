@@ -4,7 +4,7 @@
 //! selected blend on two-layer tiles, and both remaining blends otherwise.
 //! Pairing independent near/far groups keeps only the combined results live.
 use super::*;
-use texture::{Fetch, Sample, Sampling, Texel, TextureOp};
+use texture::{Fetch, Sample, Sampling, TextureOp};
 
 mod proof;
 
@@ -116,19 +116,11 @@ impl Chain {
 }
 
 fn array_read(statement: &Statement) -> Option<(u32, View, &Sample, Lane)> {
-    let (id, view, sample) = explicit_read(statement)?;
+    let (id, view, sample) = statement.explicit_read()?;
     let layer = sample.layer.as_ref()?;
     let lane = layer.lanes[0];
     (!layer.abs && !layer.negate && !matches!(lane, Lane::Literal(_)))
         .then_some((id, view, sample, lane))
-}
-
-fn explicit_read(statement: &Statement) -> Option<(u32, View, &Sample)> {
-    let (id, view, Texel::Vector(Float), sample) = statement.resource_sample()? else {
-        return None;
-    };
-    (matches!(sample.sampling, Sampling::Level(_)) && sample.clamp.is_none())
-        .then_some((id, view, sample))
 }
 
 fn arm_arithmetic(statement: &Statement) -> Option<(u32, usize, &ValueKey)> {
@@ -363,7 +355,7 @@ impl<'a> ArrayAnalysis<'a> {
         let mut deriv_prefix = vec![0usize; stmts.len() + 1];
         let mut reads = HashMap::new();
         for (i, stmt) in stmts.iter().enumerate() {
-            if let Some((id, view, sample)) = explicit_read(stmt) {
+            if let Some((id, view, sample)) = stmt.explicit_read() {
                 reads.insert(id, (view, sample));
             }
             deriv_prefix[i + 1] = deriv_prefix[i] + usize::from(is_derivative(stmt));

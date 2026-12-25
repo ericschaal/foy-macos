@@ -461,6 +461,14 @@ impl Statement {
         Some((*id, *view, *texel, sample))
     }
 
+    pub(super) fn explicit_read(&self) -> Option<(u32, View, &Sample)> {
+        let (id, view, Texel::Vector(Float), sample) = self.resource_sample()? else {
+            return None;
+        };
+        (matches!(sample.sampling, Sampling::Level(_)) && sample.clamp.is_none())
+            .then_some((id, view, sample))
+    }
+
     pub(super) fn simple_sample_id(&self) -> Option<u32> {
         let (id, _, _, sample) = self.resource_sample()?;
         matches!(sample.sampling, Sampling::Implicit | Sampling::Level(_)).then_some(id)
