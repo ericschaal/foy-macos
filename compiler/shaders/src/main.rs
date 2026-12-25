@@ -4,6 +4,7 @@ mod cases;
 mod compare;
 mod index;
 mod player;
+mod profile;
 
 use std::{
     collections::BTreeMap,
@@ -20,8 +21,13 @@ use unity_shader_plan::Digest;
 use walkdir::WalkDir;
 
 #[derive(Parser)]
-#[command(about = "Fetch, index and verify Unity shader sources")]
+#[command(
+    about = "Fetch, index and verify Unity shader sources",
+    args_conflicts_with_subcommands = true
+)]
 struct Args {
+    #[command(subcommand)]
+    action: Option<Action>,
     /// Directory for upstream archives and the immutable library.
     #[arg(long, default_value = ".build/shader-library")]
     cache: PathBuf,
@@ -55,6 +61,18 @@ struct Args {
     /// Compile distinct Rust outputs and link translated pass pairs on the Metal device.
     #[arg(long, requires = "player")]
     check_metal: bool,
+}
+
+#[derive(clap::Subcommand)]
+enum Action {
+    /// Replay a local Metal frame and emit Xcode's timeline and ranked shader costs as JSON.
+    Profile {
+        /// A .gputrace package. The original is never modified.
+        trace: PathBuf,
+        /// Read this embedded profile instead of collecting a new one.
+        #[arg(long)]
+        embedded: Option<u32>,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -173,6 +191,15 @@ fn build(cache: &Path, offline: bool) -> Result<(PathBuf, Library)> {
 
 fn main() -> Result<()> {
     let args = Args::parse();
+    if let Some(action) = args.action {
+        match action {
+            Action::Profile { trace, embedded } => {
+                let report = profile::read(&trace, embedded)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+        }
+        return Ok(());
+    }
     if let Some(data) = args.player {
         return player::run(&data, args.check_metal);
     }
