@@ -1,5 +1,7 @@
 use super::*;
 
+const VERSION: u32 = 2;
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Frozen {
@@ -99,7 +101,7 @@ pub(super) fn freeze(data: &Path, dir: &Path) -> Result<()> {
         "compiler changed during freeze"
     );
     let manifest = Manifest {
-        version: 1,
+        version: VERSION,
         rust_compiler_sha256,
         cpp_worker_sha256: tools.identity.graphics,
         shaders,
@@ -119,12 +121,13 @@ pub(super) struct Shader {
     pub cpp: String,
 }
 
-pub(super) struct Bundle {
+pub(super) struct Bundle<'a> {
     pub digest: Digest,
+    pub cases: &'a [Case],
     pub shaders: BTreeMap<String, Shader>,
 }
 
-pub(super) fn load(dir: &Path, recipes: &[Case]) -> Result<Bundle> {
+pub(super) fn load<'a>(dir: &Path, recipes: &'a [Case]) -> Result<Bundle<'a>> {
     let path = dir.join("bundle.json");
     let info = path.symlink_metadata()?;
     ensure!(
@@ -133,10 +136,12 @@ pub(super) fn load(dir: &Path, recipes: &[Case]) -> Result<Bundle> {
     );
     let bytes = fs::read(path)?;
     let saved: Manifest = serde_json::from_slice(&bytes)?;
-    ensure!(
-        saved.version == 1 && saved.cases == stimuli(recipes)?,
-        "replay fixtures changed"
-    );
+    let cases = match saved.version {
+        1 => recipes.get(..11).context("missing version 1 fixtures")?,
+        VERSION => recipes,
+        other => anyhow::bail!("unsupported replay bundle version {other}"),
+    };
+    ensure!(saved.cases == stimuli(cases)?, "replay fixtures changed");
     let mut expected = saved
         .cases
         .iter()
@@ -169,6 +174,7 @@ pub(super) fn load(dir: &Path, recipes: &[Case]) -> Result<Bundle> {
     ensure!(expected.is_empty(), "missing replay jobs");
     Ok(Bundle {
         digest: Digest::of(&bytes),
+        cases,
         shaders,
     })
 }
@@ -199,7 +205,7 @@ fn verifies_jobs_and_stimuli_before_running_metal() -> Result<()> {
     fs::write(&metal, "candidate")?;
     fs::write(dir.join(format!("{cpp}.metal")), "reference")?;
     let manifest = Manifest {
-        version: 1,
+        version: VERSION,
         rust_compiler_sha256: Digest::of(b"compiler"),
         cpp_worker_sha256: Digest::of(b"worker"),
         cases: stimuli(&cases)?,
@@ -211,6 +217,18 @@ fn verifies_jobs_and_stimuli_before_running_metal() -> Result<()> {
     let bundle = load(dir, &cases)?;
     assert_eq!(bundle.shaders[cases[0].dxbc].cpp, "reference");
     assert_eq!(bundle.digest, Digest::of(saved.to_string().as_bytes()));
+    saved["version"] = json!(1);
+    write(&saved)?;
+    let expanded = [cases[0]; 15];
+    assert!(load(dir, &expanded).is_err());
+    saved["cases"] = json!(stimuli(&expanded[..11])?);
+    write(&saved)?;
+    assert_eq!(load(dir, &expanded)?.cases.len(), 11);
+    saved["version"] = json!(VERSION);
+    write(&saved)?;
+    assert!(load(dir, &expanded).is_err());
+    saved = json!(manifest);
+    write(&saved)?;
     cases[0].batch = 2;
     assert!(load(dir, &cases).is_err());
     cases[0].batch = 1;

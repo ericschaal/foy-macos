@@ -49,14 +49,16 @@ pub struct Reference {
 pub fn references(root: &Path) -> Result<Vec<Reference>> {
     let cases = islands::cases();
     let mut references = Vec::new();
-    for (id, shader) in bundle::load(root, &cases)?.shaders {
+    let saved = bundle::load(root, &cases)?;
+    for (id, shader) in saved.shaders {
         for (baseline, source) in [(Baseline::Rust, shader.rust), (Baseline::Cpp, shader.cpp)] {
             references.push(Reference {
                 stage: shader.job.stage,
                 msl_sha256: Digest::of(source.as_bytes()),
                 dxbc: shader.job.bytecode,
                 baseline,
-                cases: cases
+                cases: saved
+                    .cases
                     .iter()
                     .filter(|c| c.dxbc == id)
                     .map(|c| c.id)
@@ -67,6 +69,7 @@ pub fn references(root: &Path) -> Result<Vec<Reference>> {
     Ok(references)
 }
 
+#[derive(Clone, Copy)]
 struct Case {
     id: &'static str,
     dxbc: &'static str,
@@ -181,8 +184,10 @@ pub fn run(root: &Path, output: &Path, options: Options) -> Result<()> {
         let binaries = tools()?;
         let cases = islands::cases();
         let saved = bundle::load(&root, &cases)?;
-        let mut selected: Vec<_> = cases
-            .into_iter()
+        let mut selected: Vec<_> = saved
+            .cases
+            .iter()
+            .copied()
             .filter(|c| case.as_ref().is_none_or(|id| id == c.id))
             .collect();
         let frame = from_profile

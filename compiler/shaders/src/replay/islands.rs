@@ -8,8 +8,9 @@ const TERRAIN: &str = "6b4886714a5ee60fcbc55f2ec544b6282fc71946540a10eefefde9fa0
 const CUBE: &str = "16dcda6b38977bf6f74a4dd4dcc4c8b32bbd10141b88d50eb9a8cba29d149c13";
 const AO: &str = "c26ae178f4b3680a2b017910c4e498bbf7d777cb81752699b47b749cc8406af6";
 
-pub(super) fn cases() -> [Case; 11] {
+pub(super) fn cases() -> [Case; 15] {
     use Layers::*;
+    use Probes::*;
     use Surface::*;
     let case = |id, dxbc, batch, draw: fn(usize) -> Value| Case {
         id,
@@ -38,20 +39,47 @@ pub(super) fn cases() -> [Case; 11] {
         case("Terrain Distinct", TERRAIN, 12, |_| {
             surface(Terrain(Distinct))
         }),
-        case("Grass mask 25%", GRASS, 64, |_| surface(Grass(25))),
-        case("Grass mask 50%", GRASS, 64, |_| surface(Grass(50))),
-        case("Grass mask 100%", GRASS, 64, |_| surface(Grass(100))),
+        case("Grass mask 25%", GRASS, 64, |_| {
+            surface(Grass(25, Boxed(0.)))
+        }),
+        case("Grass mask 50%", GRASS, 64, |_| {
+            surface(Grass(50, Boxed(0.)))
+        }),
+        case("Grass mask 100%", GRASS, 64, |_| {
+            surface(Grass(100, Boxed(0.)))
+        }),
         Case {
             id: "Instanced grass shadows",
             dxbc: GRASS_SHADOW,
             stage: Stage::Vertex,
             batch: 24,
-            draw: grass_shadow,
+            draw: |side| grass_shadow(side, Mesh::Grid),
+        },
+        case("Grass sky reflection", GRASS, 64, |_| {
+            surface(Grass(50, Sky))
+        }),
+        case("Grass probes blended", GRASS, 64, |_| {
+            surface(Grass(50, Boxed(0.4)))
+        }),
+        case("Grass single probe", GRASS, 64, |_| {
+            surface(Grass(50, Boxed(1.)))
+        }),
+        Case {
+            id: "Instanced grass cards",
+            dxbc: GRASS_SHADOW,
+            stage: Stage::Vertex,
+            batch: 128,
+            draw: |side| grass_shadow(side, Mesh::Cards),
         },
     ]
 }
 
-fn grass_shadow(side: usize) -> Value {
+enum Mesh {
+    Grid,
+    Cards,
+}
+
+fn grass_shadow(side: usize, mesh: Mesh) -> Value {
     let fragment = r#"#include <metal_stdlib>
 using namespace metal;
 struct V {
@@ -67,6 +95,10 @@ fragment float4 xlatMtlMain(V i [[stage_in]], float4 p [[position]]) {
     for i in 0..4 {
         material[7 + i][i] = 1.;
         camera[17 + i][i] = 1.;
+    }
+    if matches!(mesh, Mesh::Cards) {
+        material[9][2] = 0.875;
+        material[10][2] = 0.0625;
     }
     material[14] = [0., 1. / 1024., 1., 1.];
     material[15] = [1., 1. / 1024., 0., 0.];
@@ -107,24 +139,39 @@ fragment float4 xlatMtlMain(V i [[stage_in]], float4 p [[position]]) {
         .collect();
     let mut volume = rgba(8, 8, 8, |x, y| [x as f32 / 8., (y % 8) as f32 / 8., 0., 1.]);
     volume["volume"] = json!(true);
-    // Keep the vertex shader busy with a tessellated patch per visible tile.
-    const N: usize = 8;
     let mut positions = Vec::new();
     let mut uv = Vec::new();
     let mut triangles = Vec::new();
-    for y in 0..=N {
-        for x in 0..=N {
-            let (u, v) = (x as f32 / N as f32, y as f32 / N as f32);
-            positions.extend([4. * u - 1., 4. * v - 1., 0.5, 1.].map(f32::to_bits));
-            uv.extend([u, 1. - v, 0., 0.].map(f32::to_bits));
-            if x < N && y < N {
-                let i = y * (N + 1) + x;
-                let j = i + N + 1;
-                triangles.extend([i, i + 1, j, j, i + 1, j + 1]);
+    let mut vertex = |u: f32, v: f32| {
+        positions.extend([4. * u - 1., 4. * v - 1., 0.5, 1.].map(f32::to_bits));
+        uv.extend([u, 1. - v, 0., 0.].map(f32::to_bits));
+    };
+    match mesh {
+        Mesh::Grid => {
+            const N: usize = 8;
+            for y in 0..=N {
+                for x in 0..=N {
+                    vertex(x as f32 / N as f32, y as f32 / N as f32);
+                    if x < N && y < N {
+                        let i = y * (N + 1) + x;
+                        let j = i + N + 1;
+                        triangles.extend([i, i + 1, j, j, i + 1, j + 1]);
+                    }
+                }
+            }
+        }
+        Mesh::Cards => {
+            // Five independent indexed quads per instance, as in the frame.
+            for x in 0..5 {
+                for (u, v) in [(x, 0.), (x + 1, 0.), (x + 1, 1.), (x, 1.)] {
+                    vertex(u as f32 / 5., v);
+                }
+                let i = x * 4;
+                triangles.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
             }
         }
     }
-    let attr = |v: [f32; 4]| v.map(f32::to_bits).repeat((N + 1) * (N + 1));
+    let attr = |v: [f32; 4]| v.map(f32::to_bits).repeat(positions.len() / 4);
     json!({
         "vertex":{"bindings":{"t2":5,"t3":6}}, "fragment":fragment,
         "indirect":{"positions":positions, "indices":triangles},
@@ -257,9 +304,14 @@ enum Layers {
     Distinct,
 }
 
+enum Probes {
+    Boxed(f32),
+    Sky,
+}
+
 enum Surface {
     Terrain(Layers),
-    Grass(usize),
+    Grass(usize, Probes),
 }
 
 fn surface(kind: Surface) -> Value {
@@ -329,7 +381,16 @@ fn surface(kind: Surface) -> Value {
                 json!([3, 4, 8])
             };
         }
-        Surface::Grass(mask) => {
+        Surface::Grass(mask, probes) => {
+            match probes {
+                Probes::Boxed(weight) => buffers[5][1][3] = weight,
+                Probes::Sky => {
+                    for i in [0, 4] {
+                        buffers[5][i + 2][3] = 0.;
+                        buffers[5][i + 3] = [1., 1., 0., 0.];
+                    }
+                }
+            }
             job["samplers"] = json!(7);
             job["vertex"] = Value::String(vertex(
             "float2 uv [[user(TEXCOORD0)]]; float4 a [[user(TEXCOORD1)]], b [[user(TEXCOORD2)]], c [[user(TEXCOORD3)]],
@@ -358,7 +419,7 @@ fn surface(kind: Surface) -> Value {
 
 #[test]
 fn each_visible_instance_has_one_tile_in_the_shadow_map() -> Result<()> {
-    let mut draw = grass_shadow(64);
+    let mut draw = grass_shadow(64, Mesh::Grid);
     let indices: Vec<usize> = serde_json::from_value(draw["records"]["t2"]["data"].take())?;
     let red: Vec<u32> = serde_json::from_value(draw["expectedRed"].take())?;
     let start = draw["buffers"][4][0]
@@ -372,6 +433,24 @@ fn each_visible_instance_has_one_tile_in_the_shadow_map() -> Result<()> {
             assert_eq!(red[pixel + offset], ((instance + 1) as f32).to_bits());
         }
     }
+    Ok(())
+}
+
+#[test]
+fn independent_cards_cover_the_same_instances_as_the_grid() -> Result<()> {
+    let mut cards = grass_shadow(64, Mesh::Cards);
+    let mesh = &mut cards["indirect"];
+    let positions: Vec<u32> = serde_json::from_value(mesh["positions"].take())?;
+    let indices: Vec<usize> = serde_json::from_value(mesh["indices"].take())?;
+    assert_eq!(positions.len(), 20 * 4);
+    assert_eq!(indices.len(), 30);
+    for (card, quad) in indices.as_chunks::<6>().0.iter().enumerate() {
+        assert_eq!(*quad, [0, 1, 2, 0, 2, 3].map(|i| 4 * card + i));
+    }
+    assert_eq!(
+        cards["expectedRed"],
+        grass_shadow(64, Mesh::Grid)["expectedRed"]
+    );
     Ok(())
 }
 
