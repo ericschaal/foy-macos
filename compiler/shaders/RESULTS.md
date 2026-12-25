@@ -9,6 +9,8 @@ The [23 December follow-up](#shared-memory-and-split-rays) covers two later
 optimizations and a fresh [Windows player survey](#sons-of-the-forest).
 The [24 December comparison](#independent-metal-comparison) adds two
 independent paths from DXBC to Metal and [mixed-color ray timings](#mixed-color-rays).
+The [25 December island replay](#profiling-and-replaying-island-shaders)
+connects an archived Metal capture to eleven controlled GPU workloads.
 
 **Rust used 18.79% less GPU time across 14 workloads without the selection
 outline.** The nine runs ranged from -18.99% to -18.66% relative to C++.
@@ -822,6 +824,58 @@ All 43,417,600 output words agreed. In one timing run, 61 programs got
 faster and nine got slower. After repeating those nine with three more
 seeds, four still showed median slowdowns of 0.6–1.0%. The optimization
 can cost time even when C++ is slower on the benchmark shader.
+
+#### Profiling and replaying island shaders
+
+On 25 December 2026 the [replay tools](PROFILING.md) at `4e8ec09` profiled
+an archived 1920 × 1080 capture from the C++ Island of Hope viewer.
+Xcode reported 6,752 draws and 128 dispatches. All 139 packed graphics
+functions resolved to Unity shader names. Four matched frozen programs
+by full Metal source hash, selecting nine cases in descending order of
+sampled cost. The two ambient occlusion cases stayed out of this selection.
+
+| Captured function | Sampled cost | Replay cases |
+| --- | ---: | ---: |
+| Instanced grass shadow vertex | 10.76% | 1 |
+| Grass fragment | 9.68% | 3 |
+| Terrain fragment | 8.97% | 4 |
+| Cube blur fragment | 1.05% | 1 |
+| Total | 30.46% | 9 |
+
+We ran the full eleven cases five times on the M5 Pro using synthetic
+inputs. All ten original fragment fixture hashes were unchanged. The new
+vertex workload draws 1,024 instances with indexed indirect arguments,
+a shuffled visibility list and nonzero base instance. A CPU check identifies
+the instance covering each pixel. Every case matched C++ bit for bit
+across all RGBA32F channels with shader validation on and off.
+
+| Input | Rust GPU time vs C++ | Five-run range |
+| --- | ---: | ---: |
+| Terrain uniform | −49.39% | −49.45% to −49.29% |
+| Terrain patches | −42.34% | −42.45% to −42.22% |
+| Terrain alternating | −23.49% | −23.65% to −23.44% |
+| Terrain distinct | −23.25% | −23.38% to −23.12% |
+| Instanced grass shadows | −0.01% | −0.05% to 0.00% |
+| Grass mask 25% | +0.12% | −0.05% to +0.31% |
+| Grass mask 50% | +0.37% | +0.04% to +0.74% |
+| Grass mask 100% | −0.71% | −2.81% to +0.02% |
+| Cube blur | −0.03% | −0.04% to +0.04% |
+| Ambient occlusion opaque | 0.00% | −0.21% to +0.28% |
+| Ambient occlusion horizon | +0.05% | −0.27% to +0.30% |
+
+Each cell in the middle column takes the median of five paired run
+ratios. Their equally weighted geometric mean gives **14.83% less GPU
+time** for Rust. All 420 terrain blocks favored Rust. In a separate
+unchanged Rust control, every case was within 0.34% of parity.
+Four terrain inputs contribute to the mean. These timings measure the
+existing compiler on isolated passes and cannot predict gameplay FPS.
+
+A separate run captured and verified both sides of all eleven cases.
+One of the 22 profiles required a fresh collection after Xcode flagged
+inconsistent GPU state. The terrain fragment had 1,831 instructions and
+zero spilled bytes for Rust versus 1,535 instructions and 96 spilled bytes
+for C++. Both used 126 temporary registers. The counts alone cannot
+establish which change caused the timing difference.
 
 ## Binary32 rounding
 
