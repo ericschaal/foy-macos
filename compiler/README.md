@@ -28,6 +28,9 @@ SM5 compute DXBC to Metal. Run `make shaders` to build it and fetch the pinned
 Unity built-ins, Post Processing and Crest sources. The [shader library guide](shaders/)
 covers FXC and vkd3d surveys, replay, GPU readback and paired Metal timings
 against the C++ worker. See the [M5 Pro results](shaders/RESULTS.md).
+Use `make replay-tools` for the [Metal profiling and shader replay loop](shaders/PROFILING.md).
+It links GPU costs in a captured frame to verified shaders and tests a new
+Rust build against saved C++ or Rust Metal on the same inputs.
 The [local player survey](shaders/README.md#survey-a-local-unity-player)
 can also check shipped DXBC from a Unity Data directory, including
 IL2CPP players and local UnityFS bundles, without starting the game.
