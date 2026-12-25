@@ -170,6 +170,7 @@ pub(in crate::metal) enum Texel {
 #[derive(Clone, Copy)]
 pub(in crate::metal) enum ReadResult {
     Value,
+    Assign,
     Sparse,
     SaveHit(u32),
     ResolveHit,
@@ -274,12 +275,11 @@ impl TextureOp {
                 if matches!(result, ReadResult::Sparse) {
                     write!(out, "const auto access{id} = {view}.sparse_")?;
                 } else {
-                    let name = if matches!(result, ReadResult::ResolveHit) {
-                        "raw"
-                    } else {
-                        "v"
-                    };
-                    write!(out, "const {ty} {name}{id} = ")?;
+                    match result {
+                        ReadResult::Assign => write!(out, "v{id} = ")?,
+                        ReadResult::ResolveHit => write!(out, "const {ty} raw{id} = ")?,
+                        _ => write!(out, "const {ty} v{id} = ")?,
+                    }
                     if compare || depth {
                         out.push_str("float4(");
                     }
@@ -324,7 +324,7 @@ impl TextureOp {
                         "\n{:indent$}const {ty} v{id} = hasEarly ? early{id} : raw{id};",
                         ""
                     )?,
-                    ReadResult::Value | ReadResult::Sparse => (),
+                    ReadResult::Value | ReadResult::Assign | ReadResult::Sparse => (),
                 }
             }
             Self::Write {

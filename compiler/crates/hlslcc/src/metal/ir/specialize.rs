@@ -97,29 +97,30 @@ impl Block {
         for s in &self.0[i + 1..] {
             s.visit_all_inputs(&mut |lanes| live.keep(lanes));
         }
+        let live_out = live.values.clone();
         self.0[i].visit_inputs(|lanes| live.keep(lanes));
         zero.eliminate_dead(&mut live);
         let Some(first) = exclusive_read(&self.0[..i], &mut live) else {
             return;
         };
-        let mut kept = Self::default();
-        let mut fallback = Self::default();
-        for (j, s) in self.0.drain(first..=i).enumerate() {
-            if first + j == i
-                || s.movable_id()
-                    .is_some_and(|(id, _)| !live.values[id as usize])
-            {
-                fallback.0.push(s);
-            } else {
-                kept.0.push(s);
-            }
-        }
-        kept.flow(Flow::ZeroWeight {
+        let tail = self.0.split_off(i + 1);
+        let mut fallback = Self(
+            self.0
+                .extract_if(first.., |s| {
+                    matches!(s, Statement::Flow(f) if matches!(f.as_ref(), Flow::If(..)))
+                        || s.movable_id()
+                            .is_some_and(|(id, _)| !live.values[id as usize])
+                })
+                .collect(),
+        );
+        let delayed = self.sink_cutout_samples(&mut zero, &mut fallback, &live_out);
+        self.flow(Flow::ZeroWeight {
             test,
             weight,
             zero,
             fallback,
         });
-        self.0.splice(first..first, kept.0);
+        self.0.extend(delayed);
+        self.0.extend(tail);
     }
 }

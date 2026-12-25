@@ -596,25 +596,27 @@ fn overlap_only_independent_reads_across_uniform_sampling_branches() -> Result<(
     Ok(())
 }
 
+const WEIGHTED_SAMPLES: &[u32] = &[
+    0x0b000048, 0x1000f2, 0, 0x101046, 0, 0x107e46, 0, 0x106000, 0, 0x4001,
+    0, // r0 = sample_l t0
+    0x05000036, 0x1000f2, 2, 0x100e46, 0, // r2 = r0
+    0x08000031, 0x100012, 2, 0x20800a, 0, 0, 0x4001, 0x3f800000, // weight < 1
+    0x0304001f, 0x10000a, 2, // if_nz r2.x
+    0x0b000048, 0x1000f2, 1, 0x101046, 0, 0x107e46, 1, 0x106000, 0, 0x4001, 0,
+];
+const WEIGHTED_MAD: [u32; 11] = [
+    0x0a000032, 0x1000f2, 0, 0x20800a, 0, 0, 0x100e46, 0, 0x100e46, 1,
+    0x01000015, // r0 = weight * r0 + r1, endif
+];
+
 #[test]
 fn zero_weight_specialization_keeps_a_complete_fallback() -> Result<()> {
-    let prefix = [
-        0x0b000048, 0x1000f2, 0, 0x101046, 0, 0x107e46, 0, 0x106000, 0, 0x4001,
-        0, // r0 = sample_l t0
-        0x05000036, 0x1000f2, 2, 0x100e46, 0, // r2 = r0
-        0x08000031, 0x100012, 2, 0x20800a, 0, 0, 0x4001, 0x3f800000, // weight < 1
-        0x0304001f, 0x10000a, 2, // if_nz r2.x
-        0x0b000048, 0x1000f2, 1, 0x101046, 0, 0x107e46, 1, 0x106000, 0, 0x4001, 0,
-    ];
-    let mad = [
-        0x0a000032, 0x1000f2, 0, 0x20800a, 0, 0, 0x100e46, 0, 0x100e46, 1,
-        0x01000015, // r0 = weight * r0 + r1, endif
-    ];
     let out = [0x05000036, 0x1020f2, 0, 0x100e46, 0];
     let emit = |blend: &[u32], extra: &[u32], output: &[u32]| -> Result<String> {
-        let body = [TWO_TEXTURES, &prefix, extra, blend, output].concat();
+        let body = [TWO_TEXTURES, WEIGHTED_SAMPLES, extra, blend, output].concat();
         Ok(translate(&pixel_shader(&body))?.msl)
     };
+    let mad = WEIGHTED_MAD;
     let code = emit(&mad, &[], &out)?;
     let (fast, rest) = code.split_once("#endif").context("missing fast path")?;
     assert!(fast.contains("__FAST_MATH__") && fast.contains("__FINITE_MATH_ONLY__"));
@@ -635,6 +637,72 @@ fn zero_weight_specialization_keeps_a_complete_fallback() -> Result<()> {
     assert!(!emit(&mad, &discard, &out)?.contains("__FAST_MATH__"));
     let long = [0x07000000, 0x1000f2, 1, 0x100e46, 1, 0x101e46, 0].repeat(64);
     assert!(!emit(&mad, &long, &out)?.contains("__FAST_MATH__"));
+    Ok(())
+}
+
+#[test]
+fn cutout_samples_reach_every_uniform_exit_without_escaping_local_values() -> Result<()> {
+    let extra = [
+        0x04001858, 0x107000, 2, 0x5555, 0x04001858, 0x107000, 3, 0x5555,
+    ];
+    let early = [
+        0x02000068, 7, 0x09000045, 0x1000f2, 3, 0x101046, 0, 0x107e46, 2, 0x106000,
+        0, // sample t2
+    ];
+    let scale = [0x07000038, 0x1000f2, 3, 0x100e46, 3, 0x101e46, 0]; // r3 *= v0
+    let offset = [0x07000000, 0x1000f2, 4, 0x100e46, 3, 0x101e46, 0]; // r4 = r3 + v0
+    let late = [
+        0x07000000, 0x100032, 6, 0x101046, 0, 0x101046, 0, 0x09000045, 0x1000f2, 5, 0x100046, 6,
+        0x107e46, 3, 0x106000, 0, // sample t3
+        0x07000000, 0x1000f2, 0, 0x100e46, 0, 0x100e46, 3,
+    ];
+    let end = [0x07000000, 0x1020f2, 0, 0x100e46, 0, 0x100e46, 5];
+    let both = [0x07000000, 0x1000f2, 0, 0x100e46, 0, 0x100e46, 4];
+    let shared = [0x07000000, 0x1000f2, 0, 0x100e46, 0, 0x10000a, 6];
+    let emit = |depth, kill: &[u32], branch: &[u32], use_after: &[u32]| -> Result<String> {
+        let body = [
+            &TWO_TEXTURES[..15],
+            &extra,
+            &TWO_TEXTURES[15..21],
+            &early,
+            &scale.repeat(depth),
+            &offset,
+            kill,
+            branch,
+            &WEIGHTED_MAD,
+            &late,
+            use_after,
+            &end,
+        ]
+        .concat();
+        Ok(translate(&pixel_shader(&body))?.msl)
+    };
+    let kill = [0x0304000d, 0x10101a, 0];
+    let msl = emit(6, &kill, WEIGHTED_SAMPLES, &both)?;
+    let (fast, rest) = msl.split_once("#endif").context("missing fast path")?;
+    let (yes, no) = rest
+        .split_once("} else {")
+        .context("missing original branch")?;
+    for arm in [fast, yes, no] {
+        assert_eq!(arm.matches("t2.sample(").count(), 1);
+        assert_eq!(arm.matches("t3.sample(").count(), 1);
+        assert!(arm.find("t2.sample(") < arm.find("t3.sample("));
+    }
+    let mut nested = WEIGHTED_SAMPLES.to_vec();
+    let at = nested.len() - 8;
+    nested[at..at + 2].copy_from_slice(&[0x100046, 3]); // r3 used inside the original branch
+    for code in [
+        emit(5, &kill, WEIGHTED_SAMPLES, &both)?, // cannot cover the code growth
+        emit(6, &[], WEIGHTED_SAMPLES, &both)?,
+        emit(6, &[0x0304000d, 0x10001a, 4], WEIGHTED_SAMPLES, &both)?,
+        emit(6, &kill, &nested, &both)?,
+        emit(6, &kill, WEIGHTED_SAMPLES, &[])?,
+        emit(6, &kill, WEIGHTED_SAMPLES, &[both, shared].concat())?,
+    ] {
+        assert!(code.contains("__FAST_MATH__"));
+        assert_eq!(code.matches("t2.sample(").count(), 1);
+        assert_eq!(code.matches("t3.sample(").count(), 1);
+    }
     Ok(())
 }
 
