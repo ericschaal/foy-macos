@@ -19,6 +19,7 @@ pub struct Profile {
     pub device: String,
     summary: String,
     gpu_ms: f64,
+    recollected: bool,
     profiled_state: String,
     cores: String,
     encoders: u64,
@@ -199,18 +200,29 @@ fn shader(row: &Value, info: &Value) -> Result<Shader> {
     })
 }
 
-fn report(digest: Digest, docs: &[Value], rows: &[Value]) -> Result<Profile> {
-    let status = docs.first().context("missing Metal status")?;
+// Only an explicit unstable device state permits a fresh counter collection.
+fn timeline(docs: &[Value]) -> Result<Option<(&Value, f64)>> {
     let mut timelines = docs.iter().filter(|v| v.get("GPU time").is_some());
     let t = timelines.next().context("missing GPU timeline")?;
+    ensure!(timelines.next().is_none(), "multiple GPU timelines");
     let gpu_ms = quantity(text(t, "GPU time")?, " ms")?;
+    ensure!(gpu_ms > 0., "zero GPU time in Metal replay");
     ensure!(
-        timelines.next().is_none()
-            && gpu_ms > 0.
-            && t["Consistent state"] == "yes"
-            && t["Overlap"] == "yes",
-        "expected one consistent overlapping GPU replay"
+        text(t, "Overlap")? == "yes",
+        "expected overlapping GPU replay"
     );
+    match text(t, "Consistent state")? {
+        "yes" => Ok(Some((t, gpu_ms))),
+        "no" => Ok(None),
+        value => bail!("unknown Metal replay consistency flag {value}"),
+    }
+}
+
+fn report(digest: Digest, docs: &[Value], rows: &[Value]) -> Result<Option<Profile>> {
+    let status = docs.first().context("missing Metal status")?;
+    let Some((t, gpu_ms)) = timeline(docs)? else {
+        return Ok(None);
+    };
     let mut bandwidth = BTreeMap::new();
     let mut counters = BTreeMap::new();
     for doc in docs {
@@ -251,12 +263,13 @@ fn report(digest: Digest, docs: &[Value], rows: &[Value]) -> Result<Profile> {
         .map(|(row, info)| shader(row, info))
         .collect::<Result<Vec<_>>>()?;
     shaders.sort_by(|a, b| b.cost_pct.total_cmp(&a.cost_pct));
-    Ok(Profile {
+    Ok(Some(Profile {
         version: 1,
         capture_sha256: digest,
         device: text(status, "device")?.to_owned(),
         summary: text(status, "summary")?.to_owned(),
         gpu_ms,
+        recollected: false,
         profiled_state: text(t, "Profiled state")?.to_owned(),
         cores: text(t, "Cores")?.to_owned(),
         encoders: number(t, "Encoders")?,
@@ -264,7 +277,7 @@ fn report(digest: Digest, docs: &[Value], rows: &[Value]) -> Result<Profile> {
         timeline_percent: counters,
         bandwidth_gib_s: bandwidth,
         shaders,
-    })
+    }))
 }
 
 pub fn read(trace: &Trace, embedded: Option<u32>) -> Result<Profile> {
@@ -272,6 +285,21 @@ pub fn read(trace: &Trace, embedded: Option<u32>) -> Result<Profile> {
         Some(i) => i,
         None => trace.collect()?,
     };
+    if let Some(sample) = read_session(trace, index)? {
+        return Ok(sample);
+    }
+    ensure!(
+        embedded.is_none(),
+        "embedded profile {index} reports inconsistent GPU state"
+    );
+    eprintln!("Discarding inconsistent GPU profile and collecting counters once more");
+    let mut sample = read_session(trace, trace.collect()?)?
+        .context("Xcode reported inconsistent GPU state twice")?;
+    sample.recollected = true;
+    Ok(sample)
+}
+
+fn read_session(trace: &Trace, index: u32) -> Result<Option<Profile>> {
     let shader_list = ["go /performance/shaders", "list 0-32767"];
     let mut first = vec!["go /performance/timeline/counters", "list 0-32767"];
     first.extend(shader_list);

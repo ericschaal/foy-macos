@@ -139,7 +139,8 @@ fn profile_pair(
     let report = &mut result.report;
     for (name, path) in ["rust", key].into_iter().zip(paths) {
         let source = Digest::deserialize(&report["inputs"][case.key()][name])?;
-        let profile = profile::read(&profile::Trace::open(&path)?, None)?;
+        let profile = profile::read(&profile::Trace::open(&path)?, None)
+            .with_context(|| format!("profiling {} ({name})", case.id))?;
         let (vs, fs) = profile.verify_draw(
             report["device"].as_str().context("missing Metal device")?,
             report["batch"].as_u64().context("missing batch size")?,

@@ -68,6 +68,10 @@ Profile uses a private, temporary copy of the trace. Keep the trace and
 temporary directory on the same APFS volume for cheap cloning. A normal
 run measures an overlapping replay. To read an existing embedded session,
 add `--embedded 0` for the first one, or specify another known index.
+If Xcode flags a new profile as inconsistent, the tool discards it and
+collects counters once more. It records `recollected: true` on success.
+An inconsistent embedded profile, a second unstable measurement, zero
+duration, or a serial replay fails the command. No timing samples are retried.
 
 * `shaders` ranks individual stages and pipelines. `graphics` sums sampled
   cost across pipelines sharing a packed graphics function. Compute kernels

@@ -10,6 +10,7 @@ fn captures_must_match_the_measured_pipeline_device_and_draw_count() -> Result<(
         device: "GPU".into(),
         summary: String::new(),
         gpu_ms: 2.,
+        recollected: false,
         profiled_state: "default".into(),
         cores: String::new(),
         encoders: 3,
@@ -38,6 +39,28 @@ fn captures_must_match_the_measured_pipeline_device_and_draw_count() -> Result<(
     assert!(profile.verify_draw("GPU", 3, hash).is_err());
     profile.shaders.pop();
     assert!(profile.verify_draw("GPU", 3, hash).is_err());
+    Ok(())
+}
+
+#[test]
+fn only_an_explicitly_inconsistent_measurement_is_recoverable() -> Result<()> {
+    let mut t = json!({"GPU time":"2.00 ms", "Consistent state":"yes", "Overlap":"yes"});
+    let parse = |v: &Value| timeline(std::slice::from_ref(v)).map(|t| t.map(|(_, ms)| ms));
+    assert_eq!(parse(&t)?, Some(2.));
+    t["Consistent state"] = json!("no");
+    assert_eq!(parse(&t)?, None);
+    for (field, invalid) in [
+        ("GPU time", "0 ms"),
+        ("GPU time", "NaN ms"),
+        ("Overlap", "no"),
+        ("Consistent state", "unknown"),
+    ] {
+        let mut bad = t.clone();
+        bad[field] = json!(invalid);
+        assert!(parse(&bad).is_err());
+    }
+    assert!(timeline(&[]).is_err());
+    assert!(timeline(&[t.clone(), t]).is_err());
     Ok(())
 }
 
