@@ -14,5 +14,6 @@ fn timing() -> Result<()> {
         &temp.path().join("results"),
         replay::Baseline::Cpp,
         None,
+        false,
     )
 }

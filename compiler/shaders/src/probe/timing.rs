@@ -49,33 +49,78 @@ fn summarize(report: &Value) -> Result<Timing> {
     })
 }
 
+pub struct Measurement {
+    pub ratio: f64,
+    pub report: Value,
+    fixture: tempfile::NamedTempFile,
+}
+
+fn submit(test: &Path, traces: Option<&[PathBuf; 2]>) -> Result<Output> {
+    let mut command = Command::new(path()?);
+    command
+        .arg(test)
+        .env("MTL_DEBUG_LAYER", "0")
+        .env("MTL_SHADER_VALIDATION", "0");
+    if let Some(paths) = traces {
+        command
+            .arg("--capture")
+            .args(paths)
+            .env("MTL_CAPTURE_ENABLED", "1");
+    } else {
+        command.env("MTL_CAPTURE_ENABLED", "0");
+    }
+    let output = execute(&mut command)?;
+    let log = String::from_utf8_lossy(&output.stderr);
+    ensure!(
+        !log.to_lowercase().contains("validation enabled"),
+        "unexpected instrumentation\n{log}"
+    );
+    Ok(output)
+}
+
+impl Measurement {
+    pub fn capture(&self, traces: &[PathBuf; 2]) -> Result<()> {
+        let test = self.fixture.path();
+        ensure!(
+            self.report["fixture_sha256"] == json!(Digest::read(fs::File::open(test)?)?),
+            "timed fixture changed"
+        );
+        let output = submit(test, Some(traces))?;
+        ensure!(
+            output.status.success(),
+            "GPU capture failed: {}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let color = std::str::from_utf8(&output.stdout)?.trim();
+        ensure!(
+            self.report["rgba32float_sha256"] == color,
+            "capture readback differs from timing"
+        );
+        Ok(())
+    }
+}
+
 pub fn timed(
     id: &str,
     mut data: Value,
     batch: usize,
     reference: &str,
-) -> Result<Option<(f64, Value)>> {
+) -> Result<Option<Measurement>> {
     data["batch"] = json!(batch);
     let test = fixture(&data)?;
-    let result = execute(
-        Command::new(path()?)
-            .arg(test.path())
-            .env("MTL_DEBUG_LAYER", "0")
-            .env("MTL_SHADER_VALIDATION", "0")
-            .env("MTL_CAPTURE_ENABLED", "0"),
-    )?;
+    let result = submit(test.path(), None)?;
     let log = String::from_utf8_lossy(&result.stderr);
     if result.status.code() == Some(3) && data["compareColor"] != true {
         eprintln!("{id} Rust matched CPU, C++ mismatch excluded from timing\n{log}");
         return Ok(None);
     }
-    ensure!(
-        result.status.success() && !log.to_lowercase().contains("validation enabled"),
-        "{id}: {}\n{log}",
-        result.status
-    );
+    ensure!(result.status.success(), "{id}: {}\n{log}", result.status);
     let mut report: Value = serde_json::from_slice(&result.stdout)?;
     ensure!(report["batch"] == batch, "wrong batch size");
+    if data["compareColor"] == true {
+        Digest::deserialize(&report["rgba32float_sha256"]).context("missing readback digest")?;
+    }
     report["id"] = json!(id);
     report["inputs"] = data["inputs"].take();
     let unit = if let Some(kernel) = data.get("kernel") {
@@ -111,11 +156,16 @@ pub fn timed(
     for (backend, [q1, median, q3]) in ["Rust", reference].into_iter().zip(quartiles) {
         println!("{id} {backend} median {median:.3} us/{unit} (quartiles {q1:.3}, {q3:.3})");
     }
+    let result = Measurement {
+        ratio,
+        report,
+        fixture: test,
+    };
     println!(
         "{id} paired Rust vs {reference} GPU time {:+.2}%",
-        (ratio - 1.) * 100.
+        (result.ratio - 1.) * 100.
     );
-    Ok(Some((ratio, report)))
+    Ok(Some(result))
 }
 
 #[test]

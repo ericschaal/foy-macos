@@ -2,6 +2,7 @@
 //! discovery and shader queries read the *same* measurement, even on a busy GPU.
 use super::*;
 use std::io::{Read, Seek};
+use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 use unity_mac::run_bounded;
 
@@ -21,7 +22,9 @@ impl Trace {
                 && path.join("capture").symlink_metadata()?.is_file(),
             "expected a Metal .gputrace package"
         );
-        let scratch = tempfile::tempdir()?;
+        let scratch = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()?;
         let copy = scratch.path().canonicalize()?.join("frame.gputrace");
         ensure!(!copy.starts_with(&path), "scratch directory inside capture");
         let mut cp = Command::new("/bin/cp");

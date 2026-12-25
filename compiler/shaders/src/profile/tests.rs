@@ -2,6 +2,45 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn captures_must_match_the_measured_pipeline_device_and_draw_count() -> Result<()> {
+    let hash = Digest::of(b"fragment");
+    let mut profile = Profile {
+        version: 1,
+        capture_sha256: Digest::of(b"trace"),
+        device: "GPU".into(),
+        summary: String::new(),
+        gpu_ms: 2.,
+        profiled_state: "default".into(),
+        cores: String::new(),
+        encoders: 3,
+        commands: 3,
+        timeline_percent: BTreeMap::new(),
+        bandwidth_gib_s: BTreeMap::new(),
+        shaders: [Stage::Fragment, Stage::Vertex]
+            .map(|stage| Shader {
+                stage,
+                symbol: "xlatMtlMain".into(),
+                pipeline: format!("@rps0 \"{hash}\""),
+                cost_pct: 50.,
+                invocations: 3,
+                counters: BTreeMap::new(),
+            })
+            .into(),
+    };
+    assert_eq!(profile.verify_draw("GPU", 3, hash)?.stage, Stage::Fragment);
+    profile.shaders.reverse();
+    assert!(profile.verify_draw("GPU", 3, hash).is_ok());
+    assert!(profile.verify_draw("other", 3, hash).is_err());
+    assert!(profile.verify_draw("GPU", 2, hash).is_err());
+    assert!(profile.verify_draw("GPU", 3, Digest::of(b"other")).is_err());
+    profile.shaders[0].invocations = 1;
+    assert!(profile.verify_draw("GPU", 3, hash).is_err());
+    profile.shaders.pop();
+    assert!(profile.verify_draw("GPU", 3, hash).is_err());
+    Ok(())
+}
+
+#[test]
 fn complete_list_requires_distinct_shader_ids() -> Result<()> {
     let a = json!({"name":"frag7"});
     let b = json!({"name":"vert10"});

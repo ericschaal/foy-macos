@@ -2,6 +2,7 @@
 //! same resources and compiled source inputs without reopening the game.
 use super::*;
 use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
 use unity_shader_plan::{Job, Stage};
 
 mod bundle;
@@ -41,7 +42,9 @@ fn publish(output: &Path, source: &Path, write: impl FnOnce(&Path) -> Result<()>
     );
     let parent = path.parent().context("missing output parent")?;
     fs::create_dir_all(parent)?;
-    let tmp = tempfile::tempdir_in(parent)?;
+    let tmp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(parent)?;
     fs::write(tmp.path().join(".gitignore"), "*\n")?;
     write(tmp.path())?;
     ensure!(!path.try_exists()?, "output appeared during replay");
@@ -56,9 +59,54 @@ pub fn freeze(data: &Path, output: &Path) -> Result<()> {
     publish(&output, &data, |dir| bundle::freeze(&data, dir))
 }
 
-pub fn run(root: &Path, output: &Path, baseline: Baseline, only: Option<&str>) -> Result<()> {
+fn profile_pair(
+    dir: &Path,
+    index: usize,
+    key: &str,
+    result: &mut probe::Measurement,
+) -> Result<()> {
+    let folder = dir.join(format!("case-{index}"));
+    fs::create_dir(&folder)?;
+    let paths = ["rust", key].map(|name| folder.join(format!("{name}.gputrace")));
+    result.capture(&paths)?;
+    let report = &mut result.report;
+    for (name, path) in ["rust", key].into_iter().zip(paths) {
+        let source = Digest::deserialize(&report["inputs"]["fragment"][name])?;
+        let profile = profile::read(&path, None)?;
+        let fs = profile.verify_draw(
+            report["device"].as_str().context("missing Metal device")?,
+            report["batch"].as_u64().context("missing batch size")?,
+            source,
+        )?;
+        let c = &fs.counters;
+        println!(
+            "  {name}  {} instructions, {} texture reads, {} temp registers, {} spilled bytes",
+            c["Instructions"], c["Texture reads"], c["Temp registers"], c["Spilled bytes"]
+        );
+        report["profiles"][name] = json!({
+            "trace":path.strip_prefix(dir)?,
+            "profile":profile
+        });
+    }
+    Ok(())
+}
+
+pub fn run(
+    root: &Path,
+    output: &Path,
+    baseline: Baseline,
+    only: Option<&str>,
+    profile: bool,
+) -> Result<()> {
     let root = root.canonicalize()?;
     publish(output, &root, |dir| {
+        let tools = || -> Result<_> {
+            Ok([
+                Digest::read(fs::File::open(probe::path()?)?)?,
+                Digest::read(fs::File::open(std::env::current_exe()?)?)?,
+            ])
+        };
+        let binaries = tools()?;
         let cases = islands::cases();
         let saved = bundle::load(&root, &cases)?;
         let mut reports = Vec::new();
@@ -95,17 +143,29 @@ pub fn run(root: &Path, output: &Path, baseline: Baseline, only: Option<&str>) -
                 "dxbc":dxbc, "rust":digest, (key):Digest::of(reference.as_bytes())
             });
             probe::verify(case.id, &draw)?;
-            let (_, mut report) = probe::timed(case.id, draw, case.batch, label)?
+            let mut result = probe::timed(case.id, draw, case.batch, label)?
                 .context("reference did not match")?;
-            report["stimulus_sha256"] = json!(stimulus);
-            println!("GPU_RESULT {report}");
-            reports.push(report);
+            result.report["stimulus_sha256"] = json!(stimulus);
+            #[cfg(test)]
+            println!("GPU_RESULT {}", result.report);
+            reports.push(result);
         }
         ensure!(!reports.is_empty(), "no matching replay case");
+        // Keep profiling overhead and debugger replays out of every timed pair.
+        if profile {
+            for (index, result) in reports.iter_mut().enumerate() {
+                println!("Profiling {}", result.report["id"]);
+                profile_pair(dir, index, key, result)?;
+            }
+        }
+        let reports: Vec<_> = reports.into_iter().map(|r| r.report).collect();
+        ensure!(
+            binaries == tools()?,
+            "replay tools changed during measurement"
+        );
         let report = json!({
             "version":1, "baseline":baseline, "cases":reports,
-            "probe_sha256":Digest::read(fs::File::open(probe::path()?)?)?,
-            "compiler_sha256":Digest::read(fs::File::open(std::env::current_exe()?)?)?,
+            "probe_sha256":binaries[0], "compiler_sha256":binaries[1],
         });
         fs::write(dir.join("report.json"), serde_json::to_vec_pretty(&report)?)?;
         Ok(())
@@ -125,6 +185,7 @@ fn never_overwrites_an_input_or_publishes_a_partial_run() -> Result<()> {
     assert!(publish(&dest, &input, |_| anyhow::bail!("readback mismatch")).is_err());
     assert!(!dest.try_exists()?);
     publish(&dest, &input, |_| Ok(()))?;
+    assert_eq!(dest.metadata()?.permissions().mode() & 0o077, 0);
     assert!(publish(&dest, &input, |_| Ok(())).is_err());
     Ok(())
 }

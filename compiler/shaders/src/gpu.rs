@@ -11,11 +11,11 @@ mod player;
 mod preview;
 
 fn measure(id: &str, data: Value, batch: usize) -> Result<Option<f64>> {
-    let Some((ratio, report)) = probe::timed(id, data, batch, "C++")? else {
+    let Some(result) = probe::timed(id, data, batch, "C++")? else {
         return Ok(None);
     };
-    println!("GPU_RESULT {report}");
-    Ok(Some(ratio))
+    println!("GPU_RESULT {}", result.report);
+    Ok(Some(result.ratio))
 }
 
 const SENTINEL: u32 = 0xdead_beef;

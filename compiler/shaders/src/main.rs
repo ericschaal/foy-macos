@@ -84,6 +84,9 @@ enum Action {
         /// Only replay this exact case name.
         #[arg(long)]
         case: Option<String>,
+        /// After timing, save and profile a Metal capture of each side of each pair.
+        #[arg(long)]
+        profile: bool,
     },
     /// Replay a local Metal frame and emit Xcode's timeline and ranked shader costs as JSON.
     Profile {
@@ -219,8 +222,9 @@ fn main() -> Result<()> {
                 output,
                 baseline,
                 case,
+                profile,
             } => {
-                replay::run(&bundle, &output, baseline, case.as_deref())?;
+                replay::run(&bundle, &output, baseline, case.as_deref(), profile)?;
             }
             Action::Profile { trace, embedded } => {
                 let report = profile::read(&trace, embedded)?;

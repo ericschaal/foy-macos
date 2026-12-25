@@ -36,6 +36,38 @@ pub struct Shader {
     pub counters: BTreeMap<String, u64>,
 }
 
+impl Profile {
+    /// The native probe labels the pipeline with the digest of the bytes it compiled.
+    pub fn verify_draw(&self, device: &str, batch: u64, source: Digest) -> Result<&Shader> {
+        let label = format!(" \"{source}\"");
+        ensure!(
+            batch > 0 && self.device == device && self.encoders == batch && self.commands == batch,
+            "expected {batch} draws on {device}, found {} on {}",
+            self.summary,
+            self.device
+        );
+        let [a, b] = self.shaders.as_slice() else {
+            bail!("expected a single graphics pipeline");
+        };
+        let (vertex, fragment) = if a.stage == Stage::Vertex {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        ensure!(
+            vertex.stage == Stage::Vertex
+                && fragment.stage == Stage::Fragment
+                && vertex.pipeline == fragment.pipeline
+                && fragment.pipeline.ends_with(&label)
+                && vertex.invocations == batch
+                && fragment.invocations == batch,
+            "unexpected shader or pipeline for {source}: {:?}",
+            self.shaders
+        );
+        Ok(fragment)
+    }
+}
+
 fn text<'a>(doc: &'a Value, key: &str) -> Result<&'a str> {
     doc[key]
         .as_str()

@@ -6,7 +6,7 @@ use std::process::Output;
 use std::time::Duration;
 
 mod timing;
-pub use timing::timed;
+pub use timing::{Measurement, timed};
 
 pub fn path() -> Result<PathBuf> {
     #[cfg(test)]

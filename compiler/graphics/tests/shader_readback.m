@@ -2,7 +2,7 @@
 // results are raw 32-bit words so comparisons include every channel and slice.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#import "../metal_entry.h"
+#import "../metal_source.h"
 
 static MTLSize sizeOfGrid(NSArray *v) {
     return MTLSizeMake([v[0] unsignedIntValue], [v[1] unsignedIntValue], [v[2] unsignedIntValue]);
@@ -199,6 +199,7 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     p.fragmentFunction = compile(device, test[@"fragment"], graphicsEntry(test[@"fragment"]),
                                  NO, [test[@"fastFragmentMath"] boolValue], error);
     if (!p.fragmentFunction) return NO;
+    if (pairColor) p.label = sourceDigest([test[@"fragment"] dataUsingEncoding:NSUTF8StringEncoding]);
     MTLPixelFormat format = [test[@"uint"] boolValue] ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRGBA32Float;
     NSUInteger channels = [test[@"channels"] unsignedIntValue] ?: 4;
     if (channels == 2) format = MTLPixelFormatRG32Float;
@@ -455,9 +456,40 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     return YES;
 }
 
+// Capture the same batch used for timing, in a separate process with capture enabled.
+static BOOL recordBatch(id<MTLCommandQueue> queue, Encode encode, NSUInteger batch,
+                        NSString *path, id<MTLTexture> output, NSData *expected, NSError **error) {
+    MTLCaptureManager *manager = MTLCaptureManager.sharedCaptureManager;
+    if (!encode || !batch || batch > 1024 || !output || !path.isAbsolutePath ||
+        ![path.pathExtension isEqualToString:@"gputrace"] ||
+        [NSFileManager.defaultManager fileExistsAtPath:path] || manager.isCapturing ||
+        ![manager supportsDestination:MTLCaptureDestinationGPUTraceDocument]) return NO;
+    MTLCaptureDescriptor *desc = [MTLCaptureDescriptor new];
+    desc.captureObject = queue;
+    desc.destination = MTLCaptureDestinationGPUTraceDocument;
+    desc.outputURL = [NSURL fileURLWithPath:path];
+    if (![manager startCaptureWithDescriptor:desc error:error]) return NO;
+    id<MTLCommandBuffer> cmd = [queue commandBuffer];
+    encode(cmd, batch);
+    [cmd commit];
+    [cmd waitUntilCompleted];
+    [manager stopCapture];
+    if (cmd.status != MTLCommandBufferStatusCompleted) {
+        *error = cmd.error;
+        return NO;
+    }
+    NSUInteger row = output.width * 4 * sizeof(float);
+    if (expected.length != row * output.height) return NO;
+    NSMutableData *readback = [NSMutableData dataWithLength:expected.length];
+    [output getBytes:readback.mutableBytes bytesPerRow:row
+          fromRegion:MTLRegionMake2D(0,0,output.width,output.height) mipmapLevel:0];
+    if (![readback isEqualToData:expected]) return mismatch(error);
+    return YES;
+}
+
 // One warmup block, then ABBA and BAAB blocks to balance execution order.
 static BOOL timePair(id<MTLCommandQueue> queue, Encode __strong *encode, NSUInteger batch,
-                     NSArray *shapes, NSError **error) {
+                     NSArray *shapes, NSData *color, NSError **error) {
     if (!batch || batch > 1024) return NO;
     NSArray<NSMutableArray *> *samples = @[[NSMutableArray array], [NSMutableArray array]];
     const NSUInteger warmup = 1, blocks = 21;
@@ -478,6 +510,7 @@ static BOOL timePair(id<MTLCommandQueue> queue, Encode __strong *encode, NSUInte
     NSMutableDictionary *report = [@{@"samples_us":samples, @"batch":@(batch), @"device":queue.device.name,
                                      @"order":@"ABBA/BAAB", @"warmup_blocks":@(warmup)} mutableCopy];
     if (shapes.count) report[@"threads_per_threadgroup"] = shapes;
+    if (color) report[@"rgba32float_sha256"] = sourceDigest(color);
     NSData *json = [NSJSONSerialization dataWithJSONObject:report options:0 error:error];
     return json && fwrite(json.bytes, 1, json.length, stdout) == json.length;
 }
@@ -614,13 +647,15 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
-        if (argc != 2) return 2;
+        BOOL record = argc == 5 && !strcmp(argv[2], "--capture");
+        if (argc != 2 && !record) return 2;
         NSError *error = nil;
         NSData *data = [NSData dataWithContentsOfFile:@(argv[1]) options:0 error:&error];
         NSDictionary *test = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:&error] : nil;
         id<MTLCommandQueue> queue = [MTLCreateSystemDefaultDevice() newCommandQueue];
         if (!queue || !test) return 1;
         BOOL compareColor = [test[@"compareColor"] boolValue];
+        if (record && !compareColor) return 2;
         if (compareColor && (!test[@"reference"] || test[@"expected"] || test[@"kernel"])) return 2;
         NSData *pairColor = nil;
         Encode encode[2] = {nil, nil};
@@ -646,13 +681,24 @@ int main(int argc, const char **argv) {
             if (!(job[@"kernel"] ? dispatch(queue, job, resources, shapes, &work, &error)
                                  : draw(queue, job, resources, compareColor ? &pairColor : NULL, &work, &error))) {
                 if ([error.domain isEqual:@"ThreadgroupSize"]) return 4;
-                NSLog(@"%@ readback failed on %@: %@", i ? @"C++" : @"Rust", queue.device.name, error);
+                NSLog(@"%@ readback failed on %@: %@", i ? @"Reference" : @"Rust", queue.device.name, error);
                 if (i && [error.domain isEqual:@"ReadbackMismatch"]) return 3;
                 return 1;
             }
             encode[i] = work;
         }
-        if (test[@"batch"] && (!encode[1] || !timePair(queue, encode, [test[@"batch"] unsignedIntegerValue], shapes, &error))) {
+        NSUInteger batch = [test[@"batch"] unsignedIntegerValue];
+        if (record) {
+            for (NSUInteger i = 0; i < 2; ++i) {
+                if (!recordBatch(queue, encode[i], batch, @(argv[3+i]),
+                                 (id<MTLTexture>)resources[@"output"], pairColor, &error)) {
+                    NSLog(@"Metal trace capture failed on %@: %@", queue.device.name, error);
+                    return 1;
+                }
+            }
+            return puts(sourceDigest(pairColor).UTF8String) < 0;
+        }
+        if (test[@"batch"] && (!encode[1] || !timePair(queue, encode, batch, shapes, pairColor, &error))) {
             NSLog(@"GPU timing failed on %@: %@", queue.device.name, error);
             return 1;
         }
