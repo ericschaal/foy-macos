@@ -122,10 +122,29 @@ fn ambient(side: usize, sky: bool) -> Value {
             z.to_bits()
         })
         .collect();
+    // Pin cos/sin(i * π/64). Constant folding and libm differ by a bit on two texels.
+    const ROTATIONS: [[f32; 2]; 16] = [
+        [1.0, 0.0],
+        [0.99879545, 0.049067676],
+        [0.9951847, 0.09801714],
+        [0.9891765, 0.14673047],
+        [0.98078525, 0.19509032],
+        [0.97003126, 0.2429802],
+        [0.95694035, 0.29028466],
+        [0.94154406, 0.33688986],
+        [0.9238795, 0.38268346],
+        [0.9039893, 0.42755508],
+        [0.88192123, 0.47139674],
+        [0.8577286, 0.51410276],
+        [0.8314696, 0.55557024],
+        [0.8032075, 0.5956993],
+        [0.77301043, 0.63439333],
+        [0.7409511, 0.671559],
+    ];
     let jitter = rgba(4, 4, 1, |x, y| {
-        let i = (4 * y + x) as f32;
-        let (s, c) = (i * std::f32::consts::PI / 64.).sin_cos();
-        [c, s, i / 16., 1.]
+        let i = 4 * y + x;
+        let [c, s] = ROTATIONS[i];
+        [c, s, i as f32 / 16., 1.]
     });
     json!({"vertex":vs,"samplers":3,"repeatSamplers":[2],
         "fragmentBuffers":{"0":camera.map(f32::to_bits),"1":pass.map(f32::to_bits).as_slice()},
@@ -237,6 +256,19 @@ fn surface(kind: Surface) -> Value {
         );
     }
     job
+}
+
+#[test]
+fn ambient_occlusion_preserves_the_release_stimulus() -> Result<()> {
+    let ao = cases()
+        .into_iter()
+        .find(|c| c.fragment == AO)
+        .context("missing ambient occlusion")?;
+    assert_eq!(
+        Digest::of_record(&ao.fixture())?.to_string(),
+        "2826de6a9dcf0f6143caf9f203794c7988a36850fafc0afcf736a5dcf2ae265c"
+    );
+    Ok(())
 }
 
 #[test]
