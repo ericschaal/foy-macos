@@ -2,6 +2,18 @@
 use super::*;
 
 impl Emitter {
+    fn return_value(&self) -> ir::ReturnValue {
+        if self.stage == Stage::Compute {
+            ir::ReturnValue::Void
+        } else if self.stage == Stage::Vertex && self.interface.layout.graphics().is_some() {
+            ir::ReturnValue::PackedVertex
+        } else if self.interface.has_outputs() && !self.interface.capture {
+            ir::ReturnValue::Output
+        } else {
+            ir::ReturnValue::Void
+        }
+    }
+
     pub(super) fn can_promote_gradient(&self) -> bool {
         self.stage == Stage::Fragment
             && !self.divergent_return
@@ -85,29 +97,23 @@ impl Emitter {
                 {
                     self.divergent_return = true;
                 }
-                use ir::ReturnValue;
-                let output = if self.stage == Stage::Compute {
+                if self.stage == Stage::Compute {
                     self.divergent_return = true;
-                    ReturnValue::Void
                 } else {
                     self.interface.check_writes()?;
-                    if self.stage == Stage::Vertex && self.interface.layout.graphics().is_some() {
-                        ReturnValue::PackedVertex
-                    } else if self.interface.has_outputs() && !self.interface.capture {
-                        ReturnValue::Output
-                    } else {
-                        ReturnValue::Void
-                    }
-                };
+                }
+                let output = self.return_value();
                 self.body.flow(Flow::Return { guard, output });
                 Ok(())
             }
             (Discard, [test]) if self.stage == Stage::Fragment => {
                 let test = Predicate::Test(self.uint(test, 0)?, inst.test_nonzero);
-                self.body.flow(Flow::Discard {
-                    test,
-                    tail: self.sampling_tail.is_some(),
-                });
+                let mode = if self.sampling_tail.is_some() {
+                    ir::DiscardMode::Tail
+                } else {
+                    ir::DiscardMode::Pixel(self.return_value())
+                };
+                self.body.flow(Flow::Discard { test, mode });
                 Ok(())
             }
             (If, [test]) | (Case, [test, _, ..]) => {

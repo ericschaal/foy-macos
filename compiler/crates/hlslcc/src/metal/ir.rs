@@ -8,7 +8,7 @@ mod flow;
 mod inputs;
 mod march;
 mod normal;
-pub(super) use flow::{Flow, Header, Mask, Predicate, ReturnValue};
+pub(super) use flow::{DiscardMode, Flow, Header, Mask, Predicate, ReturnValue};
 mod optimize;
 mod pair;
 pub(super) use pair::Pair;

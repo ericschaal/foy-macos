@@ -83,11 +83,28 @@ pub(in crate::metal) enum Header {
     },
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(in crate::metal) enum ReturnValue {
     Void,
     Output,
     PackedVertex,
+}
+
+impl ReturnValue {
+    fn statement(self) -> &'static str {
+        match self {
+            Self::Void => "return;",
+            Self::Output => "return out;",
+            Self::PackedVertex => "return packVertex(out);",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::metal) enum DiscardMode {
+    Tail,
+    Pixel(ReturnValue),
+    Group(ReturnValue),
 }
 
 #[derive(Clone)]
@@ -149,7 +166,7 @@ pub(in crate::metal) enum Flow {
     },
     Discard {
         test: Predicate,
-        tail: bool,
+        mode: DiscardMode,
     },
     Merge {
         id: u32,
@@ -325,15 +342,23 @@ impl Flow {
                 if let Some(test) = guard {
                     write!(out, "if ({test}) ")?;
                 }
-                out.push_str(match output {
-                    ReturnValue::Void => "return;",
-                    ReturnValue::Output => "return out;",
-                    ReturnValue::PackedVertex => "return packVertex(out);",
-                });
+                out.push_str(output.statement());
             }
-            Self::Discard { test, tail } => {
-                let guard = if *tail { "takeTail && " } else { "" };
+            Self::Discard { test, mode } => {
+                let guard = if matches!(mode, DiscardMode::Tail) {
+                    "takeTail && "
+                } else {
+                    ""
+                };
                 write!(out, "if ({guard}{test}) discard_fragment();")?;
+                if let DiscardMode::Group(output) = mode {
+                    write!(
+                        out,
+                        "\n{:indent$}if (simd_all({test} || simd_is_helper_thread())) {}",
+                        "",
+                        output.statement()
+                    )?;
+                }
             }
             Self::Break => out.push_str("break;"),
             Self::Continue => out.push_str("continue;"),

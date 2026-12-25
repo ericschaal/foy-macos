@@ -521,6 +521,15 @@ fn each_visible_instance_has_one_tile_in_the_shadow_map() -> Result<()> {
 #[cfg(test)]
 pub(super) fn verify_controls(case: &Case, draw: &Value) -> Result<()> {
     if case.pipeline == Pipeline::Fragment(GRASS) {
+        // Aligned texels give isolated survivors in each corner of a quad
+        // alongside whole SIMD groups with no coverage.
+        let mut sparse = draw.clone();
+        sparse["side"] = json!(64);
+        sparse["textures"]["2"] = rgba(64, 64, 1, |x, y| {
+            [f32::from(x < 32 && x % 3 == 0 && y % 3 == 0), 0., 0., 1.]
+        });
+        probe::verify(&format!("{} sparse cutout", case.id), &sparse)?;
+
         let mut control = draw.clone();
         control["fastFragmentMath"] = json!(false);
         probe::verify(&format!("{} safe math", case.id), &control)?;

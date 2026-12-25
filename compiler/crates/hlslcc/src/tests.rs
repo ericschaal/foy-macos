@@ -710,6 +710,26 @@ fn cutout_samples_reach_every_uniform_exit_without_escaping_local_values() -> Re
     };
     let kill = [0x0304000d, 0x10101a, 0];
     let msl = emit(6, &kill, WEIGHTED_SAMPLES, &both)?;
+    for (code, op) in [
+        (&msl, "!="),
+        (
+            &emit(6, &[0x0300000d, 0x10101a, 0], WEIGHTED_SAMPLES, &both)?,
+            "==",
+        ),
+    ] {
+        let (prefix, rest) = code
+            .split_once(") discard_fragment();")
+            .context("missing cutout")?;
+        let test = prefix
+            .rsplit_once("if (")
+            .context("missing discard test")?
+            .1;
+        assert!(test.ends_with(&format!(" {op} 0u")));
+        assert!(rest.trim_start().starts_with(&format!(
+            "if (simd_all({test} || simd_is_helper_thread())) return out;"
+        )));
+        assert_eq!(code.matches("simd_all(").count(), 1);
+    }
     let (fast, rest) = msl.split_once("#endif").context("missing fast path")?;
     let (yes, no) = rest
         .split_once("} else {")
@@ -731,6 +751,7 @@ fn cutout_samples_reach_every_uniform_exit_without_escaping_local_values() -> Re
         emit(6, &kill, WEIGHTED_SAMPLES, &[both, shared].concat())?,
     ] {
         assert!(code.contains("__FAST_MATH__"));
+        assert!(!code.contains("simd_all("));
         assert_eq!(code.matches("t2.sample(").count(), 1);
         assert_eq!(code.matches("t3.sample(").count(), 1);
     }

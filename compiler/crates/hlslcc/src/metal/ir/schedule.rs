@@ -115,6 +115,7 @@ fn defer_read(s: &mut Statement) -> Statement {
 // consumers past the join only if this shortens multiple live ranges.
 struct Cutout {
     early: usize,
+    kill: usize,
     coords: usize,
     consumers: BTreeSet<u32>,
 }
@@ -126,7 +127,7 @@ fn cutout(before: &[Statement], fallback: &Block, live_out: &[bool]) -> Option<C
     // MSL 2.3 keeps helper lanes after discard. Require an existing implicit
     // read after that discard and only quad-uniform branches along the way.
     let kill = before[start..coords].iter().rposition(|s| {
-        matches!(s, Statement::Flow(f) if matches!(f.as_ref(), Flow::Discard { tail: false, .. }))
+        matches!(s, Statement::Flow(f) if matches!(f.as_ref(), Flow::Discard { mode: DiscardMode::Pixel(_), .. }))
     })? + start;
     let early = before[start..kill]
         .iter()
@@ -173,6 +174,7 @@ fn cutout(before: &[Statement], fallback: &Block, live_out: &[bool]) -> Option<C
     // The zero path is a subset of the original branch's dependencies.
     (!fallback.0.iter().any(|s| reads_pending(s, &consumers))).then_some(Cutout {
         early,
+        kill,
         coords,
         consumers,
     })
@@ -230,6 +232,7 @@ impl Block {
     ) -> Vec<Statement> {
         let Some(Cutout {
             early,
+            kill,
             coords,
             consumers,
         }) = cutout(&self.0, fallback, live_out)
@@ -243,6 +246,14 @@ impl Block {
             return vec![];
         };
 
+        // Only a group without covered survivors can skip the implicit reads.
+        // Partially covered quads still need every lane for derivatives.
+        if let Statement::Flow(f) = &mut self.0[kill]
+            && let Flow::Discard { mode, .. } = f.as_mut()
+            && let DiscardMode::Pixel(output) = *mode
+        {
+            *mode = DiscardMode::Group(output);
+        }
         let end = self.len() - 1;
         let mut reads = Vec::with_capacity(end - coords + 2);
         reads.push(defer_read(&mut self.0[early]));
