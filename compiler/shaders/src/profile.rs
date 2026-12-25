@@ -32,7 +32,7 @@ pub struct Shader {
     pub symbol: String,
     pub pipeline: String,
     pub cost_pct: f64,
-    invocations: u64,
+    pub invocations: u64,
     pub counters: BTreeMap<String, u64>,
 }
 

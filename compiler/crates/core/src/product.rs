@@ -109,6 +109,18 @@ pub enum ProductError {
     Sampler(u8),
 }
 
+impl Stage {
+    /// Metal function name emitted by the Unity packer, before driver specialization.
+    pub fn metal_entry(self, source: Digest) -> String {
+        let prefix = match self {
+            Stage::Compute => return "computeMain".into(),
+            Stage::Vertex => 'v',
+            Stage::Fragment => 'f',
+        };
+        format!("{prefix}{}", &source.to_string()[..10])
+    }
+}
+
 impl Product {
     pub fn validate(&self, job: &Job) -> Result<(), ProductError> {
         if self.msl.contains('\0') {
@@ -172,13 +184,8 @@ impl Product {
                 packed
             }
             Stage::Vertex | Stage::Fragment => {
-                let prefix = if stage == Stage::Vertex { 'v' } else { 'f' };
-                let symbol = Digest::of(self.msl.as_bytes()).to_string();
-                format!(
-                    "#define xlatMtlMain {prefix}{}\n{}",
-                    &symbol[..10],
-                    self.msl
-                )
+                let symbol = stage.metal_entry(Digest::of(self.msl.as_bytes()));
+                format!("#define xlatMtlMain {symbol}\n{}", self.msl)
             }
         }
     }

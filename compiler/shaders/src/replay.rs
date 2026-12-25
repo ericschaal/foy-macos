@@ -15,6 +15,34 @@ pub enum Baseline {
     Rust,
 }
 
+#[derive(Serialize)]
+pub struct Reference {
+    pub msl_sha256: Digest,
+    dxbc: Digest,
+    baseline: Baseline,
+    cases: Vec<&'static str>,
+}
+
+pub fn references(root: &Path) -> Result<Vec<Reference>> {
+    let cases = islands::cases();
+    let mut references = Vec::new();
+    for (id, shader) in bundle::load(root, &cases)? {
+        for (baseline, source) in [(Baseline::Rust, shader.rust), (Baseline::Cpp, shader.cpp)] {
+            references.push(Reference {
+                msl_sha256: Digest::of(source.as_bytes()),
+                dxbc: shader.job.bytecode,
+                baseline,
+                cases: cases
+                    .iter()
+                    .filter(|c| c.fragment == id)
+                    .map(|c| c.id)
+                    .collect(),
+            });
+        }
+    }
+    Ok(references)
+}
+
 struct Case {
     id: &'static str,
     fragment: &'static str,

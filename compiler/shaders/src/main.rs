@@ -7,6 +7,7 @@ mod player;
 mod probe;
 mod profile;
 mod replay;
+mod scene;
 
 use std::{
     collections::BTreeMap,
@@ -95,6 +96,12 @@ enum Action {
         /// Read this embedded profile instead of collecting a new one.
         #[arg(long)]
         embedded: Option<u32>,
+        /// Resolve graphics functions using a matching converted app, Data directory or shader pack.
+        #[arg(long)]
+        metal: Option<PathBuf>,
+        /// List matching offline cases from this frozen replay bundle.
+        #[arg(long)]
+        bundle: Option<PathBuf>,
     },
 }
 
@@ -226,8 +233,14 @@ fn main() -> Result<()> {
             } => {
                 replay::run(&bundle, &output, baseline, case.as_deref(), profile)?;
             }
-            Action::Profile { trace, embedded } => {
-                let report = profile::read(&trace, embedded)?;
+            Action::Profile {
+                trace,
+                embedded,
+                metal,
+                bundle,
+            } => {
+                let frame = profile::read(&trace, embedded)?;
+                let report = scene::describe(frame, metal.as_deref(), bundle.as_deref())?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             }
         }

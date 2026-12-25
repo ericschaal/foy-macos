@@ -41,7 +41,7 @@ pub use interface::Parser as MetalInterfaceParser;
 pub use overlay::write_overlay;
 pub use pipelines::{Pipelines, Request};
 pub use prepare::{Bytecode, prepare, prepare_with_instancing};
-pub use readback::{Snapshot, readback, snapshot};
+pub use readback::{Snapshot, named_snapshot, readback, snapshot};
 
 mod schema {
     include!(concat!(env!("OUT_DIR"), "/schema.rs"));
