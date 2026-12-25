@@ -49,6 +49,7 @@ impl Block {
             // Folded array arms already keep several projections live at once.
             if !folded {
                 self.overlap_samples();
+                self.specialize_weight(defs);
             }
         }
     }

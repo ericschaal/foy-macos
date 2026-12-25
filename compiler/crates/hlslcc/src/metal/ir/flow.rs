@@ -93,6 +93,12 @@ pub(in crate::metal) enum ReturnValue {
 #[derive(Clone)]
 pub(in crate::metal) enum Flow {
     If(Predicate, Block, Option<Block>),
+    ZeroWeight {
+        test: Predicate,
+        weight: Lane,
+        zero: Block,
+        fallback: Block,
+    },
     Blend {
         id: u32,
         base: Box<[Lane]>,
@@ -211,6 +217,24 @@ impl Flow {
             Self::CopyResult { id, from, .. } => write!(out, "v{id} = v{from};")?,
             Self::March(m) => m.render(out, indent)?,
             Self::Fold3Way(f) => f.render(out, indent)?,
+            Self::ZeroWeight {
+                test,
+                weight,
+                zero,
+                fallback,
+            } => {
+                // Relaxed and safe math preserve infinities and NaNs, including 0 * NaN.
+                writeln!(
+                    out,
+                    "#if defined(__FAST_MATH__) && __FAST_MATH__ && defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__"
+                )?;
+                let bits = operand(std::slice::from_ref(weight), Uint);
+                writeln!(out, "{:indent$}if (({test}) && {bits} == 0u) {{", "")?;
+                zero.render_at(out, indent + 4)?;
+                writeln!(out, "{:indent$}}} else\n#endif\n{:indent$}{{", "", "")?;
+                fallback.render_at(out, indent + 4)?;
+                write!(out, "{:indent$}}}", "")?;
+            }
             Self::If(condition, yes, no) => {
                 writeln!(out, "if ({condition}) {{")?;
                 yes.render_at(out, indent + 4)?;

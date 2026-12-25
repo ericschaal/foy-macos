@@ -14,7 +14,7 @@ fn can_cross(s: &Statement) -> bool {
     }
 }
 
-fn sampling_branch(s: &Statement) -> bool {
+pub(super) fn sampling_branch(s: &Statement) -> bool {
     matches!(s, Statement::Flow(f) if matches!(f.as_ref(), Flow::If(..)))
         && can_cross(s)
         && s.children().all(|b| !b.any(&|stmt| !can_cross(stmt)))

@@ -509,15 +509,16 @@ fn array_samples_keep_the_slice_out_of_explicit_gradients() -> Result<()> {
     Ok(())
 }
 
+const TWO_TEXTURES: &[u32] = &[
+    0x04000059, 0x208e46, 0, 1, // b0
+    0x0300005a, 0x106000, 0, // s0
+    0x04001858, 0x107000, 0, 0x5555, // t0
+    0x04001858, 0x107000, 1, 0x5555, // t1
+    0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x02000068, 3,
+];
+
 #[test]
 fn overlap_only_independent_reads_across_uniform_sampling_branches() -> Result<()> {
-    let decl = [
-        0x04000059, 0x208e46, 0, 1, // b0
-        0x0300005a, 0x106000, 0, // s0
-        0x04001858, 0x107000, 0, 0x5555, // t0
-        0x04001858, 0x107000, 1, 0x5555, // t1
-        0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x02000068, 2,
-    ];
     let uniform = [0x0404001f, 0x20800a, 0, 0]; // if_nz b0[0].x
     let varying = [0x0304001f, 0x10100a, 0];
     let read = [
@@ -534,7 +535,7 @@ fn overlap_only_independent_reads_across_uniform_sampling_branches() -> Result<(
     ];
     let emit = |test: &[u32], sample: &[u32], effect: &[u32], source| -> Result<bool> {
         let coords = [0x07000000, 0x100032, 1, source, 0, 0x101046, 0];
-        let body = [&decl[..], test, sample, effect, &after, &coords, &end].concat();
+        let body = [TWO_TEXTURES, test, sample, effect, &after, &coords, &end].concat();
         let msl = translate(&pixel_shader(&body))?.msl;
         let (before, branch) = msl.split_once("if (").context("missing sample branch")?;
         assert!(branch.contains("t0.sample("));
@@ -549,6 +550,48 @@ fn overlap_only_independent_reads_across_uniform_sampling_branches() -> Result<(
     let mut implicit = read[..9].to_vec();
     implicit[0] = 0x09000045;
     assert!(!emit(&uniform, &implicit, &[], 0x101046)?);
+    Ok(())
+}
+
+#[test]
+fn zero_weight_specialization_keeps_a_complete_fallback() -> Result<()> {
+    let prefix = [
+        0x0b000048, 0x1000f2, 0, 0x101046, 0, 0x107e46, 0, 0x106000, 0, 0x4001,
+        0, // r0 = sample_l t0
+        0x05000036, 0x1000f2, 2, 0x100e46, 0, // r2 = r0
+        0x08000031, 0x100012, 2, 0x20800a, 0, 0, 0x4001, 0x3f800000, // weight < 1
+        0x0304001f, 0x10000a, 2, // if_nz r2.x
+        0x0b000048, 0x1000f2, 1, 0x101046, 0, 0x107e46, 1, 0x106000, 0, 0x4001, 0,
+    ];
+    let mad = [
+        0x0a000032, 0x1000f2, 0, 0x20800a, 0, 0, 0x100e46, 0, 0x100e46, 1,
+        0x01000015, // r0 = weight * r0 + r1, endif
+    ];
+    let out = [0x05000036, 0x1020f2, 0, 0x100e46, 0];
+    let emit = |blend: &[u32], extra: &[u32], output: &[u32]| -> Result<String> {
+        let body = [TWO_TEXTURES, &prefix, extra, blend, output].concat();
+        Ok(translate(&pixel_shader(&body))?.msl)
+    };
+    let code = emit(&mad, &[], &out)?;
+    let (fast, rest) = code.split_once("#endif").context("missing fast path")?;
+    assert!(fast.contains("__FAST_MATH__") && fast.contains("__FINITE_MATH_ONLY__"));
+    assert!(fast.contains("as_type<uint>(b0[0].x) == 0u"));
+    assert!(!fast.contains("t0.sample(") && fast.contains("t1.sample("));
+    assert!(rest.contains("t0.sample(") && rest.contains("t1.sample("));
+    let mut reversed = mad;
+    reversed[3..8].rotate_right(2);
+    assert!(emit(&reversed, &[], &out)?.contains("__FAST_MATH__"));
+    for (index, value) in [(3, 0x208e46), (3, 0x20801a), (9, 0)] {
+        let mut other = mad;
+        other[index] = value; // per-lane weights, unrelated scalar or live addend
+        assert!(!emit(&other, &[], &out)?.contains("__FAST_MATH__"));
+    }
+    let post = [0x07000000, 0x1020f2, 0, 0x100e46, 0, 0x10001a, 2]; // r0 + r2.y
+    assert!(!emit(&mad, &[], &post)?.contains("__FAST_MATH__"));
+    let discard = [0x0304000d, 0x10101a, 0];
+    assert!(!emit(&mad, &discard, &out)?.contains("__FAST_MATH__"));
+    let long = [0x07000000, 0x1000f2, 1, 0x100e46, 1, 0x101e46, 0].repeat(64);
+    assert!(!emit(&mad, &long, &out)?.contains("__FAST_MATH__"));
     Ok(())
 }
 

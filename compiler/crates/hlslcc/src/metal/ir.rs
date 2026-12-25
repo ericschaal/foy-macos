@@ -14,6 +14,7 @@ mod pair;
 pub(super) use pair::Pair;
 pub(super) mod ranges;
 mod schedule;
+mod specialize;
 pub(super) mod texture;
 mod vertex;
 use super::*;
@@ -246,6 +247,7 @@ impl Statement {
         let blocks = match self {
             Self::Flow(flow) => match flow.as_ref() {
                 Flow::If(_, yes, no) => [Some(yes), no.as_ref(), None, None],
+                Flow::ZeroWeight { zero, fallback, .. } => [Some(zero), Some(fallback), None, None],
                 Flow::March(m) => [
                     Some(&m.check),
                     Some(&m.step),
@@ -268,6 +270,7 @@ impl Statement {
         let blocks = match self {
             Self::Flow(flow) => match flow.as_mut() {
                 Flow::If(_, yes, no) => [Some(yes), no.as_mut(), None, None],
+                Flow::ZeroWeight { zero, fallback, .. } => [Some(zero), Some(fallback), None, None],
                 Flow::March(m) => [
                     Some(&mut m.check),
                     Some(&mut m.step),
