@@ -45,7 +45,7 @@ pub(super) fn cases() -> [Case; 11] {
             id: "Instanced grass shadows",
             dxbc: GRASS_SHADOW,
             stage: Stage::Vertex,
-            batch: 64,
+            batch: 24,
             draw: grass_shadow,
         },
     ]
@@ -107,14 +107,28 @@ fragment float4 xlatMtlMain(V i [[stage_in]], float4 p [[position]]) {
         .collect();
     let mut volume = rgba(8, 8, 8, |x, y| [x as f32 / 8., (y % 8) as f32 / 8., 0., 1.]);
     volume["volume"] = json!(true);
-    let attr = |v: [f32; 4]| v.map(f32::to_bits).repeat(4);
-    let uv = [
-        0f32, 1., 0., 0., 2., 1., 0., 0., 0., -1., 0., 0., 2., -1., 0., 0.,
-    ]
-    .map(f32::to_bits);
+    // Keep the vertex shader busy with a tessellated patch per visible tile.
+    const N: usize = 8;
+    let mut positions = Vec::new();
+    let mut uv = Vec::new();
+    let mut triangles = Vec::new();
+    for y in 0..=N {
+        for x in 0..=N {
+            let (u, v) = (x as f32 / N as f32, y as f32 / N as f32);
+            positions.extend([4. * u - 1., 4. * v - 1., 0.5, 1.].map(f32::to_bits));
+            uv.extend([u, 1. - v, 0., 0.].map(f32::to_bits));
+            if x < N && y < N {
+                let i = y * (N + 1) + x;
+                let j = i + N + 1;
+                triangles.extend([i, i + 1, j, j, i + 1, j + 1]);
+            }
+        }
+    }
+    let attr = |v: [f32; 4]| v.map(f32::to_bits).repeat((N + 1) * (N + 1));
     json!({
         "vertex":{"bindings":{"t2":5,"t3":6}}, "fragment":fragment,
-        "quad":true, "instances":1024, "expectedRed":expected,
+        "indirect":{"positions":positions, "indices":triangles},
+        "baseInstance":5, "instances":1024, "expectedRed":expected,
         "records":{"t2":{"bytes":indices.len()*4,"data":indices},
                    "t3":{"bytes":matrices.len()*4,"data":matrices}},
         "buffers":[material.as_flattened().iter().map(|v|v.to_bits()).collect::<Vec<_>>(),
@@ -340,6 +354,25 @@ fn surface(kind: Surface) -> Value {
         );
     }
     job
+}
+
+#[test]
+fn each_visible_instance_has_one_tile_in_the_shadow_map() -> Result<()> {
+    let mut draw = grass_shadow(64);
+    let indices: Vec<usize> = serde_json::from_value(draw["records"]["t2"]["data"].take())?;
+    let red: Vec<u32> = serde_json::from_value(draw["expectedRed"].take())?;
+    let start = draw["buffers"][4][0]
+        .as_u64()
+        .context("missing instance start")? as usize;
+    assert_eq!(indices.len(), start + 1024);
+    assert_eq!(red.len(), 64 * 64);
+    for (instance, &tile) in indices[start..].iter().enumerate() {
+        let pixel = (31 - tile / 32) * 128 + (tile % 32) * 2;
+        for offset in [0, 1, 64, 65] {
+            assert_eq!(red[pixel + offset], ((instance + 1) as f32).to_bits());
+        }
+    }
+    Ok(())
 }
 
 #[test]

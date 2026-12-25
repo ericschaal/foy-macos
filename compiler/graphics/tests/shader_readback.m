@@ -16,10 +16,10 @@ static NSData *words(NSArray<NSNumber *> *values) {
 }
 
 static id<MTLFunction> compile(id<MTLDevice> device, NSString *source, NSString *entry,
-                               BOOL textureAtomics, BOOL fastMath, NSError **error) {
+                               BOOL textureAtomics, BOOL fastMath, BOOL indirect, NSError **error) {
     MTLCompileOptions *options = [MTLCompileOptions new];
     options.languageVersion = MTLLanguageVersion2_3;
-    if ([source hasPrefix:@"#define xlatMtlMain v"])
+    if (indirect || [source hasPrefix:@"#define xlatMtlMain v"])
         options.preprocessorMacros = @{@"UNITY_SUPPORT_INDIRECT_BUFFERS": @1};
     if (textureAtomics) {
         if (@available(macOS 14.0, *)) options.languageVersion = MTLLanguageVersion3_1;
@@ -105,6 +105,18 @@ static BOOL mismatch(NSError **error) {
 typedef NSMutableDictionary<NSString *, id<MTLBuffer>> Buffers;
 typedef NSMutableDictionary<NSNumber *, NSData *> Constants;
 
+static id<MTLBuffer> uploadBuffer(id<MTLDevice> device, Resources *resources, NSString *key,
+                                  const void *bytes, NSUInteger length) {
+    id<MTLBuffer> buffer = (id<MTLBuffer>)resources[key];
+    if (!buffer) {
+        buffer = [device newBufferWithLength:length options:MTLResourceStorageModeShared];
+        resources[key] = buffer;
+    }
+    if (!buffer || buffer.length != length) return nil;
+    memcpy(buffer.contents, bytes, length);
+    return buffer;
+}
+
 static BOOL uploadRecords(id<MTLDevice> device, Resources *resources, NSDictionary *shader,
                           NSDictionary *records, Buffers *buffers, Constants *constants) {
     NSDictionary *slots = shader[@"bindings"], *members = shader[@"buffer_arguments"];
@@ -119,13 +131,8 @@ static BOOL uploadRecords(id<MTLDevice> device, Resources *resources, NSDictiona
             NSUInteger length = [records[key][@"bytes"] unsignedIntegerValue];
             if (!indices[key] || slot >= count || length > UINT32_MAX || length > data.length || !data.length) return NO;
             ((uint32_t *)sizes.mutableBytes)[slot] = (uint32_t)length;
-            id<MTLBuffer> buffer = (id<MTLBuffer>)resources[key];
-            if (!buffer) {
-                buffer = [device newBufferWithLength:data.length options:MTLResourceStorageModeShared];
-                resources[key] = buffer;
-            }
-            if (!buffer || buffer.length != data.length) return NO;
-            memcpy(buffer.contents, data.bytes, data.length);
+            id<MTLBuffer> buffer = uploadBuffer(device, resources, key, data.bytes, data.length);
+            if (!buffer) return NO;
             buffers[key] = buffer;
         }
         if (slots[@"sizes"]) constants[slots[@"sizes"]] = sizes;
@@ -192,12 +199,14 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
     NSDictionary *vertex = [test[@"vertex"] isKindOfClass:NSDictionary.class] ? test[@"vertex"] : nil;
     NSString *source = vertex ? vertex[@"msl"] : test[@"vertex"];
+    NSDictionary *mesh = test[@"indirect"];
+    BOOL indirect = mesh != nil;
     p.vertexFunction = compile(device, source, graphicsEntry(source),
-                               NO, [test[@"fastVertexMath"] boolValue], error);
+                               NO, [test[@"fastVertexMath"] boolValue], indirect, error);
     if (!p.vertexFunction) return NO;
     if (vertex[@"vertex_capture"]) return capture(queue, test, p.vertexFunction, resources, error);
     p.fragmentFunction = compile(device, test[@"fragment"], graphicsEntry(test[@"fragment"]),
-                                 NO, [test[@"fastFragmentMath"] boolValue], error);
+                                 NO, [test[@"fastFragmentMath"] boolValue], NO, error);
     if (!p.fragmentFunction) return NO;
     if (pairColor) {
         NSString *measured = test[@"inputs"][@"vertex"] ? source : test[@"fragment"];
@@ -231,7 +240,7 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
         writes.rasterizationEnabled = NO;
         writes.vertexDescriptor = layout;
         writes.vertexFunction = compile(device, source, vertex[@"vertex_prepass"], NO,
-                                        [test[@"fastVertexMath"] boolValue], error);
+                                        [test[@"fastVertexMath"] boolValue], indirect, error);
         if (!writes.vertexFunction) return NO;
         prepass = [device newRenderPipelineStateWithDescriptor:writes error:error];
         if (!prepass) return NO;
@@ -357,6 +366,35 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     NSUInteger instances = [test[@"instances"] unsignedIntegerValue] ?: 1;
     NSUInteger base = [test[@"baseInstance"] unsignedIntegerValue];
     if (instances > 1024 || base > UINT32_MAX - instances) return NO;
+    id<MTLBuffer> indices = nil, args = nil;
+    NSMutableArray<id<MTLBuffer>> *streams = [NSMutableArray array];
+    if (indirect) {
+        if (quad || point || prepass || slices || test[@"uv"]) return NO;
+        NSData *positions = words(mesh[@"positions"]);
+        NSUInteger vertices = positions.length / 16;
+        if (!vertices || vertices > UINT16_MAX || positions.length % 16) return NO;
+        for (NSData *stream in [@[positions] arrayByAddingObjectsFromArray:attributes]) {
+            if (stream.length != positions.length) return NO;
+            NSString *key = [NSString stringWithFormat:@"attribute%lu", streams.count];
+            id<MTLBuffer> value = uploadBuffer(device, resources, key, stream.bytes, stream.length);
+            if (!value) return NO;
+            [streams addObject:value];
+        }
+        NSArray *order = mesh[@"indices"];
+        if (!order.count || order.count % 3 || order.count > UINT32_MAX) return NO;
+        NSMutableData *triangles = [NSMutableData dataWithLength:order.count * sizeof(uint16_t)];
+        for (NSUInteger i = 0; i < order.count; ++i) {
+            NSUInteger index = [order[i] unsignedIntegerValue];
+            if (index >= vertices) return NO;
+            ((uint16_t *)triangles.mutableBytes)[i] = (uint16_t)index;
+        }
+        const MTLDrawIndexedPrimitivesIndirectArguments command = {
+            .indexCount = (uint32_t)order.count, .instanceCount = (uint32_t)instances, .baseInstance = (uint32_t)base,
+        };
+        indices = uploadBuffer(device, resources, @"indices", triangles.bytes, triangles.length);
+        args = uploadBuffer(device, resources, @"arguments", &command, sizeof(command));
+        if (!indices || !args) return NO;
+    }
     *encode = ^(id<MTLCommandBuffer> command, NSUInteger count) {
         // A fresh pass per draw prevents hidden-surface removal of earlier draws.
         NSUInteger passes = prepass ? 2 : 1;
@@ -365,10 +403,15 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
             id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:writes ? storage : pass];
             [encoder setRenderPipelineState:writes ? prepass : pipeline];
             [encoder setFrontFacingWinding:[test[@"reverse"] boolValue] ? MTLWindingClockwise : MTLWindingCounterClockwise];
-            const float vertices[] = {-1,-1,0.5,1, 3,-1,0.5,1, -1,3,0.5,1, 3,3,0.5,1};
-            [encoder setVertexBytes:vertices length:sizeof(vertices) atIndex:30];
-            for (NSUInteger i = 0; i < attributes.count; ++i)
-                [encoder setVertexBytes:attributes[i].bytes length:attributes[i].length atIndex:29-i];
+            if (indirect) {
+                for (NSUInteger i = 0; i < streams.count; ++i)
+                    [encoder setVertexBuffer:streams[i] offset:0 atIndex:30-i];
+            } else {
+                const float vertices[] = {-1,-1,0.5,1, 3,-1,0.5,1, -1,3,0.5,1, 3,3,0.5,1};
+                [encoder setVertexBytes:vertices length:sizeof(vertices) atIndex:30];
+                for (NSUInteger i = 0; i < attributes.count; ++i)
+                    [encoder setVertexBytes:attributes[i].bytes length:attributes[i].length atIndex:29-i];
+            }
             if (test[@"uv"] || slices) {
                 const float uv[] = {0,1,0,0, 2,1,0,0, 0,-1,0,0};
                 const float projected[] = {0,0,0,0, 2,0,0,0, 0,2,0,0};
@@ -393,8 +436,13 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
             if (vertexTextures.count)
                 for (NSUInteger i = 0; i < samplers.count; ++i)
                     [encoder setVertexSamplerState:samplers[i] atIndex:i];
-            [encoder drawPrimitives:point ? MTLPrimitiveTypePoint : quad ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle
-                       vertexStart:0 vertexCount:point ? 1 : quad ? 4 : 3 instanceCount:instances baseInstance:base];
+            if (indirect) {
+                [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexType:MTLIndexTypeUInt16
+                                  indexBuffer:indices indexBufferOffset:0 indirectBuffer:args indirectBufferOffset:0];
+            } else {
+                [encoder drawPrimitives:point ? MTLPrimitiveTypePoint : quad ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle
+                           vertexStart:0 vertexCount:point ? 1 : quad ? 4 : 3 instanceCount:instances baseInstance:base];
+            }
             [encoder endEncoding];
         }
     };
@@ -540,7 +588,7 @@ static BOOL dispatch(id<MTLCommandQueue> queue, NSDictionary *test, Resources *r
     NSDictionary *kernel = test[@"kernel"];
     NSDictionary *slots = kernel[@"bindings"];
     NSDictionary *atomicFormats = kernel[@"atomic_textures"];
-    id<MTLFunction> fn = compile(queue.device, kernel[@"msl"], @"computeMain", atomicFormats.count > 0, NO, error);
+    id<MTLFunction> fn = compile(queue.device, kernel[@"msl"], @"computeMain", atomicFormats.count > 0, NO, NO, error);
     if (!fn) return NO;
     id<MTLComputePipelineState> pipeline = [queue.device newComputePipelineStateWithFunction:fn error:error];
     if (!pipeline) return NO;
