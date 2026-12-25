@@ -282,6 +282,48 @@ fn unity_only_guards_normalization_of_the_measured_normal() -> Result<()> {
     Ok(())
 }
 
+fn vertex_dot_sum() -> Result<()> {
+    let outputs = [
+        SignatureElement {
+            system_value: 1,
+            ..field("SV_Position")
+        },
+        SignatureElement {
+            register: 1,
+            ..field("TEXCOORD")
+        },
+    ];
+    #[rustfmt::skip]
+    let ops = [
+        0x04000059,0x208e46,0,3, 0x0300005f,0x1010f2,0,
+        0x04000067,0x1020f2,0,1, 0x03000065,0x1020f2,1, 0x02000068,1,
+        0x05000036,0x1020f2,0,0x101e46,0, // mov o0, v0
+        0x08000011,0x100012,0,0x101e46,0,0x208e46,0,0,
+        0x08000011,0x100022,0,0x101e46,0,0x208e46,0,1,
+        0x08000011,0x100042,0,0x101e46,0,0x208e46,0,2,
+        0x07000000,0x100082,0,0x10001a,0,0x10002a,0, // r0.w = y + z
+        0x07000000,0x100082,0,0x10000a,0,0x10003a,0, // r0.w = x + w
+        0x05000036,0x1020f2,1,0x100e46,0, 0x0100003e,
+    ];
+    let code = graphics_shader(0x10050, &[field("POSITION")], &outputs, &ops);
+    let vertex = hlslcc::translate(&code)?;
+    let fragment = r#"#include <metal_stdlib>
+using namespace metal;
+struct Input { float4 sum [[user(locn1)]]; };
+fragment float4 xlatMtlMain(Input i [[stage_in]]) { return i.sum; }"#;
+    // Both other groupings round the unit term away in binary32.
+    let [x, y, z] = [1.0f32, 33554432., -33554432.];
+    let rows = [x, y, z].map(|w| [0, 0, 0, w.to_bits()]);
+    verify(
+        "Vertex dot sum",
+        &json!({
+            "vertex":vertex.msl, "fragment":fragment, "fastVertexMath":true,
+            "buffers":[rows.as_flattened()],
+            "expected":([x,y,z,x+(y+z)].map(f32::to_bits).repeat(64))
+        }),
+    )
+}
+
 fn unity_normals() -> Result<()> {
     let fragment = r#"#include <metal_stdlib>
 using namespace metal;
@@ -1053,6 +1095,7 @@ fn conformance() -> Result<()> {
     independent_compute_slots()?;
     march::readback()?;
     unity_graphics_mad()?;
+    vertex_dot_sum()?;
     unity_normals()?;
     instance_bounds()?;
     shared_words()?;

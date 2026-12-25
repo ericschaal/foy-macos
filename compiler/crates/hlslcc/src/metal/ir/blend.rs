@@ -103,12 +103,12 @@ impl Block {
             if moved.last() == Some(&i) {
                 moved.pop();
                 if let Statement::Define {
-                    rhs: Expression::Ratio { mode, .. },
+                    rhs: Expression::Binary { function, .. },
                     ..
                 } = &mut s
-                    && matches!(mode, Ratio::UniformDivisor)
+                    && matches!(function, BinaryFn::UniformRatio)
                 {
-                    *mode = Ratio::BlendWeight;
+                    *function = BinaryFn::BlendRatio;
                 }
                 body.0.push(s);
             } else {

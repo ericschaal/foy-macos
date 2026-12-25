@@ -518,6 +518,37 @@ const TWO_TEXTURES: &[u32] = &[
 ];
 
 #[test]
+fn vertex_dot_sums_keep_the_first_rounding_point() -> Result<()> {
+    let emit = |second: u32, rhs| -> Result<_> {
+        #[rustfmt::skip]
+        let body = [
+            0x04000059,0x208e46,0,3, 0x0300005f,0x1010f2,0,
+            0x04000067,0x1020f2,0,1, 0x02000068,1,
+            0x08000011,0x100012,0,0x101e46,0,0x208e46,0,0, // dp4 r0.x
+            second,    0x100022,0,0x101e46,0,0x208e46,0,1, // r0.y
+            0x08000011,0x100042,0,0x101e46,0,0x208e46,0,2, // dp4 r0.z
+            0x07000000,0x100082,0,0x10001a,0,rhs,0, // r0.w = y + rhs
+            0x07000000,0x100082,0,0x10000a,0,0x10003a,0, // r0.w = x + w
+            0x05000036,0x1020f2,0,0x100e46,0,
+        ];
+        let outputs = [SignatureElement {
+            system_value: 1,
+            ..field("SV_Position")
+        }];
+        let dxbc = graphics_shader(0x10050, &[field("POSITION")], &outputs, &body);
+        Ok(translate(&dxbc)?.msl)
+    };
+    for dp in [0x0800000f, 0x08000010, 0x08000011] {
+        let code = emit(dp, 0x10002a)?;
+        assert!(code.contains("#pragma METAL fp math_mode(safe)"));
+        assert_eq!(code.matches(" = orderedAdd(").count(), 1);
+    }
+    assert!(!emit(0x08000038, 0x10002a)?.contains("orderedAdd")); // mul
+    assert!(!emit(0x08000011, 0x10001a)?.contains("orderedAdd")); // double
+    Ok(())
+}
+
+#[test]
 fn vertex_products_cross_only_independent_sample_consumers() -> Result<()> {
     let inputs = [field("POSITION")];
     let outputs = [SignatureElement {

@@ -24,14 +24,10 @@ impl Block {
         rows: &[Row],
         threads: Option<[u32; 3]>,
     ) {
-        match stage {
-            Stage::Compute => {
-                self.fold_lookups(defs, &mut lookup::Lookups::default());
-                self.refine_division(Some(defs));
-            }
-            Stage::Fragment => self.refine_division(None),
-            Stage::Vertex => (),
+        if stage == Stage::Compute {
+            self.fold_lookups(defs, &mut lookup::Lookups::default());
         }
+        self.lower_binary(stage, defs);
         self.eliminate_dead(&mut Live::new(defs));
         if let Some(size) = threads {
             self.prove_shared_bounds(size, defs);
@@ -81,10 +77,10 @@ impl Block {
         }
     }
 
-    fn refine_division(&mut self, compute: Option<&Definitions>) {
+    fn lower_binary(&mut self, stage: Stage, defs: &Definitions) {
         for statement in &mut self.0 {
             for block in statement.children_mut() {
-                block.refine_division(compute);
+                block.lower_binary(stage, defs);
             }
             let Statement::Define { rhs, .. } = statement else {
                 continue;
@@ -92,28 +88,32 @@ impl Block {
             let Expression::Arithmetic { key, in_loop } = rhs else {
                 continue;
             };
-            if key.opcode != Op::Div {
+            let [x, y] = key.args.as_ref() else { continue };
+            if x.abs || x.negate || y.abs || y.negate {
                 continue;
             }
-            let [x, d] = key.args.as_ref() else { continue };
-            if x.abs || x.negate || d.abs || d.negate {
-                continue;
-            }
-            // A loop-invariant vector divisor can share its reciprocal across iterations.
-            let mode = match compute {
-                Some(defs) if integer_ratio(defs, x, d) => Ratio::Bounded,
-                None if *in_loop
-                    && d.values().len() > 1
-                    && d.values().iter().all(Lane::uniform)
-                    && !x.values().iter().all(Lane::uniform) =>
+            let function = match (stage, key.opcode) {
+                // Reassociating projected coordinates can shift the phase between vertex passes.
+                (Stage::Vertex, Op::Add)
+                    if x.values() != y.values() && scalar_dot(defs, x) && scalar_dot(defs, y) =>
                 {
-                    Ratio::UniformDivisor
+                    BinaryFn::OrderedAdd
+                }
+                (Stage::Compute, Op::Div) if integer_ratio(defs, x, y) => BinaryFn::BoundedRatio,
+                // A loop-invariant vector divisor can share its reciprocal across iterations.
+                (Stage::Fragment, Op::Div)
+                    if *in_loop
+                        && y.values().len() > 1
+                        && y.values().iter().all(Lane::uniform)
+                        && !x.values().iter().all(Lane::uniform) =>
+                {
+                    BinaryFn::UniformRatio
                 }
                 _ => continue,
             };
-            *rhs = Expression::Ratio {
+            *rhs = Expression::Binary {
                 key: key.clone(),
-                mode,
+                function,
             };
         }
     }
@@ -142,6 +142,12 @@ impl Block {
             Statement::Define { id, .. } => live.values[*id as usize],
         });
     }
+}
+
+fn scalar_dot(defs: &Definitions, arg: &Source) -> bool {
+    let &[lane] = arg.values() else { return false };
+    defs.scalar(lane)
+        .is_some_and(|k| matches!(k.opcode, Op::Dp2 | Op::Dp3 | Op::Dp4))
 }
 
 // Integer casts bound every nonzero magnitude to [1, 2^32]. Only a broadcast

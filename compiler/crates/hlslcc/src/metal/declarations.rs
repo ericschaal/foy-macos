@@ -1,6 +1,6 @@
 //! Validate stage declarations and assign Metal argument slots.
 use super::*;
-use ir::Ratio;
+use ir::BinaryFn;
 
 // Keep the quotient and nonzero residuals normal. Preserve signed zero.
 const CHECKED_QUOTIENT: &str = "all((abs(d) >= T(0x1p-60f)) & (abs(d) < T(0x1p61f))) &&
@@ -429,9 +429,19 @@ inline T maskedSad(T ref, T src, T acc) {
 ",
             );
         }
+        if self.stage == Stage::Vertex && self.body.uses_binary(&[BinaryFn::OrderedAdd]) {
+            msl.push_str(
+                "inline float orderedAdd(float x, float y) {
+    #pragma METAL fp math_mode(safe)
+    return x + y;
+}
+
+",
+            );
+        }
         if self
             .body
-            .uses_ratio(&[Ratio::Bounded, Ratio::UniformDivisor])
+            .uses_binary(&[BinaryFn::BoundedRatio, BinaryFn::UniformRatio])
         {
             // One FMA correction with a correctly rounded reciprocal. See the
             // binary32 rounding bound in shaders/RESULTS.md.
@@ -450,7 +460,7 @@ inline T refinedRatio(T x, T d) {
             msl.push_str(CHECKED_QUOTIENT);
             msl.push_str("}\n\n");
         }
-        if self.body.uses_ratio(&[Ratio::BlendWeight]) {
+        if self.body.uses_binary(&[BinaryFn::BlendRatio]) {
             // Keep native fast-math rounding. In precise mode certify the
             // reciprocal before using it. See shaders/RESULTS.md.
             msl.push_str(

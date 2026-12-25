@@ -20,16 +20,23 @@ mod vertex;
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Ratio {
-    Bounded,
-    UniformDivisor,
-    BlendWeight,
+pub(super) enum BinaryFn {
+    BoundedRatio,
+    UniformRatio,
+    BlendRatio,
+    OrderedAdd,
 }
 
 #[derive(Clone)]
 pub(super) enum Expression {
-    Arithmetic { key: Rc<ValueKey>, in_loop: bool },
-    Ratio { key: Rc<ValueKey>, mode: Ratio },
+    Arithmetic {
+        key: Rc<ValueKey>,
+        in_loop: bool,
+    },
+    Binary {
+        key: Rc<ValueKey>,
+        function: BinaryFn,
+    },
     NormalScale(Lane),
     Clamped(Rc<(Source, Source)>),
     Select(Rc<lookup::Selection>),
@@ -38,7 +45,7 @@ pub(super) enum Expression {
 impl Expression {
     fn visit_inputs(&self, mut visit: impl FnMut(&[Lane])) {
         match self {
-            Self::Arithmetic { key, .. } | Self::Ratio { key, .. } => {
+            Self::Arithmetic { key, .. } | Self::Binary { key, .. } => {
                 for arg in &key.args {
                     visit(arg.values());
                 }
@@ -55,7 +62,7 @@ impl Expression {
 
     fn render(&self, out: &mut String) -> Result<()> {
         match self {
-            Self::Arithmetic { key, .. } | Self::Ratio { key, .. } => {
+            Self::Arithmetic { key, .. } | Self::Binary { key, .. } => {
                 let width = usize::from(key.width);
                 let op = key.opcode;
                 let ty = Float.vector(width);
@@ -68,11 +75,12 @@ impl Expression {
                 if cast {
                     write!(out, "as_type<{ty}>(")?;
                 }
-                if let Self::Ratio { mode, .. } = self {
-                    let function = match mode {
-                        Ratio::Bounded => "refinedRatio<true>",
-                        Ratio::UniformDivisor => "refinedRatio<false>",
-                        Ratio::BlendWeight => "blendRatio",
+                if let Self::Binary { function, .. } = self {
+                    let function = match function {
+                        BinaryFn::BoundedRatio => "refinedRatio<true>",
+                        BinaryFn::UniformRatio => "refinedRatio<false>",
+                        BinaryFn::BlendRatio => "blendRatio",
+                        BinaryFn::OrderedAdd => "orderedAdd",
                     };
                     write!(
                         out,
@@ -204,7 +212,7 @@ enum Statement {
 impl Statement {
     fn pure_arithmetic(&self) -> bool {
         matches!(self, Self::Define {
-            rhs: Expression::Arithmetic { key, .. } | Expression::Ratio { key, .. }, ..
+            rhs: Expression::Arithmetic { key, .. } | Expression::Binary { key, .. }, ..
         } if !crate::alu::derivative(key.opcode))
     }
 
@@ -355,9 +363,9 @@ impl Block {
         })
     }
 
-    pub(super) fn uses_ratio(&self, modes: &[Ratio]) -> bool {
+    pub(super) fn uses_binary(&self, functions: &[BinaryFn]) -> bool {
         self.any(&|s| match s.expression() {
-            Some(Expression::Ratio { mode, .. }) => modes.contains(mode),
+            Some(Expression::Binary { function, .. }) => functions.contains(function),
             _ => false,
         })
     }
