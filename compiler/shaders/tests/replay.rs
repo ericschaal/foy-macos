@@ -1,0 +1,53 @@
+use anyhow::{Context, Result};
+use serde_json::Value;
+use std::{env, fs, process::Command};
+use unity_shader_plan::Digest;
+
+#[test]
+#[ignore = "requires Windows build 27436499, native replay tools, Metal and gpudebug"]
+fn frozen_rust_round_trip() -> Result<()> {
+    let tool = env!("CARGO_BIN_EXE_shader-library");
+    let data =
+        env::var_os("PLAYER_DATA").context("set PLAYER_DATA to the Windows Data directory")?;
+    let temp = tempfile::tempdir()?;
+    let bundle = temp.path().join("bundle");
+    let out = temp.path().join("result");
+    assert!(
+        Command::new(tool)
+            .arg("freeze-islands")
+            .arg(data)
+            .arg(&bundle)
+            .status()?
+            .success()
+    );
+    let case = "Instanced grass shadows";
+    assert!(
+        Command::new(tool)
+            .arg("replay")
+            .arg(&bundle)
+            .arg(&out)
+            .args(["--baseline", "rust", "--case", case, "--profile"])
+            .status()?
+            .success()
+    );
+    let report: Value = serde_json::from_slice(&fs::read(out.join("report.json"))?)?;
+    assert_eq!(report["baseline"], "rust");
+    let [draw] = report["cases"]
+        .as_array()
+        .context("missing cases")?
+        .as_slice()
+    else {
+        anyhow::bail!("expected exactly one draw case");
+    };
+    assert_eq!(draw["id"], case);
+    let inputs = &draw["inputs"]["vertex"];
+    assert_eq!(inputs["rust"], inputs["frozen_rust"]);
+    for side in ["rust", "frozen_rust"] {
+        let captured = &draw["profiles"][side];
+        let path = out.join(captured["trace"].as_str().context("missing trace")?);
+        let digest = Digest::read(fs::File::open(path.join("capture"))?)?;
+        assert_eq!(captured["profile"]["capture_sha256"], digest.to_string());
+        assert_eq!(captured["profile"]["commands"], draw["batch"]);
+    }
+    Ok(())
+}

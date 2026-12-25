@@ -26,6 +26,14 @@ shaders:
 	cargo build --release --locked --jobs $(JOBS) -p shader-library -p hlslcc
 	target/release/shader-library
 
+.PHONY: replay-tools test-replay
+replay-tools: configure
+	cmake --build target/native --parallel $(JOBS) --target unity-hlslcc shader_readback
+	cargo build --release --locked --jobs $(JOBS) -p shader-library
+
+test-replay: replay-tools
+	cargo test --locked --release -p shader-library --test replay -- --ignored --nocapture
+
 test-shaders: configure
 	cmake --build target/native --target shader_readback
 	SHADER_READBACK="$(CURDIR)/target/release/shader_readback" \

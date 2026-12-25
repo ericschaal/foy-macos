@@ -524,6 +524,15 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     return YES;
 }
 
+static BOOL checkBatchColor(id<MTLTexture> output, NSData *expected, NSError **error) {
+    NSUInteger row = output.width * 4 * sizeof(float);
+    if (!output || !expected || expected.length != row * output.height) return NO;
+    NSMutableData *readback = [NSMutableData dataWithLength:expected.length];
+    [output getBytes:readback.mutableBytes bytesPerRow:row
+          fromRegion:MTLRegionMake2D(0,0,output.width,output.height) mipmapLevel:0];
+    return [readback isEqualToData:expected] || mismatch(error);
+}
+
 // Capture the same batch used for timing, in a separate process with capture enabled.
 static BOOL recordBatch(id<MTLCommandQueue> queue, Encode encode, NSUInteger batch,
                         NSString *path, id<MTLTexture> output, NSData *expected, NSError **error) {
@@ -546,18 +555,12 @@ static BOOL recordBatch(id<MTLCommandQueue> queue, Encode encode, NSUInteger bat
         *error = cmd.error;
         return NO;
     }
-    NSUInteger row = output.width * 4 * sizeof(float);
-    if (expected.length != row * output.height) return NO;
-    NSMutableData *readback = [NSMutableData dataWithLength:expected.length];
-    [output getBytes:readback.mutableBytes bytesPerRow:row
-          fromRegion:MTLRegionMake2D(0,0,output.width,output.height) mipmapLevel:0];
-    if (![readback isEqualToData:expected]) return mismatch(error);
-    return YES;
+    return checkBatchColor(output, expected, error);
 }
 
 // One warmup block, then ABBA and BAAB blocks to balance execution order.
 static BOOL timePair(id<MTLCommandQueue> queue, Encode __strong *encode, NSUInteger batch,
-                     NSArray *shapes, NSData *color, NSError **error) {
+                     NSArray *shapes, id<MTLTexture> output, NSData *color, NSError **error) {
     if (!batch || batch > 1024) return NO;
     NSArray<NSMutableArray *> *samples = @[[NSMutableArray array], [NSMutableArray array]];
     const NSUInteger warmup = 1, blocks = 21;
@@ -572,6 +575,8 @@ static BOOL timePair(id<MTLCommandQueue> queue, Encode __strong *encode, NSUInte
                 *error = cmd.error;
                 return NO;
             }
+            // Check one full batch per backend before the two remaining warmup submissions.
+            if (color && block == 0 && i < 2 && !checkBatchColor(output, color, error)) return NO;
             if (block >= warmup) [samples[backend] addObject:@((cmd.GPUEndTime - cmd.GPUStartTime) * 1e6 / batch)];
         }
     }
@@ -756,17 +761,17 @@ int main(int argc, const char **argv) {
             encode[i] = work;
         }
         NSUInteger batch = [test[@"batch"] unsignedIntegerValue];
+        id<MTLTexture> output = (id<MTLTexture>)resources[@"output"];
         if (record) {
             for (NSUInteger i = 0; i < 2; ++i) {
-                if (!recordBatch(queue, encode[i], batch, @(argv[3+i]),
-                                 (id<MTLTexture>)resources[@"output"], pairColor, &error)) {
+                if (!recordBatch(queue, encode[i], batch, @(argv[3+i]), output, pairColor, &error)) {
                     NSLog(@"Metal trace capture failed on %@: %@", queue.device.name, error);
                     return 1;
                 }
             }
             return puts(sourceDigest(pairColor).UTF8String) < 0;
         }
-        if (test[@"batch"] && (!encode[1] || !timePair(queue, encode, batch, shapes, pairColor, &error))) {
+        if (test[@"batch"] && (!encode[1] || !timePair(queue, encode, batch, shapes, output, pairColor, &error))) {
             NSLog(@"GPU timing failed on %@: %@", queue.device.name, error);
             return 1;
         }
