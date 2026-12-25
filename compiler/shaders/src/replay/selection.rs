@@ -1,6 +1,7 @@
 //! A profile can select known fixtures. No shader code, paths or case labels
 //! from the report are used to construct the workload.
 use super::*;
+use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
 struct Report {
@@ -29,27 +30,40 @@ pub(super) fn narrow(
     let bytes = fs::read(path)?;
     let report: Report = serde_json::from_slice(&bytes)?;
     ensure!(report.version == 1, "unsupported scene profile");
-    let mut matched = BTreeMap::new();
-    let mut costs = BTreeMap::new();
-    let mut symbols = std::collections::BTreeSet::new();
-    for row in report.graphics {
+    let mut active = BTreeMap::new();
+    for row in &report.graphics {
         let Some(hash) = row.msl_sha256 else { continue };
         ensure!(
-            row.stage.metal_entry(hash) == row.symbol
-                && symbols.insert(row.symbol.clone())
+            row.stage != Stage::Compute
+                && row.stage.metal_entry(hash) == row.symbol
                 && (0.0..=100.0).contains(&row.cost_pct),
             "invalid profiled function {}",
             row.symbol
         );
-        for (id, shader) in shaders {
-            if row.stage == shader.job.stage
-                && [&shader.rust, &shader.cpp]
-                    .iter()
-                    .any(|s| Digest::of(s.as_bytes()) == hash)
-                && cases.iter().any(|c| c.dxbc == id)
+        let prior = active.insert(row.symbol.as_str(), (hash, row.cost_pct));
+        ensure!(
+            prior.is_none(),
+            "duplicate profiled function {}",
+            row.symbol
+        );
+    }
+    ensure!(
+        !active.is_empty(),
+        "no verified graphics sources. Run profile with --bundle on a trace retaining packed Metal source"
+    );
+    let mut matched = BTreeMap::new();
+    let mut costs = BTreeMap::new();
+    for id in cases.iter().map(|case| case.dxbc).collect::<BTreeSet<_>>() {
+        let shader = &shaders[id];
+        // A job can have several stimuli and both translators can emit identical source.
+        let hashes = [&shader.rust, &shader.cpp].map(|s| Digest::of(s.as_bytes()));
+        for hash in BTreeSet::from(hashes) {
+            let symbol = shader.job.stage.metal_entry(hash);
+            if let Some(&(found, cost)) = active.get(symbol.as_str())
+                && found == hash
             {
-                matched.insert(row.symbol.clone(), row.cost_pct);
-                *costs.entry(id.as_str()).or_insert(0f64) += row.cost_pct;
+                matched.insert(symbol, cost);
+                *costs.entry(id).or_insert(0f64) += cost;
             }
         }
     }
@@ -84,9 +98,9 @@ fn selects_by_source_not_by_untrusted_case_names() -> Result<()> {
             .to_string(),
         )
     };
-    let mut cases = islands::cases().into_iter().collect::<Vec<_>>();
-    let shaders = [(&cases[0], "blur"), (&cases[1], "ambient")]
-        .map(|(case, name)| {
+    let mut cases: Vec<_> = islands::cases().into_iter().take(3).collect();
+    let shaders = [(&cases[0], "blur", "blur"), (&cases[1], "ambient", "old")]
+        .map(|(case, name, cpp)| {
             (
                 case.dxbc.to_owned(),
                 bundle::Shader {
@@ -99,18 +113,29 @@ fn selects_by_source_not_by_untrusted_case_names() -> Result<()> {
                     },
                     code: vec![],
                     rust: name.into(),
-                    cpp: "other".into(),
+                    cpp: cpp.into(),
                 },
             )
         })
         .into();
     let blur = row("blur", 2);
-    let ambient = row("ambient", 10);
+    let ambient = row("ambient", 3);
     write(json!([blur, ambient]))?;
     let selected = narrow(path.path(), &shaders, &mut cases)?;
     assert_eq!(selected.matched.len(), 2);
     assert_eq!(cases.len(), 3);
     assert_eq!(cases[2].id, "Cube blur");
+    let mut unverified = blur.clone();
+    unverified["msl_sha256"] = Value::Null;
+    write(json!([unverified]))?;
+    let error = narrow(path.path(), &shaders, &mut cases)
+        .err()
+        .context("accepted a label alone")?;
+    assert!(error.to_string().contains("--bundle"));
+    let mut wrong_stage = blur.clone();
+    wrong_stage["stage"] = json!("vertex");
+    write(json!([wrong_stage]))?;
+    assert!(narrow(path.path(), &shaders, &mut cases).is_err());
     write(json!([blur, blur]))?;
     assert!(narrow(path.path(), &shaders, &mut cases).is_err());
     write(json!([row("unknown", 80)]))?;
