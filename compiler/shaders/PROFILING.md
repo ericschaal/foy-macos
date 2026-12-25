@@ -84,8 +84,12 @@ add `--embedded 0` for the first one, or specify another known index.
 
 ## Read the results
 
-`report.json` contains raw samples, hashes, device, timing summaries and
-optional profiles. Use `jq` to print the case, Rust and reference medians
+`report.json` identifies the measured compiler, native probe and exact
+`bundle.json` by SHA-256. The bundle records the two binaries that produced
+the frozen sources. A profile's `capture_sha256` identifies the `capture`
+file inside its trace package. Keep the whole package to replay it.
+
+Use `jq` to print the case, Rust and reference medians
 in microseconds per pass, and the paired percentage change.
 
 ```sh

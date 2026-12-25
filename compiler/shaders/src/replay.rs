@@ -9,6 +9,11 @@ mod bundle;
 mod islands;
 mod selection;
 
+fn compiler_digest() -> Result<Digest> {
+    let exe = fs::File::open(std::env::current_exe()?)?;
+    Digest::read(exe).context("fingerprint Rust compiler")
+}
+
 #[derive(Default, clap::Args)]
 pub struct Options {
     #[arg(long, value_enum, default_value_t = Baseline::Cpp)]
@@ -44,7 +49,7 @@ pub struct Reference {
 pub fn references(root: &Path) -> Result<Vec<Reference>> {
     let cases = islands::cases();
     let mut references = Vec::new();
-    for (id, shader) in bundle::load(root, &cases)? {
+    for (id, shader) in bundle::load(root, &cases)?.shaders {
         for (baseline, source) in [(Baseline::Rust, shader.rust), (Baseline::Cpp, shader.cpp)] {
             references.push(Reference {
                 stage: shader.job.stage,
@@ -169,7 +174,7 @@ pub fn run(root: &Path, output: &Path, options: Options) -> Result<()> {
         let tools = || -> Result<_> {
             Ok([
                 Digest::read(fs::File::open(probe::path()?)?)?,
-                Digest::read(fs::File::open(std::env::current_exe()?)?)?,
+                compiler_digest()?,
             ])
         };
         let binaries = tools()?;
@@ -181,7 +186,7 @@ pub fn run(root: &Path, output: &Path, options: Options) -> Result<()> {
             .collect();
         let frame = from_profile
             .as_deref()
-            .map(|path| selection::narrow(path, &saved, &mut selected))
+            .map(|path| selection::narrow(path, &saved.shaders, &mut selected))
             .transpose()?;
         ensure!(!selected.is_empty(), "no matching replay case");
         let mut reports = Vec::new();
@@ -191,7 +196,7 @@ pub fn run(root: &Path, output: &Path, options: Options) -> Result<()> {
             Baseline::Rust => ("frozen_rust", "frozen Rust"),
         };
         for case in selected {
-            let shader = &saved[case.dxbc];
+            let shader = &saved.shaders[case.dxbc];
             let dxbc = shader.job.bytecode;
             if let std::collections::btree_map::Entry::Vacant(slot) = compiled.entry(dxbc) {
                 let product =
@@ -243,7 +248,7 @@ pub fn run(root: &Path, output: &Path, options: Options) -> Result<()> {
         );
         let report = json!({
             "version":1, "baseline":baseline, "cases":reports, "from_profile":frame,
-            "probe_sha256":binaries[0], "compiler_sha256":binaries[1],
+            "bundle_sha256":saved.digest, "probe_sha256":binaries[0], "compiler_sha256":binaries[1],
         });
         fs::write(dir.join("report.json"), serde_json::to_vec_pretty(&report)?)?;
         Ok(())

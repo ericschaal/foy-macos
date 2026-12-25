@@ -31,6 +31,10 @@ fn frozen_rust_round_trip() -> Result<()> {
             .success()
     );
     let report: Value = serde_json::from_slice(&fs::read(out.join("report.json"))?)?;
+    let bytes = fs::read(bundle.join("bundle.json"))?;
+    assert_eq!(report["bundle_sha256"], Digest::of(&bytes).to_string());
+    let manifest: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(manifest["rust_compiler_sha256"], report["compiler_sha256"]);
     assert_eq!(report["baseline"], "rust");
     let [draw] = report["cases"]
         .as_array()

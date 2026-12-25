@@ -12,6 +12,8 @@ struct Frozen {
 #[serde(deny_unknown_fields)]
 struct Manifest {
     version: u32,
+    rust_compiler_sha256: Digest,
+    cpp_worker_sha256: Digest,
     shaders: Vec<Frozen>,
     cases: Vec<Stimulus>,
 }
@@ -49,6 +51,7 @@ fn plain_graphics(job: &Job) -> bool {
 }
 
 pub(super) fn freeze(data: &Path, dir: &Path) -> Result<()> {
+    let rust_compiler_sha256 = compiler_digest()?;
     let tools = unity_mac::Toolchain::load(probe::path()?.parent())?;
     let (inventory, programs) = unity_serialized::prepare_with_instancing(data, true)?;
     let inputs: BTreeMap<_, _> = inventory
@@ -91,8 +94,14 @@ pub(super) fn freeze(data: &Path, dir: &Path) -> Result<()> {
         });
     }
     tools.check()?;
+    ensure!(
+        rust_compiler_sha256 == compiler_digest()?,
+        "compiler changed during freeze"
+    );
     let manifest = Manifest {
         version: 1,
+        rust_compiler_sha256,
+        cpp_worker_sha256: tools.identity.graphics,
         shaders,
         cases,
     };
@@ -110,14 +119,20 @@ pub(super) struct Shader {
     pub cpp: String,
 }
 
-pub(super) fn load(dir: &Path, recipes: &[Case]) -> Result<BTreeMap<String, Shader>> {
+pub(super) struct Bundle {
+    pub digest: Digest,
+    pub shaders: BTreeMap<String, Shader>,
+}
+
+pub(super) fn load(dir: &Path, recipes: &[Case]) -> Result<Bundle> {
     let path = dir.join("bundle.json");
     let info = path.symlink_metadata()?;
     ensure!(
         info.is_file() && info.len() <= 1024 * 1024,
         "invalid replay manifest"
     );
-    let saved: Manifest = serde_json::from_slice(&fs::read(path)?)?;
+    let bytes = fs::read(path)?;
+    let saved: Manifest = serde_json::from_slice(&bytes)?;
     ensure!(
         saved.version == 1 && saved.cases == stimuli(recipes)?,
         "replay fixtures changed"
@@ -152,7 +167,10 @@ pub(super) fn load(dir: &Path, recipes: &[Case]) -> Result<BTreeMap<String, Shad
         );
     }
     ensure!(expected.is_empty(), "missing replay jobs");
-    Ok(shaders)
+    Ok(Bundle {
+        digest: Digest::of(&bytes),
+        shaders,
+    })
 }
 
 #[test]
@@ -182,13 +200,17 @@ fn verifies_jobs_and_stimuli_before_running_metal() -> Result<()> {
     fs::write(dir.join(format!("{cpp}.metal")), "reference")?;
     let manifest = Manifest {
         version: 1,
+        rust_compiler_sha256: Digest::of(b"compiler"),
+        cpp_worker_sha256: Digest::of(b"worker"),
         cases: stimuli(&cases)?,
         shaders: vec![Frozen { job, rust, cpp }],
     };
     let write = |v: &Value| fs::write(dir.join("bundle.json"), v.to_string());
     let mut saved = json!(manifest);
     write(&saved)?;
-    assert_eq!(load(dir, &cases)?[cases[0].dxbc].cpp, "reference");
+    let bundle = load(dir, &cases)?;
+    assert_eq!(bundle.shaders[cases[0].dxbc].cpp, "reference");
+    assert_eq!(bundle.digest, Digest::of(saved.to_string().as_bytes()));
     cases[0].batch = 2;
     assert!(load(dir, &cases).is_err());
     cases[0].batch = 1;
