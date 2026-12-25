@@ -68,7 +68,7 @@ struct Args {
 
 #[derive(clap::Subcommand)]
 enum Action {
-    /// Freeze Fountain of Youth fragment jobs and Rust and C++ outputs for offline replay.
+    /// Freeze Fountain of Youth graphics jobs and Rust and C++ outputs for offline replay.
     FreezeIslands {
         /// Local Windows build 27436499 Data directory.
         data: PathBuf,

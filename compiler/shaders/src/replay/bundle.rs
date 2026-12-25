@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,7 +20,8 @@ struct Manifest {
 #[serde(deny_unknown_fields)]
 struct Stimulus {
     id: String,
-    fragment: String,
+    dxbc: String,
+    stage: Stage,
     batch: usize,
     stimulus_sha256: Digest,
 }
@@ -32,7 +32,8 @@ fn stimuli(recipes: &[Case]) -> Result<Vec<Stimulus>> {
         .map(|case| {
             Ok(Stimulus {
                 id: case.id.into(),
-                fragment: case.fragment.into(),
+                dxbc: case.dxbc.into(),
+                stage: case.stage,
                 batch: case.batch,
                 stimulus_sha256: Digest::of_record(&case.fixture())?,
             })
@@ -40,8 +41,8 @@ fn stimuli(recipes: &[Case]) -> Result<Vec<Stimulus>> {
         .collect()
 }
 
-fn fragment(job: &Job) -> bool {
-    job.stage == Stage::Fragment
+fn plain_graphics(job: &Job) -> bool {
+    job.stage != Stage::Compute
         && job.moves.is_empty()
         && job.samplers.is_empty()
         && job.instances.is_empty()
@@ -55,15 +56,20 @@ pub(super) fn freeze(data: &Path, dir: &Path) -> Result<()> {
         .iter()
         .flat_map(|file| &file.objects)
         .flat_map(|object| &object.programs)
-        .filter(|job| fragment(job))
+        .filter(|job| plain_graphics(job))
         .map(|job| (job.bytecode.to_string(), job))
         .collect();
     let mut shaders = Vec::new();
     let cases = stimuli(&islands::cases())?;
-    for id in cases.iter().map(|c| &c.fragment).collect::<BTreeSet<_>>() {
+    for (id, stage) in cases
+        .iter()
+        .map(|c| (&c.dxbc, c.stage))
+        .collect::<BTreeMap<_, _>>()
+    {
         let job = *inputs
             .get(id)
             .with_context(|| format!("missing {id} from build 27436499"))?;
+        ensure!(job.stage == stage, "wrong shader stage for {id}");
         let code = programs.get(job.bytecode)?;
         fs::write(dir.join(format!("{}.dxbc", job.bytecode)), code)?;
         let save = |output: unity_shader_plan::Product| -> Result<_> {
@@ -119,8 +125,8 @@ pub(super) fn load(dir: &Path, recipes: &[Case]) -> Result<BTreeMap<String, Shad
     let mut expected = saved
         .cases
         .iter()
-        .map(|c| &c.fragment)
-        .collect::<BTreeSet<_>>();
+        .map(|c| (&c.dxbc, c.stage))
+        .collect::<BTreeMap<_, _>>();
     let metal = |hash: Digest| -> Result<_> {
         Ok(String::from_utf8(cases::verified_input(
             &dir.join(format!("{hash}.metal")),
@@ -131,7 +137,7 @@ pub(super) fn load(dir: &Path, recipes: &[Case]) -> Result<BTreeMap<String, Shad
     for Frozen { job, rust, cpp } in saved.shaders {
         let id = job.bytecode.to_string();
         ensure!(
-            fragment(&job) && expected.remove(&id),
+            plain_graphics(&job) && expected.remove(&id) == Some(job.stage),
             "unexpected replay job {id}"
         );
         let code = cases::verified_input(&dir.join(format!("{id}.dxbc")), job.bytecode)?;
@@ -155,7 +161,8 @@ fn verifies_jobs_and_stimuli_before_running_metal() -> Result<()> {
     let dir = temp.path();
     let mut cases = [Case {
         id: "test",
-        fragment: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        dxbc: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        stage: Stage::Fragment,
         batch: 1,
         draw: |_| json!({"vertex":"vs"}),
     }];
@@ -181,7 +188,7 @@ fn verifies_jobs_and_stimuli_before_running_metal() -> Result<()> {
     let write = |v: &Value| fs::write(dir.join("bundle.json"), v.to_string());
     let mut saved = json!(manifest);
     write(&saved)?;
-    assert_eq!(load(dir, &cases)?[cases[0].fragment].cpp, "reference");
+    assert_eq!(load(dir, &cases)?[cases[0].dxbc].cpp, "reference");
     cases[0].batch = 2;
     assert!(load(dir, &cases).is_err());
     cases[0].batch = 1;

@@ -1,4 +1,4 @@
-//! Freeze prepared Unity fragments, then exercise a new translator against the
+//! Freeze prepared Unity graphics jobs, then exercise a new translator against the
 //! same resources and compiled source inputs without reopening the game.
 use super::*;
 use serde_json::{Value, json};
@@ -34,6 +34,7 @@ enum Baseline {
 
 #[derive(Serialize)]
 pub struct Reference {
+    pub stage: Stage,
     pub msl_sha256: Digest,
     dxbc: Digest,
     baseline: Baseline,
@@ -46,12 +47,13 @@ pub fn references(root: &Path) -> Result<Vec<Reference>> {
     for (id, shader) in bundle::load(root, &cases)? {
         for (baseline, source) in [(Baseline::Rust, shader.rust), (Baseline::Cpp, shader.cpp)] {
             references.push(Reference {
+                stage: shader.job.stage,
                 msl_sha256: Digest::of(source.as_bytes()),
                 dxbc: shader.job.bytecode,
                 baseline,
                 cases: cases
                     .iter()
-                    .filter(|c| c.fragment == id)
+                    .filter(|c| c.dxbc == id)
                     .map(|c| c.id)
                     .collect(),
             });
@@ -62,18 +64,32 @@ pub fn references(root: &Path) -> Result<Vec<Reference>> {
 
 struct Case {
     id: &'static str,
-    fragment: &'static str,
+    dxbc: &'static str,
+    stage: Stage,
     batch: usize,
     draw: fn(usize) -> Value,
 }
 
 impl Case {
+    fn key(&self) -> &'static str {
+        if self.stage == Stage::Vertex {
+            "vertex"
+        } else {
+            "fragment"
+        }
+    }
+
     fn fixture(&self) -> Value {
         let side = 320;
         let mut data = (self.draw)(side);
-        data["reference"]["vertex"] = data["vertex"].clone();
+        let (fixed, math) = if self.stage == Stage::Vertex {
+            ("fragment", "fastVertexMath")
+        } else {
+            ("vertex", "fastFragmentMath")
+        };
+        data["reference"][fixed] = data[fixed].clone();
         data["compareColor"] = json!(true);
-        data["fastFragmentMath"] = json!(true);
+        data[math] = json!(true);
         data["side"] = json!(side);
         data
     }
@@ -108,6 +124,7 @@ fn profile_pair(
     dir: &Path,
     index: usize,
     key: &str,
+    case: &Case,
     result: &mut probe::Measurement,
 ) -> Result<()> {
     let folder = dir.join(format!("case-{index}"));
@@ -116,14 +133,18 @@ fn profile_pair(
     result.capture(&paths)?;
     let report = &mut result.report;
     for (name, path) in ["rust", key].into_iter().zip(paths) {
-        let source = Digest::deserialize(&report["inputs"]["fragment"][name])?;
+        let source = Digest::deserialize(&report["inputs"][case.key()][name])?;
         let profile = profile::read(&profile::Trace::open(&path)?, None)?;
-        let fs = profile.verify_draw(
+        let (vs, fs) = profile.verify_draw(
             report["device"].as_str().context("missing Metal device")?,
             report["batch"].as_u64().context("missing batch size")?,
             source,
         )?;
-        let c = &fs.counters;
+        let c = if case.stage == Stage::Vertex {
+            &vs.counters
+        } else {
+            &fs.counters
+        };
         println!(
             "  {name}  {} instructions, {} texture reads, {} temp registers, {} spilled bytes",
             c["Instructions"], c["Texture reads"], c["Temp registers"], c["Spilled bytes"]
@@ -170,7 +191,7 @@ pub fn run(root: &Path, output: &Path, options: Options) -> Result<()> {
             Baseline::Rust => ("frozen_rust", "frozen Rust"),
         };
         for case in selected {
-            let shader = &saved[case.fragment];
+            let shader = &saved[case.dxbc];
             let dxbc = shader.job.bytecode;
             if let std::collections::btree_map::Entry::Vacant(slot) = compiled.entry(dxbc) {
                 let product =
@@ -188,9 +209,16 @@ pub fn run(root: &Path, output: &Path, options: Options) -> Result<()> {
             };
             let mut draw = case.fixture();
             let stimulus = Digest::of_record(&draw)?;
-            draw["fragment"] = json!(msl);
-            draw["reference"]["fragment"] = json!(reference);
-            draw["inputs"]["fragment"] = json!({
+            let stage = case.key();
+            if draw[stage].is_object() {
+                draw["reference"][stage] = draw[stage].clone();
+                draw[stage]["msl"] = json!(msl);
+                draw["reference"][stage]["msl"] = json!(reference);
+            } else {
+                draw[stage] = json!(msl);
+                draw["reference"][stage] = json!(reference);
+            }
+            draw["inputs"][stage] = json!({
                 "dxbc":dxbc, "rust":digest, (key):Digest::of(reference.as_bytes())
             });
             probe::verify(case.id, &draw)?;
@@ -199,16 +227,16 @@ pub fn run(root: &Path, output: &Path, options: Options) -> Result<()> {
             result.report["stimulus_sha256"] = json!(stimulus);
             #[cfg(test)]
             println!("GPU_RESULT {}", result.report);
-            reports.push(result);
+            reports.push((case, result));
         }
         // Keep profiling overhead and debugger replays out of every timed pair.
         if profile {
-            for (index, result) in reports.iter_mut().enumerate() {
+            for (index, (case, result)) in reports.iter_mut().enumerate() {
                 println!("Profiling {}", result.report["id"]);
-                profile_pair(dir, index, key, result)?;
+                profile_pair(dir, index, key, case, result)?;
             }
         }
-        let reports: Vec<_> = reports.into_iter().map(|r| r.report).collect();
+        let reports: Vec<_> = reports.into_iter().map(|(_, r)| r.report).collect();
         ensure!(
             binaries == tools()?,
             "replay tools changed during measurement"

@@ -41,26 +41,24 @@ pub(super) fn narrow(
             "invalid profiled function {}",
             row.symbol
         );
-        if row.stage != Stage::Fragment {
-            continue;
-        }
         for (id, shader) in shaders {
-            if [&shader.rust, &shader.cpp]
-                .iter()
-                .any(|s| Digest::of(s.as_bytes()) == hash)
-                && cases.iter().any(|c| c.fragment == id)
+            if row.stage == shader.job.stage
+                && [&shader.rust, &shader.cpp]
+                    .iter()
+                    .any(|s| Digest::of(s.as_bytes()) == hash)
+                && cases.iter().any(|c| c.dxbc == id)
             {
                 matched.insert(row.symbol.clone(), row.cost_pct);
                 *costs.entry(id.as_str()).or_insert(0f64) += row.cost_pct;
             }
         }
     }
-    cases.retain(|c| costs.contains_key(c.fragment));
+    cases.retain(|c| costs.contains_key(c.dxbc));
     ensure!(
         !cases.is_empty(),
         "profile has no verified source match for the selected cases"
     );
-    cases.sort_by(|a, b| costs[b.fragment].total_cmp(&costs[a.fragment]));
+    cases.sort_by(|a, b| costs[b.dxbc].total_cmp(&costs[a.dxbc]));
     Ok(Selection {
         capture_sha256: report.capture_sha256,
         profile_sha256: Digest::of(&bytes),
@@ -90,7 +88,7 @@ fn selects_by_source_not_by_untrusted_case_names() -> Result<()> {
     let shaders = [(&cases[0], "blur"), (&cases[1], "ambient")]
         .map(|(case, name)| {
             (
-                case.fragment.to_owned(),
+                case.dxbc.to_owned(),
                 bundle::Shader {
                     job: Job {
                         stage,

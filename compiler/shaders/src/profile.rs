@@ -40,7 +40,12 @@ pub struct Shader {
 
 impl Profile {
     /// The native probe labels the pipeline with the digest of the bytes it compiled.
-    pub fn verify_draw(&self, device: &str, batch: u64, source: Digest) -> Result<&Shader> {
+    pub fn verify_draw(
+        &self,
+        device: &str,
+        batch: u64,
+        source: Digest,
+    ) -> Result<(&Shader, &Shader)> {
         let label = format!(" \"{source}\"");
         ensure!(
             batch > 0 && self.device == device && self.encoders == batch && self.commands == batch,
@@ -66,7 +71,7 @@ impl Profile {
             "unexpected shader or pipeline for {source}: {:?}",
             self.shaders
         );
-        Ok(fragment)
+        Ok((vertex, fragment))
     }
 }
 

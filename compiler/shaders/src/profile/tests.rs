@@ -27,7 +27,8 @@ fn captures_must_match_the_measured_pipeline_device_and_draw_count() -> Result<(
             })
             .into(),
     };
-    assert_eq!(profile.verify_draw("GPU", 3, hash)?.stage, Stage::Fragment);
+    let (vs, fs) = profile.verify_draw("GPU", 3, hash)?;
+    assert_eq!((vs.stage, fs.stage), (Stage::Vertex, Stage::Fragment));
     profile.shaders.reverse();
     assert!(profile.verify_draw("GPU", 3, hash).is_ok());
     assert!(profile.verify_draw("other", 3, hash).is_err());

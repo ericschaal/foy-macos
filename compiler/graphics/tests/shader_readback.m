@@ -199,7 +199,10 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     p.fragmentFunction = compile(device, test[@"fragment"], graphicsEntry(test[@"fragment"]),
                                  NO, [test[@"fastFragmentMath"] boolValue], error);
     if (!p.fragmentFunction) return NO;
-    if (pairColor) p.label = sourceDigest([test[@"fragment"] dataUsingEncoding:NSUTF8StringEncoding]);
+    if (pairColor) {
+        NSString *measured = test[@"inputs"][@"vertex"] ? source : test[@"fragment"];
+        p.label = sourceDigest([measured dataUsingEncoding:NSUTF8StringEncoding]);
+    }
     MTLPixelFormat format = [test[@"uint"] boolValue] ? MTLPixelFormatRGBA32Uint : MTLPixelFormatRGBA32Float;
     NSUInteger channels = [test[@"channels"] unsignedIntValue] ?: 4;
     if (channels == 2) format = MTLPixelFormatRG32Float;
@@ -409,14 +412,31 @@ static BOOL draw(id<MTLCommandQueue> queue, NSDictionary *test, Resources *resou
     // Local player comparisons require a finite, nonconstant image before timing.
     if (pairColor) {
         if (hasDepth || sameColor || format != MTLPixelFormatRGBA32Float) return NO;
+        if (test[@"expectedRed"]) {
+            NSData *red = words(test[@"expectedRed"]);
+            if (red.length != side * side * sizeof(uint32_t)) return NO;
+            for (NSUInteger i = 0; i < side * side; ++i) {
+                uint32_t want = ((const uint32_t *)red.bytes)[i];
+                if (pixels[4*i] != want) {
+                    NSLog(@"pixel %lu red: expected %08x, got %08x", i, want, pixels[4*i]);
+                    return mismatch(error);
+                }
+            }
+        }
         if (!*pairColor) {
             const float *rgba = readback.bytes;
             BOOL varied = NO;
             for (NSUInteger i = 0; i < side*side*4; ++i) {
-                if (!isfinite(rgba[i])) return NO;
+                if (!isfinite(rgba[i])) {
+                    NSLog(@"Nonfinite color at word %lu", i);
+                    return NO;
+                }
                 if (rgba[i] != rgba[i % 4]) varied = YES;
             }
-            if (!varied) return NO;
+            if (!varied) {
+                NSLog(@"Constant color image");
+                return NO;
+            }
             *pairColor = readback;
             return YES;
         }

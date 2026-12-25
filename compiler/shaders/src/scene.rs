@@ -112,11 +112,11 @@ pub fn describe(
     }
     if let Some(path) = bundle {
         for reference in replay::references(path)? {
-            let symbol = Stage::Fragment.metal_entry(reference.msl_sha256);
+            let symbol = reference.stage.metal_entry(reference.msl_sha256);
             if let Some(f) = groups.get_mut(symbol.as_str())
                 && f.msl_sha256.is_some()
             {
-                f.bind(Stage::Fragment, reference.msl_sha256)?;
+                f.bind(reference.stage, reference.msl_sha256)?;
                 f.replay.push(reference);
             }
         }

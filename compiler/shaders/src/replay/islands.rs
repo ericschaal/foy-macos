@@ -1,18 +1,20 @@
-//! Replay the expensive island fragments on synthetic textures. The same
-//! triangle, constants and allocations feed both compilers on every draw.
+//! Replay island shaders on synthetic inputs. Both backends use the same
+//! geometry, constants, textures and allocations.
 use super::*;
 
 const GRASS: &str = "9500a6ef1dcc913762f520c8a79632a61c6a4668afa5d34f508642f04bfbfa61";
+const GRASS_SHADOW: &str = "3fce3cd37d4a9e22c223fddf055a79dd88023f42abc722ba4a78da09f56967cb";
 const TERRAIN: &str = "6b4886714a5ee60fcbc55f2ec544b6282fc71946540a10eefefde9fa0ffeace1";
 const CUBE: &str = "16dcda6b38977bf6f74a4dd4dcc4c8b32bbd10141b88d50eb9a8cba29d149c13";
 const AO: &str = "c26ae178f4b3680a2b017910c4e498bbf7d777cb81752699b47b749cc8406af6";
 
-pub(super) fn cases() -> [Case; 10] {
+pub(super) fn cases() -> [Case; 11] {
     use Layers::*;
     use Surface::*;
-    let case = |id, fragment, batch, draw: fn(usize) -> Value| Case {
+    let case = |id, dxbc, batch, draw: fn(usize) -> Value| Case {
         id,
-        fragment,
+        dxbc,
+        stage: Stage::Fragment,
         batch,
         draw,
     };
@@ -39,7 +41,89 @@ pub(super) fn cases() -> [Case; 10] {
         case("Grass mask 25%", GRASS, 64, |_| surface(Grass(25))),
         case("Grass mask 50%", GRASS, 64, |_| surface(Grass(50))),
         case("Grass mask 100%", GRASS, 64, |_| surface(Grass(100))),
+        Case {
+            id: "Instanced grass shadows",
+            dxbc: GRASS_SHADOW,
+            stage: Stage::Vertex,
+            batch: 64,
+            draw: grass_shadow,
+        },
     ]
+}
+
+fn grass_shadow(side: usize) -> Value {
+    let fragment = r#"#include <metal_stdlib>
+using namespace metal;
+struct V {
+    float2 uv [[user(TEXCOORD1)]];
+    float3 world [[user(TEXCOORD2)]];
+    uint instance [[user(SV_InstanceID0), flat]];
+};
+fragment float4 xlatMtlMain(V i [[stage_in]], float4 p [[position]]) {
+    return float4(float(i.instance + 1), i.uv.x, i.world.z, p.z);
+}"#;
+    let mut material = [[0f32; 4]; 27];
+    let mut camera = [[0f32; 4]; 21];
+    for i in 0..4 {
+        material[7 + i][i] = 1.;
+        camera[17 + i][i] = 1.;
+    }
+    material[14] = [0., 1. / 1024., 1., 1.];
+    material[15] = [1., 1. / 1024., 0., 0.];
+    material[19][3] = 1.;
+    material[20] = [2., 2., 0.5, 0.5];
+    material[22] = [0.5, 1.5, 0., 0.];
+    material[24] = [0.5, 0.5, 1., 0.];
+    material[25] = [1., 1., 0., 0.];
+    material[26] = [1., 1., 0., 0.];
+    let mut light = [0f32; 24];
+    light[22] = 1. / 256.;
+
+    // Visible instance IDs permute a 32 × 32 grid of transforms after a nonzero start.
+    let mut indices = vec![0u32; 3];
+    let mut tile_ids = [0; 1024];
+    let mut matrices = Vec::new();
+    for i in 0..1024 {
+        let tile = (i * 37 + 7) % 1024;
+        indices.push(tile);
+        tile_ids[tile as usize] = ((i + 1) as f32).to_bits();
+        let mut m = [0f32; 16];
+        m[0] = 1. / 64.;
+        m[5] = 1. / 64.;
+        m[10] = 1.;
+        m[12] = (i % 32) as f32 / 16. - 63. / 64.;
+        m[13] = (i / 32) as f32 / 16. - 63. / 64.;
+        m[14] = (i % 16) as f32 / 32. - 0.25;
+        m[15] = 1.;
+        matrices.extend(m.map(f32::to_bits));
+    }
+    // Clip-space Y points up. The CPU checks which instance owns every pixel.
+    let expected: Vec<_> = (0..side * side)
+        .map(|p| {
+            let x = p % side * 32 / side;
+            let y = 31 - p / side * 32 / side;
+            tile_ids[32 * y + x]
+        })
+        .collect();
+    let mut volume = rgba(8, 8, 8, |x, y| [x as f32 / 8., (y % 8) as f32 / 8., 0., 1.]);
+    volume["volume"] = json!(true);
+    let attr = |v: [f32; 4]| v.map(f32::to_bits).repeat(4);
+    let uv = [
+        0f32, 1., 0., 0., 2., 1., 0., 0., 0., -1., 0., 0., 2., -1., 0., 0.,
+    ]
+    .map(f32::to_bits);
+    json!({
+        "vertex":{"bindings":{"t2":5,"t3":6}}, "fragment":fragment,
+        "quad":true, "instances":1024, "expectedRed":expected,
+        "records":{"t2":{"bytes":indices.len()*4,"data":indices},
+                   "t3":{"bytes":matrices.len()*4,"data":matrices}},
+        "buffers":[material.as_flattened().iter().map(|v|v.to_bits()).collect::<Vec<_>>(),
+            [0,1f32.to_bits(),0,0],light.map(f32::to_bits),
+            camera.as_flattened().iter().map(|v|v.to_bits()).collect::<Vec<_>>(),[3,0,0,0]],
+        "attributes":[attr([0.,0.,1.,0.]),uv,
+            attr([0.,0.,0.,0.]),attr([1.,0.5,0.25,1.])],
+        "vertexTextures":[pattern(0,1),volume], "samplers":2, "linearSamplers":[0,1]
+    })
 }
 
 fn vertex(fields: &str, values: &str) -> String {
@@ -262,7 +346,7 @@ fn surface(kind: Surface) -> Value {
 fn ambient_occlusion_preserves_the_release_stimulus() -> Result<()> {
     let ao = cases()
         .into_iter()
-        .find(|c| c.fragment == AO)
+        .find(|c| c.dxbc == AO)
         .context("missing ambient occlusion")?;
     assert_eq!(
         Digest::of_record(&ao.fixture())?.to_string(),
