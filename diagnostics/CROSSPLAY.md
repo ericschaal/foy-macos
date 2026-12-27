@@ -34,7 +34,7 @@ the app's local code signature and nested resource seals through macOS
 `codesign`. The signature establishes local integrity. The following
 checks compare the signed contents with independent release inputs.
 
-* The [tracked release checksums](../titles/foy/checksums/windows-26728037.json) cover
+* The [tracked release checksums](../titles/foy/checksums/windows-27436499.json) cover
   the original managed DLLs, startup files, Windows Steam library, scene
   files, streams and two Unity files used to resolve the build name.
   Changing the same file on both sides fails this comparison.
@@ -62,13 +62,13 @@ both two-player tests below open.
 
 ## What matched in the playable bundle
 
-The comparison used the supplied Steam build **26728037** under `game/` and
-`out/Survival Fountain of Youth.app`. Full SHA-256 digests matched for the
-files below. These prefixes identify the compared revisions.
+The 27 December comparison used Steam build **27436499** under `game/`
+and the default Mac conversion. Full SHA-256 digests matched for the files
+below. These prefixes identify the compared revisions.
 
 | Managed file | SHA-256 prefix on both platforms |
 | --- | --- |
-| `Assembly-CSharp.dll` | `5b83e186f6621aab` |
+| `Assembly-CSharp.dll` | `ecdad44bdb2fe99c` |
 | `Assembly-CSharp-firstpass.dll` | `f84043b1ad9c015c` |
 | `Photon.Realtime.dll` | `509c3ea90fe86009` |
 | `PhotonClient.dll` | `b551b383869ea210` |
@@ -83,7 +83,7 @@ files below. These prefixes identify the compared revisions.
   library match the verified Mac build. The Mac wrapper uses four-byte
   packing for local Steam callbacks. Photon serializes gameplay separately.
 - [x] The startup scene supplies the same Photon Realtime application
-  settings. `BuildInfo` resolves the embedded build name to **Coop_1842**
+  settings. `BuildInfo` resolves the embedded build name to **Coop_1854**
   on both platforms. `NetworkConnectionManager.MaintainConnection` supplies
   this value as the Photon app version. The Photon client library version
   is **5.1.5.0**. Its `RealtimeClient` selects **GpBinaryV18**. Both builds

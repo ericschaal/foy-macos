@@ -7,8 +7,8 @@ shares the game's executable. It can keep temporal anti-aliasing enabled
 across preset changes, prepare shaders on first launch and save local hang
 reports.
 
-**Supported input** is Steam build `26728037`, Unity `2022.3.7f1`, Photon
-`Coop_1842`. The converter checks the original files and leaves them in place.
+**Supported input** is Steam build `27436499`, Unity `2022.3.7f1`, Photon
+`Coop_1854`. The converter checks the original files and leaves them in place.
 This is a local release candidate. A physical M1 and two-way Windows co-op
 remain on the [release checklist](RELEASE.md).
 
@@ -250,7 +250,7 @@ the app locally with an ad-hoc signature. No game files, converted apps or user 
 
 ## Online play and controllers
 
-Use Multiplayer in the game. Match the Photon region and `Coop_1842` version
+Use Multiplayer in the game. Match the Photon region and `Coop_1854` version
 on both machines. A private Mac host reached the Island of Hope, saved and
 reloaded. A second licensed Windows client is needed to test joining in
 both directions. The diagnostic host still logs [loading, save and exit
