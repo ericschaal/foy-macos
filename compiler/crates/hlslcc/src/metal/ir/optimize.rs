@@ -37,10 +37,13 @@ impl Block {
                 self.guard_normals(normals, rows, &mut Live::new(defs));
             }
             self.overlap_vertex_products();
+            if self.uses_any(&[Op::Movc]) {
+                self.sink_branches(stage, defs, &mut Live::new(defs));
+            }
         }
         if stage == Stage::Fragment {
             if self.uses_any(&[Op::Movc, Op::Mad]) {
-                self.sink_branches(defs, &mut Live::new(defs));
+                self.sink_branches(stage, defs, &mut Live::new(defs));
             }
             self.schedule_march();
             let folded = self.fold_array_arms(defs);

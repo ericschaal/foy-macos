@@ -592,6 +592,41 @@ fn vertex_products_cross_only_independent_sample_consumers() -> Result<()> {
 }
 
 #[test]
+fn vertex_choices_keep_both_sincos_results_in_scope() -> Result<()> {
+    let outputs = [SignatureElement {
+        system_value: 1,
+        ..field("SV_Position")
+    }];
+    let emit = |flag: &[u32], other: u32| -> Result<_> {
+        #[rustfmt::skip]
+        let mut body = vec![
+            0x04000059,0x208e46,0,1, 0x0300005f,0x1010f2,0,
+            0x04000067,0x1020f2,0,1, 0x02000068,5,
+            0x0700004d,0x1000f2,0,0x1000f2,1,0x101e46,0, // sincos r0, r1, v0
+            0x0700004d,0x1000f2,2,0x1000f2,3,0x100e46,0, // sincos r2, r3, r0
+            0x07000000,0x1000f2,4,0x100e46,2,0x100e46,3,
+            0x07000000,0x1000f2,4,0x100e46,4,0x100e46,1,
+        ];
+        let movc = 0x07000037 + ((flag.len() as u32) << 24);
+        body.extend([movc, 0x1000f2, 4]);
+        body.extend_from_slice(flag);
+        body.extend([0x100e46, 4, 0x101e46, 0]);
+        body.extend([0x07000000, 0x1020f2, 0, 0x100e46, 4, 0x100e46, other]);
+        let dxbc = graphics_shader(0x10050, &[field("POSITION")], &outputs, &body);
+        Ok(translate(&dxbc)?.msl)
+    };
+    let uniform = [0x20800a, 0, 0];
+    let code = emit(&uniform, 4)?;
+    let (_, active) = code.split_once("if (").context("missing vertex branch")?;
+    assert_eq!(active.matches("sincos(").count(), 2);
+    for shared in 0..4 {
+        assert!(!emit(&uniform, shared)?.contains("if ("));
+    }
+    assert!(!emit(&[0x10100a, 0], 4)?.contains("if ("));
+    Ok(())
+}
+
+#[test]
 fn overlap_only_independent_reads_across_uniform_sampling_branches() -> Result<()> {
     let uniform = [0x0404001f, 0x20800a, 0, 0]; // if_nz b0[0].x
     let varying = [0x0304001f, 0x10100a, 0];

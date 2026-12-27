@@ -432,7 +432,8 @@ impl Live {
         for v in values {
             match v {
                 Lane::Value {
-                    base: Base::Result { id, .. },
+                    // Either named output pins a paired trigonometric instruction.
+                    base: Base::Result { id, .. } | Base::Named(id, Symbol::Sin | Symbol::Cos),
                     ..
                 } => self.values[*id as usize] = true,
                 Lane::Value {

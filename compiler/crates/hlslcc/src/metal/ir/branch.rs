@@ -37,12 +37,12 @@ impl Statement {
 
 impl Block {
     // Walk backwards so live includes effects and every definition after the group.
-    pub(super) fn sink_branches(&mut self, defs: &Definitions, live: &mut Live) {
+    pub(super) fn sink_branches(&mut self, stage: Stage, defs: &Definitions, live: &mut Live) {
         let mut end = self.len();
         let mut moved = Vec::new();
         while end != 0 {
             for block in self.0[end - 1].children_mut().rev() {
-                block.sink_branches(defs, live);
+                block.sink_branches(stage, defs, live);
             }
             let mut first = end - 1;
             let mut replacement = None;
@@ -54,13 +54,15 @@ impl Block {
                 {
                     first -= 1;
                 }
-                if end - first >= 2
-                    && let Some((begin, group)) = self.sink_group(first, end, live)
+                if (stage == Stage::Vertex || end - first >= 2)
+                    && let Some((begin, group)) = self.sink_group(stage, first, end, live)
                 {
                     first = begin;
                     replacement = Some(group);
                 }
-            } else if let Some((begin, group)) = self.guard_blend(end, defs, live) {
+            } else if stage == Stage::Fragment
+                && let Some((begin, group)) = self.guard_blend(end, defs, live)
+            {
                 first = begin;
                 replacement = Some(group);
             }
@@ -82,7 +84,13 @@ impl Block {
         }
     }
 
-    fn sink_group(&self, start: usize, end: usize, live: &mut Live) -> Option<(usize, Self)> {
+    fn sink_group(
+        &self,
+        stage: Stage,
+        start: usize,
+        end: usize,
+        live: &mut Live,
+    ) -> Option<(usize, Self)> {
         let (last, ..) = self.0.get(start.checked_sub(1)?)?.arithmetic()?;
         let choices: Vec<_> = self.0[start..end]
             .iter()
@@ -97,14 +105,23 @@ impl Block {
         for c in &choices {
             live.keep(if yes { c.no.values() } else { c.yes.values() });
         }
-        let begin = self.exclusive_suffix(start, live)?;
+        let begin = self.exclusive_suffix(stage, start, live)?;
         Some((begin, self.branch(begin, start, &choices, yes)))
     }
 
-    fn exclusive_suffix(&self, end: usize, live: &Live) -> Option<usize> {
+    fn exclusive_suffix(&self, stage: Stage, end: usize, live: &Live) -> Option<usize> {
         let mut costly = 0;
         let mut first = end;
         for line in self.0[..end].iter().rev() {
+            if stage == Stage::Vertex
+                && let Statement::Pair(id, pair) = line
+                && matches!(pair.as_ref(), Pair::SinCos(_))
+                && !live.values[*id as usize]
+            {
+                first -= 1;
+                costly += 1;
+                continue;
+            }
             let Some((id, _, _, key)) = line.arithmetic() else {
                 break;
             };
@@ -113,11 +130,13 @@ impl Block {
                 break;
             }
             first -= 1;
-            if matches!(op, Op::Sqrt | Op::Rsq | Op::Div | Op::Log | Op::Exp) {
+            if stage == Stage::Fragment
+                && matches!(op, Op::Sqrt | Op::Rsq | Op::Div | Op::Log | Op::Exp)
+            {
                 costly += 1;
             }
         }
-        // Small selects stay branchless. One shared branch amortizes the control cost.
+        // Two range reductions can pay for a branch even for one vertex select.
         (costly >= 2).then_some(first)
     }
 
