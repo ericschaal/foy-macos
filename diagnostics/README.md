@@ -61,6 +61,39 @@ stationary camera before comparing a short pan.
 
 ## MetalFX Spatial
 
+### Selection and ambient occlusion
+
+On 27 December 2026 an isolated Unity scene on the M5 Pro used the
+gameplay camera, both outline effects, HBAO and the post stack from build
+`27436499`. The scene used simple geometry and a separate player identity.
+No save or live gameplay was involved.
+
+1. Select a cylinder with a small cap in front of a transparent blue panel
+   with an orange background. The outline should hug the cylinder. The panel
+   must stay blue elsewhere. Deselect it, then repeat off center.
+2. Look down at a uniform floor. Check for an arc near the camera. Add a
+   small block and toggle HBAO to verify that contact shading still works.
+3. Resize the display, cycle camera and layer activation, and switch AA.
+   Check the center ray and native overlay markers. Reflection callbacks
+   must still see a display camera during culling.
+
+At 3456 × 2168 the original MetalFX path paired a screen-sized selection
+mask with 2592 × 1626 scene depth. Selecting the cylinder exposed an
+enlarged orange silhouette. HBAO also darkened the flat floor outside a
+camera-relative arc. Unity logged 53 color and depth size mismatches.
+The [corrected renderer](../integrations/packages/postprocessing/README.md#metalfx-spatial)
+kept the same 75% render scale with zero mismatches in the same sequence.
+Both artifacts disappeared. All 393 overlay marker pixels landed at the
+expected display coordinates.
+
+A separate 30-case run covered 1280 × 720, 1920 × 1080 and 1324 × 806,
+including the rounded 993 × 605 scene. Metal API validation was enabled.
+All 314 scaled frames had matching camera and target sizes. Adding an
+image effect after the scaler in a separate test restored native resolution.
+Repeat at a real shoreline with a selectable object before signing off on gameplay.
+
+### Earlier viewer checks
+
 On 27 December 2026 a scene-only Unity viewer on the M5 Pro ran two
 80-frame checks with Metal API validation. Its post-processing DLL and
 MetalFX plug-in matched the converted player. The camera switched between

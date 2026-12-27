@@ -27,8 +27,8 @@ to prevent jitter on transparent effects.
 
 ## MetalFX Spatial
 
-[Spatial.cs](Spatial.cs) uses Unity's built-in dynamic resolution for the
-main gameplay camera on the primary display. The active camera must use
+[Spatial.cs](Spatial.cs) reserves Unity's render scale for the main
+gameplay camera on the primary display. The active camera must use
 perspective projection, the full viewport and built-in post-processing.
 Stereo cameras, explicit render targets and the menu's direct final blit
 bypass scaling.
@@ -38,6 +38,20 @@ example, a 1280 × 720 window gets a 960 × 540 scene. If enabled, FXAA or
 SMAA runs at that smaller size. The last image effect upscales the
 composited scene, including transparencies, before the screen-space HUD.
 
+The camera keeps its display dimensions for input and reflection culling.
+After culling, the scene renders into the MetalFX input with its own depth
+attachment. The post stack, ambient occlusion and outline passes then see
+the same pixel dimensions. Applying hardware dynamic resolution again to
+that target would scale the depth buffer twice.
+
+FoY's selection effect caches four textures by screen size. Its mask shares
+camera depth, and its jump-flood kernels work in integer pixels.
+[SelectionTargets.cs](SelectionTargets.cs) binds the effect's private fields
+and methods at setup. It resizes the textures in place and asks the effect
+to record its compute commands with the physical dimensions. This preserves
+command order and the original game DLL. On disable the effect rebuilds its
+own targets. Check the binding when adopting a new game build.
+
 [MetalFX.m](MetalFX.m) runs on Unity's render thread. It encodes the scaler
 into Unity's current command buffer and releases it in order on resize or
 disable. It uses perceptual color with an 8-bit input and a private output
@@ -45,8 +59,9 @@ shared with Unity as an external texture. Native texture pointers are
 acquired only when creating the targets. No frame history or motion vectors
 are needed.
 
-The plug-in weak-links MetalFX. If the Mac lacks support or setup fails,
-the camera keeps its normal resolution and the game's current AA setting.
+The plug-in weak-links MetalFX. If the Mac lacks support, setup fails or
+another image effect follows the scaler, the camera returns to its normal
+resolution and keeps the game's current AA setting.
 The renderer leaves an existing dynamic scale alone and restores its own
 scale when the camera or layer is disabled.
 
@@ -133,8 +148,9 @@ changes with upscaling on and off, and preference preservation.
 The [warmup fixtures](WarmupTests.cs) exercise a second shader arriving
 later, duplicate names, reloading, independent switches and a limited time
 budget. They also cover missing resources, automatic first launch, completion,
-manual retry and the bounded repeat path. The current build runs 316 policy
-checks outside Unity.
+manual retry and the bounded repeat path. The [selection fixtures](SelectionTargetsTests.cs)
+check target reuse, odd sizes, dispatch dimensions and recovery after a failed
+allocation or dispatch. The build runs 333 policy checks outside Unity.
 
 The builder installs the DLL, its license and the plug-in, recording both
 binary digests in `manifest.json`. Unity Post Processing 3.0.1 is copyright
