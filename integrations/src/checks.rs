@@ -121,6 +121,8 @@ pub(super) fn run(
             let refs = host.references();
             let policy = [
                 "LayerPolicy.cs",
+                "SelectionTargets.cs",
+                "SelectionTargetsTests.cs",
                 "Warmup.cs",
                 "PolicyTests.cs",
                 "WarmupTests.cs",
@@ -134,7 +136,7 @@ pub(super) fn run(
                 &refs,
                 &[dir, "-max-async-pso-job-count", "1"],
             )?;
-            ensure!(cases == 316, "incomplete rendering policy checks");
+            ensure!(cases == 333, "incomplete rendering policy checks");
         }
     }
     Ok(())

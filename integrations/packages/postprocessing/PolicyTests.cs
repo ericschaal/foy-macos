@@ -40,6 +40,8 @@ namespace UnityEngine.Rendering.PostProcessing
         public bool CompareTag(string other) => tag == other;
         public Rect rect = new Rect(0, 0, 1, 1);
         public Resource targetTexture;
+        public Behaviour selection;
+        public Behaviour GetComponent(string name) => name == "SelectionOutlineRendererV2" ? selection : null;
     }
 
     class PostProcessRenderContext
@@ -200,6 +202,7 @@ namespace UnityEngine.Rendering.PostProcessing
             context.camera = null; Expect(false);
             context.camera = new Camera(); Expect(false);
             context.camera = camera; Expect(true);
+            SelectionChecks();
             WarmupChecks(file, app);
             Console.WriteLine(passed);
         }

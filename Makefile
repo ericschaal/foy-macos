@@ -60,6 +60,7 @@ source:
 		integrations/packages/input/xbox-paths.patch integrations/packages/text/ActiveQuadIndices.cs \
 		integrations/src/coop.rs integrations/packages/coop/ReceivePump.cs \
 		integrations/packages/postprocessing/Warmup.cs integrations/packages/postprocessing/Spatial.cs \
+		integrations/packages/postprocessing/SelectionTargets.cs integrations/packages/postprocessing/SelectionTargetsTests.cs \
 		integrations/packages/postprocessing/MetalFX.m integrations/packages/postprocessing/MetalFXTests.m \
 		runtime/Cargo.toml runtime/native/Launcher.h runtime/native/LauncherApp.m \
 		runtime/native/Launcher.m runtime/native/PlayerEntry.mm \

@@ -15,6 +15,27 @@
 -            context.antialiasing = antialiasingMode;
 +            ConfigureRendering(context);
              context.temporalAntialiasing = temporalAntialiasing;
+--- a/PostProcessRenderContext.cs
++++ b/PostProcessRenderContext.cs
+@@ -62,8 +62,3 @@
+                 {
+-                    width = m_Camera.pixelWidth;
+-                    height = m_Camera.pixelHeight;
+-                    m_sourceDescriptor.width = width;
+-                    m_sourceDescriptor.height = height;
+-                    screenWidth = width;
+-                    screenHeight = height;
++                    SetScreenSize(m_Camera.pixelWidth, m_Camera.pixelHeight);
+                     stereoActive = false;
+@@ -76,2 +71,8 @@
++        internal void SetScreenSize(int w, int h)
++        {
++            width = screenWidth = m_sourceDescriptor.width = w;
++            height = screenHeight = m_sourceDescriptor.height = h;
++        }
++
+         /// <summary>
+         /// The command buffer to fill render commands in.
 --- a/Utils/RuntimeUtilities.cs
 +++ b/Utils/RuntimeUtilities.cs
 @@ -22,3 +22,3 @@

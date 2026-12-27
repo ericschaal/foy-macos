@@ -11,16 +11,18 @@ namespace UnityEngine.Rendering.PostProcessing
         {
             if (!active)
             {
-                if (m_Spatial) m_Spatial.enabled = false;
+                // Let Unity suspend and resume the component with its GameObject.
+                if (m_Spatial && gameObject.activeInHierarchy) m_Spatial.enabled = false;
                 return;
             }
 
             // Append the resolve after the game's other image effects, before the overlay UI.
             if (!m_Spatial) m_Spatial = gameObject.AddComponent<Spatial>();
-            m_Spatial.Prepare(m_Camera);
+            m_Spatial.Prepare(m_CurrentContext);
         }
     }
 
+    [DefaultExecutionOrder(1000)]
     sealed class Spatial : MonoBehaviour
     {
         const float Scale = 0.75f;
@@ -35,43 +37,49 @@ namespace UnityEngine.Rendering.PostProcessing
         CommandBuffer m_Commands;
         IntPtr m_Scaler, m_Callback;
         bool m_Unavailable;
+        SelectionTargets m_Selection;
 
         static bool AtScale(float scale) =>
             ScalableBufferManager.widthScaleFactor == scale && ScalableBufferManager.heightScaleFactor == scale;
 
-        internal void Prepare(Camera camera)
+        void OnEnable()
         {
-            if (m_Unavailable) return;
-            if (m_Camera)
+            // Reserve the scale before Update, when other effects allocate depth attachments.
+            var camera = GetComponent<Camera>();
+            if (m_Unavailable || !GetComponent<PostProcessLayer>().isActiveAndEnabled ||
+                !camera.isActiveAndEnabled || camera.targetTexture ||
+                camera.allowDynamicResolution || !AtScale(1f))
             {
-                if (!AtScale(Scale) || !camera.allowDynamicResolution)
-                {
-                    enabled = false;
-                    return;
-                }
-                if (m_Output.width == camera.pixelWidth && m_Output.height == camera.pixelHeight &&
-                    m_Input.IsCreated())
-                    return;
-                ReleaseTargets();
+                enabled = false;
+                return;
             }
-            else
+            m_Camera = camera;
+            ScalableBufferManager.ResizeBuffers(Scale, Scale);
+        }
+
+        internal void Prepare(PostProcessRenderContext context)
+        {
+            if (!enabled && !m_Unavailable) enabled = true;
+            if (m_Input) context.SetScreenSize(m_Input.width, m_Input.height);
+        }
+
+        void LateUpdate()
+        {
+            var camera = m_Camera;
+            if (!camera || !camera.isActiveAndEnabled || camera.targetTexture ||
+                camera.allowDynamicResolution || !AtScale(Scale))
             {
-                // Dynamic scale is global. Leave an existing owner alone.
-                if (camera.allowDynamicResolution || !AtScale(1f))
-                {
-                    enabled = false;
-                    return;
-                }
-                enabled = true;
-                m_Camera = camera;
-                camera.allowDynamicResolution = true;
-                ScalableBufferManager.ResizeBuffers(Scale, Scale);
+                enabled = false;
+                return;
             }
 
+            int width = camera.pixelWidth, height = camera.pixelHeight;
+            if (m_Output && m_Output.width == width && m_Output.height == height && m_Input.IsCreated())
+                return;
+            ReleaseTargets();
             try
             {
-                int width = camera.pixelWidth, height = camera.pixelHeight;
-                m_Input = new RenderTexture(camera.scaledPixelWidth, camera.scaledPixelHeight, 0,
+                m_Input = new RenderTexture(camera.scaledPixelWidth, camera.scaledPixelHeight, 24,
                     RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { name = "MetalFX input" };
                 if (!m_Input.Create()) throw new InvalidOperationException("Cannot create MetalFX input");
                 m_Commands = new CommandBuffer { name = "MetalFX Spatial" };
@@ -83,38 +91,58 @@ namespace UnityEngine.Rendering.PostProcessing
                     false, !m_Input.sRGB, output);
                 if (!m_Output) throw new InvalidOperationException("Cannot wrap MetalFX output");
                 m_Commands.IssuePluginEventAndData(m_Callback, 0, m_Scaler);
+                m_Selection = SelectionTargets.Bind(camera, m_Input);
                 Debug.Log($"MetalFX Spatial: {m_Input.width}x{m_Input.height} -> {m_Output.width}x{m_Output.height}");
             }
             catch (Exception error)
             {
-                m_Unavailable = true;
-                enabled = false;
-                Debug.LogWarning("MetalFX Spatial unavailable, using the in-game resolution. " + error.Message);
+                Fallback(error.Message);
             }
+        }
+
+        void Fallback(string reason)
+        {
+            m_Unavailable = true;
+            enabled = false;
+            Debug.LogWarning("MetalFX Spatial unavailable, using the in-game resolution. " + reason);
+        }
+
+        void OnPreRender()
+        {
+            // Reflection probes identify display cameras during culling. Bind the
+            // physical target afterwards so depth and image effects agree on size.
+            if (!m_Input) return;
+            if (m_Camera.targetTexture)
+            {
+                enabled = false;
+                return;
+            }
+            m_Camera.targetTexture = m_Input;
+            m_Selection?.Record();
         }
 
         void OnRenderImage(RenderTexture source, RenderTexture destination)
         {
-            if (m_Scaler == IntPtr.Zero || destination)
+            Graphics.Blit(source, destination);
+            if (!m_Input || m_Camera.targetTexture != m_Input) return;
+            if (destination != m_Input)
             {
-                Graphics.Blit(source, destination);
+                Fallback("Another image effect follows the scaler.");
                 return;
             }
-            Graphics.Blit(source, m_Input);
-            Graphics.ExecuteCommandBuffer(m_Commands);
-            Graphics.Blit(m_Output, destination);
-        }
 
-        void LateUpdate()
-        {
-            if (!m_Camera || !m_Camera.isActiveAndEnabled) enabled = false;
+            // Release the camera target before presenting to the native backbuffer.
+            m_Camera.targetTexture = null;
+            Graphics.ExecuteCommandBuffer(m_Commands);
+            Graphics.Blit(m_Output, (RenderTexture)null);
+            RenderTexture.active = destination;
         }
 
         void OnDisable()
         {
             if (m_Camera)
             {
-                m_Camera.allowDynamicResolution = false;
+                if (m_Input && m_Camera.targetTexture == m_Input) m_Camera.targetTexture = null;
                 if (AtScale(Scale)) ScalableBufferManager.ResizeBuffers(1f, 1f);
                 m_Camera = null;
             }
@@ -123,6 +151,8 @@ namespace UnityEngine.Rendering.PostProcessing
 
         void ReleaseTargets()
         {
+            m_Selection?.Restore();
+            m_Selection = null;
             if (m_Scaler != IntPtr.Zero)
             {
                 m_Commands.Clear();
@@ -134,6 +164,8 @@ namespace UnityEngine.Rendering.PostProcessing
             m_Commands = null;
             if (m_Input) Destroy(m_Input);
             if (m_Output) Destroy(m_Output);
+            m_Input = null;
+            m_Output = null;
         }
     }
 }
