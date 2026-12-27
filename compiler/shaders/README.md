@@ -116,16 +116,26 @@ to `.build/proton/` and checks its SHA-256. The
 [test](src/gpu/bytecode.rs) extracts the tests directory to temporary
 storage and deduplicates precompiled SM4.0, SM4.1 and SM5.0 vertex and
 pixel shaders and SM5.0 compute shaders. It checks all accepted shaders
-with Metal, links three stage pairs and runs 62 GPU readbacks. These
+with Metal, links five stage pairs and runs 151 GPU cases. These
 include partial sparse mappings, individual samples, early returns,
 short buffer views, switches, mixed-type varyings, atomics, memory barriers,
-coverage masks and clip distances. Of the 62 checks, 48 use the pinned
-test shaders and fourteen add synthetic fragment programs. Two read and compare
+coverage masks and clip distances. Of the 151 checks, 114 use the pinned
+test programs and 37 add synthetic shaders. Two read and compare
 the same depth texture, six check shared switch labels and conservative
 depth outputs, two check mip bias, one checks fine and coarse derivatives
-across a split quad, one checks indexed constant derivatives and two check packed front-face inputs and saturated
-rounding for both triangle orientations. This target runs without a Unity
-installation, Wine, FXC, Vulkan or Proton.
+across a split quad, one checks indexed constant derivatives and two check
+packed front-face inputs and saturated rounding for both triangle orientations.
+Two more check local tables in compute and fragment shaders.
+
+One of the 21 [texture array cases](src/gpu/bytecode/array.rs) checks layer
+reuse by sampling three projections across three layers. Its boundaries split
+pixel quads so neighboring fragments can disagree on which samples to reuse.
+A weighted sum makes the order matter.
+The test compares every channel against a CPU reference with Metal shader
+validation enabled and disabled. Across the suite, 22 cases repeat with
+API validation alone, bringing the total to 173 readbacks.
+
+This target runs without a Unity installation, Wine, FXC, Vulkan or Proton.
 It uses the Rust translator alone. See the [independent comparison](RESULTS.md#valve-proton-and-vkd3d-proton)
 for the separate C++ and SPIR-V experiments.
 
@@ -217,12 +227,8 @@ individual passes with synthetic inputs. See the [M5 Pro results](RESULTS.md#isl
 Both backends could share a bug, so keep the independent CPU checks
 and island scene tests.
 
-`make test-proton` also runs a [synthetic array texture test](src/gpu/bytecode.rs)
-without any game assets. It samples three projections across three layers.
-The boundaries split pixel quads so neighboring fragments can disagree on
-which samples to reuse. A weighted sum makes the order of the reads matter.
-The test checks every channel against a CPU reference with Metal shader
-validation enabled and disabled.
+Without game assets, run [`make test-proton`](#proton-conformance-tests)
+to check the same layer-reuse pass on synthetic bytecode.
 
 ## Survey and compare
 
