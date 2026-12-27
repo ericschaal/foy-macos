@@ -1,59 +1,42 @@
 # Optional renderer settings
 
-The Mac launcher can select an anti-aliasing mode and enable shader warmup
-independently of the game's graphics menu. The post-processing changes live
-in a source build of `Unity.Postprocessing.Runtime.dll` and a signed MetalFX
-plug-in. The gameplay and networking libraries remain unchanged.
+The Mac launcher offers MetalFX Spatial and shader warmup independently.
+The game controls anti-aliasing. The changes live in a source build of
+`Unity.Postprocessing.Runtime.dll` and a signed MetalFX plug-in.
 
 ## Launch settings
 
-Use the game's graphics menu for presets, resolution and window mode.
-By default the renderer also follows the game's anti-aliasing setting,
-including changes made by presets during play.
+Select **MetalFX Spatial** in [the launcher](../../../runtime/native/README.md)
+or use `fixes --metalfx`. Use `fixes --no-metalfx` for full resolution.
+[LayerPolicy.cs](LayerPolicy.cs) reads `unity-port-fixes.json` beside the Mac app
+once, when setting up the first render context. Restart after changing this
+file. The default file is `{"version":2}`.
 
-To enable upscaling, use `fixes --aa metalfx` or select **SMAA + MetalFX Spatial**
-in [the launcher](../../../runtime/native/README.md). Use `fixes --aa game` to
-follow the menu again. The layer reads `unity-port-fixes.json` beside the Mac app
-once, when setting up the first render context. Restart the app after
-changing this file. The complete default file is
+The integer `version` is required. The optional switches `metalfx`, `prewarm`
+and `hang_reports` accept JSON booleans. Each key can appear once, in any
+order. The file must be UTF-8 without a byte order mark and at most
+4096 bytes. Unknown fields invalidate the file. A missing, unreadable
+or invalid file leaves upscaling and automatic warmup off. An explicit
+`play --prepare-shaders` still applies for one launch. The
+[native entry](../../../runtime/native/PlayerEntry.mm) handles hang reports.
 
-```json
-{"version":1,"aa":"game"}
-```
-
-The file requires `version` (the integer `1`) and `aa` (`game`, `fxaa`, `smaa`,
-`metalfx` or `off`). Optional `prewarm` and `hang_reports` fields accept only
-JSON booleans. The renderer validates both. The [native entry](../../../runtime/native/PlayerEntry.mm)
-handles hang reporting independently.
-Use `fixes --prewarm` or `fixes --no-prewarm` to change it
-without changing AA. All keys can appear in any order, at most once.
-The file must be UTF-8 without a byte order mark and at most 4096 bytes.
-Unknown fields invalidate the file.
-If it is missing, unreadable or invalid, AA follows the game and persistent
-warmup stays off. An explicit `play --prepare-shaders` applies for one
-launch independently of this file.
-
-[LayerPolicy.cs](LayerPolicy.cs) uses the nearest enclosing app bundle of
-`Application.dataPath`. Only active fullscreen perspective game cameras
-with a matching built-in post-processing layer are eligible. Stereo cameras
-and cameras with explicit targets keep their settings. FXAA and SMAA require
-the final-pass shader. SMAA also needs all seven passes and both lookup
-textures. A failed check leaves the camera with its game setting.
-
-The public `antialiasingMode` field stays intact for serialization. Both
-retired overrides (`taa` and `taa-shared`) load as `smaa`. The renderer also
-disables a temporal selection from the original Unity enum, so transparent
-effects see no camera jitter or temporal history.
+The game can switch between Off, FXAA and SMAA during play, including
+through a graphics preset. The renderer leaves the serialized
+`antialiasingMode` field intact and suppresses Unity's retired temporal mode
+to prevent jitter on transparent effects.
 
 ## MetalFX Spatial
 
 [Spatial.cs](Spatial.cs) uses Unity's built-in dynamic resolution for the
-main gameplay camera. The game controls the window and display resolution.
-A 75% scale on both axes renders about 56% of the output pixels. For example,
-a 1280 × 720 window gets a 960 × 540 scene. SMAA runs at that smaller size.
-The last image effect takes the composited scene, including transparencies,
-and upscales it before the screen-space HUD. The menu's direct final blit
-bypasses scaling.
+main gameplay camera on the primary display. The active camera must use
+perspective projection, the full viewport and built-in post-processing.
+Stereo cameras, explicit render targets and the menu's direct final blit
+bypass scaling.
+
+A 75% scale on both axes renders about 56% of the output pixels. For
+example, a 1280 × 720 window gets a 960 × 540 scene. If enabled, FXAA or
+SMAA runs at that smaller size. The last image effect upscales the
+composited scene, including transparencies, before the screen-space HUD.
 
 [MetalFX.m](MetalFX.m) runs on Unity's render thread. It encodes the scaler
 into Unity's current command buffer and releases it in order on resize or
@@ -62,8 +45,8 @@ shared with Unity as an external texture. Native texture pointers are
 acquired only when creating the targets. No frame history or motion vectors
 are needed.
 
-The plug-in weak-links MetalFX. On macOS versions before 13, unsupported
-devices or setup failure, the camera uses SMAA at its normal resolution.
+The plug-in weak-links MetalFX. If the Mac lacks support or setup fails,
+the camera keeps its normal resolution and the game's current AA setting.
 The renderer leaves an existing dynamic scale alone and restores its own
 scale when the camera or layer is disabled.
 
@@ -91,7 +74,7 @@ material instances, camera changes or graphics preset changes.
 The [native entry point](../../../runtime/native/README.md) selects Unity's parallel
 pipeline creation path at launch. The package checks for a positive
 worker count before calling Unity. An absent, malformed, duplicate or
-nonpositive option prevents warmup and leaves the AA policy unchanged.
+nonpositive option prevents warmup and leaves upscaling unchanged.
 This avoids calling the parallel API while Unity has no workers available.
 
 Each submission groups up to eight variants at startup and
@@ -143,14 +126,14 @@ The builder pins the rebuilt assembly digest and signs the ARM64 plug-in.
 The [MetalFX GPU test](MetalFXTests.m) checks the render event and reads back
 edge colors in both sRGB and unorm textures. Run it with `make test-gpu`.
 
-[CPU fixtures](PolicyTests.cs) use synthetic camera and resource stand-ins
+[CPU fixtures](PolicyTests.cs) use synthetic camera stand-ins
 to exercise the actual policy source. They cover configuration parsing,
-including byte limits and encoding, camera eligibility, fallback, live
-preset changes and preference preservation.
+including byte limits and encoding, camera eligibility, live AA
+changes with upscaling on and off, and preference preservation.
 The [warmup fixtures](WarmupTests.cs) exercise a second shader arriving
-later, duplicate names, reloading, combined AA settings and a limited time
+later, duplicate names, reloading, independent switches and a limited time
 budget. They also cover missing resources, automatic first launch, completion,
-manual retry and the bounded repeat path. The current build runs 267 policy
+manual retry and the bounded repeat path. The current build runs 316 policy
 checks outside Unity.
 
 The builder installs the DLL, its license and the plug-in, recording both

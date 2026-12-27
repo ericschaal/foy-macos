@@ -61,12 +61,17 @@ stationary camera before comparing a short pan.
 
 ## MetalFX Spatial
 
-On 27 December 2026 a scene-only Unity viewer on the M5 Pro ran the same
-post-processing DLL and signed MetalFX plug-in as the converted player
-with Metal API validation enabled. The main camera switched from a 960 × 540
-scene in a 1280 × 720 window to 1440 × 810 in a 1920 × 1080 window. A
-1180 × 702 output used Unity's rounded 885 × 527 scene. Disabling the camera
-or layer, then enabling it again, restored and reapplied the scale.
+On 27 December 2026 a scene-only Unity viewer on the M5 Pro ran two
+80-frame checks with Metal API validation. Its post-processing DLL and
+MetalFX plug-in matched the converted player. The camera switched between
+Off, FXAA and SMAA at 1280 × 720 and 1920 × 1080. The active mode followed
+each switch. MetalFX kept the scene at 960 × 540 and 1440 × 810 respectively.
+With MetalFX off, the scene filled the output at full resolution. Selecting
+the retired temporal mode resolved to Off with zero jitter in both runs.
+
+In an earlier check of the combined SMAA and MetalFX option, a 1180 × 702
+output used Unity's rounded 885 × 527 scene. Disabling the camera or layer,
+then enabling it again, restored and reapplied the scale.
 
 A half-transparent red quad appeared for one frame over the island. Mean
 red in a central 490 × 500 crop rose from 84.37 to 172.42 and returned to

@@ -7,17 +7,16 @@
 NSString *const UnityPortPlayerID = UNITY_PORT_PLAYER_ID;
 
 NSDictionary *UnityPortDefaults(void) {
-    return @{@"version": @1, @"aa": @"game"};
+    return @{@"version": @2};
 }
 
 static BOOL Playable(int dir) {
     NSDictionary *manifest = UnityPortJSON(UnityPortReadFile(dir, "manifest.json", 2 * 1024 * 1024, NULL));
     NSDictionary *fixes = manifest[@"fixes"];
     if (manifest[@"diagnostic"] != (__bridge id)kCFBooleanFalse || ![manifest[@"game"] isEqual:UNITY_PORT_NAME]
-        || ![fixes isKindOfClass:NSDictionary.class] || ![fixes[@"version"] isEqual:@1]
-        || fixes[@"aa"] != (__bridge id)kCFBooleanTrue
-        || ![fixes[@"controls"] isEqual:@[@"aa", @"prewarm", @"prepare-shaders",
-                                               @"automatic-prewarm", @"hang-reports", UnityPortMetalFX]]
+        || ![fixes isKindOfClass:NSDictionary.class] || ![fixes[@"version"] isEqual:@2]
+        || ![fixes[@"controls"] isEqual:@[@"metalfx", @"prewarm", @"prepare-shaders",
+                                               @"automatic-prewarm", @"hang-reports"]]
         || ![manifest[@"arch"] isEqual:@"arm64"] || ![manifest[@"bundle_identifier"] isEqual:UnityPortPlayerID]) return NO;
     int app = UnityPortOpenDirectory(dir, (UNITY_PORT_NAME @".app").fileSystemRepresentation);
     if (app < 0) return NO;

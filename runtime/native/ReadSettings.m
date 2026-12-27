@@ -4,12 +4,11 @@
 #include <unistd.h>
 
 const char UnityPortSettingsFile[] = "unity-port-fixes.json";
-NSString *const UnityPortMetalFX = @"metalfx";
 
 BOOL UnityPortValidSettings(NSDictionary *settings) {
     if (![settings isKindOfClass:NSDictionary.class]) return NO;
-    NSUInteger fields = 2;
-    for (NSString *key in @[@"prewarm", @"hang_reports"]) {
+    NSUInteger fields = 1;
+    for (NSString *key in @[@"metalfx", @"prewarm", @"hang_reports"]) {
         id flag = settings[key];
         if (!flag) continue;
         if (flag != (__bridge id)kCFBooleanTrue && flag != (__bridge id)kCFBooleanFalse) return NO;
@@ -18,13 +17,12 @@ BOOL UnityPortValidSettings(NSDictionary *settings) {
     if (settings.count != fields) return NO;
     NSNumber *version = settings[@"version"];
     return [version isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)version) == CFNumberGetTypeID()
-        && !CFNumberIsFloatType((__bridge CFNumberRef)version) && [version isEqual:@1]
-        && [@[@"game", UnityPortMetalFX, @"fxaa", @"smaa", @"off"] containsObject:settings[@"aa"]];
+        && !CFNumberIsFloatType((__bridge CFNumberRef)version) && [version isEqual:@2];
 }
 
 NSDictionary *UnityPortCanonicalSettings(NSDictionary *settings) {
     NSMutableDictionary *result = [settings mutableCopy];
-    for (NSString *key in @[@"prewarm", @"hang_reports"])
+    for (NSString *key in @[@"metalfx", @"prewarm", @"hang_reports"])
         if (settings[key] == (__bridge id)kCFBooleanFalse) [result removeObjectForKey:key];
     return [result copy];
 }
@@ -63,11 +61,6 @@ NSDictionary *UnityPortDecodeSettings(NSData *bytes) {
     if (!bytes.length || memchr(bytes.bytes, 0, bytes.length)) return nil;
     NSString *text = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
     NSDictionary *settings = UnityPortJSON(bytes);
-    if ([settings[@"aa"] isEqual:@"taa"] || [settings[@"aa"] isEqual:@"taa-shared"]) {
-        NSMutableDictionary *upgraded = [settings mutableCopy];
-        upgraded[@"aa"] = @"smaa";
-        settings = upgraded;
-    }
     if (!text || [text hasPrefix:@"\ufeff"] || !UnityPortValidSettings(settings)) return nil;
     // Foundation collapses duplicate JSON keys and permits trailing commas.
     // No valid key or value in this flat schema contains either separator.

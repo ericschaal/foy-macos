@@ -38,13 +38,6 @@ void UnityPortShowSteamProblem(UnityPortSteamProblem problem) {
     ++prompts;
 }
 
-static void Choose(NSPopUpButton *menu, NSString *value) {
-    NSInteger index = [menu indexOfItemWithRepresentedObject:value];
-    CHECK(menu.enabled && index >= 0);
-    [menu selectItemAtIndex:index];
-    CHECK([menu sendAction:menu.action to:menu.target]);
-}
-
 static void Exercise(void) {
     UnityPortSettings *store = [[UnityPortSettings alloc] initWithDirectory:Fixture()];
     CHECK(![store load]);
@@ -53,24 +46,21 @@ static void Exercise(void) {
         if ([window.title isEqual:UNITY_PORT_NAME @" Launcher"]) view = window.contentView;
     CHECK(view);
     NSMutableDictionary<NSString *, NSButton *> *buttons = [NSMutableDictionary dictionary];
-    NSMutableDictionary<NSString *, NSPopUpButton *> *menus = [NSMutableDictionary dictionary];
     for (NSView *child in view.subviews) {
-        if ([child isKindOfClass:NSPopUpButton.class]) menus[child.accessibilityLabel] = (id)child;
-        else if ([child isKindOfClass:NSButton.class]) buttons[((NSButton *)child).title] = (id)child;
+        CHECK(![child isKindOfClass:NSPopUpButton.class]);
+        if ([child isKindOfClass:NSButton.class]) buttons[((NSButton *)child).title] = (id)child;
     }
-    CHECK(buttons.count == 5 && menus.count == 1);
+    CHECK(buttons.count == 6);
+    NSButton *metalfx = buttons[@"MetalFX Spatial"];
     NSButton *prewarm = buttons[@"Warm up shaders"];
     NSButton *reports = buttons[@"Save local hang reports"];
     CHECK(prewarm.enabled && prewarm.state == NSControlStateValueOn);
     CHECK(reports.enabled && reports.state == NSControlStateValueOn);
-    NSPopUpButton *aa = menus[@"Anti-aliasing"];
-    CHECK([[aa.itemArray valueForKey:@"representedObject"] isEqual:@[@"game", @"fxaa", @"smaa", @"metalfx", @"off"]]);
-    CHECK([aa.itemArray.firstObject.title isEqual:@"Use game setting"]);
-    CHECK([aa.selectedItem.representedObject isEqual:UnityPortMetalFX]);
+    CHECK(metalfx.enabled && metalfx.state == NSControlStateValueOn);
     CHECK(!buttons[@"Save"].enabled && buttons[@"Play"].enabled && buttons[@"Restore Defaults"].enabled);
     [buttons[@"Restore Defaults"] performClick:nil];
     CHECK(![store load] && [store.values isEqual:UnityPortDefaults()]);
-    CHECK([aa.selectedItem.representedObject isEqual:@"game"] && !buttons[@"Restore Defaults"].enabled);
+    CHECK(metalfx.state == NSControlStateValueOff && !buttons[@"Restore Defaults"].enabled);
     CHECK(prewarm.state == NSControlStateValueOff && reports.state == NSControlStateValueOff);
     [reports performClick:nil];
     CHECK(buttons[@"Save"].enabled && buttons[@"Restore Defaults"].enabled);
@@ -79,13 +69,13 @@ static void Exercise(void) {
     [prewarm performClick:nil];
     CHECK(buttons[@"Save"].enabled && buttons[@"Restore Defaults"].enabled);
     [buttons[@"Save"] performClick:nil];
-    CHECK(![store load] && [store.values[@"aa"] isEqual:@"game"] && [store.values[@"prewarm"] boolValue]);
+    CHECK(![store load] && !store.values[@"metalfx"] && [store.values[@"prewarm"] boolValue]);
     CHECK([store.values[@"hang_reports"] boolValue]);
-    for (NSString *choice in @[@"metalfx", @"fxaa", @"smaa", @"off", @"game"]) {
-        Choose(aa, choice);
+    for (NSNumber *enabled in @[@YES, @NO]) {
+        [metalfx performClick:nil];
         CHECK(buttons[@"Save"].enabled);
         [buttons[@"Save"] performClick:nil];
-        CHECK(![store load] && [store.values[@"aa"] isEqual:choice] && [store.values[@"prewarm"] boolValue]);
+        CHECK(![store load] && [store.values[@"metalfx"] boolValue] == enabled.boolValue && [store.values[@"prewarm"] boolValue]);
         CHECK([store.values[@"hang_reports"] boolValue] && !buttons[@"Save"].enabled);
     }
     [reports performClick:nil];
@@ -94,13 +84,13 @@ static void Exercise(void) {
     [prewarm performClick:nil];
     [buttons[@"Save"] performClick:nil];
     CHECK(![store load] && [store.values isEqual:UnityPortDefaults()]);
-    Choose(aa, @"fxaa");
+    [metalfx performClick:nil];
     [prewarm performClick:nil];
     [reports performClick:nil];
     [buttons[@"Play"] performClick:nil];
     CHECK(prompts == 1 && buttons[@"Play"].enabled && buttons[@"Save"].enabled);
     CHECK(![store load] && [store.values isEqual:UnityPortDefaults()]);
-    CHECK([aa.selectedItem.representedObject isEqual:@"fxaa"] &&
+    CHECK(metalfx.state == NSControlStateValueOn &&
           prewarm.state == NSControlStateValueOn && reports.state == NSControlStateValueOn);
     clientRunning = YES;
     // Files can change between opening Steam and returning to the panel.

@@ -27,7 +27,7 @@ Its digest comes from the title's `[coop]` table. Request it explicitly with
 | --- | --- |
 | [TextMesh Pro](packages/text/) | Submit only the indices that belong to active text geometry. |
 | [Input System](packages/input/) | Use Mac HID layouts and preserve Windows Xbox control paths. |
-| [Post Processing](packages/postprocessing/) | Add AA overrides, the signed MetalFX Spatial plug-in and optional shader warmup. |
+| [Post Processing](packages/postprocessing/) | Add the signed MetalFX Spatial plug-in and optional shader warmup. |
 | [Steamworks.NET](packages/steam/) | Rebuild the managed wrapper and include the matching signed ARM64 library. |
 
 The game and the [native runtime](../runtime/native/README.md) share the

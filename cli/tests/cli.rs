@@ -80,7 +80,7 @@ fn stock_profile_needs_no_packages_or_steam() -> Result<()> {
             .as_str()
             .is_some_and(|s| s.contains("--coop-patch"))
     );
-    invoke(root, &["fixes", "--aa", "fxaa"], 1)?;
+    invoke(root, &["fixes", "--metalfx"], 1)?;
     assert!(!root.join("out").exists());
     fs::write(root.join("Sample Title/windows.json"), b"{}")?;
     let failed = invoke(root, &["doctor"], 1)?;
@@ -150,10 +150,12 @@ fn rejects_linked_inventory_even_with_matching_hash() -> Result<()> {
 fn argument_errors_and_failure_to_open_settings_have_distinct_exit_codes() -> Result<()> {
     let root = tempfile::tempdir()?;
     kit(root.path())?;
-    invoke(root.path(), &["fixes", "--reset", "--aa", "fxaa"], 2)?;
+    invoke(root.path(), &["fixes", "--reset", "--metalfx"], 2)?;
+    invoke(root.path(), &["fixes", "--aa", "fxaa"], 2)?;
+    invoke(root.path(), &["fixes", "--metalfx", "--no-metalfx"], 2)?;
     invoke(
         root.path(),
-        &["fixes", "-o", "missing output", "--aa", "fxaa"],
+        &["fixes", "-o", "missing output", "--metalfx"],
         1,
     )?;
     assert!(!root.path().join("missing output").exists());

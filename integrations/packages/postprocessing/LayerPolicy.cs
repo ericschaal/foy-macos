@@ -8,58 +8,37 @@ namespace UnityEngine.Rendering.PostProcessing
 {
     public sealed partial class PostProcessLayer
     {
-        void SetAntialiasing(PostProcessRenderContext context)
+        void ConfigureRendering(PostProcessRenderContext context)
         {
-            var requested = RuntimeUtilities.LocalAntialiasing();
-            var mode = LocalMode(context.camera, requested);
-            // Preserve Unity's serialized enum and public preference without enabling jitter.
-            context.antialiasing = mode ?? (antialiasingMode == Antialiasing.TemporalAntialiasing
-                ? Antialiasing.None : antialiasingMode);
-            SetSpatial(requested == "metalfx" && mode == Antialiasing.SubpixelMorphologicalAntialiasing &&
+            // Keep the game's selection intact while preventing temporal jitter on transparent shaders.
+            context.antialiasing = antialiasingMode == Antialiasing.TemporalAntialiasing
+                ? Antialiasing.None : antialiasingMode;
+
+            var camera = context.camera;
+            SetSpatial(RuntimeUtilities.MetalFXEnabled() && isActiveAndEnabled && camera && camera == m_Camera &&
+                camera.isActiveAndEnabled && camera.cameraType == CameraType.Game && !camera.orthographic &&
+                !camera.stereoEnabled && !camera.targetTexture && camera.rect == new Rect(0, 0, 1, 1) &&
                 !Application.isBatchMode && !RuntimeUtilities.scriptableRenderPipelineActive &&
-                !finalBlitToCameraTarget && m_Camera.targetDisplay == 0 && m_Camera.CompareTag("MainCamera"));
-        }
-
-        Antialiasing? LocalMode(Camera camera, string requested)
-        {
-            if (requested == "game" || !isActiveAndEnabled || !camera || camera != m_Camera ||
-                !camera.isActiveAndEnabled || camera.cameraType != CameraType.Game || camera.orthographic ||
-                camera.stereoEnabled || camera.targetTexture || camera.rect != new Rect(0, 0, 1, 1) ||
-                !m_Resources || m_Resources.shaders == null)
-                return null;
-
-            if (requested == "off")
-                return Antialiasing.None;
-            var shaders = m_Resources.shaders;
-            if (!shaders.finalPass || !shaders.finalPass.isSupported)
-                return null;
-            if (requested == "fxaa" && fastApproximateAntialiasing != null)
-                return Antialiasing.FastApproximateAntialiasing;
-
-            var smaa = shaders.subpixelMorphologicalAntialiasing;
-            if ((requested == "smaa" || requested == "metalfx") && smaa && smaa.isSupported &&
-                smaa.passCount >= 7 && m_Resources.smaaLuts != null &&
-                m_Resources.smaaLuts.area && m_Resources.smaaLuts.search &&
-                subpixelMorphologicalAntialiasing != null && subpixelMorphologicalAntialiasing.IsSupported())
-                return Antialiasing.SubpixelMorphologicalAntialiasing;
-            return null;
+                !finalBlitToCameraTarget && camera.targetDisplay == 0 && camera.CompareTag("MainCamera"));
         }
     }
 
     public static partial class RuntimeUtilities
     {
-        static string s_LocalAA;
-        static bool s_Prewarm;
+        static bool? s_MetalFX;
 
-        internal static string LocalAntialiasing()
+        internal static bool MetalFXEnabled()
         {
-            if (s_LocalAA == null)
+            if (s_MetalFX.HasValue) return s_MetalFX.Value;
+
+            s_MetalFX = false;
+            if (Application.platform == RuntimePlatform.OSXPlayer)
             {
-                s_LocalAA = Application.platform == RuntimePlatform.OSXPlayer
-                    ? ReadLocalAntialiasing(Application.dataPath) : "game";
-                if (Application.platform == RuntimePlatform.OSXPlayer) BeginWarmup(Application.dataPath);
+                var settings = ReadSettings(Application.dataPath);
+                s_MetalFX = settings.metalfx;
+                BeginWarmup(Application.dataPath, settings.prewarm);
             }
-            return s_LocalAA;
+            return s_MetalFX.Value;
         }
 
         static DirectoryInfo GameBundle(string dataPath)
@@ -70,73 +49,68 @@ namespace UnityEngine.Rendering.PostProcessing
             return bundle;
         }
 
-        static string ReadLocalAntialiasing(string dataPath)
+        static (bool metalfx, bool prewarm) ReadSettings(string dataPath)
         {
             try
             {
                 var bundle = GameBundle(dataPath);
                 if (bundle == null || bundle.Parent == null)
-                    return "game";
+                    return default;
                 var file = new FileInfo(Path.Combine(bundle.Parent.FullName, "unity-port-fixes.json"));
                 const int limit = 4096;
                 if (!file.Exists || file.Length == 0 || file.Length > limit ||
                     (file.Attributes & FileAttributes.ReparsePoint) != 0)
-                    return "game";
+                    return default;
                 using (var reader = new BinaryReader(file.OpenRead()))
                 {
                     // Bound the read even if the file grows. Decode bytes directly so a
                     // BOM cannot silently switch encodings or disappear before parsing.
                     var bytes = reader.ReadBytes(limit + 1);
                     if (bytes.Length > limit)
-                        return "game";
-                    return ParseLocalAntialiasing(new UTF8Encoding(false, true).GetString(bytes));
+                        return default;
+                    return ParseSettings(new UTF8Encoding(false, true).GetString(bytes));
                 }
             }
             catch (Exception)
             {
                 // A missing, unreadable or malformed optional file leaves the player unchanged.
-                return "game";
+                return default;
             }
         }
 
-        static string ParseLocalAntialiasing(string json)
+        static (bool metalfx, bool prewarm) ParseSettings(string json)
         {
-            // Version and AA are required. Validate both optional Boolean
-            // flags, including escaped keys. The native entry owns hang reports.
+            // One required version and up to three Boolean switches. Reject duplicate or unknown keys.
             const string space = @"[ \t\r\n]*";
-            const string word = @"""(?:[a-z_-]|\\u[0-9a-fA-F]{4}){2,12}""";
-            const string member = "(" + word + ")" + space + ":" + space + "(1|true|false|" + word + ")";
-            const string optional = "(?:," + space + member + space + ")?";
-            const string schema = @"\A" + space + @"\{" + space + member + space +
-                                  "," + space + member + space + optional + optional + @"\}" + space + @"\z";
+            const string key = @"""((?:[a-z_]|\\u[0-9a-fA-F]{4}){7,12})""";
+            const string member = key + space + ":" + space + "(2|true|false)" + space;
+            const string optional = "(?:," + space + member + ")?";
+            const string schema = @"\A" + space + @"\{" + space + member +
+                                  optional + optional + optional + @"\}" + space + @"\z";
             var fields = Regex.Match(json, schema);
             if (!fields.Success)
-                return "game";
+                return default;
 
             bool version = false, reports = false;
-            bool? warm = null;
-            string mode = null;
+            bool? metalfx = null, warm = null;
             for (int i = 1; i < fields.Groups.Count && fields.Groups[i].Success; i += 2)
             {
-                string key = Regex.Unescape(fields.Groups[i].Value.Trim('"'));
+                string name = Regex.Unescape(fields.Groups[i].Value);
                 string value = fields.Groups[i + 1].Value;
-                if (key == "version" && !version && value == "1")
+                if (name == "version" && !version && value == "2")
                     version = true;
-                else if (key == "aa" && mode == null && value[0] == '"')
-                    mode = Regex.Unescape(value.Trim('"'));
-                else if (key == "prewarm" && warm == null && (value == "true" || value == "false"))
+                else if (value == "2")
+                    return default;
+                else if (name == "metalfx" && metalfx == null)
+                    metalfx = value == "true";
+                else if (name == "prewarm" && warm == null)
                     warm = value == "true";
-                else if (key == "hang_reports" && !reports && (value == "true" || value == "false"))
+                else if (name == "hang_reports" && !reports)
                     reports = true;
                 else
-                    return "game";
+                    return default;
             }
-            if (mode == "taa" || mode == "taa-shared") mode = "smaa";
-            if (!version || !(mode == "game" || mode == "metalfx" ||
-                              mode == "fxaa" || mode == "smaa" || mode == "off"))
-                return "game";
-            s_Prewarm = warm == true;
-            return mode;
+            return version ? (metalfx == true, warm == true) : default;
         }
     }
 }

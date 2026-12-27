@@ -8,55 +8,33 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use clap::{Args, ValueEnum};
+use clap::Args;
 use rustix::{
     fs::{Mode, OFlags, open, openat},
     io::Errno,
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use tempfile::Builder;
 
+pub const VERSION: u8 = 2;
 pub const CONTROLS: &[&str] = &[
-    "aa",
+    "metalfx",
     "prewarm",
     "prepare-shaders",
     "automatic-prewarm",
     "hang-reports",
-    "metalfx",
 ];
 pub const FILE: &str = "unity-port-fixes.json";
 const MAX_SIZE: u64 = 4096;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Aa {
-    #[default]
-    Game,
-    Fxaa,
-    Smaa,
-    /// SMAA and MetalFX Spatial at 75% render scale.
-    Metalfx,
-    Off,
-}
-
-impl<'de> Deserialize<'de> for Aa {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        // Accept only strings. Serde's enum representation would also allow
-        // objects such as {"metalfx":null}, which the native launcher rejects.
-        let name = String::deserialize(deserializer)?;
-        // Preserve the other switches when upgrading a player with retired AA settings.
-        if matches!(name.as_str(), "taa" | "taa-shared") {
-            return Ok(Self::Smaa);
-        }
-        Self::from_str(&name, false).map_err(serde::de::Error::custom)
-    }
-}
-
-#[derive(Args, Default, Debug)]
+#[derive(Args, Default, Debug, PartialEq, Eq)]
 pub struct Overrides {
-    /// Override anti-aliasing. Use game to follow the graphics menu.
-    #[arg(long, value_enum)]
-    pub aa: Option<Aa>,
+    /// Enable MetalFX Spatial at 75% of the in-game width and height.
+    #[arg(long, conflicts_with = "no_metalfx")]
+    metalfx: bool,
+    /// Disable MetalFX Spatial.
+    #[arg(long)]
+    no_metalfx: bool,
     /// Prepare shaders at launch when the cache is cold.
     #[arg(long, conflicts_with = "no_prewarm")]
     prewarm: bool,
@@ -69,39 +47,22 @@ pub struct Overrides {
     /// Disable local hang reports.
     #[arg(long)]
     no_hang_reports: bool,
-    /// Restore the game defaults and disable all optional settings.
-    #[arg(long, conflicts_with_all = ["aa", "prewarm", "no_prewarm", "hang_reports", "no_hang_reports"])]
+    /// Turn off MetalFX Spatial, shader warmup and hang reports.
+    #[arg(long, conflicts_with_all = ["metalfx", "no_metalfx", "prewarm", "no_prewarm", "hang_reports", "no_hang_reports"])]
     reset: bool,
 }
 
 impl Overrides {
-    fn changes(&self) -> bool {
-        self.aa.is_some()
-            || self.prewarm
-            || self.no_prewarm
-            || self.hang_reports
-            || self.no_hang_reports
-    }
-
     pub fn requested(&self) -> bool {
-        self.reset || self.changes()
+        *self != Self::default()
     }
 
-    pub fn apply(&self, mut base: Settings) -> Result<Settings> {
+    pub fn apply(&self, mut base: Settings) -> Settings {
         if self.reset {
-            ensure!(!self.changes(), "use --reset on its own");
-            return Ok(Settings::default());
+            return Settings::default();
         }
-        ensure!(
-            !(self.prewarm && self.no_prewarm),
-            "conflicting prewarm options"
-        );
-        ensure!(
-            !(self.hang_reports && self.no_hang_reports),
-            "conflicting hang report options"
-        );
-        if let Some(aa) = self.aa {
-            base.aa = aa;
+        if self.metalfx || self.no_metalfx {
+            base.metalfx = self.metalfx;
         }
         if self.prewarm || self.no_prewarm {
             base.prewarm = self.prewarm;
@@ -109,7 +70,7 @@ impl Overrides {
         if self.hang_reports || self.no_hang_reports {
             base.hang_reports = self.hang_reports;
         }
-        Ok(base)
+        base
     }
 }
 
@@ -117,7 +78,8 @@ impl Overrides {
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     version: u8,
-    pub aa: Aa,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub metalfx: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prewarm: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -127,8 +89,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            version: 1,
-            aa: Aa::Game,
+            version: VERSION,
+            metalfx: false,
             prewarm: false,
             hang_reports: false,
         }
@@ -144,7 +106,7 @@ impl Settings {
             "expected a JSON object in {FILE}"
         );
         let value: Self = serde_json::from_slice(bytes).context("invalid unity-port-fixes.json")?;
-        ensure!(value.version == 1, "unsupported {FILE} version");
+        ensure!(value.version == VERSION, "unsupported {FILE} version");
         Ok(value)
     }
 
@@ -157,18 +119,13 @@ impl Settings {
     }
 
     pub fn write(&self, directory: &Path) -> Result<bool> {
-        ensure!(self.version == 1, "unsupported {FILE} version");
+        ensure!(self.version == VERSION, "unsupported {FILE} version");
         let dir = open_dir(directory)?;
         let before = read(&dir)?;
         if let Some(bytes) = &before
             && Self::decode(bytes)? == *self
         {
-            // An older player still interprets the retired names literally.
-            if self.aa != Aa::Smaa
-                || serde_json::from_slice::<serde_json::Value>(bytes)?["aa"] == "smaa"
-            {
-                return Ok(false);
-            }
+            return Ok(false);
         }
         let mut staged = Builder::new()
             .prefix(".unity-port-settings-")
@@ -250,26 +207,29 @@ mod tests {
         assert_eq!(defaults, Settings::default());
         assert!(!dir.join(FILE).exists());
         assert!(!args(&[])?.requested());
-        let all = args(&["--aa", "metalfx", "--prewarm", "--hang-reports"])?;
+        let all = args(&["--metalfx", "--prewarm", "--hang-reports"])?;
         assert!(all.requested());
-        let enabled = all.apply(defaults)?;
+        let enabled = all.apply(defaults);
         enabled.write(dir)?;
         assert_eq!(Settings::load(dir)?, enabled);
         fs::write(&game, r#"{"Antialiasing":0,"other":27}"#)?;
-        let one = args(&["--no-prewarm"])?.apply(enabled)?;
+        let unscaled = args(&["--no-metalfx"])?.apply(enabled);
+        assert!(!unscaled.metalfx && unscaled.prewarm && unscaled.hang_reports);
+        assert_eq!(args(&["--metalfx"])?.apply(unscaled), enabled);
+        let one = args(&["--no-prewarm"])?.apply(enabled);
         assert_eq!(
             serde_json::to_value(one)?,
-            json!({"version":1,"aa":"metalfx","hang_reports":true})
+            json!({"version":2,"metalfx":true,"hang_reports":true})
         );
-        let only_aa = args(&["--no-hang-reports"])?.apply(one)?;
-        only_aa.write(dir)?;
+        let only_metalfx = args(&["--no-hang-reports"])?.apply(one);
+        only_metalfx.write(dir)?;
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&fs::read(dir.join(FILE))?)?,
-            json!({"version":1,"aa":"metalfx"})
+            json!({"version":2,"metalfx":true})
         );
         let reset = args(&["--reset"])?;
         assert!(reset.requested());
-        reset.apply(only_aa)?.write(dir)?;
+        reset.apply(only_metalfx).write(dir)?;
         assert_eq!(Settings::load(dir)?, defaults);
         assert_eq!(
             fs::read_to_string(game)?,
@@ -279,26 +239,19 @@ mod tests {
     }
 
     #[test]
-    fn rejects_conflicts_and_round_trips_all_aa_modes() -> Result<()> {
+    fn rejects_conflicts_and_retired_aa_flags() {
         for flags in [
-            &["--aa", "auto"][..],
-            &["--aa", "taa"],
-            &["--aa", "taa-shared"],
-            &["--reset", "--aa", "metalfx"],
+            &["--aa", "fxaa"][..],
+            &["--aa", "metalfx"],
+            &["--metalfx", "--no-metalfx"],
+            &["--reset", "--metalfx"],
+            &["--reset", "--no-metalfx"],
             &["--prewarm", "--no-prewarm"],
             &["--no-hang-reports", "--hang-reports"],
             &["--reset", "--no-hang-reports"],
         ] {
             assert!(args(flags).is_err());
         }
-        let defaults = Settings::default();
-        for aa in ["game", "metalfx", "smaa", "fxaa", "off"] {
-            let option = args(&["--aa", aa])?.apply(defaults)?;
-            let raw = serde_json::to_vec(&option)?;
-            assert_eq!(Settings::decode(&raw)?, option);
-            assert_eq!(serde_json::to_value(option)?["aa"], aa);
-        }
-        Ok(())
     }
 
     #[test]
@@ -306,28 +259,31 @@ mod tests {
         let temp = tempdir()?;
         let dir = temp.path();
         let path = dir.join(FILE);
-        let mut valid = br#"{"version":1,"a\u0061":"met\u0061lfx"}"#.to_vec();
+        let mut valid = br#"{"version":2,"met\u0061lfx":true}"#.to_vec();
         valid.resize(4096, b' ');
         fs::write(&path, &valid)?;
-        let aa = Settings::load(dir)?;
-        assert_eq!(aa.aa, Aa::Metalfx);
-        aa.write(dir)?;
+        let settings = Settings::load(dir)?;
+        assert!(settings.metalfx);
+        assert!(!settings.write(dir)?);
         assert_eq!(fs::read(&path)?, valid);
         valid.push(b' ');
         for bytes in [
             &valid[..],
             br#"{}"#,
-            br#"[1,"game"]"#,
-            br#"{"version":true,"aa":"game"}"#,
-            br#"{"version":1.0,"aa":"game"}"#,
+            br#"[2,true]"#,
+            br#"{"version":true}"#,
+            br#"{"version":2.0}"#,
+            br#"{"version":1,"aa":"metalfx"}"#,
             br#"{"version":2,"aa":"game"}"#,
-            br#"{"version":1,"aa":{"game":null}}"#,
-            br#"{"version":1,"aa":"game","a\u0061":"off"}"#,
-            br#"{"version":1,"aa":"game","unknown":true}"#,
-            br#"{"version":1,"aa":"game","prewarm":true,"prew\u0061rm":false}"#,
-            br#"{"version":1,"aa":"game","prewarm":0}"#,
-            br#"{"version":1,"aa":"game","hang_reports":null}"#,
-            b"\xef\xbb\xbf{\"version\":1,\"aa\":\"game\"}",
+            br#"{"version":2,"metalfx":"true"}"#,
+            br#"{"version":2,"metalfx":1}"#,
+            br#"{"version":2,"metalfx":null}"#,
+            br#"{"version":2,"metalfx":true,"met\u0061lfx":false}"#,
+            br#"{"version":2,"unknown":true}"#,
+            br#"{"version":2,"prewarm":true,"prew\u0061rm":false}"#,
+            br#"{"version":2,"prewarm":0}"#,
+            br#"{"version":2,"hang_reports":null}"#,
+            b"\xef\xbb\xbf{\"version\":2}",
             b"\x80",
         ] {
             fs::write(&path, bytes)?;

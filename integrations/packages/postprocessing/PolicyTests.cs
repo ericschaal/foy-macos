@@ -19,16 +19,6 @@ namespace UnityEngine.Rendering.PostProcessing
     class Resource
     {
         public static implicit operator bool(Resource o) => o != null;
-        public bool isSupported = true;
-        public int passCount = 7;
-        public bool IsSupported() => isSupported;
-    }
-
-    class Resources : Resource
-    {
-        public Resources shaders, smaaLuts;
-        public Resource finalPass, subpixelMorphologicalAntialiasing;
-        public Resource area, search;
     }
 
     struct Rect
@@ -64,8 +54,7 @@ namespace UnityEngine.Rendering.PostProcessing
 
         internal static void Restart()
         {
-            s_LocalAA = null;
-            s_Prewarm = false;
+            s_MetalFX = null;
             s_WarmFull = s_WarmAutomatic = false;
             s_WarmRows = null;
             s_WarmGroups = null;
@@ -85,16 +74,6 @@ namespace UnityEngine.Rendering.PostProcessing
         public Antialiasing antialiasingMode;
         bool isActiveAndEnabled = true, finalBlitToCameraTarget;
         Camera m_Camera = new Camera();
-        Resources m_Resources = new Resources {
-            shaders = new Resources {
-                finalPass = new Resource(),
-                subpixelMorphologicalAntialiasing = new Resource()
-            },
-            smaaLuts = new Resources { area = new Resource(), search = new Resource() }
-        };
-        Resource fastApproximateAntialiasing = new Resource();
-        Resource subpixelMorphologicalAntialiasing = new Resource();
-
         bool m_Spatial;
         void SetSpatial(bool active) => m_Spatial = active;
 
@@ -105,7 +84,8 @@ namespace UnityEngine.Rendering.PostProcessing
             ++passed;
         }
 
-        static string Config(string choice) => "{\"version\":1,\"aa\":\"" + choice + "\"}";
+        const string Scaled = "{\"version\":2,\"metalfx\":true}";
+        const string Defaults = "{\"version\":2}";
 
         static void Main(string[] args)
         {
@@ -117,7 +97,6 @@ namespace UnityEngine.Rendering.PostProcessing
             Application.platform = RuntimePlatform.OSXPlayer;
             var layer = new PostProcessLayer();
             var camera = layer.m_Camera;
-            var shaders = layer.m_Resources.shaders;
             var context = new PostProcessRenderContext { camera = camera };
             const Antialiasing fx = Antialiasing.FastApproximateAntialiasing;
             const Antialiasing sm = Antialiasing.SubpixelMorphologicalAntialiasing;
@@ -129,138 +108,98 @@ namespace UnityEngine.Rendering.PostProcessing
                 File.WriteAllText(file, json, encoding ?? new UTF8Encoding(false));
                 RuntimeUtilities.Restart();
             }
-            void Expect(Antialiasing expected)
+            void Expect(bool spatial, Antialiasing expected = fx)
             {
                 var original = layer.antialiasingMode;
-                layer.SetAntialiasing(context);
+                layer.ConfigureRendering(context);
                 Check(context.antialiasing == expected, "effective mode");
                 Check(layer.antialiasingMode == original, "game preference was overwritten");
+                Check(layer.m_Spatial == spatial, "unexpected MetalFX state");
             }
 
-            bool Spatial()
-            {
-                layer.SetAntialiasing(context);
-                return layer.m_Spatial;
-            }
-
-            Expect(fx); // No file.
+            Expect(false); // No file.
             foreach (string value in new[] {
-                "", "{}", "[]", "not JSON", Config("other"), Config("game"), Config("METALFX"),
-                Config("metalfx") + "garbage", Config("metalfx") + Config("off"), "{\"aa\":\"metalfx\"}",
-                "{\"version\":1}", "{\"aa\":\"metalfx\",\"aa\":\"off\"}", "{\"version\":1,\"version\":1}",
-                "{\"version\":2,\"aa\":\"metalfx\"}", "{\"version\":\"1\",\"aa\":\"metalfx\"}",
-                "{\"version\":1.0,\"aa\":\"metalfx\"}", "{\"version\":1,\"aa\":3}",
-                "{\"version\":1e0,\"aa\":\"metalfx\"}", "{\"version\":true,\"aa\":\"metalfx\"}",
-                "{\"version\":01,\"aa\":\"metalfx\"}", "{\"version\":1,\"aa\":null}",
-                "{\"version\":1,\"aa\":[\"metalfx\"]}", "{\"version\":1,\"aa\":\"t\\x61a\"}",
-                "{\"version\":1,\"aa\":\"t\\u61a\"}", "{\"version\":1,\"aa\":\"t a a\"}",
-                "{\"version\":1,\"aa\":\"metalfx\",\"aa\":\"off\"}", "{\"version\":1,\"aa\":\"metalfx\",}",
-                "{\"version\":1,\"aa\":\"metalfx\",\"version\":1}",
-                "{\"version\":1,\"aa\":\"metalfx\",\"a\\u0061\":\"off\"}",
-                "{\"version\":1,\"aa\":\"metalfx\",\"window\":\"game\"}",
-                "{\"resolution\":\"game\",\"version\":1,\"aa\":\"metalfx\",\"window\":\"game\"}",
-                "{\"version\":1,\"aa\":\"metalfx\",\"future\":true}",
-                "{\"version\":1,\"aa\":\"metalfx\",\"future\":[1,]}", "{\"version\":1,\"aa\":\"metalfx\",\"a\":{bad}}",
-                "\u00a0" + Config("metalfx"), Config("metalfx") + "\u0000", Config("metalfx").PadRight(4097)
+                "", "{}", "[]", "not JSON", Scaled + "garbage", Scaled + Defaults,
+                "{\"metalfx\":true}", "{\"version\":1,\"aa\":\"metalfx\"}",
+                "{\"version\":2,\"aa\":\"fxaa\",\"metalfx\":true}", "{\"version\":\"2\",\"metalfx\":true}",
+                "{\"version\":2.0,\"metalfx\":true}", "{\"version\":2,\"metalfx\":2}",
+                "{\"version\":2e0,\"metalfx\":true}", "{\"version\":true,\"metalfx\":true}",
+                "{\"version\":02,\"metalfx\":true}", "{\"version\":2,\"metalfx\":null}",
+                "{\"version\":2,\"metalfx\":[true]}", "{\"version\":2,\"metalfx\":\"true\"}",
+                "{\"version\":2,\"met\\x61lfx\":true}", "{\"version\":2,\"met\\u61lfx\":true}",
+                "{\"version\":2,\"metalfx\":true,\"metalfx\":false}", "{\"version\":2,\"metalfx\":true,}",
+                "{\"version\":2,\"metalfx\":true,\"version\":2}",
+                "{\"version\":2,\"metalfx\":true,\"met\\u0061lfx\":false}",
+                "{\"version\":2,\"metalfx\":true,\"unknown\":true}",
+                "{\"version\":2,\"metalfx\":true,\"hang_reports\":2}",
+                "{\"version\":2,\"metalfx\":true,\"prewarm\":2}",
+                "\u00a0" + Scaled, Scaled + "\u0000", Scaled.PadRight(4097)
             })
             {
                 Restart(value);
-                Expect(fx);
+                Expect(false);
             }
             File.WriteAllBytes(file, new byte[] { 0xff, 0x80 });
             RuntimeUtilities.Restart();
-            Expect(fx);
+            Expect(false);
             foreach (var encoding in new Encoding[] { new UTF8Encoding(true), Encoding.Unicode,
                                                       Encoding.BigEndianUnicode, Encoding.UTF32 })
             {
-                Restart(Config("metalfx"), encoding);
-                Expect(fx);
+                Restart(Scaled, encoding);
+                Expect(false);
             }
-            Restart(Config("metalfx"));
+            Restart(Scaled);
             Application.platform = RuntimePlatform.Other;
-            Expect(fx);
+            Expect(false);
             Application.platform = RuntimePlatform.OSXPlayer;
             Application.dataPath = directory;
             RuntimeUtilities.Restart();
-            Expect(fx);
+            Expect(false);
             Application.dataPath = app;
-            Restart(" \t{\r\n \"aa\" : \"metalfx\", \"version\": 1 \n} \t\n");
-            Expect(sm);
-            Restart("{\"a\\u0061\":\"\\u006detalfx\",\"\\u0076ersion\":1}");
-            Expect(sm);
-            foreach (var old in new[] { "taa", "taa-shared" })
-            {
-                Restart(Config(old));
-                Expect(sm);
-                Check(RuntimeUtilities.LocalAntialiasing() == "smaa", "upgrade to unscaled SMAA");
-            }
-            Restart(Config("metalfx").PadRight(4096));
-            Expect(sm);
-            File.WriteAllText(file, Config("off")); // No re-read during this process.
-            layer.antialiasingMode = fx;
-            Expect(sm);
-            Check(File.ReadAllText(file) == Config("off"), "sidecar modified");
+            Restart(" \t{\r\n \"metalfx\" : true, \"version\": 2 \n} \t\n");
+            Expect(true);
+            Restart("{\"met\\u0061lfx\":true,\"\\u0076ersion\":2}");
+            Expect(true);
+            Restart(Scaled.PadRight(4096));
+            Expect(true);
+            File.WriteAllText(file, Defaults);
+            Expect(true); // Only read the file once per launch.
+            Check(File.ReadAllText(file) == Defaults, "sidecar modified");
             RuntimeUtilities.Restart();
-            Expect(none);
-            Restart(Config("game"));
-            Expect(fx);
-            foreach (var preset in new[] { fx, sm, none })
-            {
-                layer.antialiasingMode = preset;
-                Expect(preset);
-            }
-            Restart(Config("fxaa"));
-            Expect(fx);
-            shaders.finalPass.isSupported = false;
-            Expect(none);
-            shaders.finalPass.isSupported = true;
-            Restart(Config("smaa"));
-            Expect(sm);
-            Check(!Spatial(), "plain SMAA stays at native scale");
-            layer.m_Resources.smaaLuts.area = null;
-            Expect(none);
-            layer.m_Resources.smaaLuts.area = new Resource();
-            layer.subpixelMorphologicalAntialiasing.isSupported = false;
-            Expect(none);
-            layer.subpixelMorphologicalAntialiasing.isSupported = true;
+            Expect(false);
+
             Application.dataPath = Path.Combine(app, "Resources", "Data");
-            Restart(Config("metalfx"));
-            Expect(sm);
-            Check(Spatial(), "scale the main gameplay camera");
-            layer.finalBlitToCameraTarget = true;
-            Check(!Spatial(), "leave the menu at native scale");
-            layer.finalBlitToCameraTarget = false;
-            camera.tag = "Untagged";
-            Check(!Spatial(), "leave secondary cameras at native scale");
-            camera.tag = "MainCamera";
-            camera.targetDisplay = 1;
-            Check(!Spatial(), "leave other displays at native scale");
-            camera.targetDisplay = 0;
-            Application.isBatchMode = true;
-            Check(!Spatial(), "batch mode");
-            Application.isBatchMode = false;
+            foreach (bool spatial in new[] { false, true })
+            {
+                Restart(spatial ? Scaled : "{\"version\":2,\"metalfx\":false}");
+                foreach (var preset in new[] { none, fx, sm, none })
+                {
+                    layer.antialiasingMode = preset;
+                    Expect(spatial, preset);
+                }
+                layer.antialiasingMode = Antialiasing.TemporalAntialiasing;
+                Expect(spatial, none);
+            }
+            layer.antialiasingMode = fx;
+            Expect(true);
+            layer.finalBlitToCameraTarget = true; Expect(false); layer.finalBlitToCameraTarget = false;
+            camera.tag = "Untagged"; Expect(false); camera.tag = "MainCamera";
+            camera.targetDisplay = 1; Expect(false); camera.targetDisplay = 0;
+            Application.isBatchMode = true; Expect(false); Application.isBatchMode = false;
             RuntimeUtilities.scriptableRenderPipelineActive = true;
-            Check(!Spatial(), "scriptable pipeline");
+            Expect(false);
             RuntimeUtilities.scriptableRenderPipelineActive = false;
-            layer.isActiveAndEnabled = false; Expect(none); layer.isActiveAndEnabled = true;
-            camera.isActiveAndEnabled = false; Expect(none); camera.isActiveAndEnabled = true;
-            camera.orthographic = true; Expect(none); camera.orthographic = false;
-            camera.stereoEnabled = true; Expect(none); camera.stereoEnabled = false;
-            camera.targetTexture = new Resource(); Expect(none);
-            Check(!Spatial(), "offscreen camera");
-            camera.targetTexture = null;
-            camera.cameraType = CameraType.Reflection; Expect(none);
-            camera.cameraType = CameraType.Preview; Expect(none); camera.cameraType = CameraType.Game;
-            camera.rect = new Rect(0, 0, 1, .5f); Expect(none); camera.rect = new Rect(0, 0, 1, 1);
-            context.camera = new Camera(); Expect(none); context.camera = camera;
-            shaders.subpixelMorphologicalAntialiasing.passCount = 6; Expect(none);
-            Check(!Spatial(), "no upscaling without SMAA");
-            shaders.subpixelMorphologicalAntialiasing.passCount = 7; Expect(sm);
-            layer.m_Resources.smaaLuts.search = null; Expect(none);
-            layer.m_Resources.smaaLuts.search = new Resource(); Expect(sm);
-            layer.antialiasingMode = Antialiasing.TemporalAntialiasing;
-            Restart(Config("game"));
-            Expect(none);
+            layer.isActiveAndEnabled = false; Expect(false); layer.isActiveAndEnabled = true;
+            camera.isActiveAndEnabled = false; Expect(false); camera.isActiveAndEnabled = true;
+            camera.orthographic = true; Expect(false); camera.orthographic = false;
+            camera.stereoEnabled = true; Expect(false); camera.stereoEnabled = false;
+            camera.targetTexture = new Resource(); Expect(false); camera.targetTexture = null;
+            camera.cameraType = CameraType.Reflection; Expect(false);
+            camera.cameraType = CameraType.Preview; Expect(false); camera.cameraType = CameraType.Game;
+            camera.rect = new Rect(0, 0, 1, .5f); Expect(false); camera.rect = new Rect(0, 0, 1, 1);
+            context.camera = null; Expect(false);
+            context.camera = new Camera(); Expect(false);
+            context.camera = camera; Expect(true);
             WarmupChecks(file, app);
             Console.WriteLine(passed);
         }

@@ -11,7 +11,7 @@ static BOOL Write(NSString *file, NSString *text) {
 }
 
 static BOOL Manifest(BOOL diagnostic, id controls) {
-    NSMutableDictionary *fixes = [@{@"version": @1, @"aa": @YES} mutableCopy];
+    NSMutableDictionary *fixes = [@{@"version": @2} mutableCopy];
     if (controls) fixes[@"controls"] = controls;
     NSDictionary *manifest = @{@"game": UNITY_PORT_NAME, @"arch": @"arm64", @"diagnostic": @(diagnostic),
                                @"bundle_identifier": UNITY_PORT_PLAYER_ID, @"fixes": fixes};
@@ -29,13 +29,13 @@ int main(void) {
             CHECK([store load] != nil);
             return 0;
         }
-        NSDictionary *custom = @{@"version": @1, @"aa": @"fxaa"};
-        NSDictionary *warm = @{@"version": @1, @"aa": @"fxaa", @"prewarm": @YES};
-        NSDictionary *reports = @{@"version": @1, @"aa": @"fxaa", @"hang_reports": @YES};
-        NSDictionary *both = @{@"version": @1, @"aa": @"fxaa", @"prewarm": @YES, @"hang_reports": @YES};
+        NSDictionary *custom = @{@"version": @2, @"metalfx": @YES};
+        NSDictionary *warm = @{@"version": @2, @"metalfx": @YES, @"prewarm": @YES};
+        NSDictionary *reports = @{@"version": @2, @"metalfx": @YES, @"hang_reports": @YES};
+        NSDictionary *both = @{@"version": @2, @"metalfx": @YES, @"prewarm": @YES, @"hang_reports": @YES};
         CHECK(![store load] && [store.values isEqual:both]);
-        CHECK([UnityPortDefaults() isEqual:@{@"version": @1, @"aa": @"game"}]);
-        for (NSString *key in @[@"aa", @"version"]) {
+        CHECK([UnityPortDefaults() isEqual:@{@"version": @2}]);
+        for (NSString *key in @[@"metalfx", @"version"]) {
             NSMutableDictionary *invalid = [custom mutableCopy];
             invalid[key] = @"bad";
             CHECK(!UnityPortValidSettings(invalid) && [store save:invalid]);
@@ -45,21 +45,16 @@ int main(void) {
         }
 
         NSString *file = @"unity-port-fixes.json";
-        for (NSString *retired in @[@"taa", @"taa-shared"]) {
-            NSDictionary *old = @{@"version": @1, @"aa": retired, @"prewarm": @YES};
-            NSData *data = [NSJSONSerialization dataWithJSONObject:old options:0 error:nil];
-            CHECK(!UnityPortValidSettings(old));
-            CHECK([UnityPortDecodeSettings(data) isEqual:@{@"version": @1, @"aa": @"smaa", @"prewarm": @YES}]);
-        }
-        NSDictionary *off = @{@"version": @1, @"aa": @"fxaa", @"prewarm": @NO, @"hang_reports": @NO};
+        NSDictionary *off = @{@"version": @2, @"metalfx": @YES, @"prewarm": @NO, @"hang_reports": @NO};
+        CHECK([UnityPortCanonicalSettings(@{@"version": @2, @"metalfx": @NO}) isEqual:UnityPortDefaults()]);
         CHECK(![store save:off] && [store.values isEqual:custom]);
         NSData *bytes = [NSData dataWithContentsOfFile:file];
         CHECK([[NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil] isEqual:custom]);
-        CHECK(Write(file, @"{\"prew\\u0061rm\":false,\"aa\":\"fxaa\",\"version\":1}"));
+        CHECK(Write(file, @"{\"prew\\u0061rm\":false,\"metalfx\":true,\"version\":2}"));
         CHECK(![store load] && [store.values isEqual:custom]);
-        CHECK(Write(file, @"{\"hang\\u005freports\":true,\"prewarm\":false,\"aa\":\"fxaa\",\"version\":1}"));
+        CHECK(Write(file, @"{\"hang\\u005freports\":true,\"prewarm\":false,\"metalfx\":true,\"version\":2}"));
         CHECK(![store load] && [store.values isEqual:reports]);
-        CHECK(Write(file, @"{\"hang_reports\":false,\"prewarm\":true,\"aa\":\"fxaa\",\"version\":1}"));
+        CHECK(Write(file, @"{\"hang_reports\":false,\"prewarm\":true,\"metalfx\":true,\"version\":2}"));
         CHECK(![store load] && [store.values isEqual:warm]);
         CHECK(![store save:UnityPortDefaults()]);
         CHECK(![store load] && [store.values isEqual:UnityPortDefaults()]);
@@ -82,32 +77,33 @@ int main(void) {
         CHECK([store load] && !unlink("unity-port-fixes.json"));
         CHECK([prior isEqualToData:[NSData dataWithContentsOfFile:@"prior"]]);
 
-        for (NSString *raw in @[@"{}", @"{\"version\":true,\"aa\":\"game\"}", @"{\"version\":1.0,\"aa\":\"game\"}",
-                                @"{\"version\":2,\"aa\":\"game\"}", @"{\"version\":1,\"aa\":\"auto\"}",
-                                @"{\"version\":1,\"aa\":null}", @"{\"version\":1,\"aa\":\"fxaa\",}",
-                                @"{\"version\":1,\"version\":1,\"aa\":\"fxaa\"}",
-                                @"{\"version\":1,\"aa\":\"off\",\"aa\":\"fxaa\"}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"prewarm\":1}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"prewarm\":0}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"prewarm\":\"true\"}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"prewarm\":null}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"prewarm\":true,}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"prewarm\":true,\"prew\\u0061rm\":false}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"hang_reports\":0}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"hang_reports\":1}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"hang_reports\":\"true\"}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"hang_reports\":null}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"hang_reports\":[]}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"prewarm\":true,\"hang_reports\":1}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"hang_reports\":true,\"prewarm\":null}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"hang_reports\":true,\"hang\\u005freports\":false}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"prewarm\":true,\"hang_reports\":true,}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"hang-reports\":true}",
-                                @"{\"version\":1,\"aa\":\"fxaa\",\"future\":true}"]) {
+        for (NSString *raw in @[@"{}", @"{\"version\":true}", @"{\"version\":2.0}",
+                                @"{\"version\":1,\"aa\":\"metalfx\"}", @"{\"version\":2,\"aa\":\"game\"}",
+                                @"{\"version\":2,\"metalfx\":null}", @"{\"version\":2,\"metalfx\":true,}",
+                                @"{\"version\":2,\"metalfx\":1}", @"{\"version\":2,\"metalfx\":\"true\"}",
+                                @"{\"version\":2,\"version\":2,\"metalfx\":true}",
+                                @"{\"version\":2,\"metalfx\":false,\"met\\u0061lfx\":true}",
+                                @"{\"version\":2,\"metalfx\":true,\"prewarm\":1}",
+                                @"{\"version\":2,\"metalfx\":true,\"prewarm\":0}",
+                                @"{\"version\":2,\"metalfx\":true,\"prewarm\":\"true\"}",
+                                @"{\"version\":2,\"metalfx\":true,\"prewarm\":null}",
+                                @"{\"version\":2,\"metalfx\":true,\"prewarm\":true,}",
+                                @"{\"version\":2,\"metalfx\":true,\"prewarm\":true,\"prew\\u0061rm\":false}",
+                                @"{\"version\":2,\"metalfx\":true,\"hang_reports\":0}",
+                                @"{\"version\":2,\"metalfx\":true,\"hang_reports\":1}",
+                                @"{\"version\":2,\"metalfx\":true,\"hang_reports\":\"true\"}",
+                                @"{\"version\":2,\"metalfx\":true,\"hang_reports\":null}",
+                                @"{\"version\":2,\"metalfx\":true,\"hang_reports\":[]}",
+                                @"{\"version\":2,\"metalfx\":true,\"prewarm\":true,\"hang_reports\":1}",
+                                @"{\"version\":2,\"metalfx\":true,\"hang_reports\":true,\"prewarm\":null}",
+                                @"{\"version\":2,\"metalfx\":true,\"hang_reports\":true,\"hang\\u005freports\":false}",
+                                @"{\"version\":2,\"metalfx\":true,\"prewarm\":true,\"hang_reports\":true,}",
+                                @"{\"version\":2,\"metalfx\":true,\"hang-reports\":true}",
+                                @"{\"version\":2,\"metalfx\":true,\"future\":true}"]) {
             CHECK(Write(file, raw) && [store load] && [store save:custom]);
             CHECK([[NSData dataWithContentsOfFile:file] isEqualToData:[raw dataUsingEncoding:NSUTF8StringEncoding]]);
         }
-        NSString *max = [@"{\"version\":1,\"aa\":\"fxaa\"}" stringByPaddingToLength:4096 withString:@" " startingAtIndex:0];
+        NSString *max = [@"{\"version\":2,\"metalfx\":true}" stringByPaddingToLength:4096 withString:@" " startingAtIndex:0];
         CHECK(Write(file, max) && ![store load] && [store.values isEqual:custom]);
         CHECK(Write(file, [max stringByAppendingString:@" "]) && [store load]);
         CHECK(!unlink("unity-port-fixes.json") && ![store load]);
@@ -125,12 +121,11 @@ int main(void) {
         CHECK(Write(@"steam_appid.txt", @"wrong") && [[store save:custom] containsString:@"steam_appid.txt"]);
         CHECK(!unlink("steam_appid.txt") && [[store load] containsString:@"steam_appid.txt"]);
         CHECK(Write(@"steam_appid.txt", UNITY_PORT_STEAM_ID @"\n") && ![store load]);
-        for (NSString *aa in @[@"game", @"metalfx", @"off", @"fxaa", @"smaa"]) {
-            for (NSDictionary *choice in @[custom, warm, reports, both]) {
-                NSMutableDictionary *settings = [choice mutableCopy];
-                settings[@"aa"] = aa;
-                CHECK(![store save:settings] && ![store load] && [store.values isEqual:settings]);
-            }
+        for (NSDictionary *choice in @[custom, warm, reports, both]) {
+            NSMutableDictionary *settings = [choice mutableCopy];
+            [settings removeObjectForKey:@"metalfx"];
+            CHECK(![store save:settings] && ![store load] && [store.values isEqual:settings]);
+            CHECK(![store save:choice] && ![store load] && [store.values isEqual:choice]);
         }
     }
     return 0;

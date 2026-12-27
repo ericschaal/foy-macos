@@ -83,13 +83,13 @@ namespace UnityEngine.Rendering.PostProcessing
                     false, !m_Input.sRGB, output);
                 if (!m_Output) throw new InvalidOperationException("Cannot wrap MetalFX output");
                 m_Commands.IssuePluginEventAndData(m_Callback, 0, m_Scaler);
-                Debug.Log($"MetalFX Spatial + SMAA: {m_Input.width}x{m_Input.height} -> {m_Output.width}x{m_Output.height}");
+                Debug.Log($"MetalFX Spatial: {m_Input.width}x{m_Input.height} -> {m_Output.width}x{m_Output.height}");
             }
             catch (Exception error)
             {
                 m_Unavailable = true;
                 enabled = false;
-                Debug.LogWarning("MetalFX Spatial unavailable, using SMAA. " + error.Message);
+                Debug.LogWarning("MetalFX Spatial unavailable, using the in-game resolution. " + error.Message);
             }
         }
 
