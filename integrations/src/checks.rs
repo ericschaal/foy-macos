@@ -134,7 +134,7 @@ pub(super) fn run(
                 &refs,
                 &[dir, "-max-async-pso-job-count", "1"],
             )?;
-            ensure!(cases == 267, "incomplete rendering policy checks");
+            ensure!(cases == 316, "incomplete rendering policy checks");
         }
     }
     Ok(())

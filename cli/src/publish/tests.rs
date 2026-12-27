@@ -1,5 +1,6 @@
 use super::install::Launcher;
 use super::*;
+use clap::Parser;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::symlink;
@@ -7,7 +8,7 @@ use std::os::unix::fs::symlink;
 use crate::profile::test_profile;
 use unity_port_runtime::{
     launcher,
-    options::{Aa, CONTROLS, Settings},
+    options::{CONTROLS, Settings, VERSION},
 };
 
 pub(super) fn fixture(dir: &Path, label: &str, embedded: bool, profile: &Profile) -> Result<()> {
@@ -32,10 +33,10 @@ pub(super) fn fixture(dir: &Path, label: &str, embedded: bool, profile: &Profile
         "converter":profile.converter(),"schema":1,"memory":"compact","test":label
     });
     if profile.runtime {
-        report["fixes"] = json!({"version":1,"aa":true,"controls":CONTROLS});
+        report["fixes"] = json!({"version":VERSION,"controls":CONTROLS});
         report["embedded_launcher"] = json!(embedded);
         let mut settings = Settings::default();
-        settings.aa = if embedded { Aa::Fxaa } else { Aa::Game };
+        settings.metalfx = embedded;
         settings.write(dir)?;
     }
     write_manifest(dir, &report.to_string(), profile)?;
@@ -62,25 +63,45 @@ fn upgrade_preserves_switches_and_retires_old_aa() -> Result<()> {
     let root = dir.path();
     fixture(root, "legacy", true, &profile)?;
     let mut report: serde_json::Value = serde_json::from_slice(&fs::read(root.join(MANIFEST))?)?;
-    report["fixes"]["controls"][5] = json!("taa-shared");
-    write_manifest(root, &report.to_string(), &profile)?;
-    for mode in ["taa", "taa-shared"] {
+    for (control, mode) in [
+        ("taa-shared", "taa"),
+        ("taa-shared", "taa-shared"),
+        ("metalfx", "game"),
+        ("metalfx", "off"),
+        ("metalfx", "fxaa"),
+        ("metalfx", "smaa"),
+        ("metalfx", "metalfx"),
+    ] {
+        report["fixes"] = json!({"version":1, "aa":true,
+            "controls":["aa","prewarm","prepare-shaders","automatic-prewarm","hang-reports",control]});
+        write_manifest(root, &report.to_string(), &profile)?;
         let old = json!({"version":1,"aa":mode,"prewarm":true,"hang_reports":true}).to_string();
         fs::write(root.join(FILE), &old)?;
         let current = installed(root, false, &profile)?.context("missing installation")?;
-        assert!(!current.metalfx);
-        assert_eq!(current.settings.aa, Aa::Smaa);
+        assert!(current.legacy_settings);
+        assert_eq!(current.settings.metalfx, mode == "metalfx");
         assert!(current.settings.prewarm && current.settings.hang_reports);
+        let cli =
+            crate::Cli::try_parse_from(["foy", "--profile", "test.toml", "fixes", "--metalfx"])?;
+        let crate::Action::Fixes { overrides, .. } = cli.action else {
+            unreachable!()
+        };
+        assert!(crate::workflow::fixes(root, &profile, overrides).is_err());
         assert_eq!(fs::read_to_string(root.join(FILE))?, old);
-        let mut options = unity_port_runtime::options::Overrides::default();
-        options.aa = Some(Aa::Metalfx);
-        assert!(crate::workflow::fixes(root, &profile, options).is_err());
-        assert_eq!(fs::read_to_string(root.join(FILE))?, old);
-        assert!(current.settings.write(root)?);
-        assert!(!current.settings.write(root)?);
-        let saved: serde_json::Value = serde_json::from_slice(&fs::read(root.join(FILE))?)?;
-        assert_eq!(saved["aa"], "smaa");
+        let stage = tempfile::tempdir()?;
+        assert!(current.settings.write(stage.path())?);
+        assert_eq!(Settings::load(stage.path())?, current.settings);
     }
+    for invalid in [
+        r#"{"version":1,"aa":"future"}"#,
+        r#"{"version":1,"aa":"metalfx","aa":"off"}"#,
+        r#"{"version":1,"aa":"game","prewarm":0}"#,
+        r#"{"version":2,"metalfx":true}"#,
+    ] {
+        fs::write(root.join(FILE), invalid)?;
+        assert!(installed(root, false, &profile).is_err());
+    }
+    fs::write(root.join(FILE), r#"{"version":1,"aa":"game"}"#)?;
     fs::remove_file(root.join(receipt(&profile)))?;
     assert!(staged(root, &profile).is_err());
     Ok(())
@@ -165,7 +186,7 @@ fn incomplete_manifests_are_never_adopted() -> Result<()> {
         );
     }
     let mut partial = valid.clone();
-    partial["fixes"]["controls"] = json!(["aa", "prewarm"]);
+    partial["fixes"]["controls"] = json!(["metalfx", "prewarm"]);
     write_manifest(root, &partial.to_string(), &profile)?;
     assert!(installed(root, false, &profile).is_err());
     write_manifest(root, &valid.to_string(), &profile)?;
@@ -280,7 +301,7 @@ fn stale_edits_and_replaced_stages_are_preserved() -> Result<()> {
     drop(tx);
     assert_eq!(fs::read_to_string(stage.join(FILE))?, "unrelated");
     let tx = Transaction::start(&root, &profile)?;
-    fs::write(root.join(FILE), r#"{"version":1,"aa":"off"}"#)?;
+    fs::write(root.join(FILE), r#"{"version":2,"hang_reports":true}"#)?;
     assert!(tx.verify_snapshot().is_err());
     Ok(())
 }
@@ -336,7 +357,7 @@ fn signed_update_and_rollback() -> Result<()> {
     let check = |dir: &Path, expected: Launcher| -> Result<()> {
         let version = installed(dir, true, &profile)?.context("missing installation")?;
         assert_eq!(version.launcher, expected);
-        assert_eq!(version.settings.aa, Aa::Fxaa);
+        assert!(version.settings.metalfx);
         Ok(())
     };
     assert!(publish("v1", Launcher::Embedded)?.is_none());

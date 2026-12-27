@@ -3,16 +3,10 @@
 #import "SteamStartup.h"
 #include <unistd.h>
 
-static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
-    [menu addItemWithTitle:label];
-    menu.lastItem.representedObject = value;
-}
-
 @implementation UnityPortLauncher {
     UnityPortSettings *_store;
     NSWindow *_window;
-    NSPopUpButton *_aa;
-    NSButton *_prewarm, *_reports, *_save, *_reset, *_play;
+    NSButton *_metalfx, *_prewarm, *_reports, *_save, *_reset, *_play;
     NSTextField *_status;
 }
 
@@ -22,13 +16,14 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
 }
 
 - (void)select:(NSDictionary *)settings {
-    [_aa selectItemAtIndex:[_aa indexOfItemWithRepresentedObject:settings[@"aa"]]];
+    _metalfx.state = [settings[@"metalfx"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
     _prewarm.state = [settings[@"prewarm"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
     _reports.state = [settings[@"hang_reports"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
 }
 
 - (NSDictionary *)selected {
-    NSMutableDictionary *values = [@{@"version": @1, @"aa": _aa.selectedItem.representedObject} mutableCopy];
+    NSMutableDictionary *values = [UnityPortDefaults() mutableCopy];
+    if (_metalfx.state == NSControlStateValueOn) values[@"metalfx"] = @YES;
     if (_prewarm.state == NSControlStateValueOn) values[@"prewarm"] = @YES;
     if (_reports.state == NSControlStateValueOn) values[@"hang_reports"] = @YES;
     return values;
@@ -38,7 +33,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     _status.textColor = error ? NSColor.systemRedColor : NSColor.secondaryLabelColor;
     _status.stringValue = message;
     BOOL enabled = !_preview && _store.values != nil;
-    _aa.enabled = _play.enabled = _prewarm.enabled = _reports.enabled = enabled;
+    _metalfx.enabled = _play.enabled = _prewarm.enabled = _reports.enabled = enabled;
     _save.title = _store && !_store.values ? @"Retry" : @"Save";
     _save.enabled = !_preview && (!_store.values || ![_store.values isEqual:self.selected]);
     _reset.enabled = enabled && ![self.selected isEqual:UnityPortDefaults()];
@@ -78,7 +73,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     NSString *error = [_store save:self.selected];
     if (error) { [self status:error error:YES]; return; }
     [self status:@"Opening the game…" error:NO];
-    _aa.enabled = _prewarm.enabled = _reports.enabled = _save.enabled = _reset.enabled = _play.enabled = NO;
+    _metalfx.enabled = _prewarm.enabled = _reports.enabled = _save.enabled = _reset.enabled = _play.enabled = NO;
     // Replace this process image. Unity must own a fresh NSApplication and
     // opening this bundle through Launch Services would activate this panel.
     NSURL *executable = NSBundle.mainBundle.executableURL;
@@ -128,30 +123,19 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     NSTextField *title = [NSTextField labelWithString:UNITY_PORT_NAME];
     title.font = [NSFont systemFontOfSize:19 weight:NSFontWeightSemibold];
     [self add:title frame:NSMakeRect(81, 343, 340, 24)];
-    NSTextField *subtitle = [NSTextField labelWithString:@"The game controls graphics presets and resolution."];
+    NSTextField *subtitle = [NSTextField labelWithString:@"Set resolution and anti-aliasing in the game."];
     subtitle.textColor = NSColor.secondaryLabelColor;
     [self add:subtitle frame:NSMakeRect(81, 320, 340, 18)];
     NSBox *rule = [NSBox new];
     rule.boxType = NSBoxSeparator;
     [self add:rule frame:NSMakeRect(24, 302, 392, 1)];
 
-    [self add:[NSTextField labelWithString:@"Anti-aliasing"] frame:NSMakeRect(25, 266, 115, 18)];
-    _aa = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    Option(_aa, @"Use game setting", @"game");
-    Option(_aa, @"FXAA", @"fxaa");
-    Option(_aa, @"SMAA", @"smaa");
-    Option(_aa, @"SMAA + MetalFX Spatial", UnityPortMetalFX);
-    Option(_aa, @"Off", @"off");
-    _aa.accessibilityLabel = @"Anti-aliasing";
-    _aa.target = self;
-    _aa.action = @selector(changed:);
-    _aa.toolTip = @"With an override, the menu can still show the game’s saved value.";
-    [self add:_aa frame:NSMakeRect(150, 260, 269, 28)];
-
+    _metalfx = [NSButton checkboxWithTitle:@"MetalFX Spatial" target:self action:@selector(changed:)];
+    [self add:_metalfx frame:NSMakeRect(24, 262, 390, 20)];
     NSTextField *hint = [NSTextField wrappingLabelWithString:
-        @"MetalFX renders at 75% of the in-game width and height.\nMenus and HUD use the selected resolution."];
+        @"Renders at 75% of the in-game width and height.\nMenus and HUD use the selected resolution."];
     hint.textColor = NSColor.secondaryLabelColor;
-    [self add:hint frame:NSMakeRect(25, 217, 390, 38)];
+    [self add:hint frame:NSMakeRect(44, 219, 370, 38)];
     _prewarm = [NSButton checkboxWithTitle:@"Warm up shaders" target:self action:@selector(changed:)];
     [self add:_prewarm frame:NSMakeRect(24, 186, 390, 20)];
     NSTextField *warmupHint = [NSTextField labelWithString:
@@ -170,7 +154,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     _status.font = [NSFont systemFontOfSize:12];
     [self add:_status frame:NSMakeRect(25, 48, 390, 33)];
     _reset = [NSButton buttonWithTitle:@"Restore Defaults" target:self action:@selector(save:)];
-    _reset.toolTip = @"Use the game’s anti-aliasing setting and turn off shader warm-up and hang reports.";
+    _reset.toolTip = @"Turn off MetalFX Spatial, shader warmup and hang reports.";
     [self add:_reset frame:NSMakeRect(18, 14, 146, 32)];
     _save = [NSButton buttonWithTitle:@"Save" target:self action:@selector(save:)];
     [self add:_save frame:NSMakeRect(226, 14, 88, 32)];

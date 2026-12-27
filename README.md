@@ -3,7 +3,7 @@
 `foy` converts a local Windows Steam installation into a native ARM64 macOS
 app. The [Rust compiler and packager](compiler/README.md) run the complete
 conversion without Python. The optional [settings panel](runtime/native/README.md)
-shares the game's executable. It can enable SMAA with MetalFX Spatial,
+shares the game's executable. It can enable MetalFX Spatial,
 prepare shaders on first launch and save local hang reports.
 
 **Supported input** is Steam build `27436499`, Unity `2022.3.7f1`, Photon
@@ -80,21 +80,20 @@ immediately. Subsequent game launches reached Unity in about a second.
 
 ## Optional settings
 
-A fresh conversion follows the game. Use its graphics menu to pick Low,
-High, Ultra or another preset, change the resolution and switch window
-mode. Neither the CLI nor the launcher sends screen or quality arguments.
-With **Use game setting**, the selected preset also controls AA.
-The playable app keeps the original native-resolution and fullscreen
+Use the game's graphics menu to pick a preset, anti-aliasing (Off, FXAA or
+SMAA), resolution and window mode. Changing AA or presets during play leaves
+MetalFX unchanged. The app keeps the game's original fullscreen and resolution
 defaults. You can resize the Mac window in windowed mode.
 
-The launcher's **Play** button saves and starts the game. **Save** records
-your choices for the next launch. **Restore Defaults** gives AA back to the
-game and disables shader preparation and hang reports. The CLI uses the
-same `unity-port-fixes.json`.
+The launcher has three independent checkboxes. **Play** saves your choices
+and starts the game. **Save** records them for the next launch.
+**Restore Defaults** turns all three off. The CLI uses the same
+`unity-port-fixes.json`.
 
 ```sh
 ./foy fixes
-./foy fixes --aa metalfx
+./foy fixes --metalfx
+./foy fixes --no-metalfx
 ./foy fixes --prewarm
 ./foy fixes --no-prewarm
 ./foy fixes --hang-reports
@@ -104,26 +103,24 @@ same `unity-port-fixes.json`.
 
 | Option | Choices | Effect |
 | --- | --- | --- |
-| `--aa` | `game`, `fxaa`, `smaa`, `metalfx`, `off` | Applied to eligible game cameras on each render. Works when opening the game directly. |
+| MetalFX Spatial | `--metalfx`, `--no-metalfx` | Upscale the gameplay camera at 75% render scale. Off by default. |
 | Shader warmup | `--prewarm`, `--no-prewarm` | Prepare all known entries with progress on first launch, then limit subsequent work. Off by default. |
 | Local hang reports | `--hang-reports`, `--no-hang-reports` | Sample the game's threads during sustained stalls. Off by default. |
 | `play --prepare-shaders` | One launch | Start the game and submit the full shader list. Allow several minutes the first time. |
 | `convert --memory` | `game` or `compact` | Build-time texture streaming and upload budgets. Reconvert to switch. |
 
-**SMAA + MetalFX Spatial** (`--aa metalfx`) renders the main scene at 75% of
-the width and height **selected in the game**. For 1920 × 1080, the game
-renders 1440 × 810, applies SMAA and upscales to 1920 × 1080. The HUD and
-main menu keep the selected resolution. Changing the window size or game
-resolution updates both sizes automatically.
+[**MetalFX Spatial**](integrations/packages/postprocessing/README.md#metalfx-spatial)
+renders the scene at 75% of the width and height **selected in the game**.
+At 1920 × 1080, the game renders 1440 × 810 with your chosen AA. MetalFX
+then upscales to 1920 × 1080. The HUD and main menu keep the selected resolution.
+Changing the window size or game resolution updates both sizes automatically.
+MetalFX requires macOS 13 or later and a supported GPU. Other Macs render at
+the selected resolution with the same AA.
 
-[MetalFX Spatial](integrations/packages/postprocessing/README.md#metalfx-spatial)
-requires macOS 13 or later and a supported GPU. Other Macs use full-resolution
-SMAA. Select `--aa smaa` for full resolution, `--aa game` to follow the preset
-or `--aa off` to disable AA. Settings apply at the next launch.
-
-Reconvert older players to add MetalFX. Both retired TAA choices migrate to
-SMAA, preserving shader warmup and hang reporting. The renderer leaves the
-game's saved preferences alone.
+Reconvert an older player to use the checkbox. If you previously selected
+**SMAA + MetalFX Spatial**, MetalFX stays enabled. All other old AA choices
+leave MetalFX off. Your shader warmup, hang report and in-game settings
+carry over.
 
 ### Preparing shaders
 
@@ -187,7 +184,7 @@ a 720p window, Low or Medium and the game's 30 FPS limit. This profile still
 needs testing on a physical M1.
 
 ```sh
-./foy convert "/path/to/Windows install" --launcher --memory compact --aa metalfx
+./foy convert "/path/to/Windows install" --launcher --memory compact --metalfx
 ```
 
 The compact build sets a 1536 MiB texture streaming budget and a 64 MiB
@@ -225,7 +222,7 @@ and `unity-port-fixes.json` together in a writable folder. The converter signs
 the app locally with an ad-hoc signature. No game files, converted apps or user data belong in Git.
 
 * Rerun `convert` to update. The previous launcher choice, memory budget,
-  AA override, shader warmup and hang reporting choices carry forward.
+  MetalFX setting, shader warmup and hang reporting choices carry forward.
   Use `--no-launcher` to omit the panel and `--reset` to restore runtime
   defaults. Updating requires a complete current installation with a
   verification receipt. For an older format, choose a fresh output directory.

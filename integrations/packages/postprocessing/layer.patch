@@ -13,27 +13,8 @@
 @@ -865,3 +866,3 @@
              context.debugLayer = debugLayer;
 -            context.antialiasing = antialiasingMode;
-+            SetAntialiasing(context);
++            ConfigureRendering(context);
              context.temporalAntialiasing = temporalAntialiasing;
-@@ -1039,3 +1040,3 @@
-                 bool needsFinalPass = (hasAfterStackEffects
--                    || (antialiasingMode == Antialiasing.FastApproximateAntialiasing) || (antialiasingMode == Antialiasing.SubpixelMorphologicalAntialiasing && subpixelMorphologicalAntialiasing.IsSupported()))
-+                    || (context.antialiasing == Antialiasing.FastApproximateAntialiasing) || (context.antialiasing == Antialiasing.SubpixelMorphologicalAntialiasing && subpixelMorphologicalAntialiasing.IsSupported()))
-                     && !breakBeforeColorGrading;
-@@ -1195,3 +1196,3 @@
-                 // Handle FXAA's keep alpha mode
--                if (antialiasingMode == Antialiasing.FastApproximateAntialiasing && !fastApproximateAntialiasing.keepAlpha)
-+                if (context.antialiasing == Antialiasing.FastApproximateAntialiasing && !fastApproximateAntialiasing.keepAlpha)
-                     uberSheet.properties.SetFloat(ShaderIDs.LumaInAlpha, 1f);
-@@ -1301,2 +1302,2 @@
--                if (antialiasingMode == Antialiasing.FastApproximateAntialiasing)
-+                if (context.antialiasing == Antialiasing.FastApproximateAntialiasing)
-                 {
-@@ -1310,3 +1311,3 @@
-                 }
--                else if (antialiasingMode == Antialiasing.SubpixelMorphologicalAntialiasing && subpixelMorphologicalAntialiasing.IsSupported())
-+                else if (context.antialiasing == Antialiasing.SubpixelMorphologicalAntialiasing && subpixelMorphologicalAntialiasing.IsSupported())
-                 {
 --- a/Utils/RuntimeUtilities.cs
 +++ b/Utils/RuntimeUtilities.cs
 @@ -22,3 +22,3 @@

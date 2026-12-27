@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use unity_packager::verify_signature;
 use unity_port_runtime::{
     launcher,
-    options::{CONTROLS, Settings},
+    options::{CONTROLS, Settings, VERSION},
 };
 
 use super::{FILE, ID_FILE, Inventory, JOURNAL, Layout, MANIFEST, directory_id, present};
@@ -31,7 +31,7 @@ pub struct Installed {
     pub launcher: Launcher,
     pub memory: String,
     pub settings: Settings,
-    pub metalfx: bool,
+    pub legacy_settings: bool,
 }
 
 #[derive(Deserialize)]
@@ -50,7 +50,7 @@ struct Report {
 #[derive(Deserialize)]
 struct Fixes {
     version: u8,
-    aa: bool,
+    aa: Option<bool>,
     controls: Vec<String>,
 }
 
@@ -167,28 +167,20 @@ pub(super) fn identify<'a>(
         embedded == report.embedded_launcher && embedded.is_some() == profile.runtime,
         "launcher flag differs from the profile or player"
     );
-    let mut metalfx = false;
+    let mut legacy_settings = false;
     let settings = if profile.runtime {
         let fixes = report.fixes.context("missing runtime controls")?;
-        ensure!(fixes.version == 1, "unsupported launcher options version");
-        metalfx = fixes.controls == CONTROLS;
-        // Only previously installed players may advertise the old control list.
-        let legacy = matches!(verification, Verification::Installed { .. })
-            && fixes.controls
-                == [
-                    "aa",
-                    "prewarm",
-                    "prepare-shaders",
-                    "automatic-prewarm",
-                    "hang-reports",
-                    "taa-shared",
-                ];
-        ensure!(
-            fixes.aa && (metalfx || legacy),
-            "incomplete or unsupported runtime controls"
-        );
-        member(FILE)?;
-        Settings::load(directory(FILE))?
+        let path = member(FILE)?;
+        if fixes.version == 1 && matches!(verification, Verification::Installed { .. }) {
+            legacy_settings = true;
+            upgrade_settings(&path, fixes)?
+        } else {
+            ensure!(
+                fixes.version == VERSION && fixes.aa.is_none() && fixes.controls == CONTROLS,
+                "incomplete or unsupported runtime controls"
+            );
+            Settings::load(directory(FILE))?
+        }
     } else {
         ensure!(report.fixes.is_none(), "unexpected runtime controls");
         Settings::default()
@@ -201,8 +193,52 @@ pub(super) fn identify<'a>(
         },
         memory: report.memory,
         settings,
-        metalfx,
+        legacy_settings,
     })
+}
+
+// Only reconversion writes the new format, into a separate staged player.
+fn upgrade_settings(path: &Path, fixes: Fixes) -> Result<Settings> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Legacy {
+        version: u8,
+        aa: String,
+        #[serde(default)]
+        prewarm: bool,
+        #[serde(default)]
+        hang_reports: bool,
+    }
+
+    let controls = |last: &str| {
+        fixes.controls
+            == [
+                "aa",
+                "prewarm",
+                "prepare-shaders",
+                "automatic-prewarm",
+                "hang-reports",
+                last,
+            ]
+    };
+    let supports_metalfx = controls("metalfx");
+    ensure!(
+        fixes.aa == Some(true) && (supports_metalfx || controls("taa-shared")),
+        "unsupported legacy runtime controls"
+    );
+    let old: Legacy = object(&regular(path, 4096)?)?;
+    let aa = old.aa.as_str();
+    ensure!(
+        old.version == 1
+            && (matches!(aa, "game" | "off" | "fxaa" | "smaa" | "taa" | "taa-shared")
+                || (aa == "metalfx" && supports_metalfx)),
+        "invalid legacy launcher settings"
+    );
+    let mut settings = Settings::default();
+    settings.metalfx = aa == "metalfx";
+    settings.prewarm = old.prewarm;
+    settings.hang_reports = old.hang_reports;
+    Ok(settings)
 }
 
 pub(super) fn object<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {

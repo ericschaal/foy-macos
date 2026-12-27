@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use crate::options::{Aa, CONTROLS, Settings};
+use crate::options::{CONTROLS, Settings, VERSION};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use wait_timeout::ChildExt;
@@ -156,7 +156,7 @@ fn player_fixture(folder: &Path, profile: Player<'_>) -> Result<Settings> {
     )?;
     let manifest = json!({
         "game": profile.product, "diagnostic": false, "bundle_identifier": profile.identifier, "arch": "arm64",
-        "fixes": {"version":1,"aa":true,"controls":CONTROLS}
+        "fixes": {"version":VERSION,"controls":CONTROLS}
     });
     fs::write(folder.join("manifest.json"), manifest.to_string())?;
     fs::write(
@@ -164,7 +164,7 @@ fn player_fixture(folder: &Path, profile: Player<'_>) -> Result<Settings> {
         format!("{}\n", profile.steam_id),
     )?;
     let mut options = Settings::load(folder)?;
-    options.aa = Aa::Fxaa;
+    options.metalfx = true;
     options.prewarm = true;
     options.hang_reports = true;
     Ok(options)
@@ -178,7 +178,7 @@ pub(super) fn settings(root: &Path, work: &Path) -> Result<()> {
         &["Foundation"],
     )?;
     let folder = work.join("fixture");
-    let mut options = player_fixture(&folder, SAMPLE)?;
+    let options = player_fixture(&folder, SAMPLE)?;
     {
         let lock = File::open(&folder)?;
         lock.try_lock()?;
@@ -186,7 +186,6 @@ pub(super) fn settings(root: &Path, work: &Path) -> Result<()> {
         check(Command::new(&binary).current_dir(&folder).arg("--locked"))?;
     }
     check(Command::new(binary).current_dir(&folder))?;
-    options.aa = Aa::Smaa;
     ensure!(
         Settings::load(&folder)? == options,
         "launcher settings round trip changed"
@@ -194,8 +193,8 @@ pub(super) fn settings(root: &Path, work: &Path) -> Result<()> {
     Ok(())
 }
 
-const ON: &str = r#"{"version":1,"aa":"game","prewarm":true}"#;
-const OFF: &str = r#"{"version":1,"aa":"fxaa","prewarm":false}"#;
+const ON: &str = r#"{"version":2,"prewarm":true}"#;
+const OFF: &str = r#"{"version":2,"metalfx":true,"prewarm":false}"#;
 const LIMIT: &str = "-max-async-pso-job-count";
 
 // EntryFixture.cpp returns 41 if the original arguments passed through and
@@ -258,14 +257,15 @@ pub(super) fn entry(root: &Path, work: &Path, embedded: bool) -> Result<()> {
     fs::remove_file(&sidecar)?;
     for invalid in [
         OFF.to_owned(),
-        r#"{"version":1,"aa":"fxaa"}"#.into(),
+        r#"{"version":2,"metalfx":true}"#.into(),
         String::new(),
         "{".into(),
         format!("{ON},"),
         ON.replace("true", "1"),
         ON.replace("true", r#""true""#),
-        ON.replace("game", "unknown"),
-        ON.replace(":1", ":2"),
+        ON.replace("prewarm", "unknown"),
+        ON.replace(":2", ":1"),
+        ON.replace('}', r#","metalfx":1}"#),
         ON.replace('}', r#","prew\u0061rm":true}"#),
         format!("{ON:4097}"),
     ] {
@@ -292,14 +292,14 @@ pub(super) fn entry(root: &Path, work: &Path, embedded: bool) -> Result<()> {
     )?;
     arguments(ORIGINAL, &[&LIMIT.to_ascii_uppercase()])?;
     arguments(ORIGINAL, &[&format!("-{LIMIT}=0")])?;
-    for aa in ["fxaa", "metalfx"] {
+    for metalfx in [false, true] {
         fs::write(
             &sidecar,
-            json!({"prewarm":true,"aa":aa,"version":1,"hang_reports":true}).to_string(),
+            json!({"prewarm":true,"metalfx":metalfx,"version":2,"hang_reports":true}).to_string(),
         )?;
         arguments(APPENDED, &[])?;
     }
-    fs::write(&sidecar, r#"{"version":1,"aa":"fxaa","hang_reports":true}"#)?;
+    fs::write(&sidecar, r#"{"version":2,"hang_reports":true}"#)?;
     arguments(ORIGINAL, &[])?;
     fs::write(&sidecar, format!("{ON:4096}"))?;
     arguments(APPENDED, &["-screen-width", "1280"])?;

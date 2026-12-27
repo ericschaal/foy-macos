@@ -1,7 +1,7 @@
 # Steam player and settings panel
 
-This optional runtime adds Steam startup checks, shader preparation and
-hang reporting. The [entry builder](../src/launcher/) takes a validated
+This optional runtime adds Steam startup checks, MetalFX Spatial, shader
+preparation and hang reporting. The [entry builder](../src/launcher/) takes a validated
 [player identity](../src/lib.rs) from the selected profile. The settings
 panel and the game share one signed ARM64 executable. Both launch paths
 read the same settings.
@@ -15,27 +15,24 @@ A fresh build omits the panel unless you request it. Use `--no-launcher`
 during conversion to build only the player. The CLI settings commands
 work with either build.
 
-Under **Anti-aliasing**, choose **Use game setting** to follow the in-game
-preset. **FXAA**, **SMAA** and **Off** keep the selected resolution.
-[**SMAA + MetalFX Spatial**](../../integrations/packages/postprocessing/README.md#metalfx-spatial)
-renders gameplay at 75% of each selected dimension and upscales before the
-HUD. It falls back to full-resolution SMAA without MetalFX support.
-The menu still shows the game's saved value during an override.
+All three checkboxes are independent and off by default.
 
-Both checkboxes are off by default. **Warm up shaders** can move some
-first-use work to startup. **Save local hang reports** can capture a stack
-sample if the game stops responding. Either can be used with any AA choice.
-If an option is unavailable, update the game with the converter.
+* [**MetalFX Spatial**](../../integrations/packages/postprocessing/README.md#metalfx-spatial)
+  renders gameplay at 75% of each selected dimension and upscales before
+  the HUD. Unsupported devices use the selected resolution.
+* **Warm up shaders** can move some first-use work to startup.
+* **Save local hang reports** can capture a stack sample if the game stops
+  responding.
 
-**Play** checks for the Steam client, saves your choices and starts Unity.
-**Save** records them for the next launch. **Restore Defaults** saves
-**Use game setting** and unchecks both options. The game controls graphics
-presets, resolution and window mode.
+Choose anti-aliasing, graphics presets, resolution and window mode in the
+game. **Play** checks for the Steam client, saves your choices and starts
+Unity. **Save** records them for the next launch. **Restore Defaults**
+unchecks all three options and saves the change.
 
 ```sh
-./unity-port fixes --aa metalfx --prewarm
+./unity-port fixes --metalfx --prewarm
 ./unity-port fixes --hang-reports
-./unity-port fixes --no-prewarm --no-hang-reports
+./unity-port fixes --no-metalfx --no-prewarm --no-hang-reports
 ./unity-port fixes --reset
 ```
 
@@ -43,16 +40,14 @@ Each command preserves any choice you leave out, except `--reset` which
 restores the defaults. The options also work during conversion.
 
 The panel and [CLI](../src/options.rs) share `unity-port-fixes.json` beside
-the game. Its name, the `UnityPort*` native entry points and the private
-`--unity-port-*` arguments are part of the version 1 protocol. The CLI and the
-panel both require the complete control list in the build manifest before
-updating the file. Changes apply on
-the next launch, including from Finder. A missing file has the same effect as
-`{"version":1,"aa":"game"}`. With shader warm-up enabled the file contains
-`{"version":1,"aa":"game","prewarm":true}` for the default AA choice.
-The optional `prewarm` and `hang_reports` fields accept only JSON booleans.
+the game. Both check the control list in the build manifest before updating
+the file. Changes apply on the next launch, including from Finder. A missing
+file has the same effect as `{"version":2}`. The optional `metalfx`, `prewarm`
+and `hang_reports` fields accept only JSON booleans. For instance,
+`{"version":2,"metalfx":true}` enables upscaling alone.
 Omitting a flag or setting it to `false` disables it. Use a regular UTF-8 file
 up to 4 KiB. The launcher never writes inside a game bundle or profile.
+Reconvert version 1 players to migrate their settings before editing them.
 
 ## When Steam is closed
 
@@ -225,7 +220,7 @@ In a logged-in macOS session, `make test-ui` runs the
 [offscreen panel and progress tests](../src/launcher/fixtures/ui.rs).
 They use synthetic bundle identifiers and temporary home folders. The panel
 checks **Retry** after correcting an invalid settings file, then exercises
-every AA choice, Restore Defaults, Save, and Play after both
+each checkbox, Restore Defaults, Save and Play after both
 a missing Steam client and a missing app ID. The test follows Play through
 the same executable and checks the process ID, saved options and arguments
 at a substitute Unity entry point. The progress host checks completion in

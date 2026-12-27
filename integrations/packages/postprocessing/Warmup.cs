@@ -50,13 +50,13 @@ namespace UnityEngine.Rendering.PostProcessing
             return found;
         }
 
-        static void BeginWarmup(string dataPath)
+        static void BeginWarmup(string dataPath, bool prewarm)
         {
             try
             {
                 string[] args = Environment.GetCommandLineArgs();
                 bool force = Array.IndexOf(args, "-unity-port-prepare-shaders") > 0;
-                if (!s_Prewarm && !force) return;
+                if (!prewarm && !force) return;
                 if (!HasParallelWarmup(args) || SystemInfo.graphicsDeviceType != GraphicsDeviceType.Metal) return;
                 double start = Time.realtimeSinceStartupAsDouble;
                 var bundle = GameBundle(dataPath);
@@ -135,7 +135,7 @@ namespace UnityEngine.Rendering.PostProcessing
             }
             catch (Exception)
             {
-                // Optional optimization. Keep AA and the ordinary rendering path.
+                // Optional optimization. Keep the ordinary rendering path.
                 ++s_WarmFailed;
             }
         }

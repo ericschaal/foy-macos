@@ -20,7 +20,7 @@ use unity_serialized::{instancer, managed, mesh, settings, warmup};
 use crate::profile::{self, Profile};
 use unity_port_runtime::{
     launcher,
-    options::{CONTROLS, Settings},
+    options::{CONTROLS, Settings, VERSION},
 };
 
 pub const PROGRESS: &str = "Helpers/UnityPortShaderProgress";
@@ -221,7 +221,7 @@ impl Build<'_> {
         let mut extra = Dictionary::new();
         if let Some(plan) = warmup {
             report["warmup"] = json!(plan);
-            report["fixes"] = json!({"version":1,"aa":true,"controls":CONTROLS});
+            report["fixes"] = json!({"version":VERSION,"controls":CONTROLS});
             report["embedded_launcher"] = json!(self.launcher);
             extra.insert(
                 "UnityPortShaderWarmupKey".into(),
