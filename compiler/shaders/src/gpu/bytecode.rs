@@ -72,6 +72,44 @@ fn program(version: u32, ops: &[u32]) -> WritableChunk {
     }
 }
 
+// Check the common shader expansion of !isnan with unknown values at compile time.
+// The final AND converts each DXBC mask to an exactly representable 0 or 1.
+fn ordered_masks(vertex: &str) -> Result<()> {
+    #[rustfmt::skip]
+    let ops = [
+        0x04000059, 0x208e46, 0, 1, 0x03000065, 0x1020f2, 0, 0x02000068, 2,
+        0x08000031, 0x1000f2, 0, 0x208e46, 0, 0, 0x4001, 0, // x < 0
+        0x08000018, 0x1000f2, 1, 0x4001, 0, 0x208e46, 0, 0, // 0 == x
+        0x0700003c, 0x1000f2, 0, 0x100e46, 1, 0x100e46, 0,
+        0x08000031, 0x1000f2, 1, 0x4001, 0, 0x208e46, 0, 0, // 0 < x
+        0x0700003c, 0x1000f2, 0, 0x100e46, 1, 0x100e46, 0,
+        0x07000001, 0x1020f2, 0, 0x100e46, 0, 0x4001, 0x3f800000,
+        0x0100003e,
+    ];
+    let fragment = pixel(&ops, &[], None)?;
+    for values in [
+        [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::from_bits(0xffc01234),
+        ],
+        [-0.0, -1.0, f32::from_bits(0x7f800001), 0.0],
+    ] {
+        let expected = values.map(|v| if v.is_nan() { 0 } else { 1f32.to_bits() });
+        for fast in [false, true] {
+            verify(
+                &format!("Ordered float mask (fast={fast})"),
+                &json!({
+                    "vertex":vertex, "fragment":fragment.msl, "fastFragmentMath":fast,
+                    "color":values.map(f32::to_bits), "expected":expected.repeat(64)
+                }),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 // The probe rasterizes at z = 0.5. Exercise equality and both labels of
 // each shared arm, then read the color and the depth attachment independently.
 fn conservative_depth(vertex: &str) -> Result<()> {
@@ -1518,6 +1556,7 @@ fn proton() -> Result<()> {
     proton::graphics(&shaders, &probe, temp.path())?;
     let vertex = &shaders["vs_mismatch_min16float.h:3"].msl;
     mixed_depth(vertex)?;
+    ordered_masks(vertex)?;
     conservative_depth(vertex)?;
     packed_face()?;
     indexed_derivative(vertex)?;

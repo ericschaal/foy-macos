@@ -145,6 +145,38 @@ fn named_attributes_follow_declarations_and_outputs_keep_packed_semantics() -> R
 }
 
 #[test]
+fn ordered_masks_require_three_comparisons_of_the_same_lanes() -> Result<()> {
+    #[rustfmt::skip]
+    let code = [
+        0x03001062, 0x1010f2, 0, 0x03000065, 0x1020f2, 0, 0x02000068, 2,
+        0x07000031, 0x1000f2, 0, 0x101e46, 0, 0x4001, 0, // v < 0
+        0x07000031, 0x1000f2, 1, 0x4001, 0, 0x101e46, 0, // 0 < v
+        0x0700003c, 0x1000f2, 0, 0x100e46, 0, 0x100e46, 1,
+        0x07000018, 0x1000f2, 1, 0x101e46, 0, 0x4001, 0, // v == 0
+        0x0700003c, 0x1020f2, 0, 0x100e46, 0, 0x100e46, 1,
+    ];
+    let msl = translate(&pixel_shader(&code))?.msl;
+    assert!(msl.contains("0x7f800000u"), "{msl}");
+    assert!(!msl.contains(" < float4"));
+    for (index, replacement) in [
+        (20, 0x101006),       // second comparison uses xxxx
+        (29, 0x07000031),     // repeats v < 0 instead of testing equality
+        (32, 0x1011b6),       // equality reverses components
+        (35, 1f32.to_bits()), // different threshold
+        (39, 0x100006),       // OR combines unrelated lanes
+    ] {
+        let mut other = code;
+        other[index] = replacement;
+        assert!(
+            !translate(&pixel_shader(&other))?
+                .msl
+                .contains("0x7f800000u")
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn named_layout_relocates_before_swizzling_and_rejects_dynamic_aliases() -> Result<()> {
     let layout = || GraphicsLayout {
         moves: [((0, 0, 2), 3)].into(),

@@ -2,22 +2,6 @@
 //! original expression for the whole quad if any pixel needs the weight.
 use super::*;
 
-fn vector_id(src: &Source) -> Option<u32> {
-    let Lane::Value {
-        base: Base::Result { id, width, .. },
-        ..
-    } = src.lanes[0]
-    else {
-        return None;
-    };
-    let ordered = src.values().iter().enumerate().all(|(i, lane)| {
-        let component = (width > 1).then_some(i as u8);
-        lane.result_id() == Some(id)
-            && matches!(lane, Lane::Value { component: c, .. } if *c == component)
-    });
-    (src.size == width && ordered).then_some(id)
-}
-
 fn gather(ids: &mut BTreeSet<u32>, lanes: &[Lane]) {
     ids.extend(lanes.iter().copied().filter_map(Lane::result_id));
 }

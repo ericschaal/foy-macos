@@ -38,6 +38,7 @@ pub(super) enum Expression {
         key: Rc<ValueKey>,
         function: BinaryFn,
     },
+    Ordered(Rc<Source>),
     NormalScale(Lane),
     Clamped(Rc<(Source, Source)>),
     Select(Rc<lookup::Selection>),
@@ -51,6 +52,7 @@ impl Expression {
                     visit(arg.values());
                 }
             }
+            Self::Ordered(value) => visit(value.values()),
             Self::NormalScale(length) => visit(std::slice::from_ref(length)),
             Self::Clamped(cast) => visit(cast.0.values()),
             Self::Select(select) => {
@@ -98,6 +100,16 @@ impl Expression {
                 if key.saturate {
                     out.push_str("))");
                 }
+            }
+            Self::Ordered(value) => {
+                // Fast math may assume every float is ordered. Test the magnitude bits
+                // so both infinities pass and all NaN payloads fail.
+                let ty = Uint.vector(value.values().len());
+                write!(
+                    out,
+                    "0u - {ty}(({} & 0x7fffffffu) <= 0x7f800000u)",
+                    value.display(Uint)?
+                )?;
             }
             Self::NormalScale(length) => {
                 let d = crate::values::operand(std::slice::from_ref(length), Float);
@@ -209,6 +221,22 @@ enum Statement {
         width: usize,
         rhs: Expression,
     },
+}
+
+fn vector_id(src: &Source) -> Option<u32> {
+    let Lane::Value {
+        base: Base::Result { id, width, .. },
+        ..
+    } = src.lanes[0]
+    else {
+        return None;
+    };
+    let ordered = src.values().iter().enumerate().all(|(i, lane)| {
+        let component = (width > 1).then_some(i as u8);
+        lane.result_id() == Some(id)
+            && matches!(lane, Lane::Value { component: c, .. } if *c == component)
+    });
+    (src.size == width && ordered).then_some(id)
 }
 
 fn float_vector(src: &Source, width: usize) -> Option<Base> {
