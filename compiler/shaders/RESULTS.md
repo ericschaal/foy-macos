@@ -11,6 +11,8 @@ The [24 December comparison](#independent-metal-comparison) adds two
 independent paths from DXBC to Metal and [mixed-color ray timings](#mixed-color-rays).
 The [25 December island replay](#profiling-and-replaying-island-shaders)
 connects an archived Metal capture to eleven controlled GPU workloads.
+The [27 December vegetation results](#instanced-vegetation) compare linked
+shadow and color passes with the same C++ shaders from that frame.
 
 **Rust used 18.79% less GPU time across 14 workloads without the selection
 outline.** The nine runs ranged from -18.99% to -18.66% relative to C++.
@@ -876,6 +878,82 @@ inconsistent GPU state. The terrain fragment had 1,831 instructions and
 zero spilled bytes for Rust versus 1,535 instructions and 96 spilled bytes
 for C++. Both used 126 temporary registers. The counts alone cannot
 establish which change caused the timing difference.
+
+#### Instanced vegetation
+
+On 27 December 2026 we tested the linked grass programs emitted by `3ede3b8`
+on the M5 Pro. The [vertex pass](../crates/hlslcc/src/metal/ir/branch.rs)
+moves expensive trigonometry into a uniform branch only when the results
+stay in that arm.
+The [transform pass](../crates/hlslcc/src/metal/ir/transform.rs) checks for
+three unit columns in a uniform matrix. With [finite fast math](https://developer.apple.com/documentation/metal/mtlmathmode/fast)
+this can skip nine dot products, preserving zero signs and translation terms.
+Other matrices and safe math keep the original dot products. Both passes
+match instructions and operands, independent of the game or asset name.
+
+The color comparison also includes the earlier [zero-weight blend](../crates/hlslcc/src/metal/ir/specialize.rs)
+and [cutout scheduling](../crates/hlslcc/src/metal/ir/schedule.rs) changes.
+The fragment shader can skip an unused sample or stop shading when a whole
+SIMD group has no coverage. Partially covered groups still run their
+helper lanes for derivatives.
+
+The private replay used the captured five-card mesh, 1,024 instance
+transforms per cluster and block-compressed game textures. The shadow
+pass wrote `Depth32Float_Stencil8`. The color pass also wrote `RGBA16Float`.
+Three clusters used a fitted orthographic camera at 320 × 320. We
+reconstructed the visible lists and some uniforms. One material used
+synthetic wind. The other used a zero-wind parameter block sampled from
+the capture. The two materials differ in more than wind speed. Offscreen
+timings do not predict frame rate.
+
+| Pass | Material | Rust GPU time vs C++ | 95% interval | Paired wins | C++ vs itself |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Shadow | Wind on | −0.51% | −0.59% to −0.47% | 36/36 | 0.00% |
+| Shadow | Wind off | −2.00% | −2.07% to −1.95% | 36/36 | +0.02% |
+| Color | Wind on | −7.82% | −7.93% to −7.70% | 30/30 | +0.02% |
+| Color | Wind off | −9.40% | −9.51% to −9.22% | 30/30 | +0.05% |
+
+Each comparison used 21 alternating ABBA/BAAB blocks with eight shadow
+or sixteen color draws per sample. We shuffled cases, reversed the two
+pipelines every other round and took the geometric mean of the three
+cluster medians. Intervals use 5,000 bootstrap samples of whole rounds.
+The shadow changes alone saved 0.38% and 1.82% over Rust at `466d717`.
+Rotated, sheared and depth-scaled shadow transforms gave −0.26%, −0.09%
+and −0.14% against C++ respectively. Some individual clusters were slower.
+
+After freezing the optimizer, we checked six more disjoint clusters at
+two target sizes. Over six rounds with alternating pipeline order, Rust won
+134 of 144 additional shadow comparisons.
+
+| Shadow target | Wind on | Wind off | C++ vs itself, on / off |
+| --- | ---: | ---: | ---: |
+| 192 × 192 | −0.76% | −2.20% | −0.01% / +0.02% |
+| 512 × 512 | −0.38% | −2.46% | −0.02% / +0.02% |
+
+At 512 × 512 with wind on, two clusters cost 0.04% and 0.26% more than C++.
+
+All timed pairs returned identical depth bytes and, where present,
+identical color bytes. All nine clusters also matched in every shadow test
+under Metal shader validation. With that instrumentation the C++ color
+vertex shader regrouped a three-term sum, changing
+4, 41 and 21 depth pixels out of 102,400 with wind on. Coverage and color
+were unchanged. Preserving the DXBC addition order in a diagnostic C++ copy
+restored exact agreement. That copy never entered the timing runs.
+
+The [version 4 replays](PROFILING.md) at `aa8e6c6` use synthetic data so
+the benchmark can run without the private capture. Separate Xcode profiles
+of all three linked shadow cases showed 420 static vertex instructions
+and 53 temporary registers for Rust versus 379 and 55 for C++. Neither
+spilled. The static counts include both paths of the transform check.
+
+We kept the two new controls out of the historical comparison. Across
+five repeats of the original 20 draws, Rust used 13.61% less GPU time
+than C++ on the 13 vegetation cases. The four linked color cases saved
+19.39%. The three shadow cases saved 0.27% together, with the dense grid
+effectively tied at +0.01%. Each figure is the geometric mean of the case
+medians. The Mac slept during this series. We kept every sample, including
+the slower wake periods. The three-case shadow result ranged from −0.50%
+to +0.14% across runs. All 20 image hashes matched the frozen outputs.
 
 ## Binary32 rounding
 
