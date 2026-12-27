@@ -10,7 +10,12 @@
          {
 +            SetSpatial(false);
              // Have to check for null camera in case the user is doing back'n'forth between SRP and
-@@ -865,3 +866,3 @@
+@@ -465,3 +466,4 @@
+         void OnPreRender()
+         {
++            if (m_Spatial) m_Spatial.BeginRender();
+             // Unused in scriptable render pipelines
+@@ -865,3 +867,3 @@
              context.debugLayer = debugLayer;
 -            context.antialiasing = antialiasingMode;
 +            ConfigureRendering(context);

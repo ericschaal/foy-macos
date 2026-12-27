@@ -92,6 +92,26 @@ All 314 scaled frames had matching camera and target sizes. Adding an
 image effect after the scaler in a separate test restored native resolution.
 Repeat at a real shoreline with a selectable object before signing off on gameplay.
 
+### MetalFX waterline
+
+Use the gameplay camera with Crest's ocean and underwater renderers. Place
+colored objects above and below the water and a floor below the camera.
+Run with MetalFX off and on. Hold each height for ten frames, starting
+4 m above the surface, then +1.5 m, +0.05 m, −0.36 m, −3 m, +1.5 m and +4 m.
+
+* At +4 m the underwater pass should be inactive. In the five closer views,
+  require an active pass, matching scene, mask and depth dimensions, and
+  zero `Graphics.CopyTexture` errors.
+* Compare the submerged objects and floor against the native frames.
+  Check all four corners. A second 75% scale on the mask leaves a hard
+  edge across the image even when all texture dimensions agree.
+
+On 27 December 2026 the isolated M5 Pro test reproduced 50 failed copies
+in 50 active frames at 1280 × 720. The corrected build had zero at both
+1280 × 720 and 3456 × 2168. The latter used 2592 × 1626 for all three
+targets. Repeating the crossing while resizing, cycling the camera and
+switching anti-aliasing also kept the targets in sync.
+
 ### Earlier viewer checks
 
 On 27 December 2026 a scene-only Unity viewer on the M5 Pro ran two

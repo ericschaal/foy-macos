@@ -92,7 +92,7 @@ const POST: Package = Package {
     namespace: "UnityEngine.Rendering.PostProcessing|",
     assembly: "Unity.Postprocessing.Runtime.dll",
     windows_sha: "0a41d4ecf8a7d47a2c3e97591bfb4bd91152c31f0cc8862c99ac8f00608da5ac",
-    mac_sha: "2eab947b6a9586c23791fe327f87f6b9f806fa0ee69b963abc994d9fb6f26503",
+    mac_sha: "85b5e6bae64f8db4662043f47c39ee3ae710baf6cd4bbd080075d6985a65d0b2",
     license: "PostProcessing.md",
     symbols: "EXTERNAL_AMBIENT_OCCLUSION,UNITY_2017_3_OR_NEWER,UNITY_2018_1_OR_NEWER,UNITY_2018_2_OR_NEWER,\
               UNITY_2018_3_OR_NEWER,UNITY_2019_1_OR_NEWER,UNITY_2019_2_OR_NEWER,UNITY_2019_3_OR_NEWER,\

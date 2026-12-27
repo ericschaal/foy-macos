@@ -107,18 +107,24 @@ namespace UnityEngine.Rendering.PostProcessing
             Debug.LogWarning("MetalFX Spatial unavailable, using the in-game resolution. " + reason);
         }
 
-        void OnPreRender()
+        internal void BeginRender()
         {
-            // Reflection probes identify display cameras during culling. Bind the
-            // physical target afterwards so depth and image effects agree on size.
+            // Bind after reflection culling but before Crest sizes its underwater copy.
             if (!m_Input) return;
-            if (m_Camera.targetTexture)
+            if (m_Camera.targetTexture || !AtScale(Scale))
             {
                 enabled = false;
                 return;
             }
             m_Camera.targetTexture = m_Input;
-            m_Selection?.Record();
+            // Some effects mark their masks as scalable even on a fixed-size camera.
+            ScalableBufferManager.ResizeBuffers(1f, 1f);
+        }
+
+        void OnPreRender()
+        {
+            // Selection must finish recording its own commands first.
+            if (m_Input && m_Camera.targetTexture == m_Input) m_Selection?.Record();
         }
 
         void OnRenderImage(RenderTexture source, RenderTexture destination)
@@ -133,6 +139,7 @@ namespace UnityEngine.Rendering.PostProcessing
 
             // Release the camera target before presenting to the native backbuffer.
             m_Camera.targetTexture = null;
+            if (AtScale(1f)) ScalableBufferManager.ResizeBuffers(Scale, Scale);
             Graphics.ExecuteCommandBuffer(m_Commands);
             Graphics.Blit(m_Output, (RenderTexture)null);
             RenderTexture.active = destination;

@@ -39,10 +39,12 @@ SMAA runs at that smaller size. The last image effect upscales the
 composited scene, including transparencies, before the screen-space HUD.
 
 The camera keeps its display dimensions for input and reflection culling.
-After culling, the scene renders into the MetalFX input with its own depth
-attachment. The post stack, ambient occlusion and outline passes then see
-the same pixel dimensions. Applying hardware dynamic resolution again to
-that target would scale the depth buffer twice.
+During Update, the outline pass uses Unity's 75% scale to size its targets.
+The post layer binds the smaller MetalFX input in `OnPreRender`, before
+Crest sizes its underwater color copy. While that target is bound, the
+global scale returns to 100% so Unity draws the entire water mask and depth
+buffer. The last image effect releases the target and restores the 75%
+scale for the next update.
 
 FoY's selection effect caches four textures by screen size. Its mask shares
 camera depth, and its jump-flood kernels work in integer pixels.
