@@ -544,6 +544,24 @@ pub(super) fn verify_controls(case: &Case, draw: &Value) -> Result<()> {
         }
         return Ok(());
     }
+    if matches!(
+        case.pipeline,
+        Pipeline::Linked {
+            vertex: GRASS_SHADOW | GRASS_VERTEX,
+            ..
+        }
+    ) {
+        // Exercise the same linked pipelines with an identity transform and no wind.
+        let mut control = draw.clone();
+        let material = &mut control["buffers"][0];
+        material[9 * 4 + 2] = json!(1f32.to_bits());
+        material[10 * 4 + 2] = json!(0);
+        for wind in [0f32, -0.0] {
+            control["buffers"][0][22 * 4 + 1] = json!(wind.to_bits());
+            probe::verify(&format!("{} wind {wind:?}", case.id), &control)?;
+        }
+        return Ok(());
+    }
     if case.pipeline != Pipeline::Vertex(GRASS_SHADOW) {
         return Ok(());
     }
