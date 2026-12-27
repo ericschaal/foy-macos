@@ -55,9 +55,11 @@ immediately. Subsequent game launches reached Unity in about a second.
   to start Unity. `./foy play --launcher` also shows the panel.
 * `./foy play` starts the game directly, with your saved settings.
   Omit `--launcher` on a new conversion to skip the panel in Finder too.
-* Add `--coop-patch` to `convert` for the experimental [co-op receive patch](integrations/packages/coop/).
-  It runs in the regular app in `out/`. Start with the guest if buildings appear
-  slowly on that Mac. Include the flag on each rebuild to keep it.
+* `./foy convert` uses the Rust shader backend and includes the experimental
+  [co-op receive patch](integrations/packages/coop/) by default. The patch
+  helps the guest process incoming updates while buildings load.
+  Use `--shader-backend cpp` or `--no-coop-patch` to override either choice
+  for one build.
 * With the input under `game/`, simply run `./foy convert`. Alternatively set
   `FOY_GAME_DIR`. An explicit path takes precedence.
 * Use `-o "/path/to/Mac Games"` to choose another output directory. Supply the

@@ -9,15 +9,15 @@ Quit the game. With the Windows build under `game/`, run these commands
 from the converter root.
 
 ```sh
-./foy convert --launcher --shader-backend rust --coop-patch
+./foy convert
 ./foy verify --offline --json
 ./foy play
 ```
 
 The regular app in `out/` uses the existing saves. Back up the entire
 `saves_coop/` folder, including `players/`, before testing a real world.
-The verification report shows `crossplay.coop_patch`. Include the flag
-on each rebuild. Omitting it restores the stock dispatch rate.
+The verification report shows `crossplay.coop_patch` as true by default.
+Use `./foy convert --no-coop-patch` for the stock dispatch rate.
 
 The [builder](../../src/coop.rs) adds `FoyCoop.dll` and its startup
 registration before signing. It checks the DLL against the

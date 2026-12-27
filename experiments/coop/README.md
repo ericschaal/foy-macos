@@ -8,11 +8,10 @@ usual Steam and Photon region menus.
 ## Build into the regular Mac app
 
 With the Windows installation under `game/`, close the game and run
-`./foy convert --launcher --shader-backend rust --coop-patch`. If all inputs
-are cached, add `--offline`. The app in `out/` includes the patch. Launch
-it normally. The verifier reports `crossplay.coop_patch` as true.
-Include the flag on future conversions to keep it. Omit it to build
-with the original network dispatch rate.
+`./foy convert`. If all inputs are cached, add `--offline`. The app in
+`out/` includes the patch. Launch it normally. The verifier reports
+`crossplay.coop_patch` as true.
+Use `./foy convert --no-coop-patch` for the original network dispatch rate.
 
 ## Install from FoyCoop.zip
 

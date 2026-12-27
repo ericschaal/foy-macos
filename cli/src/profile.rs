@@ -36,6 +36,10 @@ pub struct Profile {
     #[serde(default)]
     pub windows_plugins: Vec<String>,
     #[serde(default)]
+    pub shader_backend: unity_packager::ShaderBackend,
+    #[serde(default)]
+    pub coop_patch: bool,
+    #[serde(default)]
     pub runtime: bool,
     #[serde(default)]
     pub gpu_instancer: bool,
@@ -165,6 +169,9 @@ impl Profile {
             !self.runtime || self.packages.has_steam() && self.packages.has_postprocessing(),
             "native runtime requires Steamworks.NET and postprocessing"
         );
+        if self.coop_patch {
+            self.receive_patch()?;
+        }
         if let Some(coop) = &self.coop {
             ensure!(
                 leaf(&coop.resource)
@@ -398,6 +405,8 @@ mod tests {
         assert!(p.validate().is_err());
         p.runtime = false;
         p.validate()?;
+        p.coop_patch = true;
+        assert!(p.validate().is_err());
         Ok(())
     }
 }

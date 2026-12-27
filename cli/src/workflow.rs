@@ -9,7 +9,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use serde_json::{Value, json};
-use unity_packager::Installation;
+use unity_packager::{Assembly, Installation, ShaderBackend};
 use unity_port_runtime::{launcher, options::Overrides};
 
 use crate::{
@@ -21,12 +21,15 @@ use crate::{
 
 #[derive(Args)]
 pub struct Conversion {
-    /// Include the profile's co-op receive patch in the signed game.
-    #[arg(long)]
+    /// Include the co-op receive patch (enabled by default for FoY).
+    #[arg(long, conflicts_with = "no_coop_patch")]
     coop_patch: bool,
-    /// Select the shader translator. Rust never falls back to the C++ worker.
-    #[arg(long, value_enum, default_value = "cpp")]
-    shader_backend: unity_packager::ShaderBackend,
+    /// Use the original network dispatch rate for this build.
+    #[arg(long)]
+    no_coop_patch: bool,
+    /// Override the profile's shader translator (Rust for FoY).
+    #[arg(long, value_enum)]
+    shader_backend: Option<ShaderBackend>,
     /// Embed the settings panel in the game executable and show it on Finder launch.
     #[arg(long, conflicts_with = "no_launcher")]
     launcher: bool,
@@ -41,6 +44,16 @@ pub struct Conversion {
     jobs: NonZeroUsize,
     #[command(flatten)]
     overrides: Overrides,
+}
+
+impl Conversion {
+    fn resolve(&self, profile: &Profile) -> Result<(ShaderBackend, Option<Assembly>)> {
+        let backend = self.shader_backend.unwrap_or(profile.shader_backend);
+        let patch = (self.coop_patch || (profile.coop_patch && !self.no_coop_patch))
+            .then(|| profile.receive_patch())
+            .transpose()?;
+        Ok((backend, patch))
+    }
 }
 
 fn inputs(root: &Path, profile: &Profile, args: Input) -> Result<(Installation, PathBuf)> {
@@ -97,10 +110,7 @@ pub fn convert(
     offline: bool,
     opts: Conversion,
 ) -> Result<Value> {
-    let coop_patch = opts
-        .coop_patch
-        .then(|| profile.receive_patch())
-        .transpose()?;
+    let (shader_backend, coop_patch) = opts.resolve(profile)?;
     ensure!(
         profile.runtime || (!opts.launcher && !opts.overrides.requested()),
         "this profile uses the stock Unity entry and does not support a launcher or runtime overrides"
@@ -135,7 +145,7 @@ pub fn convert(
         offline,
         memory,
         jobs: opts.jobs,
-        shader_backend: opts.shader_backend,
+        shader_backend,
         launcher,
         settings,
     };
@@ -224,6 +234,39 @@ pub fn play(output: &Path, profile: &Profile, launcher: bool, prepare: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn conversion_defaults_and_overrides() -> Result<()> {
+        let resolve = |profile: &Profile, args: &[&str]| -> Result<_> {
+            let command = ["foy", "--profile", "profile.toml", "convert"];
+            let cli = crate::Cli::try_parse_from(command.into_iter().chain(args.iter().copied()))?;
+            let crate::Action::Convert { options, .. } = cli.action else {
+                unreachable!()
+            };
+            let (backend, patch) = options.resolve(profile)?;
+            Ok((backend, patch.is_some()))
+        };
+        let stock = crate::profile::test_profile();
+        assert_eq!(resolve(&stock, &[])?, (ShaderBackend::Cpp, false));
+
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../titles/foy/profile.toml");
+        let mut profile = Profile::load(&path)?;
+        assert_eq!(resolve(&profile, &[])?, (ShaderBackend::Rust, true));
+        assert_eq!(
+            resolve(&profile, &["--shader-backend", "cpp"])?,
+            (ShaderBackend::Cpp, true)
+        );
+        assert_eq!(
+            resolve(&profile, &["--no-coop-patch"])?,
+            (ShaderBackend::Rust, false)
+        );
+        assert!(resolve(&profile, &["--coop-patch", "--no-coop-patch"]).is_err());
+        profile.coop_patch = false;
+        let flags = ["--coop-patch", "--shader-backend", "hybrid"];
+        assert_eq!(resolve(&profile, &flags)?, (ShaderBackend::Hybrid, true));
+        Ok(())
+    }
 
     #[test]
     fn launcher_and_direct_play_are_distinct() -> Result<()> {

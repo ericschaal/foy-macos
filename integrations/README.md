@@ -19,9 +19,9 @@ and rebuilt assembly against their recorded digests. The [Steam recipe](src/stea
 checks SDK and wrapper compatibility against the original Windows player.
 Different inputs need a separate recipe review.
 
-The [co-op receive patch](packages/coop/) is an optional additional assembly.
-Its digest comes from the title's `[coop]` table. Request it explicitly with
-`convert --coop-patch`.
+The [co-op receive patch](packages/coop/) is an additional assembly pinned
+by the title's `[coop]` table. Fountain of Youth includes it by default.
+Use `convert --no-coop-patch` to omit it.
 
 | Integration | What changes |
 | --- | --- |

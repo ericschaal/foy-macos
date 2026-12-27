@@ -15,7 +15,7 @@ It reads five pinned DLLs from the original game and the compiled
 Use the full Git checkout, Apple silicon macOS with `/usr/bin/sandbox-exec`,
 Python 3.9+ and the arm64 .NET 11 SDK on `PATH` outside your home directory.
 The C# compiler runs directly, with no package restore. Supply Steam build
-`27436499` (`Coop_1854`) in `game/` and a port built with `--coop-patch` in
+`27436499` (`Coop_1854`) in `game/` and a default `./foy convert` build in
 `out/`. Use `--managed` and `--patch` to select other locations.
 
 ```sh

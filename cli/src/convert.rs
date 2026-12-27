@@ -333,11 +333,14 @@ mod tests {
         let build = Build {
             root,
             profile: &profile,
-            coop_patch: None,
+            coop_patch: profile
+                .coop_patch
+                .then(|| profile.receive_patch())
+                .transpose()?,
             cache: &cache,
             source: &source,
             jobs: NonZeroUsize::new(4).context("jobs")?,
-            shader_backend: unity_packager::ShaderBackend::Cpp,
+            shader_backend: profile.shader_backend,
             offline: true,
             launcher: profile.runtime,
             memory: Memory::Game,

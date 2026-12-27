@@ -43,6 +43,11 @@ inventory_sha256 = ""
   release use the Steam build number.
 * `inventory` is relative to the profile directory. Both files must be
   regular files. Unknown profile keys and unrecognized packages are errors.
+* `shader_backend` selects `cpp` (default), `rust` or `hybrid`. Override it
+  for a single conversion with `--shader-backend`.
+* `coop_patch = true` includes the pinned co-op receive patch by default.
+  It requires `receive_patch_sha256` in `[coop]`. Use `--coop-patch` or
+  `--no-coop-patch` to override the profile for a single conversion.
 
 ## Recording the Windows files
 

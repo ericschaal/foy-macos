@@ -5,7 +5,7 @@ They stay out of the release archive and the default app. Build and verify
 the current player with the [release checklist](../RELEASE.md#repeatable-checks).
 
 The [guest kit exporter](coop/) packages the receive patch for a second
-Mac after a normal conversion with `--coop-patch`.
+Mac after a default `./foy convert` build.
 The [co-op testbench](coop/bench/) runs the game's managed code against
 synthetic scenes and a local UDP relay. See the [baseline](coop/bench/BASELINE.md)
 before changing the patch.

@@ -3,8 +3,9 @@
 Measured on 18 December 2026 on macOS 27.2.1 using the macOS 26.5 SDK,
 Apple Clang 21 and Rust 1.100.1. Rust commit `cd8af92` and the bundled
 C++ worker received the same verified DXBC. These are standalone
-offscreen workloads. The Unity converter defaults to C++ and also offers
-[hybrid and Rust-only builds](#fountain-of-youth).
+offscreen workloads. The Unity converter supports C++,
+[hybrid and Rust-only builds](#fountain-of-youth). The Fountain of Youth
+profile defaults to Rust.
 The [23 December follow-up](#shared-memory-and-split-rays) covers two later
 optimizations and a fresh [Windows player survey](#sons-of-the-forest).
 The [24 December comparison](#independent-metal-comparison) adds two
