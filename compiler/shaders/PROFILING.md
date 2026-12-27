@@ -2,7 +2,7 @@
 
 Use a captured frame to find expensive programs, then measure one compiler
 change at a time. The first set covers seven prepared graphics jobs from
-Survival Fountain of Youth build 27436499. It runs twenty offscreen draws
+Survival Fountain of Youth build 27436499. It runs 22 offscreen draws
 with deterministic synthetic inputs. Both tools work without launching the game.
 
 ## Freeze once
@@ -27,8 +27,8 @@ converter and saves the DXBC plus both translators' Metal. It does not fetch
 the shader corpus. Replay only needs the bundle, `shader-library` and the
 adjacent `shader_readback` executable. It checks the hashes, jobs and input
 recipes before translating the saved bytes with the current Rust compiler.
-Bundles from versions 1 and 2 still run their original eleven and fifteen
-cases respectively. Freeze a version 3 bundle to include linked draws.
+Bundles from versions 1, 2 and 3 still run their original 11, 15 and 20
+cases respectively. Freeze a version 4 bundle to time both new shadow controls.
 
 ## Test a compiler change
 
@@ -51,8 +51,9 @@ for each side after all timing finishes. It requires Xcode's `gpudebug`
 `make test-replay PLAYER_DATA="$data"` for a temporary capture test or
 `make bench-islands PLAYER_DATA="$data"` for a fresh C++ comparison without
 debugger profiling. Outside the timed batches the latter checks both shadow
-meshes without wind and with a tilted transform and no normal bias. It
-checks the isolated grass fragments in safe math and exercises negative
+meshes without wind and with a tilted transform and no normal bias.
+Linked grass shaders run with an identity transform and both signs of zero
+wind. The isolated grass fragments run in safe math and also exercise negative
 zero, a negative weight, the smallest positive normal and the threshold
 between one probe and two in fast math.
 Neither command retains artifacts.
@@ -107,9 +108,12 @@ jq -r '.cases[] | [.id, .quartiles_us[0][1], .quartiles_us[1][1],
 ```
 
 Each [case](src/replay/islands.rs) uses a 320 × 320 target. The first
-fifteen measure one stage with the other fixed. The last five measure
+fifteen measure one stage with the other fixed. The last seven measure
 the actual vertex and fragment shaders together. The linked draws use
-the five-card mesh with four reflection settings and the shadow cutout.
+the five-card mesh with four reflection settings and three shadow settings.
+`Grass cards cutout` scales and translates depth. `Grass cutout identity`
+removes that transform. `Grass cutout still` also sets wind speed to zero.
+Compare these draws separately when measuring the cost of each path.
 Both sides share the Metal allocations.
 Readbacks must be finite, nonconstant and bit-identical in all four RGBA32F
 channels with shader instrumentation on and off. Both isolated grass vertex cases

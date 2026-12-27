@@ -10,7 +10,7 @@ const TERRAIN: &str = "6b4886714a5ee60fcbc55f2ec544b6282fc71946540a10eefefde9fa0
 const CUBE: &str = "16dcda6b38977bf6f74a4dd4dcc4c8b32bbd10141b88d50eb9a8cba29d149c13";
 const AO: &str = "c26ae178f4b3680a2b017910c4e498bbf7d777cb81752699b47b749cc8406af6";
 
-pub(super) fn cases() -> [Case; 20] {
+pub(super) fn cases() -> [Case; 22] {
     use Layers::*;
     use Probes::*;
     use Surface::*;
@@ -27,6 +27,15 @@ pub(super) fn cases() -> [Case; 20] {
             fragment: GRASS,
         },
         batch: 16,
+        draw,
+    };
+    let cutout = |id, draw: fn(usize) -> Value| Case {
+        id,
+        pipeline: Pipeline::Linked {
+            vertex: GRASS_SHADOW,
+            fragment: GRASS_CUTOUT,
+        },
+        batch: 128,
         draw,
     };
     [
@@ -83,15 +92,11 @@ pub(super) fn cases() -> [Case; 20] {
         linked("Grass cards sky", |side| grass_color(side, Sky)),
         linked("Grass cards blended", |side| grass_color(side, Boxed(0.4))),
         linked("Grass cards single", |side| grass_color(side, Boxed(1.))),
-        Case {
-            id: "Grass cards cutout",
-            pipeline: Pipeline::Linked {
-                vertex: GRASS_SHADOW,
-                fragment: GRASS_CUTOUT,
-            },
-            batch: 128,
-            draw: |side| grass_instances(side, Mesh::Cards, GrassPass::Cutout),
-        },
+        cutout("Grass cards cutout", |side| {
+            grass_instances(side, Mesh::Cards, GrassPass::Cutout)
+        }),
+        cutout("Grass cutout identity", |side| identity_cutout(side, 1.5)),
+        cutout("Grass cutout still", |side| identity_cutout(side, 0.)),
     ]
 }
 
@@ -112,6 +117,19 @@ fn grass_shadow(side: usize, mesh: Mesh) -> Value {
 
 fn grass_color(side: usize, probes: Probes) -> Value {
     grass_instances(side, Mesh::Cards, GrassPass::Color(probes))
+}
+
+fn identity_cutout(side: usize, wind: f32) -> Value {
+    let mut draw = grass_instances(side, Mesh::Cards, GrassPass::Cutout);
+    set_identity_material(&mut draw, wind);
+    draw
+}
+
+fn set_identity_material(draw: &mut Value, wind: f32) {
+    let material = &mut draw["buffers"][0];
+    material[9 * 4 + 2] = json!(1f32.to_bits());
+    material[10 * 4 + 2] = json!(0);
+    material[22 * 4 + 1] = json!(wind.to_bits());
 }
 
 fn grass_instances(side: usize, mesh: Mesh, pass: GrassPass) -> Value {
@@ -553,11 +571,8 @@ pub(super) fn verify_controls(case: &Case, draw: &Value) -> Result<()> {
     ) {
         // Exercise the same linked pipelines with an identity transform and no wind.
         let mut control = draw.clone();
-        let material = &mut control["buffers"][0];
-        material[9 * 4 + 2] = json!(1f32.to_bits());
-        material[10 * 4 + 2] = json!(0);
         for wind in [0f32, -0.0] {
-            control["buffers"][0][22 * 4 + 1] = json!(wind.to_bits());
+            set_identity_material(&mut control, wind);
             probe::verify(&format!("{} wind {wind:?}", case.id), &control)?;
         }
         return Ok(());
@@ -576,6 +591,20 @@ pub(super) fn verify_controls(case: &Case, draw: &Value) -> Result<()> {
     }
     control["buffers"][2][5 * 4 + 2] = json!(0);
     probe::verify(&format!("{} tilted without bias", case.id), &control)
+}
+
+#[test]
+fn cutout_controls_vary_only_transform_and_wind() {
+    let [.., scaled, moving, still] = cases();
+    let mut draw = (scaled.draw)(64);
+    let active = (moving.draw)(64);
+    assert!(draw != active);
+    draw["buffers"][0][9 * 4 + 2] = json!(1f32.to_bits());
+    draw["buffers"][0][10 * 4 + 2] = json!(0);
+    assert!(draw == active);
+    assert_ne!(draw["buffers"][0][22 * 4 + 1], 0);
+    draw["buffers"][0][22 * 4 + 1] = json!(0);
+    assert!(draw == (still.draw)(64));
 }
 
 #[test]

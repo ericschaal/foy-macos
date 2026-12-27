@@ -1,6 +1,6 @@
 use super::*;
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -145,6 +145,7 @@ pub(super) fn load<'a>(dir: &Path, recipes: &'a [Case]) -> Result<Bundle<'a>> {
     let cases = match saved.version {
         1 => recipes.get(..11).context("missing version 1 fixtures")?,
         2 => recipes.get(..15).context("missing version 2 fixtures")?,
+        3 => recipes.get(..20).context("missing version 3 fixtures")?,
         VERSION => recipes,
         other => anyhow::bail!("unsupported replay bundle version {other}"),
     };
@@ -224,19 +225,15 @@ fn verifies_jobs_and_stimuli_before_running_metal() -> Result<()> {
     let bundle = load(dir, &cases)?;
     assert_eq!(bundle.shaders[&manifest.cases[0].dxbc].cpp, "reference");
     assert_eq!(bundle.digest, Digest::of(saved.to_string().as_bytes()));
-    saved["version"] = json!(1);
-    write(&saved)?;
-    let expanded = [cases[0]; 16];
-    assert!(load(dir, &expanded).is_err());
-    saved["cases"] = json!(stimuli(&expanded[..11])?);
-    write(&saved)?;
-    assert_eq!(load(dir, &expanded)?.cases.len(), 11);
-    saved["version"] = json!(2);
-    write(&saved)?;
-    assert!(load(dir, &expanded).is_err());
-    saved["cases"] = json!(stimuli(&expanded[..15])?);
-    write(&saved)?;
-    assert_eq!(load(dir, &expanded)?.cases.len(), 15);
+    let expanded = [cases[0]; 22];
+    for (version, count) in [(1, 11), (2, 15), (3, 20)] {
+        saved["version"] = json!(version);
+        write(&saved)?;
+        assert!(load(dir, &expanded).is_err());
+        saved["cases"] = json!(stimuli(&expanded[..count])?);
+        write(&saved)?;
+        assert_eq!(load(dir, &expanded)?.cases.len(), count);
+    }
     saved["version"] = json!(VERSION);
     write(&saved)?;
     assert!(load(dir, &expanded).is_err());
