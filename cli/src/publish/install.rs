@@ -31,6 +31,7 @@ pub struct Installed {
     pub launcher: Launcher,
     pub memory: String,
     pub settings: Settings,
+    pub metalfx: bool,
 }
 
 #[derive(Deserialize)]
@@ -166,11 +167,24 @@ pub(super) fn identify<'a>(
         embedded == report.embedded_launcher && embedded.is_some() == profile.runtime,
         "launcher flag differs from the profile or player"
     );
+    let mut metalfx = false;
     let settings = if profile.runtime {
         let fixes = report.fixes.context("missing runtime controls")?;
         ensure!(fixes.version == 1, "unsupported launcher options version");
+        metalfx = fixes.controls == CONTROLS;
+        // Only previously installed players may advertise the old control list.
+        let legacy = matches!(verification, Verification::Installed { .. })
+            && fixes.controls
+                == [
+                    "aa",
+                    "prewarm",
+                    "prepare-shaders",
+                    "automatic-prewarm",
+                    "hang-reports",
+                    "taa-shared",
+                ];
         ensure!(
-            fixes.aa && fixes.controls == CONTROLS,
+            fixes.aa && (metalfx || legacy),
             "incomplete or unsupported runtime controls"
         );
         member(FILE)?;
@@ -187,6 +201,7 @@ pub(super) fn identify<'a>(
         },
         memory: report.memory,
         settings,
+        metalfx,
     })
 }
 

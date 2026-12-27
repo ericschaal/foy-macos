@@ -5,29 +5,34 @@
 -    public sealed class PostProcessLayer : MonoBehaviour
 +    public sealed partial class PostProcessLayer : MonoBehaviour
      {
-@@ -865,3 +865,3 @@
+@@ -369,3 +369,4 @@
+         void OnDisable()
+         {
++            SetSpatial(false);
+             // Have to check for null camera in case the user is doing back'n'forth between SRP and
+@@ -865,3 +866,3 @@
              context.debugLayer = debugLayer;
 -            context.antialiasing = antialiasingMode;
 +            SetAntialiasing(context);
              context.temporalAntialiasing = temporalAntialiasing;
-@@ -1039,3 +1039,3 @@
+@@ -1039,3 +1040,3 @@
                  bool needsFinalPass = (hasAfterStackEffects
 -                    || (antialiasingMode == Antialiasing.FastApproximateAntialiasing) || (antialiasingMode == Antialiasing.SubpixelMorphologicalAntialiasing && subpixelMorphologicalAntialiasing.IsSupported()))
-+                    || (EffectiveAntialiasing() == Antialiasing.FastApproximateAntialiasing) || (EffectiveAntialiasing() == Antialiasing.SubpixelMorphologicalAntialiasing && subpixelMorphologicalAntialiasing.IsSupported()))
++                    || (context.antialiasing == Antialiasing.FastApproximateAntialiasing) || (context.antialiasing == Antialiasing.SubpixelMorphologicalAntialiasing && subpixelMorphologicalAntialiasing.IsSupported()))
                      && !breakBeforeColorGrading;
-@@ -1195,3 +1195,3 @@
+@@ -1195,3 +1196,3 @@
                  // Handle FXAA's keep alpha mode
 -                if (antialiasingMode == Antialiasing.FastApproximateAntialiasing && !fastApproximateAntialiasing.keepAlpha)
-+                if (EffectiveAntialiasing() == Antialiasing.FastApproximateAntialiasing && !fastApproximateAntialiasing.keepAlpha)
++                if (context.antialiasing == Antialiasing.FastApproximateAntialiasing && !fastApproximateAntialiasing.keepAlpha)
                      uberSheet.properties.SetFloat(ShaderIDs.LumaInAlpha, 1f);
-@@ -1301,2 +1301,2 @@
+@@ -1301,2 +1302,2 @@
 -                if (antialiasingMode == Antialiasing.FastApproximateAntialiasing)
-+                if (EffectiveAntialiasing() == Antialiasing.FastApproximateAntialiasing)
++                if (context.antialiasing == Antialiasing.FastApproximateAntialiasing)
                  {
-@@ -1310,3 +1310,3 @@
+@@ -1310,3 +1311,3 @@
                  }
 -                else if (antialiasingMode == Antialiasing.SubpixelMorphologicalAntialiasing && subpixelMorphologicalAntialiasing.IsSupported())
-+                else if (EffectiveAntialiasing() == Antialiasing.SubpixelMorphologicalAntialiasing && subpixelMorphologicalAntialiasing.IsSupported())
++                else if (context.antialiasing == Antialiasing.SubpixelMorphologicalAntialiasing && subpixelMorphologicalAntialiasing.IsSupported())
                  {
 --- a/Utils/RuntimeUtilities.cs
 +++ b/Utils/RuntimeUtilities.cs
@@ -36,8 +41,10 @@
 -    public static class RuntimeUtilities
 +    public static partial class RuntimeUtilities
      {
-@@ -984,3 +984,3 @@
-             return IsPostProcessingActive(layer)
+@@ -983,5 +983,3 @@
+         {
+-            return IsPostProcessingActive(layer)
 -                && layer.antialiasingMode == PostProcessLayer.Antialiasing.TemporalAntialiasing
-+                && layer.EffectiveAntialiasing() == PostProcessLayer.Antialiasing.TemporalAntialiasing
-                 && layer.temporalAntialiasing.IsSupported();
+-                && layer.temporalAntialiasing.IsSupported();
++            return false;
+         }

@@ -3,9 +3,8 @@
 `foy` converts a local Windows Steam installation into a native ARM64 macOS
 app. The [Rust compiler and packager](compiler/README.md) run the complete
 conversion without Python. The optional [settings panel](runtime/native/README.md)
-shares the game's executable. It can keep temporal anti-aliasing enabled
-across preset changes, prepare shaders on first launch and save local hang
-reports.
+shares the game's executable. It can enable SMAA with MetalFX Spatial,
+prepare shaders on first launch and save local hang reports.
 
 **Supported input** is Steam build `27436499`, Unity `2022.3.7f1`, Photon
 `Coop_1854`. The converter checks the original files and leaves them in place.
@@ -14,7 +13,7 @@ remain on the [release checklist](RELEASE.md).
 
 ## Convert
 
-Use an Apple silicon Mac with a working Metal device, Xcode and its macOS SDK,
+Use an Apple silicon Mac with a working Metal device, Xcode with the macOS 13 SDK or newer,
 stable Rust with Cargo, CMake, Git and an ARM64 .NET runtime. The converter
 runs Unity’s pinned Roslyn compiler through `dotnet`. Use `DEVELOPER_DIR` if more
 than one Xcode is installed. Close the game and launcher before upgrading.
@@ -95,7 +94,7 @@ same `unity-port-fixes.json`.
 
 ```sh
 ./foy fixes
-./foy fixes --aa taa
+./foy fixes --aa metalfx
 ./foy fixes --prewarm
 ./foy fixes --no-prewarm
 ./foy fixes --hang-reports
@@ -105,34 +104,26 @@ same `unity-port-fixes.json`.
 
 | Option | Choices | Effect |
 | --- | --- | --- |
-| `--aa` | `game`, `taa`, `taa-shared`, `fxaa`, `smaa`, `off` | Applied to eligible game cameras on each render. Works when opening the game directly. |
+| `--aa` | `game`, `fxaa`, `smaa`, `metalfx`, `off` | Applied to eligible game cameras on each render. Works when opening the game directly. |
 | Shader warmup | `--prewarm`, `--no-prewarm` | Prepare all known entries with progress on first launch, then limit subsequent work. Off by default. |
 | Local hang reports | `--hang-reports`, `--no-hang-reports` | Sample the game's threads during sustained stalls. Off by default. |
 | `play --prepare-shaders` | One launch | Start the game and submit the full shader list. Allow several minutes the first time. |
 | `convert --memory` | `game` or `compact` | Build-time texture streaming and upload budgets. Reconvert to switch. |
 
-**For foliage shimmer**, try `./foy fixes --aa taa`. Changes take effect on the
-next launch. TAA stays active through in-game graphics changes, even when the
-menu shows Off. The [post-processing source](integrations/packages/postprocessing/README.md) selects
-the effective mode without editing the saved game preference. Use `--aa game`
-to follow the current menu selection again. `--aa off` actively disables AA.
-The override leaves texture detail, shadows, foliage, ambient occlusion
-and all other preset choices to the game. [Two live preset tests](diagnostics/README.md#changing-presets-with-and-without-taa)
-compared the saved choices and active camera on Low, High and Ultra.
+**SMAA + MetalFX Spatial** (`--aa metalfx`) renders the main scene at 75% of
+the width and height **selected in the game**. For 1920 × 1080, the game
+renders 1440 × 810, applies SMAA and upscales to 1920 × 1080. The HUD and
+main menu keep the selected resolution. Changing the window size or game
+resolution updates both sizes automatically.
 
-**Shared TAA is an opt-in preview.** After converting with this version,
-use `./foy fixes --aa taa-shared` or **TAA (shared color, preview)** to
-[avoid a duplicate HDR output](integrations/packages/postprocessing/README.md#shared-temporal-color).
-Use `./foy fixes --aa taa` to return to regular TAA. Regular TAA and
-**Use game setting** retain their existing render paths. The preview saved
-about 0.14 ms in an isolated M5 Pro test. A gameplay FPS gain and physical
-M1 behavior are unconfirmed.
+[MetalFX Spatial](integrations/packages/postprocessing/README.md#metalfx-spatial)
+requires macOS 13 or later and a supported GPU. Other Macs use full-resolution
+SMAA. Select `--aa smaa` for full resolution, `--aa game` to follow the preset
+or `--aa off` to disable AA. Settings apply at the next launch.
 
-TAA reduced rapid brightness variation in a stationary foliage crop by 66% at
-720p and 68% at 1080p against FXAA on Low on the test M5 Pro. Sudden turns
-can leave a small trail. See [measurements](diagnostics/README.md#measuring-foliage-shimmer).
-The straight [shadow cascade boundary](diagnostics/README.md#sharp-shadow-boundaries)
-remains visible in some scenes.
+Reconvert older players to add MetalFX. Both retired TAA choices migrate to
+SMAA, preserving shader warmup and hang reporting. The renderer leaves the
+game's saved preferences alone.
 
 ### Preparing shaders
 
@@ -196,7 +187,7 @@ a 720p window, Low or Medium and the game's 30 FPS limit. This profile still
 needs testing on a physical M1.
 
 ```sh
-./foy convert "/path/to/Windows install" --launcher --memory compact --aa taa
+./foy convert "/path/to/Windows install" --launcher --memory compact --aa metalfx
 ```
 
 The compact build sets a 1536 MiB texture streaming budget and a 64 MiB

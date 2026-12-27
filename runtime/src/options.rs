@@ -22,7 +22,7 @@ pub const CONTROLS: &[&str] = &[
     "prepare-shaders",
     "automatic-prewarm",
     "hang-reports",
-    "taa-shared",
+    "metalfx",
 ];
 pub const FILE: &str = "unity-port-fixes.json";
 const MAX_SIZE: u64 = 4096;
@@ -32,18 +32,22 @@ const MAX_SIZE: u64 = 4096;
 pub enum Aa {
     #[default]
     Game,
-    Taa,
-    TaaShared,
     Fxaa,
     Smaa,
+    /// SMAA and MetalFX Spatial at 75% render scale.
+    Metalfx,
     Off,
 }
 
 impl<'de> Deserialize<'de> for Aa {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         // Accept only strings. Serde's enum representation would also allow
-        // objects such as {"taa":null}, which the native launcher rejects.
+        // objects such as {"metalfx":null}, which the native launcher rejects.
         let name = String::deserialize(deserializer)?;
+        // Preserve the other switches when upgrading a player with retired AA settings.
+        if matches!(name.as_str(), "taa" | "taa-shared") {
+            return Ok(Self::Smaa);
+        }
         Self::from_str(&name, false).map_err(serde::de::Error::custom)
     }
 }
@@ -152,14 +156,19 @@ impl Settings {
         }
     }
 
-    pub fn write(&self, directory: &Path) -> Result<()> {
+    pub fn write(&self, directory: &Path) -> Result<bool> {
         ensure!(self.version == 1, "unsupported {FILE} version");
         let dir = open_dir(directory)?;
         let before = read(&dir)?;
         if let Some(bytes) = &before
             && Self::decode(bytes)? == *self
         {
-            return Ok(());
+            // An older player still interprets the retired names literally.
+            if self.aa != Aa::Smaa
+                || serde_json::from_slice::<serde_json::Value>(bytes)?["aa"] == "smaa"
+            {
+                return Ok(false);
+            }
         }
         let mut staged = Builder::new()
             .prefix(".unity-port-settings-")
@@ -175,7 +184,7 @@ impl Settings {
             staged.persist(&target)?;
         }
         ensure!(Self::load(directory)? == *self, "could not verify {FILE}");
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -241,7 +250,7 @@ mod tests {
         assert_eq!(defaults, Settings::default());
         assert!(!dir.join(FILE).exists());
         assert!(!args(&[])?.requested());
-        let all = args(&["--aa", "taa", "--prewarm", "--hang-reports"])?;
+        let all = args(&["--aa", "metalfx", "--prewarm", "--hang-reports"])?;
         assert!(all.requested());
         let enabled = all.apply(defaults)?;
         enabled.write(dir)?;
@@ -250,13 +259,13 @@ mod tests {
         let one = args(&["--no-prewarm"])?.apply(enabled)?;
         assert_eq!(
             serde_json::to_value(one)?,
-            json!({"version":1,"aa":"taa","hang_reports":true})
+            json!({"version":1,"aa":"metalfx","hang_reports":true})
         );
         let only_aa = args(&["--no-hang-reports"])?.apply(one)?;
         only_aa.write(dir)?;
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&fs::read(dir.join(FILE))?)?,
-            json!({"version":1,"aa":"taa"})
+            json!({"version":1,"aa":"metalfx"})
         );
         let reset = args(&["--reset"])?;
         assert!(reset.requested());
@@ -273,7 +282,9 @@ mod tests {
     fn rejects_conflicts_and_round_trips_all_aa_modes() -> Result<()> {
         for flags in [
             &["--aa", "auto"][..],
-            &["--reset", "--aa", "taa"],
+            &["--aa", "taa"],
+            &["--aa", "taa-shared"],
+            &["--reset", "--aa", "metalfx"],
             &["--prewarm", "--no-prewarm"],
             &["--no-hang-reports", "--hang-reports"],
             &["--reset", "--no-hang-reports"],
@@ -281,7 +292,7 @@ mod tests {
             assert!(args(flags).is_err());
         }
         let defaults = Settings::default();
-        for aa in ["game", "taa", "taa-shared", "smaa", "fxaa", "off"] {
+        for aa in ["game", "metalfx", "smaa", "fxaa", "off"] {
             let option = args(&["--aa", aa])?.apply(defaults)?;
             let raw = serde_json::to_vec(&option)?;
             assert_eq!(Settings::decode(&raw)?, option);
@@ -295,11 +306,11 @@ mod tests {
         let temp = tempdir()?;
         let dir = temp.path();
         let path = dir.join(FILE);
-        let mut valid = br#"{"version":1,"a\u0061":"t\u0061a"}"#.to_vec();
+        let mut valid = br#"{"version":1,"a\u0061":"met\u0061lfx"}"#.to_vec();
         valid.resize(4096, b' ');
         fs::write(&path, &valid)?;
         let aa = Settings::load(dir)?;
-        assert_eq!(aa.aa, Aa::Taa);
+        assert_eq!(aa.aa, Aa::Metalfx);
         aa.write(dir)?;
         assert_eq!(fs::read(&path)?, valid);
         valid.push(b' ');

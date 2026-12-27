@@ -138,10 +138,9 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     [self add:[NSTextField labelWithString:@"Anti-aliasing"] frame:NSMakeRect(25, 266, 115, 18)];
     _aa = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
     Option(_aa, @"Use game setting", @"game");
-    Option(_aa, @"TAA", @"taa");
-    Option(_aa, @"TAA (shared color, preview)", UnityPortSharedTAA);
     Option(_aa, @"FXAA", @"fxaa");
     Option(_aa, @"SMAA", @"smaa");
+    Option(_aa, @"SMAA + MetalFX Spatial", UnityPortMetalFX);
     Option(_aa, @"Off", @"off");
     _aa.accessibilityLabel = @"Anti-aliasing";
     _aa.target = self;
@@ -150,7 +149,7 @@ static void Option(NSPopUpButton *menu, NSString *label, NSString *value) {
     [self add:_aa frame:NSMakeRect(150, 260, 269, 28)];
 
     NSTextField *hint = [NSTextField wrappingLabelWithString:
-        @"“Use game setting” follows the in-game menu.\nTAA stays active when you switch graphics presets."];
+        @"MetalFX renders at 75% of the in-game width and height.\nMenus and HUD use the selected resolution."];
     hint.textColor = NSColor.secondaryLabelColor;
     [self add:hint frame:NSMakeRect(25, 217, 390, 38)];
     _prewarm = [NSButton checkboxWithTitle:@"Warm up shaders" target:self action:@selector(changed:)];

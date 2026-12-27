@@ -25,7 +25,7 @@ fn packed(root: &Path, shaders: &[Shader], backend: &str) -> Result<Vec<Pair>> {
     )?;
     assert_eq!(result["render_pipeline_requests"], shaders.len());
     let source = |key: &Digest| root.join(format!("{key}.metal"));
-    let snapshot = crate::snapshot(&root.join("pack"), None, |_, key, bytes| {
+    let snapshot = crate::snapshot(&root.join("pack"), |_, key, bytes| {
         Ok(fs::write(source(&key), bytes)?)
     })?;
     let entries = &snapshot.programs["resources.assets"];

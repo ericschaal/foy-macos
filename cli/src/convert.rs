@@ -86,11 +86,9 @@ impl Build<'_> {
             jobs: self.jobs,
             cache: Some(self.cache.join("unity-mac/cache")),
         };
-        let shader_profile = self.profile.packages.shader_profile(self.root)?;
         bundle::build_with_backend(
             &options,
             &work.join("metal.shaderpack"),
-            shader_profile.as_deref(),
             self.shader_backend,
         )
     }

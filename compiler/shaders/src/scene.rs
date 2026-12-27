@@ -92,7 +92,7 @@ pub fn describe(
     }
     if let Some(path) = metal {
         let data = unity_mac::paths::metal(path)?;
-        unity_serialized::named_snapshot(&data, None, |name, stage, _, text| {
+        unity_serialized::named_snapshot(&data, |name, stage, _, text| {
             if stage != Stage::Compute {
                 let (header, source) = std::str::from_utf8(text)?
                     .split_once('\n')

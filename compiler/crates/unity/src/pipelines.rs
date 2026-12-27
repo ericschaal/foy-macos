@@ -7,7 +7,6 @@ use unity_shader_plan::Digest;
 
 use crate::{
     blob::{self, FRAGMENT, Table, VERTEX},
-    colors,
     interface::{self, Interface, Slots},
     params::{Names, Parameters},
     passes::{self, Selection},
@@ -108,7 +107,6 @@ struct Descriptor {
 pub struct Pipelines {
     pairs: BTreeMap<String, BTreeMap<Pair, Descriptor>>,
     widened: BTreeMap<Digest, BTreeSet<u32>>,
-    identical: BTreeSet<Digest>,
     pub unmatched: BTreeMap<String, usize>,
 }
 
@@ -245,7 +243,6 @@ impl Pipelines {
         d3d: &Table,
         metal: &Table,
         interfaces: &BTreeMap<usize, Interface>,
-        tag: Option<&str>,
     ) -> Result<()> {
         let mut tables = Tables {
             d3d,
@@ -254,7 +251,6 @@ impl Pipelines {
             selection: passes::select(shader, d3d)?,
             rgb: BTreeMap::new(),
         };
-        let shared_output = colors::verified(shader, metal, tag)?;
         for (si, sub) in shader.parsed_form.sub_shaders.iter().enumerate() {
             for (pi, pass) in sub.passes.iter().enumerate() {
                 let omitted = tables.selection.omitted.contains(&(si, pi));
@@ -262,7 +258,7 @@ impl Pipelines {
                 let vertex = tables.stage(&pass.prog_vertex, &names, VERTEX, omitted, self)?;
                 let fragment =
                     tables.stage(&pass.prog_fragment, &names, FRAGMENT, omitted, self)?;
-                self.pair(&shader.parsed_form.name, vertex, fragment, shared_output)?;
+                self.pair(&shader.parsed_form.name, vertex, fragment)?;
             }
         }
         Ok(())
@@ -273,7 +269,6 @@ impl Pipelines {
         name: &str,
         vertex: Stage<&Interface>,
         fragment: Stage<&Interface>,
-        identical: bool,
     ) -> Result<()> {
         // A single representative per output interface suffices for the ABI audit.
         vertex.match_fragments(
@@ -281,13 +276,9 @@ impl Pipelines {
             |vs| (&vs.varyings, vs.point),
             |fs, candidates| {
                 let Some(candidates) = candidates else {
-                    ensure!(!identical, "shared output has no matching vertex interface");
                     *self.unmatched.entry(name.to_owned()).or_default() += 1;
                     return Ok(());
                 };
-                if identical {
-                    self.identical.insert(fs.digest);
-                }
                 let pairs = self.pairs.entry(name.to_owned()).or_default();
                 for vs in candidates.values() {
                     ensure!(
@@ -307,20 +298,13 @@ impl Pipelines {
         )
     }
 
-    pub fn requests(&self) -> Result<Vec<Request<'_>>> {
+    pub fn requests(&self) -> Vec<Request<'_>> {
         let mut requests = Vec::new();
         for (name, pairs) in &self.pairs {
             for (&(vs, fs), d) in pairs {
                 let mut add =
                     |colors| requests.push(Request(name, vs, fs, &d.attributes, colors, d.point));
                 add(d.colors.clone());
-                if self.identical.contains(&fs) {
-                    ensure!(
-                        d.colors == [("float4".to_owned(), 0), ("float4".to_owned(), 1)],
-                        "invalid shared color output layout"
-                    );
-                    add(d.colors[..1].to_vec());
-                }
                 if let Some(rgb) = self.widened.get(&fs) {
                     for format in ["rgb11", "rgba8", "bgra8"] {
                         let mut colors = d.colors.clone();
@@ -334,6 +318,6 @@ impl Pipelines {
                 }
             }
         }
-        Ok(requests)
+        requests
     }
 }

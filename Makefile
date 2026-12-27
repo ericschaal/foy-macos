@@ -32,6 +32,7 @@ test-ui:
 
 test-gpu:
 	$(MAKE) -C compiler test-gpu
+	cargo test --locked --release -p unity-integrations spatial_scaler_readback -- --ignored
 
 test-app: export UNITY_PORT_PROFILE ?= titles/foy/profile.toml
 test-app: checks
@@ -48,7 +49,8 @@ source:
 		integrations/Cargo.toml integrations/packages/steam/CheckLayout.cs \
 		integrations/packages/input/xbox-paths.patch integrations/packages/text/ActiveQuadIndices.cs \
 		integrations/src/coop.rs integrations/packages/coop/ReceivePump.cs \
-		integrations/packages/postprocessing/Warmup.cs integrations/packages/postprocessing/profile.json \
+		integrations/packages/postprocessing/Warmup.cs integrations/packages/postprocessing/Spatial.cs \
+		integrations/packages/postprocessing/MetalFX.m integrations/packages/postprocessing/MetalFXTests.m \
 		runtime/Cargo.toml runtime/native/Launcher.h runtime/native/LauncherApp.m \
 		runtime/native/Launcher.m runtime/native/PlayerEntry.mm \
 		integrations/vendor/steamworks.net/Steam.cs integrations/vendor/steamworks.net/LICENSE.md

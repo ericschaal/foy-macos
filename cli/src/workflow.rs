@@ -10,7 +10,10 @@ use anyhow::{Context, Result, ensure};
 use clap::Args;
 use serde_json::{Value, json};
 use unity_packager::Installation;
-use unity_port_runtime::{launcher, options::Overrides};
+use unity_port_runtime::{
+    launcher,
+    options::{Aa, Overrides},
+};
 
 use crate::{
     Input,
@@ -167,10 +170,11 @@ pub fn fixes(output: &Path, profile: &Profile, overrides: Overrides) -> Result<V
     let _lock = publish::locked(output)?;
     let current = publish::installed(output, false, profile)?.context("no playable conversion")?;
     let settings = overrides.apply(current.settings)?;
-    let changed = overrides.requested() && settings != current.settings;
-    if changed {
-        settings.write(output)?;
-    }
+    ensure!(
+        settings.aa != Aa::Metalfx || current.metalfx,
+        "reconvert this player to enable MetalFX"
+    );
+    let changed = overrides.requested() && settings.write(output)?;
     Ok(json!({"fixes":settings,"changed":changed}))
 }
 

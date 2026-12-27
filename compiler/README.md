@@ -90,7 +90,6 @@ example](crates/packager/src/lib.rs). The caller owns title-specific policy.
 2. Point `Compilation.input.tools` to the built helpers. Use `bundle::build`
    to create a checked shader pack. For strict Rust translation use
    `bundle::build_with_backend` with `ShaderBackend::Rust`.
-   A profile is optional.
 3. Stage the bundle in an empty private directory with `Bundle::stage`.
    The caller supplies any rebuilt managed DLLs under `Resources/Data/Managed`,
    compatible macOS native libraries under `PlugIns` and notices under
@@ -158,12 +157,6 @@ reads back the packed shaders and publishes the directory on success.
 The overlay is an intermediate artifact. Producing a playable app also
 requires the matching Unity player, runtime dependencies and signing.
 
-The optional `--profile PATH` takes a JSON object with `version` set to 1,
-the exact `unity` version string and an `identical_color_targets_tag`
-identifier. It tags passes where all variants provably produce identical
-color targets. Use it only with a compatible runtime consumer.
-The generic compiler has no game names, object IDs or shader allowlists.
-
 `verify` checks file digests and shader placements against the pack
 manifest. It independently checks resource slots, stage references,
 keywords, varyings, attachment formats and point topology. Add
@@ -172,14 +165,14 @@ the original job assignments and all repeated uses of a translation.
 This needs no translator binaries. The manifest checks consistency and
 does not authenticate its author. Add `--against PATH` for comparison of
 serialized shader fields, bindings and decompressed program tables. Use an
-app or folder built with the same profile. LZ4 encoders can produce
+app or folder built from the same input. LZ4 encoders can produce
 different compressed bytes for identical tables.
 
 With `--gpu`, the native checker compiles each distinct packed source at
 Metal 2.3, verifies its entry point and stage, and creates the compute
 pipelines on this Mac. It also links representative render pipelines
 matched by hardware tier, shared keywords and varying layout. Attachment
-formats include RGB expansion and any verified shared-color alternatives.
+formats include RGB expansion where required.
 Every requested program and pipeline must return a matching success.
 The CLI removes temporary source files on normal exit.
 

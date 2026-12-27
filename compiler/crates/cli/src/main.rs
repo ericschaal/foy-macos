@@ -23,9 +23,6 @@ enum Action {
         /// A new output directory outside the Windows installation.
         #[arg(short, long)]
         output: PathBuf,
-        /// Optional JSON profile for the consuming player.
-        #[arg(long)]
-        profile: Option<PathBuf>,
     },
     /// Verify asset integrity, shader placements and optional reference or GPU checks.
     Verify {
@@ -84,10 +81,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             backend,
             options,
             output,
-            profile,
         } => {
-            let report =
-                bundle::build_with_backend(&options, &output, profile.as_deref(), backend)?;
+            let report = bundle::build_with_backend(&options, &output, backend)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
         Action::Verify {
@@ -139,7 +134,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             candidate,
         } => {
             let snapshot =
-                |path| unity_serialized::snapshot(&paths::metal(path)?, None, |_, _, _| Ok(()));
+                |path| unity_serialized::snapshot(&paths::metal(path)?, |_, _, _| Ok(()));
             let expected = snapshot(&reference)?;
             let actual = snapshot(&candidate)?;
             expected.compare(&actual)?;

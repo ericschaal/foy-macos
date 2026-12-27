@@ -27,10 +27,10 @@ Its digest comes from the title's `[coop]` table. Request it explicitly with
 | --- | --- |
 | [TextMesh Pro](packages/text/) | Submit only the indices that belong to active text geometry. |
 | [Input System](packages/input/) | Use Mac HID layouts and preserve Windows Xbox control paths. |
-| [Post Processing](packages/postprocessing/) | Support optional anti-aliasing overrides and shader warmup through the native runtime. |
+| [Post Processing](packages/postprocessing/) | Add AA overrides, the signed MetalFX Spatial plug-in and optional shader warmup. |
 | [Steamworks.NET](packages/steam/) | Rebuild the managed wrapper and include the matching signed ARM64 library. |
 
 The game and the [native runtime](../runtime/native/README.md) share the
-`UnityPort` entry points, `unity-port-fixes.json`, the shader capability
-tag and the warmup resource names. Changes to that interface require
-rebuilding the affected packages and checking their assembly digests.
+`UnityPort` entry points, `unity-port-fixes.json` and the warmup resource
+names. Changes to that interface require rebuilding the affected packages
+and checking their assembly digests.

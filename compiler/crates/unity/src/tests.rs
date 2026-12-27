@@ -226,7 +226,7 @@ fn shared_bytecode_keeps_distinct_sampler_states_after_packing() -> Result<()> {
     }
     let evidence = plan.evidence(&digests)?;
     let before = fs::read(source.join("resources.assets"))?;
-    write_overlay(&source, &output, &plan, &products, None)?;
+    write_overlay(&source, &output, &plan, &products)?;
     evidence.verify(&readback(&output)?)?;
     assert_eq!(before, fs::read(source.join("resources.assets"))?);
 

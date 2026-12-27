@@ -15,16 +15,12 @@ A fresh build omits the panel unless you request it. Use `--no-launcher`
 during conversion to build only the player. The CLI settings commands
 work with either build.
 
-Under **Anti-aliasing**, choose **Use game setting** to follow the
-in-game menu. Choose **TAA** to keep temporal
-anti-aliasing active through graphics preset changes. **FXAA**, **SMAA**
-and **Off** are also available. With an [override](../../integrations/packages/postprocessing/README.md)
-active, the menu can still show the game's saved value.
-
-The panel also offers **TAA (shared color, preview)**. It keeps TAA across
-preset changes and can reuse
-the [HDR history output](../../integrations/packages/postprocessing/README.md#shared-temporal-color).
-Select **TAA** for the original two-output path.
+Under **Anti-aliasing**, choose **Use game setting** to follow the in-game
+preset. **FXAA**, **SMAA** and **Off** keep the selected resolution.
+[**SMAA + MetalFX Spatial**](../../integrations/packages/postprocessing/README.md#metalfx-spatial)
+renders gameplay at 75% of each selected dimension and upscales before the
+HUD. It falls back to full-resolution SMAA without MetalFX support.
+The menu still shows the game's saved value during an override.
 
 Both checkboxes are off by default. **Warm up shaders** can move some
 first-use work to startup. **Save local hang reports** can capture a stack
@@ -37,7 +33,7 @@ If an option is unavailable, update the game with the converter.
 presets, resolution and window mode.
 
 ```sh
-./unity-port fixes --aa taa --prewarm
+./unity-port fixes --aa metalfx --prewarm
 ./unity-port fixes --hang-reports
 ./unity-port fixes --no-prewarm --no-hang-reports
 ./unity-port fixes --reset

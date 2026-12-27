@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use unity_packager::{copy, fetch, run, verify};
+use unity_packager::{copy, fetch, run, sha256, sign, verify, verify_signature};
 
 use super::{
     Build, Packages, checks,
@@ -80,6 +80,8 @@ const INPUT: Package = Package {
     additions: &[],
 };
 
+const METALFX: &str = "PlugIns/UnityPortMetalFX.bundle";
+
 const POST: Package = Package {
     kind: Kind::Post,
     folder: "postprocessing",
@@ -90,13 +92,13 @@ const POST: Package = Package {
     namespace: "UnityEngine.Rendering.PostProcessing|",
     assembly: "Unity.Postprocessing.Runtime.dll",
     windows_sha: "0a41d4ecf8a7d47a2c3e97591bfb4bd91152c31f0cc8862c99ac8f00608da5ac",
-    mac_sha: "b76c50821a068a6790c26e26d1623da7db45698769e562f3a722a109eb36daea",
+    mac_sha: "b3b1f98099775c813fe87289cca773e858637421a28246a911f7f74848737435",
     license: "PostProcessing.md",
     symbols: "EXTERNAL_AMBIENT_OCCLUSION,UNITY_2017_3_OR_NEWER,UNITY_2018_1_OR_NEWER,UNITY_2018_2_OR_NEWER,\
               UNITY_2018_3_OR_NEWER,UNITY_2019_1_OR_NEWER,UNITY_2019_2_OR_NEWER,UNITY_2019_3_OR_NEWER,\
               UNITY_2020_1_OR_NEWER,UNITY_STANDALONE,UNITY_STANDALONE_OSX,ENABLE_VR,ENABLE_VR_MODULE,ENABLE_XR_MODULE",
-    patches: &["project.patch", "layer.patch", "targets.patch"],
-    additions: &["LayerPolicy.cs", "Warmup.cs", "TemporalTargets.cs"],
+    patches: &["project.patch", "layer.patch"],
+    additions: &["LayerPolicy.cs", "Warmup.cs", "Spatial.cs"],
 };
 
 fn selected(pins: &Packages) -> impl Iterator<Item = (&'static Package, &str)> {
@@ -154,8 +156,54 @@ pub(super) fn installed(pins: &Packages, contents: &Path) -> Result<serde_json::
                 "original_sha256": package.windows_sha,
             }),
         );
+        if package.kind == Kind::Post {
+            let plugin = contents.join(METALFX);
+            ensure!(
+                plugin.symlink_metadata()?.is_file(),
+                "invalid MetalFX plug-in"
+            );
+            verify_signature(&plugin)?;
+            result[package.folder]["metalfx_sha256"] = sha256(&plugin)?.into();
+        }
     }
     Ok(result.into())
+}
+
+fn metal_compiler() -> Command {
+    let mut cmd = Command::new("/usr/bin/xcrun");
+    cmd.args([
+        "--sdk",
+        "macosx",
+        "clang",
+        "-target",
+        "arm64-apple-macos11.0",
+        "-O2",
+        "-fobjc-arc",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ])
+    .args([
+        "-framework",
+        "Foundation",
+        "-framework",
+        "Metal",
+        "-weak_framework",
+        "MetalFX",
+    ]);
+    cmd
+}
+
+fn build_metalfx(build: &Build<'_>) -> Result<()> {
+    let contents = build.stage.join("Contents");
+    fs::create_dir_all(contents.join("PlugIns"))?;
+    let plugin = contents.join(METALFX);
+    run(metal_compiler()
+        .arg("-bundle")
+        .arg(build.recipes.join("postprocessing/MetalFX.m"))
+        .arg("-o")
+        .arg(&plugin))?;
+    sign(&plugin)
 }
 
 impl Package {
@@ -213,6 +261,9 @@ impl Package {
         build.compile(&output, &inputs, &refs, Some(self.symbols), options)?;
         verify(&output, self.mac_sha)?;
         checks::run(build, self.kind, &work, &source, &refs)?;
+        if self.kind == Kind::Post {
+            build_metalfx(build)?;
+        }
         copy(
             &work.join("package/LICENSE.md"),
             &build.notices.join(self.license),
@@ -360,6 +411,18 @@ fn mac_controller_scripts(scripts: &mut Vec<Script>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a Metal device"]
+    fn spatial_scaler_readback() -> Result<()> {
+        let work = tempfile::tempdir()?;
+        let test = work.path().join("MetalFXTests");
+        run(metal_compiler()
+            .arg("packages/postprocessing/MetalFXTests.m")
+            .arg("-o")
+            .arg(&test))?;
+        run(Command::new(test).env("MTL_DEBUG_LAYER", "1"))
+    }
 
     #[test]
     fn controller_switch_preserves_unrelated_scripts_and_rejects_double_conversion() -> Result<()> {

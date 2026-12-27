@@ -188,10 +188,9 @@ checks the actual HDRP vertex and fragment pairing, dispatches Gerstner
 waves and passes an exposure kernel's output to a color and depth draw.
 The two slices use opposite vertical orientations.
 
-`test-pack` reads Metal back from a converted app or a shader pack built
-with the post-processing profile. It checks Crest depth, color and depth
-blitting, both copy variants, temporal anti-aliasing with one and two
-targets, and unlit color. For build 27436499 it also draws eight SpeedTree8
+`test-pack` reads Metal back from a converted app or shader pack. It checks
+Crest depth, color and depth blitting, both copy variants, the original
+two-target Unity shader and unlit color. For build 27436499 it also draws eight SpeedTree8
 and Leafy Grass instances with different transforms and LOD fades. A second
 draw combines a nonzero Metal base instance with a Unity draw offset. The
 grass vertices sample a wind map and a 3D interaction volume.

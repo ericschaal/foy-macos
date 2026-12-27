@@ -55,7 +55,7 @@ fn embedded_panel_restarts_the_same_binary_and_reaches_player_main() -> Result<(
         ..SAMPLE
     };
     let mut settings = player_fixture(folder, player)?;
-    settings.aa = super::Aa::TaaShared;
+    settings.aa = super::Aa::Metalfx;
     settings.write(folder)?;
     let bundle = folder.join(format!("{}.app", player.product));
     let binary = bundle.join("Contents/MacOS").join(player.executable);
@@ -81,7 +81,7 @@ fn embedded_panel_restarts_the_same_binary_and_reaches_player_main() -> Result<(
         result.status,
         String::from_utf8_lossy(&result.stderr)
     );
-    settings.aa = super::Aa::Taa;
+    settings.aa = super::Aa::Fxaa;
     assert_eq!(Settings::load(folder)?, settings);
     Ok(())
 }

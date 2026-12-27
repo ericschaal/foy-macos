@@ -77,18 +77,14 @@ fn hashes(table: &Table) -> Vec<Digest> {
 
 pub fn snapshot(
     data: &Path,
-    color_tag: Option<&str>,
     mut emit: impl FnMut(Stage, Digest, &[u8]) -> Result<()>,
 ) -> Result<Snapshot> {
-    named_snapshot(data, color_tag, |_, stage, key, text| {
-        emit(stage, key, text)
-    })
+    named_snapshot(data, |_, stage, key, text| emit(stage, key, text))
 }
 
 /// Keep every owning Unity shader name, including aliases of the same Metal program.
 pub fn named_snapshot(
     data: &Path,
-    color_tag: Option<&str>,
     mut emit: impl FnMut(&str, Stage, Digest, &[u8]) -> Result<()>,
 ) -> Result<Snapshot> {
     let mut output = Snapshot::default();
@@ -115,7 +111,7 @@ pub fn named_snapshot(
                         })?;
                         output
                             .pipelines
-                            .include(shader, &d3d, &metal, &interfaces, color_tag)?;
+                            .include(shader, &d3d, &metal, &interfaces)?;
                         shader.compressed_blob.clear();
                         shader.offsets.clear();
                         shader.compressed_lengths.clear();
@@ -154,5 +150,5 @@ pub fn named_snapshot(
 }
 
 pub fn readback(data: &Path) -> Result<Readback> {
-    Ok(snapshot(data, None, |_, _, _| Ok(()))?.programs)
+    Ok(snapshot(data, |_, _, _| Ok(()))?.programs)
 }

@@ -266,18 +266,14 @@ fn packed_player() -> Result<()> {
     )
     .canonicalize()?;
     let mut programs = BTreeMap::new();
-    let snapshot = unity_serialized::snapshot(
-        &data,
-        Some("UnityPortIdenticalColorTargets"),
-        |stage, key, src| {
-            if stage != unity_shader_plan::Stage::Compute {
-                programs
-                    .entry(key)
-                    .or_insert(std::str::from_utf8(src)?.to_owned());
-            }
-            Ok(())
-        },
-    )?;
+    let snapshot = unity_serialized::snapshot(&data, |stage, key, src| {
+        if stage != unity_shader_plan::Stage::Compute {
+            programs
+                .entry(key)
+                .or_insert(std::str::from_utf8(src)?.to_owned());
+        }
+        Ok(())
+    })?;
     let (object, camera) = transforms();
     let input = image(8, 1);
     let z = depth(8);
@@ -306,7 +302,7 @@ fn packed_player() -> Result<()> {
         ("Nature/SpeedTree8", (trees[1697], trees[1824])),
         ("Islander/Vegetation Leafy Grass", (grass[570], grass[594])),
     ]);
-    for req in snapshot.pipelines.requests()? {
+    for req in snapshot.pipelines.requests() {
         if shadows.get(req.0) == Some(&req.programs()) {
             let (vs, fs) = req.programs();
             for (base, start) in [(0, 0), (5, 3)] {
@@ -364,7 +360,7 @@ fn packed_player() -> Result<()> {
     ensure!(
         shadows.is_empty()
             && counts.len() == 5
-            && counts["Hidden/PostProcessing/TemporalAntialiasing"] == 4
+            && counts["Hidden/PostProcessing/TemporalAntialiasing"] == 2
             && counts["Hidden/PostProcessing/Copy"] == 2,
         "unexpected packed variants {counts:?}"
     );

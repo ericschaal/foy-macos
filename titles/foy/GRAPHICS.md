@@ -10,9 +10,11 @@ game or Steam. App assembly separately installs Unity's macOS default resources.
 ## What is compiled and cached
 
 The converter translates DXBC into Metal Shading Language ahead of time.
-The Unity assets contain Metal source. [Compiler checks](../../compiler/graphics/check.m) compile
-25,522 distinct programs on the build Mac and the [link test](../../compiler/graphics/links.m)
-creates 27,035 requested graphics pipelines with synthetic descriptors.
+The Unity assets contain Metal source. [Compiler checks](../../compiler/graphics/check.m)
+compile each distinct program on the build Mac. For build `27436499` with
+`--shader-backend rust`, 25,545 programs compiled and the
+[link test](../../compiler/graphics/links.m) created all 27,033 requested
+graphics pipelines with synthetic descriptors.
 Those tests discard the libraries and pipeline objects after validation.
 The app does not ship a `.metallib` or a Metal binary archive.
 
@@ -143,8 +145,8 @@ make -C compiler test-gpu
 ```
 
 For shader work alone, use the [standalone compiler](../../compiler/README.md#commands).
-The [post-processing integration](../../integrations/packages/postprocessing/profile.json)
-supplies the shader capability tag for the shared TAA preview. The release checks compile all distinct programs and link all
+The [post-processing integration](../../integrations/packages/postprocessing/)
+builds MetalFX Spatial separately. The release checks compile all distinct programs and link all
 matched pipeline requests using the local Metal device. Compiled libraries
 and pipeline states remain local to the check.
 
@@ -237,8 +239,9 @@ compares the alternatives before the compiler deduplicates programs.
 
 `./foy convert` runs the full link check before installing the game.
 `./foy verify --gpu` rechecks the signed player using the original input.
-The [link planner](../../compiler/crates/unity/src/pipelines.rs) includes
-the single-color layouts for [shared TAA](../../integrations/packages/postprocessing/README.md#shared-temporal-color).
+The [link planner](../../compiler/crates/unity/src/pipelines.rs) checks the
+attachment layouts of the original shader passes. Run `make test-gpu` at the
+repository root to also check MetalFX Spatial with an actual GPU readback.
 
 The checker and linker [verify source bytes](../../compiler/graphics/metal_source.h) against the
 requested SHA-256 before compilation. The linker reuses recently compiled
@@ -379,9 +382,7 @@ three stripped shader tables and 51 compute shaders. The build produced
 4,094 vertex, 21,304 fragment and 124 compute programs. The build checked
 158,409 unchanged objects byte for byte.
 
-On the same Mac, all 27,035 synthetic render pipelines linked successfully
-across 328 shader names, including one point pipeline and 27,034 triangle
-pipelines. The archived prototype results include 76 MetalPort regressions.
+The archived prototype results include 76 MetalPort regressions.
 Current tests exercise the Rust frontend, the shared native translator and
 the real Metal compiler with synthetic inputs. Full app verification
 adds shader readback and native GPU dispatch checks.

@@ -8,59 +8,41 @@ namespace UnityEngine.Rendering.PostProcessing
 {
     public sealed partial class PostProcessLayer
     {
-        [NonSerialized] bool m_HasLocalAA;
-        [NonSerialized] Antialiasing m_LocalAA;
-
-        internal Antialiasing EffectiveAntialiasing()
-        {
-            return m_HasLocalAA ? m_LocalAA : antialiasingMode;
-        }
-
         void SetAntialiasing(PostProcessRenderContext context)
         {
-            bool hadOverride = m_HasLocalAA;
-            var previous = EffectiveAntialiasing();
-            m_HasLocalAA = TryLocalAntialiasing(context.camera, out m_LocalAA);
-            context.antialiasing = EffectiveAntialiasing();
-            if ((hadOverride || m_HasLocalAA) && temporalAntialiasing != null &&
-                (previous == Antialiasing.TemporalAntialiasing) !=
-                (context.antialiasing == Antialiasing.TemporalAntialiasing))
-                temporalAntialiasing.ResetHistory();
+            var requested = RuntimeUtilities.LocalAntialiasing();
+            var mode = LocalMode(context.camera, requested);
+            // Preserve Unity's serialized enum and public preference without enabling jitter.
+            context.antialiasing = mode ?? (antialiasingMode == Antialiasing.TemporalAntialiasing
+                ? Antialiasing.None : antialiasingMode);
+            SetSpatial(requested == "metalfx" && mode == Antialiasing.SubpixelMorphologicalAntialiasing &&
+                !Application.isBatchMode && !RuntimeUtilities.scriptableRenderPipelineActive &&
+                !finalBlitToCameraTarget && m_Camera.targetDisplay == 0 && m_Camera.CompareTag("MainCamera"));
         }
 
-        bool TryLocalAntialiasing(Camera camera, out Antialiasing mode)
+        Antialiasing? LocalMode(Camera camera, string requested)
         {
-            mode = Antialiasing.None;
-            var requested = RuntimeUtilities.LocalAntialiasing();
             if (requested == "game" || !isActiveAndEnabled || !camera || camera != m_Camera ||
                 !camera.isActiveAndEnabled || camera.cameraType != CameraType.Game || camera.orthographic ||
                 camera.stereoEnabled || camera.targetTexture || camera.rect != new Rect(0, 0, 1, 1) ||
-                !m_Resources || m_Resources.shaders == null || temporalAntialiasing == null)
-                return false;
+                !m_Resources || m_Resources.shaders == null)
+                return null;
 
-            var shaders = m_Resources.shaders;
-            var temporal = shaders.temporalAntialiasing;
-            if (!temporal || !temporal.isSupported || temporal.passCount < 2)
-                return false;
             if (requested == "off")
-                return true;
-            if (requested == "taa" || requested == "taa-shared")
-            {
-                mode = Antialiasing.TemporalAntialiasing;
-                return temporalAntialiasing.IsSupported();
-            }
+                return Antialiasing.None;
+            var shaders = m_Resources.shaders;
             if (!shaders.finalPass || !shaders.finalPass.isSupported)
-                return false;
-            if (requested == "fxaa")
-            {
-                mode = Antialiasing.FastApproximateAntialiasing;
-                return fastApproximateAntialiasing != null;
-            }
+                return null;
+            if (requested == "fxaa" && fastApproximateAntialiasing != null)
+                return Antialiasing.FastApproximateAntialiasing;
+
             var smaa = shaders.subpixelMorphologicalAntialiasing;
-            mode = Antialiasing.SubpixelMorphologicalAntialiasing;
-            return requested == "smaa" && smaa && smaa.isSupported && smaa.passCount >= 7 &&
-                m_Resources.smaaLuts != null && m_Resources.smaaLuts.area && m_Resources.smaaLuts.search &&
-                subpixelMorphologicalAntialiasing != null && subpixelMorphologicalAntialiasing.IsSupported();
+            if ((requested == "smaa" || requested == "metalfx") && smaa && smaa.isSupported &&
+                smaa.passCount >= 7 && m_Resources.smaaLuts != null &&
+                m_Resources.smaaLuts.area && m_Resources.smaaLuts.search &&
+                subpixelMorphologicalAntialiasing != null && subpixelMorphologicalAntialiasing.IsSupported())
+                return Antialiasing.SubpixelMorphologicalAntialiasing;
+            return null;
         }
     }
 
@@ -149,7 +131,8 @@ namespace UnityEngine.Rendering.PostProcessing
                 else
                     return "game";
             }
-            if (!version || !(mode == "game" || mode == "taa" || mode == "taa-shared" ||
+            if (mode == "taa" || mode == "taa-shared") mode = "smaa";
+            if (!version || !(mode == "game" || mode == "metalfx" ||
                               mode == "fxaa" || mode == "smaa" || mode == "off"))
                 return "game";
             s_Prewarm = warm == true;

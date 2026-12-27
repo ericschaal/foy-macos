@@ -20,7 +20,7 @@
 //!         jobs: NonZeroUsize::MIN,
 //!         cache: Some(work.join("cache")),
 //!     };
-//!     let pack = bundle::build(&compilation, &work.join("shaders"), None)?;
+//!     let pack = bundle::build(&compilation, &work.join("shaders"))?;
 //!     let app = Bundle::at(&work.join("Player.app"));
 //!     let contents = app.stage(input, player, &pack, packages)?;
 //!     ensure!(contents.omitted_windows_plugins.is_empty(), "review native plug-ins");

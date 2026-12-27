@@ -35,7 +35,7 @@ pub(super) fn fixture(dir: &Path, label: &str, embedded: bool, profile: &Profile
         report["fixes"] = json!({"version":1,"aa":true,"controls":CONTROLS});
         report["embedded_launcher"] = json!(embedded);
         let mut settings = Settings::default();
-        settings.aa = if embedded { Aa::Taa } else { Aa::Game };
+        settings.aa = if embedded { Aa::Fxaa } else { Aa::Game };
         settings.write(dir)?;
     }
     write_manifest(dir, &report.to_string(), profile)?;
@@ -52,6 +52,37 @@ fn write_manifest(dir: &Path, report: &str, profile: &Profile) -> Result<()> {
         json!({"format":1,"verified":true, "manifest_sha256":hex::encode(Sha256::digest(report.as_bytes()))})
             .to_string(),
     )?;
+    Ok(())
+}
+
+#[test]
+fn upgrade_preserves_switches_and_retires_old_aa() -> Result<()> {
+    let profile = test_profile();
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fixture(root, "legacy", true, &profile)?;
+    let mut report: serde_json::Value = serde_json::from_slice(&fs::read(root.join(MANIFEST))?)?;
+    report["fixes"]["controls"][5] = json!("taa-shared");
+    write_manifest(root, &report.to_string(), &profile)?;
+    for mode in ["taa", "taa-shared"] {
+        let old = json!({"version":1,"aa":mode,"prewarm":true,"hang_reports":true}).to_string();
+        fs::write(root.join(FILE), &old)?;
+        let current = installed(root, false, &profile)?.context("missing installation")?;
+        assert!(!current.metalfx);
+        assert_eq!(current.settings.aa, Aa::Smaa);
+        assert!(current.settings.prewarm && current.settings.hang_reports);
+        assert_eq!(fs::read_to_string(root.join(FILE))?, old);
+        let mut options = unity_port_runtime::options::Overrides::default();
+        options.aa = Some(Aa::Metalfx);
+        assert!(crate::workflow::fixes(root, &profile, options).is_err());
+        assert_eq!(fs::read_to_string(root.join(FILE))?, old);
+        assert!(current.settings.write(root)?);
+        assert!(!current.settings.write(root)?);
+        let saved: serde_json::Value = serde_json::from_slice(&fs::read(root.join(FILE))?)?;
+        assert_eq!(saved["aa"], "smaa");
+    }
+    fs::remove_file(root.join(receipt(&profile)))?;
+    assert!(staged(root, &profile).is_err());
     Ok(())
 }
 
@@ -305,7 +336,7 @@ fn signed_update_and_rollback() -> Result<()> {
     let check = |dir: &Path, expected: Launcher| -> Result<()> {
         let version = installed(dir, true, &profile)?.context("missing installation")?;
         assert_eq!(version.launcher, expected);
-        assert_eq!(version.settings.aa, Aa::Taa);
+        assert_eq!(version.settings.aa, Aa::Fxaa);
         Ok(())
     };
     assert!(publish("v1", Launcher::Embedded)?.is_none());

@@ -276,6 +276,14 @@ fn converts_a_read_only_installation_without_external_interpreters() -> Result<(
         "1",
     ])?;
     assert_eq!(second["cache_hits"], 3);
+    let receipt = root.join("first/shader-pack.json");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&receipt)?)?;
+    assert!(manifest.get("profile").is_none());
+    manifest["profile"] = serde_json::json!({});
+    fs::write(&receipt, manifest.to_string())?;
+    assert!(run(&["verify", "first"]).is_err());
+    manifest["profile"] = serde_json::Value::Null;
+    fs::write(&receipt, manifest.to_string())?;
     let mut verify = vec![
         "verify",
         "first",

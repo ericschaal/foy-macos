@@ -3,7 +3,6 @@ mod archive;
 #[cfg(feature = "packaging")]
 pub mod audit;
 mod blob;
-mod colors;
 mod compute;
 pub mod corpus;
 mod d3d;
