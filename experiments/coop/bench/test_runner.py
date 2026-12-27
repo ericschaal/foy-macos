@@ -1,0 +1,100 @@
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import fixture
+import report
+import run
+
+
+class BenchTests(unittest.TestCase):
+    def test_pinned_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fixture"
+            path.write_bytes(b"fixture")
+            digest = hashlib.sha256(b"fixture").hexdigest()
+            self.assertEqual(fixture.checked(path, digest), b"fixture")
+            path.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                fixture.checked(path, digest)
+
+    def test_schedule(self):
+        self.assertEqual(list(run.trials(case=["logic"])), [])
+        runs = list(run.trials(case=["inventory"], repeat=2))
+        self.assertEqual([(r["variant"], r["seed"]) for r in runs],
+                         [("stock", 7), ("guest", 7), ("guest", 8), ("stock", 8)])
+        self.assertTrue(all(r["pieces"] == r["rows"] == 0 for r in runs))
+        for invalid in [dict(players=4), dict(rows=-1), dict(pieces=0), dict(repeat=101), dict(case=["joining"], pieces=50),
+                        dict(case=["rejoin"], rows=0)]:
+            with self.assertRaises(ValueError):
+                list(run.trials(**invalid))
+
+    def test_matrix_requires_one_complete_build(self):
+        records = [dict(**r, peers=dict.fromkeys(range(r["players"])), patch="a", server="b")
+                   for r in run.baseline()]
+        self.assertEqual(len(records), 222)
+        report.groups(records, full=True)
+        with self.assertRaisesRegex(ValueError, "full baseline"):
+            report.groups(records[:-1], full=True)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            report.groups(records + records[:1])
+        records[-1]["server"] = "other"
+        with self.assertRaisesRegex(ValueError, "one server"):
+            report.groups(records)
+
+    def test_reports_require_matching_clocks_counts_and_patches(self):
+        stats = {d: dict(attempted=5, delivered=4, dropped=1) for d in ("up", "down")}
+
+        def log(patched, stamps, times, samples):
+            peer = dict(patched=patched, extra=int(patched), peak=1, resends=2, p99TickMs=0.1)
+            world = dict(stamps=stamps, extraBuildings=int(patched), motionTimes=times, motionSent=3, movements=samples,
+                         scans=0, pongs=0, lastRttMs=0, waits=10)
+            return "PEER " + json.dumps(peer) + "\nWORLD " + json.dumps(world)
+
+        logs = dict(host=log(False, [10] * 14, [0, 200, 400], []),
+                    guest1=log(True, [20] * 7 + [50] * 7, [10, 450], [0, 2]))
+
+        def result():
+            return run.summarize(logs, "world", "guest", 2, stats)
+
+        trial = result()
+        peer = trial["peers"]["guest1"]
+        self.assertEqual((peer["createSpanMs"], peer["p95Ms"], peer["motionGapMs"]), (30, 40, 440))
+        trial["peers"]["guest2"] = dict(peer, createSpanMs=80, motionReceived=3)
+        summary = report.metrics([trial])
+        self.assertEqual((summary["spanMs"], summary["motionMissed"], summary["drops"]), (80, 1, 2))
+        for failure, bad in [("clocks", log(True, [0] * 14, [], [])),
+                             ("movement", log(True, [20] * 14, [700], [-1])),
+                             ("movement", log(True, [20] * 14, [500, 700], [2, 2])),
+                             ("counts", log(True, [20] * 13, [], [])),
+                             ("patch", log(False, [20] * 14, [], [])),
+                             ("one PEER", logs["guest1"] + "\nPEER {}")]:
+            logs["guest1"] = bad
+            with self.assertRaisesRegex(ValueError, failure):
+                result()
+        stats["up"]["attempted"] += 1
+        with self.assertRaisesRegex(ValueError, "unaccounted"):
+            result()
+
+    def test_join_handoff(self):
+        host = [dict(Request=t+10, Grant=t+12, Confirm=t+90, Resumed=0) for t in (100, 800)]
+        guest = [dict(Ask=t, Apply=t+60, Usable=t+170, Queue=11) for t in (100, 800)]
+        def result():
+            logs = dict(host="JOIN " + json.dumps(host), guest1="JOIN " + json.dumps(guest))
+            return run.join_times(logs, [20] * 7 + [300] * 7, [50] * 7 + [380] * 7)
+        self.assertEqual(result()["early"], dict(queue=11, requestMs=10, hostMs=2, replyMs=48, grantMs=60,
+                                                 usableMs=170, confirmMs=90, hostResumed=False, overlapMs=0))
+        host[1].update(Resumed=2812, Confirm=2912)
+        self.assertEqual(result()["late"]["overlapMs"], 100)
+        host[1]["Confirm"] = 0
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            result()
+        guest[0]["Ask"] = 310
+        with self.assertRaisesRegex(ValueError, "active"):
+            result()
+
+
+if __name__ == "__main__":
+    unittest.main()

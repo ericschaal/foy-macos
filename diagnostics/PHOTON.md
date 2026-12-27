@@ -2,7 +2,9 @@
 
 27 December 2026 · Steam build **27436499** · **Coop_1854** · [Realtime 5.1.5, UDP, GpBinaryV18](LAN.md#what-has-to-work)
 
-**Try the receive patch on the guest first.** In the [loopback test](LAN.md#which-mac-needs-the-patch), extra guest dispatches cut building-message delay from 2,422 to 90 ms (median 95th percentile across three runs). Patching only the host gave 2,427 ms. The simulated host granted every request. Actual locks and missing items remain untested.
+**Try the receive patch on the guest first.** In the [initial loopback test](LAN.md#which-mac-needs-the-patch), extra guest dispatches cut building-message delay from 2,422 to 90 ms (median 95th percentile across three runs). Patching only the host gave 2,427 ms. The simulated host granted every request.
+
+The full Git checkout includes a one-Mac testbench in `experiments/coop/bench/`. It exercises the game's adaptive sender, ownership checks, inventory corrections and movement decoder over impaired loopback links. See `BASELINE.md` there for the results with synthetic scenes and the existing receive patch. The earlier fixed-rate measurements below isolate guest throughput.
 
 FoY also spaces out the creation of each piece. For a nearby standalone building, the host waits at least once for distance, then once per distinct initial sync component at the default minimum multiplier. Each wait yields a Unity coroutine for 10 ms and resumes on an eligible [later frame](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/WaitForSeconds.html). A single component can send several events. Measure time from the first to last create separately from the delay on individual messages. A guest that keeps up can still watch the house appear in stages.
 

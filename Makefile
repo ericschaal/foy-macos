@@ -38,6 +38,16 @@ test-app: export UNITY_PORT_PROFILE ?= titles/foy/profile.toml
 test-app: checks
 	cargo test --locked --release -p unity-port offline_application -- --ignored --nocapture
 
+ifneq ($(wildcard experiments/coop/bench/run.py),)
+.PHONY: test-coop test-coop-smoke
+test-coop:
+	/usr/bin/python3 -B experiments/coop/bench/run.py --case joining --pieces 64 --variant guest --profile typical $(COOP_BENCH_ARGS)
+
+test-coop-smoke:
+	/usr/bin/python3 -B -m unittest discover -s experiments/coop/bench
+	/usr/bin/python3 -B experiments/coop/bench/run.py --case adaptive joining ownership inventory rejoin --pieces 64 --profile typical $(COOP_BENCH_ARGS)
+endif
+
 source:
 	$(MAKE) -C compiler source
 	sh compiler/export.sh foy-mac unity-port foy Makefile Cargo.toml Cargo.lock \
