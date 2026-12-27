@@ -1,0 +1,192 @@
+# One-Mac co-op testbench
+
+Run the game's managed networking code in separate host and guest processes
+on one Apple silicon Mac. The host uses a synthetic base with the same
+aggregate size and component mix as the large-base test. The guest has to
+apply the updates. [Baseline and limitations](BASELINE.md) · [CSV](baseline.csv)
+
+**No save or Steam account is needed.** The bench never launches the app,
+opens a save, redirects the installed game, or connects to Photon Cloud.
+It reads five pinned DLLs from the original game and the compiled
+`FoyCoop.dll` from the Mac port. The live patch stays unchanged.
+
+## Run from the repository root
+
+Use the full Git checkout, Apple silicon macOS with `/usr/bin/sandbox-exec`,
+Python 3.9+ and the arm64 .NET 11 SDK on `PATH` outside your home directory.
+The C# compiler runs directly, with no package restore. Supply Steam build
+`27436499` (`Coop_1854`) in `game/` and a port built with `--coop-patch` in
+`out/`. Use `--managed` and `--patch` to select other locations.
+
+```sh
+bench=experiments/coop/bench
+/usr/bin/python3 -B -m unittest discover -s "$bench"
+/usr/bin/python3 -B "$bench/run.py" --case logic
+```
+
+The first command tests the UDP relay, input checks and reporting. The
+second checks the sandbox, dispatch guard and managed game logic without
+a server. The remaining commands need the [local server](#local-server)
+and free UDP ports 27000–27003. Run one suite at a time.
+
+```sh
+# One guest, two ownership requests. Keep the summary on stderr.
+make -s test-coop >/dev/null
+
+# Broader checks and ten two-peer trials.
+make test-coop-smoke
+
+# Three matched comparisons with adaptive pacing, including host-only.
+/usr/bin/python3 -B "$bench/run.py" --case adaptive --pieces 210 --rows 220 \
+    --profile direct typical --variant stock host guest both --repeat 3
+
+# Request two unlocked items, one during initial sync and one after it.
+/usr/bin/python3 -B "$bench/run.py" --case joining --profile direct typical --repeat 3
+
+# Full reference suite. Use a fresh results file and check the exit status.
+mkdir -p .build
+results="$(mktemp .build/coop-results.XXXXXXXX)"
+/usr/bin/python3 -B "$bench/run.py" --baseline > "$results" &&
+    /usr/bin/python3 -B "$bench/report.py" --baseline < "$results"
+```
+
+`make test-coop` runs the managed checks and one 64-piece join with a
+patched guest on the typical link. It took about nine seconds on the
+reference Mac. It prints grant times during and after loading, queue
+depth, host timeout and overlap. Use it for quick iterations. The full
+222-trial baseline is a separate, longer run.
+
+Live trials load the built DLL. Editing `ReceivePump.cs` alone only changes
+the source checks. To test a trusted candidate build, pass both
+`--patch PATH` and `--patch-sha256 HEX` via `COOP_BENCH_ARGS` or directly
+to the runner. Keep the same server and workloads. Compare the CSV
+against the [reference](baseline.csv). Investigate correctness failures
+before comparing timings. No fixed wall-clock threshold determines success.
+
+The runner prints progress and errors on stderr, with one JSON object per
+completed trial on stdout. A disconnect, timeout, malformed report, failed
+game invariant or relay error stops the suite. No trial is silently retried.
+`report.py` accepts a subset of runs by default. With `--baseline` it requires
+all 222 distinct trials. Both modes reject duplicate trials and mixed builds.
+
+## Workloads
+
+| Case | What runs |
+| --- | --- |
+| `logic` | Always runs first. Includes the existing receive-pump tests, ordering, movement during a join, a vanished object, a departing requester, stale ping replies, pacing recovery, lock cooldowns, competing owners, late parent registration, rejected inventory changes and invalid payloads. |
+| `adaptive` | Two players. FoY's `SendObjectsOnScene` coroutine, `ReliableQueueDelayManager` and ping events 164/165 run live. The receiver checks the ordered stream and applies building and resource state. |
+| `joining` | During the adaptive stream, request an already registered, unlocked object after the game's three-second guest spawn hold. Ask for an identical second object after the last update and drain. Require both grants, confirmations and final ownership. |
+| `world` | Two to four players. Records the same game-generated messages and waits at minimum pacing, then replays them at fixed times. Use this to separate receiver throughput from host feedback. |
+| `ownership` | The host denies a locked request. The guest checks cooldown suppression, requests the unlocked object and returns it. After 1,250 ms without a grant the fixture simulates a deliberate second click using the reliable option. |
+| `inventory` | Move a single item from a shared chest to the guest's bag, back to the chest and into the host's bag. Verify both peers, reliable echoes and the full correction after an excessive withdrawal. |
+| `rejoin` | Receive a deletion snapshot, disconnect the guest, wait for the host to observe departure, reconnect with a new actor number, reconstruct the scene and receive a fresh snapshot and fixed building stream. |
+
+With no scenario options the runner compares stock and guest-only in
+`adaptive`, `ownership` and `inventory` on direct loopback. `--variant guest`
+patches all guests. `--variant both` patches everyone. The test only calls
+the compiled pump after join and simulated spawn. Every loaded patched
+guest must process building events through it.
+
+The default world has 36 pieces and 220 deletion rows. Select 0–1,000 pieces
+and 0–2,048 rows. Selecting `joining` sets the default to 210 pieces and
+requires at least 64 to keep the stream active for the first request.
+Use `--case world --pieces 0 --rows 0` for motion alone.
+Each piece emits create event 1 followed by 22, 23, 24, 26, 28 and 31.
+Real syncers apply state to in-memory objects. Event 28 checks dispatch
+without a placement graph. The fixture supplies empty building containers.
+The independent inventory case exercises populated ones.
+
+Event 153 uses FoY's sorted deletion snapshot and object handler. The wire
+cases use registered IDs. Offline checks also include unregistered, missing
+and already removed IDs with unrelated controls. Straight-line movement
+uses event 5 at 5 Hz. Position identifies a sample without adding a field.
+The game decodes the position, velocity, input and speed. A separate check
+exercises exponential smoothing. Missing unreliable samples are measured.
+
+The `joining` comparison uses FoY's reliable request option both times so
+that a dropped first click cannot explain the difference. It checks events
+8 (request), 6 (grant) and 7 (confirmation), then the game's actual
+ownership and transfer guards. The spawned-player registry is complete.
+Offline tests separately withhold the host from that registry or delay the
+guest's grant receiver. These are deliberately injected conditions.
+
+## Network and timing
+
+Each peer uses the game's Photon Realtime client and GpBinaryV18 serializer.
+Joining uses the real private room-code lookup. Initial login and final
+departure use clean loopback. A UDP relay on 27002 forwards opaque datagrams
+to the game server on 27003, with a separate socket per client. Impairment
+starts when everyone is ready and continues through acknowledgments.
+
+| Profile | Client–server RTT | Jitter | Loss per datagram |
+| --- | ---: | ---: | ---: |
+| direct | 0 ms | 0 | 0 |
+| lan | 2 ms | 0 | 0 |
+| good | 30 ms | 0 | 0 |
+| typical | 80 ms | ±15 ms | 0.5% |
+| poor | 150 ms | ±30 ms | 2% |
+| stress | 250 ms | ±50 ms | 5% |
+
+Each leg independently drops packets or delays them by half the profile
+RTT plus half a uniform jitter sample. Jitter can reorder datagrams.
+A host–guest round trip traverses four legs. Link labels are test settings.
+Each repeat increments the seed (starting at 7) and reverses the order of
+variants. Seeds reproduce loss decisions for the same packet stream.
+Scheduling, retransmissions and game feedback can change that stream.
+
+Each simulated frame dispatches once and sends once, then optionally
+runs the compiled pump's `LateUpdate`. The host targets a 6.5 ms frame so
+a 10 ms coroutine wait spans two ticks. Guests target 30, 60 or 120 fps
+with `--fps` (default 60). Cross-process timings use the same Mac's uptime.
+There is no Unity player, rendering, prefab instantiation, physics loop,
+Steam login, persistence or actual remote connection. See the [measurement
+notes](BASELINE.md) before interpreting the results.
+
+## Isolation
+
+The parent stages checksum-verified inputs, compiles the stand-ins and
+creates a disposable workspace under `/private/tmp`. Child processes use a
+private home and temporary directory. The [client policy](client.sb)
+blocks reads from user homes and restricts file writes to scratch space.
+The [server policy](server.sb) allows the configured server to write its
+open log. Both restrict network traffic to loopback UDP.
+
+Every invocation checks both policies before executing test assemblies.
+A shell must be able to write its allowed output while failing to read or
+write a decoy home, overwrite staged input or write through a symlink.
+Failure aborts the run. There is no unsandboxed fallback. The parent stops
+the children and removes its temporary files on normal exit and exceptions.
+
+## Local server
+
+The reference Mac already has the verified arm64 executable at
+`.build/foy-lan-check-20261227/local/luxon_server`. It is ignored by Git.
+For a fresh build, use CMake, Ninja, Xcode command line tools and the
+pinned [LuxonServer revision](https://github.com/niansa/LuxonServer/tree/4579c68317f3d9a7725912a438f8789c2b3dbdef).
+The [BSD-licensed](luxon/LICENSE) [server changes](luxon/loopback.patch)
+refresh published lobby properties and defer forced disconnect on leave.
+
+```sh
+root="$PWD"
+mkdir -p .build
+src="$(mktemp -d .build/coop-server.XXXXXXXX)"
+git clone https://github.com/niansa/LuxonServer.git "$src"
+cd "$src"
+git checkout --detach 4579c68317f3d9a7725912a438f8789c2b3dbdef
+git submodule update --init --depth 1 Luxon tracy
+git apply "$root/experiments/coop/bench/luxon/loopback.patch"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
+    -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_EXE_LINKER_FLAGS=-Wl,-dead_strip \
+    -DLUXON_SERVER_ENABLE_WEBSERVER=OFF -DLUXON_SERVER_ENABLE_MULTIPROCESSING=OFF \
+    -DLUXON_SERVER_ENABLE_SETTINGS_DATABASE=OFF -DLUXON_SERVER_USE_SPDLOG=OFF \
+    -DLUXON_SERVER_USE_SANMAKE=OFF -DLUXON_SERVER_USE_TCMALLOC=OFF
+cmake --build build --target luxon_server
+server="$PWD/build/luxon_server"
+digest="$(shasum -a 256 "$server" | cut -d ' ' -f 1)"
+cd "$root"
+/usr/bin/python3 -B experiments/coop/bench/run.py --server "$server" --server-sha256 "$digest"
+```
+
+Only provide a digest for a build you trust. It pins the selected bytes
+for the run. Start the server through the runner. The server binds wildcard
+sockets and relies on the sandbox to restrict traffic to this Mac.

@@ -23,67 +23,23 @@ const MANIFEST: &str = "shader-pack.json";
 #[serde(deny_unknown_fields)]
 struct Manifest {
     version: u32,
+    #[serde(default)]
+    backend: crate::Backend,
     tools: Tools,
     windows: BTreeMap<String, Digest>,
     files: BTreeMap<String, Digest>,
     evidence: Evidence,
-    profile: Option<Profile>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Profile {
-    version: u32,
-    unity: String,
-    identical_color_targets_tag: String,
-}
-
-impl Profile {
-    fn load(path: &Path, unity: &str) -> Result<Self> {
-        ensure!(
-            path.metadata()?.len() <= 64 * 1024,
-            "oversized compiler profile"
-        );
-        let profile: Self = serde_json::from_slice(&fs::read(path)?)?;
-        profile.validate(Some(unity))?;
-        Ok(profile)
-    }
-
-    fn validate(&self, unity: Option<&str>) -> Result<()> {
-        ensure!(
-            self.version == 1 && !self.unity.is_empty(),
-            "unsupported or incomplete profile"
-        );
-        if let Some(version) = unity {
-            ensure!(
-                self.unity == version,
-                "profile does not match Unity {version}"
-            );
-        }
-        let tag = &self.identical_color_targets_tag;
-        ensure!(
-            (1..=128).contains(&tag.len())
-                && tag.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
-            "expected an identifier as the color capability tag"
-        );
-        Ok(())
-    }
+    // Older untagged v1 packs included "profile": null. Reject any actual profile.
+    #[serde(default, rename = "profile", skip_serializing)]
+    _legacy_profile: (),
 }
 
 impl Manifest {
-    fn tag(&self) -> Option<&str> {
-        self.profile
-            .as_ref()
-            .map(|p| p.identical_color_targets_tag.as_str())
-    }
-
     fn verify_source(&self, source: &Path) -> Result<()> {
         let data = paths::windows(source)?;
-        let unity = planning::supported_version(&data)?;
-        if let Some(profile) = &self.profile {
-            profile.validate(Some(&unity))?;
-        }
-        let (inventory, _) = unity_serialized::prepare(&data)?;
+        planning::supported_version(&data)?;
+        let (inventory, _) =
+            unity_serialized::prepare_with_instancing(&data, self.backend.uses_rust())?;
         let plan = Plan::new(inventory, self.tools)?;
         ensure!(
             plan.files().keys().eq(self.windows.keys()),
@@ -142,7 +98,7 @@ impl Pack {
     /// Unity files also contain meshes or settings. Only their file hashes
     /// may change, after an exact check of the logical shader records.
     pub fn seal(mut self, data: &Path, receipt: &Path) -> Result<()> {
-        let actual = unity_serialized::snapshot(data, self.manifest.tag(), |_, _, _| Ok(()))?;
+        let actual = unity_serialized::snapshot(data, |_, _, _| Ok(()))?;
         self.manifest.evidence.verify(&actual.programs)?;
         ensure!(
             actual.objects == self.objects,
@@ -158,7 +114,15 @@ impl Pack {
     }
 }
 
-pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Result<Pack> {
+pub fn build(options: &Compilation, output: &Path) -> Result<Pack> {
+    build_with_backend(options, output, crate::Backend::Cpp)
+}
+
+pub fn build_with_backend(
+    options: &Compilation,
+    output: &Path,
+    backend: crate::Backend,
+) -> Result<Pack> {
     let data = paths::windows(&options.input.source)?;
     available(output)?;
     let output = paths::output(output, &options.cache_root()?, &data)?;
@@ -171,25 +135,13 @@ pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Re
     let working = tempfile::Builder::new()
         .prefix(".unity-build-")
         .tempdir_in(parent)?;
-    let prepared = Prepared::read(&options.input)?;
-    let profile = profile
-        .map(|path| Profile::load(path, &prepared.unity))
-        .transpose()?;
-    let color_tag = profile
-        .as_ref()
-        .map(|p| p.identical_color_targets_tag.as_str());
+    let prepared = Prepared::using(&options.input, backend)?;
     let compiled = options.compile(&prepared)?;
     let summary = prepared.summary()?;
     let plan = prepared.plan;
     drop(prepared.code);
     eprintln!("Packing {} Unity files", plan.files().len());
-    let files = unity_serialized::write_overlay(
-        &data,
-        working.path(),
-        &plan,
-        &compiled.programs,
-        color_tag,
-    )?;
+    let files = unity_serialized::write_overlay(&data, working.path(), &plan, &compiled.programs)?;
     drop(compiled.programs);
     let windows = plan
         .files()
@@ -199,16 +151,17 @@ pub fn build(options: &Compilation, output: &Path, profile: Option<&Path>) -> Re
     prepared.tools.check()?;
     let manifest = Manifest {
         version: 1,
+        backend,
         tools: plan.tools(),
         windows,
         files,
         evidence: compiled.evidence,
-        profile,
+        _legacy_profile: (),
     };
     eprintln!("Checking packed shader tables and each destination");
-    let snapshot = unity_serialized::snapshot(working.path(), manifest.tag(), |_, _, _| Ok(()))?;
+    let snapshot = unity_serialized::snapshot(working.path(), |_, _, _| Ok(()))?;
     manifest.evidence.verify(&snapshot.programs)?;
-    let pipelines = snapshot.pipelines.requests()?.len();
+    let pipelines = snapshot.pipelines.requests().len();
     let record = File::create_new(working.path().join(MANIFEST))?;
     serde_json::to_writer(&record, &manifest)?;
     record.sync_all()?;
@@ -274,11 +227,8 @@ pub fn verify_receipt(
     }
     if let Some(source) = source {
         manifest.verify_source(source)?;
-    } else if let Some(profile) = &manifest.profile {
-        profile.validate(None)?;
     }
-    let tag = manifest.tag();
-    let snapshot = unity_serialized::snapshot(root, tag, |stage, digest, text| {
+    let snapshot = unity_serialized::snapshot(root, |stage, digest, text| {
         if let Some(check) = &mut check {
             check.include(stage, digest, text)?;
         }
@@ -288,11 +238,10 @@ pub fn verify_receipt(
     if let Some(other) = against {
         snapshot.compare(&unity_serialized::snapshot(
             &paths::metal(other)?,
-            tag,
             |_, _, _| Ok(()),
         )?)?;
     }
-    let requests = snapshot.pipelines.requests()?;
+    let requests = snapshot.pipelines.requests();
     let checked = check.map(|checker| checker.run(&requests)).transpose()?;
     Ok(
         serde_json::json!({"verified":true,"assets":manifest.files.len(),
@@ -318,27 +267,6 @@ mod tests {
         fs::create_dir(&output)?;
         assert!(publish(working, &output).is_err());
         assert_eq!(fs::read_dir(output)?.count(), 0);
-        Ok(())
-    }
-
-    #[test]
-    fn profiles_require_matching_unity_and_a_valid_tag() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let file = temp.path().join("profile.json");
-        let save = |tag| {
-            fs::write(
-                &file,
-                serde_json::json!({
-                    "version":1,"unity":"2022.3.18f1","identical_color_targets_tag":tag
-                })
-                .to_string(),
-            )
-        };
-        save("SharedTarget")?;
-        Profile::load(&file, "2022.3.18f1")?;
-        assert!(Profile::load(&file, "2022.3.1f1").is_err());
-        save("invalid value")?;
-        assert!(Profile::load(&file, "2022.3.18f1").is_err());
         Ok(())
     }
 }

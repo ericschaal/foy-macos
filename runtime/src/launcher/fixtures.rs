@@ -164,7 +164,7 @@ fn player_fixture(folder: &Path, profile: Player<'_>) -> Result<Settings> {
         format!("{}\n", profile.steam_id),
     )?;
     let mut options = Settings::load(folder)?;
-    options.aa = Aa::Taa;
+    options.aa = Aa::Fxaa;
     options.prewarm = true;
     options.hang_reports = true;
     Ok(options)
@@ -195,7 +195,7 @@ pub(super) fn settings(root: &Path, work: &Path) -> Result<()> {
 }
 
 const ON: &str = r#"{"version":1,"aa":"game","prewarm":true}"#;
-const OFF: &str = r#"{"version":1,"aa":"taa","prewarm":false}"#;
+const OFF: &str = r#"{"version":1,"aa":"fxaa","prewarm":false}"#;
 const LIMIT: &str = "-max-async-pso-job-count";
 
 // EntryFixture.cpp returns 41 if the original arguments passed through and
@@ -258,7 +258,7 @@ pub(super) fn entry(root: &Path, work: &Path, embedded: bool) -> Result<()> {
     fs::remove_file(&sidecar)?;
     for invalid in [
         OFF.to_owned(),
-        r#"{"version":1,"aa":"taa"}"#.into(),
+        r#"{"version":1,"aa":"fxaa"}"#.into(),
         String::new(),
         "{".into(),
         format!("{ON},"),
@@ -292,14 +292,14 @@ pub(super) fn entry(root: &Path, work: &Path, embedded: bool) -> Result<()> {
     )?;
     arguments(ORIGINAL, &[&LIMIT.to_ascii_uppercase()])?;
     arguments(ORIGINAL, &[&format!("-{LIMIT}=0")])?;
-    for aa in ["taa", "taa-shared"] {
+    for aa in ["fxaa", "metalfx"] {
         fs::write(
             &sidecar,
             json!({"prewarm":true,"aa":aa,"version":1,"hang_reports":true}).to_string(),
         )?;
         arguments(APPENDED, &[])?;
     }
-    fs::write(&sidecar, r#"{"version":1,"aa":"taa","hang_reports":true}"#)?;
+    fs::write(&sidecar, r#"{"version":1,"aa":"fxaa","hang_reports":true}"#)?;
     arguments(ORIGINAL, &[])?;
     fs::write(&sidecar, format!("{ON:4096}"))?;
     arguments(APPENDED, &["-screen-width", "1280"])?;

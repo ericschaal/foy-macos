@@ -139,7 +139,6 @@ fn asset(
     placements: &Placements,
     programs: &BTreeMap<JobId, Product>,
     tpk: &Schemas,
-    color_tag: Option<&str>,
 ) -> Result<()> {
     let path = file_path(data, name)?;
     let mut archive = Archive::open(&path)?;
@@ -164,7 +163,7 @@ fn asset(
             .collect::<Result<Vec<_>>>()?;
         match &mut object {
             Object::Graphics(shader) => {
-                GraphicsPlan::prepare(shader)?.pack(shader, &selected, color_tag)?
+                GraphicsPlan::prepare(shader, false)?.pack(shader, &selected)?
             }
             Object::Compute(shader) => compute::pack(shader, &selected)?,
         }
@@ -200,7 +199,6 @@ pub fn write_overlay(
     output: &Path,
     plan: &Plan,
     programs: &BTreeMap<JobId, Product>,
-    color_tag: Option<&str>,
 ) -> Result<BTreeMap<String, Digest>> {
     let tpk = Schemas::embedded();
     let mut hashes = BTreeMap::new();
@@ -209,8 +207,7 @@ pub fn write_overlay(
         "missing or extra program results"
     );
     for (name, placements) in plan.files() {
-        asset(data, output, name, placements, programs, &tpk, color_tag)
-            .with_context(|| name.clone())?;
+        asset(data, output, name, placements, programs, &tpk).with_context(|| name.clone())?;
         hashes.insert(name.clone(), Digest::read(File::open(output.join(name))?)?);
     }
     Ok(hashes)

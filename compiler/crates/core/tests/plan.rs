@@ -6,6 +6,12 @@ fn compute_counter_slots_do_not_alias_another_binding() -> Result<(), Box<dyn st
     assert_eq!(BufferSlots(0x0004_0001).split()?, (1, Some(3)));
     assert_eq!(BufferSlots(0x0001_0001).split()?, (1, Some(0)));
     assert_eq!(BufferSlots(2).split()?, (2, None));
+    for (data, counter) in [(1, Some(0)), (0, Some(127)), (2, None)] {
+        assert_eq!(BufferSlots::pack(data, counter)?.split()?, (data, counter));
+    }
+    assert!(BufferSlots::pack(4, Some(4)).is_err());
+    assert!(BufferSlots::pack(0, Some(128)).is_err());
+    assert!(BufferSlots::pack(128, None).is_err());
     for bad in [0x0002_0001, 128, 0x0081_0000] {
         assert!(BufferSlots(bad).split().is_err());
     }
@@ -51,6 +57,7 @@ fn job() -> Job {
         bytecode: Digest::of(b"dxbc"),
         moves: vec![Relocation(0, 3, 1, 5), Relocation(0, 1, 1, 6)],
         samplers: vec![InlineSampler(3, 85), InlineSampler(0, 84)],
+        instances: vec![],
     }
 }
 
@@ -78,12 +85,22 @@ fn jobs_share_only_canonical_requests() -> Result<(), PlanError> {
     changed_state.samplers[1].1 = 85;
     let mut changed_move = job();
     changed_move.moves[0].3 = 8;
+    let mut instanced = job();
+    instanced
+        .instances
+        .push(unity_shader_plan::InstanceArray(2, 1, 5));
     let plan = Plan::new(
-        inventory(vec![job(), reversed, changed_state, changed_move]),
+        inventory(vec![
+            job(),
+            reversed,
+            changed_state,
+            changed_move,
+            instanced,
+        ]),
         tools(),
     )?;
-    assert_eq!(plan.records(), 4);
-    assert_eq!(plan.jobs().len(), 3);
+    assert_eq!(plan.records(), 5);
+    assert_eq!(plan.jobs().len(), 4);
     let ids = &plan.files()["shared.assets"].objects[&7];
     assert_eq!(ids[0], ids[1]);
     Ok(())

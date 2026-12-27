@@ -59,9 +59,27 @@ black, magenta or multicolored pixels as well as tint and fog. Repeat with
 the same preset and AA on a physical M1. Check shadows and foliage with a
 stationary camera before comparing a short pan.
 
+## MetalFX Spatial
+
+On 27 December 2026 a scene-only Unity viewer on the M5 Pro ran the same
+post-processing DLL and signed MetalFX plug-in as the converted player
+with Metal API validation enabled. The main camera switched from a 960 × 540
+scene in a 1280 × 720 window to 1440 × 810 in a 1920 × 1080 window. A
+1180 × 702 output used Unity's rounded 885 × 527 scene. Disabling the camera
+or layer, then enabling it again, restored and reapplied the scale.
+
+A half-transparent red quad appeared for one frame over the island. Mean
+red in a central 490 × 500 crop rose from 84.37 to 172.42 and returned to
+84.41 on the next frame. Alternating one-pixel overlay lines stayed at
+0 and 255. The camera reported zero jitter. Repeat in live gameplay with
+the actual HUD, waterline and selection outlines before drawing conclusions
+about all transparent shaders.
+
 ## Prototype measurements
 
-The following measurements came from instrumented private hosts on an M5 Pro
+The following measurements predate MetalFX Spatial. Both TAA modes are retired.
+
+These results came from instrumented private hosts on an M5 Pro
 with 48 GB of memory on 14–15 December 2026. They describe the earlier
 prototype. The original automated host and viewer runners are available
 in Git revision `fec3113`. Recheck gameplay on a new conversion before using

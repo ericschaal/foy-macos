@@ -1,0 +1,114 @@
+//! Guard a costly blend weight when the endpoints are identical. Keep the
+//! original expression for the whole quad if any pixel needs the weight.
+use super::*;
+
+fn gather(ids: &mut BTreeSet<u32>, lanes: &[Lane]) {
+    ids.extend(lanes.iter().copied().filter_map(Lane::result_id));
+}
+
+impl Block {
+    pub(super) fn guard_blend(
+        &self,
+        end: usize,
+        defs: &Definitions,
+        live: &Live,
+    ) -> Option<(usize, Self)> {
+        let Statement::Define {
+            id,
+            ty: Float,
+            width: 2..=4,
+            rhs: rhs @ Expression::Arithmetic { key, in_loop: true },
+        } = &self.0[end - 1]
+        else {
+            return None;
+        };
+        if key.opcode != Op::Mad || key.saturate || key.args.iter().any(|a| a.abs || a.negate) {
+            return None;
+        }
+        let [weight, delta, base] = key.args.as_ref() else {
+            return None;
+        };
+        let diff = defs.arithmetic(vector_id(delta)?)?;
+        let [x, y] = diff.args.as_ref() else {
+            return None;
+        };
+        if diff.opcode != Op::Add || diff.saturate || x.abs || y.abs || x.negate == y.negate {
+            return None;
+        }
+        let (negative, endpoint) = if x.negate { (x, y) } else { (y, x) };
+        // Bit equality with a normal literal avoids NaN, infinity, signed zero
+        // and subnormal corner cases. Saturation guarantees a finite weight.
+        if negative.values() != base.values()
+            || !endpoint
+                .values()
+                .iter()
+                .all(|v| matches!(v, Lane::Literal(bits) if f32::from_bits(*bits).is_normal()))
+            || !weight
+                .values()
+                .iter()
+                .all(|&v| defs.scalar(v).is_some_and(|k| k.saturate))
+        {
+            return None;
+        }
+        let mut needed = BTreeSet::new();
+        let mut fixed = BTreeSet::new();
+        gather(&mut needed, weight.values());
+        gather(&mut fixed, delta.values());
+        gather(&mut fixed, base.values());
+        let mut moved = Vec::new();
+        let mut reads = 0;
+        // Bound the lookback even on adversarial chains of nested blends.
+        for (i, s) in self.0[..end - 1].iter().enumerate().rev().take(64) {
+            let Some((result, read)) = s.movable_id() else {
+                break;
+            };
+            let exclusive =
+                needed.remove(&result) && !fixed.contains(&result) && !live.values[result as usize];
+            if exclusive {
+                moved.push(i);
+                reads += usize::from(read);
+                s.visit_inputs(|args| gather(&mut needed, args));
+            } else {
+                s.visit_inputs(|args| gather(&mut fixed, args));
+            }
+            if needed.is_empty() {
+                break;
+            }
+        }
+        // A quad vote and dependent branch must avoid several texture reads.
+        if reads < 2 {
+            return None;
+        }
+        let begin = *moved.last()?;
+        let mut block = Self::default();
+        let mut body = Self::default();
+        for (i, statement) in self.0[..end - 1].iter().enumerate().skip(begin) {
+            let mut s = statement.clone();
+            if moved.last() == Some(&i) {
+                moved.pop();
+                if let Statement::Define {
+                    rhs: Expression::Binary { function, .. },
+                    ..
+                } = &mut s
+                    && matches!(function, BinaryFn::UniformRatio)
+                {
+                    *function = BinaryFn::BlendRatio;
+                }
+                body.0.push(s);
+            } else {
+                block.0.push(s);
+            }
+        }
+        body.flow(Flow::Set {
+            id: *id,
+            rhs: rhs.clone(),
+        });
+        block.flow(Flow::Blend {
+            id: *id,
+            base: base.values().into(),
+            endpoint: endpoint.values().into(),
+            body,
+        });
+        Some((begin, block))
+    }
+}

@@ -26,11 +26,11 @@ static BOOL validJob(NSArray *job) {
 }
 
 static NSString *stage(id<MTLDevice> device, MTLCompileOptions *options,
-                       FunctionCache *cache, NSString *sha, MTLFunctionType type,
+                       FunctionCache *cache, NSDictionary *targets, NSString *sha, MTLFunctionType type,
                        id<MTLFunction> *result) {
     id<MTLFunction> function = [cache objectForKey:sha];
     if (!function) {
-        NSString *issue = compileStage(device, options, @"msl", sha, type, &function);
+        NSString *issue = compileTarget(device, options, @"msl", sha, targets[sha], NO, &function);
         if (issue) return issue;
         [cache setObject:function forKey:sha];
     }
@@ -40,11 +40,11 @@ static NSString *stage(id<MTLDevice> device, MTLCompileOptions *options,
 }
 
 static NSString *linkPair(id<MTLDevice> device, MTLCompileOptions *options,
-                          FunctionCache *cache, NSArray *request) {
+                          FunctionCache *cache, NSDictionary *targets, NSArray *request) {
     id<MTLFunction> vs = nil, fs = nil;
-    NSString *issue = stage(device, options, cache, request[1], MTLFunctionTypeVertex, &vs);
+    NSString *issue = stage(device, options, cache, targets, request[1], MTLFunctionTypeVertex, &vs);
     if (issue) return issue;
-    issue = stage(device, options, cache, request[2], MTLFunctionTypeFragment, &fs);
+    issue = stage(device, options, cache, targets, request[2], MTLFunctionTypeFragment, &fs);
     if (issue) return issue;
     NSError *error = nil;
     MTLRenderPipelineDescriptor *pipeline = [MTLRenderPipelineDescriptor new];
@@ -58,6 +58,8 @@ static NSString *linkPair(id<MTLDevice> device, MTLCompileOptions *options,
         NSString *kind = attribute[0];
         MTLVertexFormat format;
         if ([kind isEqual:@"float4"]) format = MTLVertexFormatFloat4;
+        else if ([kind isEqual:@"uint4"]) format = MTLVertexFormatUInt4;
+        else if ([kind isEqual:@"int4"]) format = MTLVertexFormatInt4;
         else if ([kind isEqual:@"float3"]) format = MTLVertexFormatFloat3;
         else if ([kind isEqual:@"float2"]) format = MTLVertexFormatFloat2;
         else if ([kind isEqual:@"float"]) format = MTLVertexFormatFloat;
@@ -79,7 +81,10 @@ static NSString *linkPair(id<MTLDevice> device, MTLCompileOptions *options,
         NSString *kind = output[0];
         MTLPixelFormat format;
         if ([kind isEqual:@"float4"]) format = MTLPixelFormatRGBA16Float;
+        else if ([kind isEqual:@"uint4"]) format = MTLPixelFormatRGBA32Uint;
+        else if ([kind isEqual:@"int4"]) format = MTLPixelFormatRGBA32Sint;
         else if ([kind isEqual:@"float2"]) format = MTLPixelFormatRG16Float;
+        else if ([kind isEqual:@"float"]) format = MTLPixelFormatR16Float;
         else if ([kind isEqual:@"rgb11"]) format = MTLPixelFormatRG11B10Float;
         else if ([kind isEqual:@"rgba8"]) format = MTLPixelFormatRGBA8Unorm;
         else if ([kind isEqual:@"bgra8"]) format = MTLPixelFormatBGRA8Unorm;
@@ -103,7 +108,8 @@ int main(void) {
                 return 2;
             }
         }
-        // All workers use the same device and language version for this batch.
+        NSDictionary *targets = shaderTargets(@"msl");
+        if (!targets.count) return 2;
         // NSCache allows concurrent lookups. Racing misses only recompile a stage.
         // Always link each descriptor, including all target-format variants.
         FunctionCache *cache = [NSCache new];
@@ -115,7 +121,7 @@ int main(void) {
             options.languageVersion = MTLLanguageVersion2_3;
             for (NSUInteger i = worker; i < jobs.count; i += workers) @autoreleasepool {
                 NSArray *job = jobs[i];
-                NSString *error = linkPair(device, options, cache, job);
+                NSString *error = linkPair(device, options, cache, targets, job);
                 NSDictionary *row = @{@"job":@(i), @"name":job[0], @"error":error ?: @"",
                                       @"requests_sha256":digest};
                 NSData *line = [NSJSONSerialization dataWithJSONObject:row options:0 error:NULL];

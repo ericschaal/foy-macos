@@ -2,7 +2,7 @@
 //! The Windows tables keep their original offsets. Replacements belong to Metal.
 use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry as MapEntry};
-use unity_shader_plan::Relocation;
+use unity_shader_plan::{InstanceArray, Relocation};
 
 use crate::{
     blob::Table,
@@ -14,6 +14,7 @@ use crate::{
 #[derive(Default)]
 pub struct Layout {
     pub moves: BTreeMap<usize, Vec<Relocation>>,
+    pub instances: BTreeMap<usize, Vec<InstanceArray>>,
     pub replacements: BTreeMap<usize, Vec<u8>>,
     pub expanded: bool,
 }
@@ -125,6 +126,47 @@ fn constant_slot(shared: &Parameters, local: &Parameters, name: &str) -> Result<
     Ok(first.index as u8)
 }
 
+// UnityInstancing.cginc declares two records to force dynamic indexing.
+// Only the matching Unity structure is resized by the player for each draw.
+fn instance_arrays(shared: &Parameters, local: &Parameters) -> Result<Vec<InstanceArray>> {
+    let groups = shared.groups.iter().chain(&local.groups);
+    let mut arrays = Vec::new();
+    for group in groups
+        .clone()
+        .filter(|g| g.name.starts_with("UnityInstancing_"))
+    {
+        let [record] = group.structs.as_slice() else {
+            continue;
+        };
+        if record.array != 2 || !group.fields.is_empty() {
+            continue;
+        }
+        ensure!(
+            record.offset == 0
+                && (16..=32768).contains(&record.size)
+                && record.size % 16 == 0
+                && group.size == record.size * 2,
+            "invalid flexible instance array {}",
+            group.name
+        );
+        ensure!(
+            groups.clone().any(|g| g.name == "UnityDrawCallInfo"
+                && g.fields.iter().any(|p| p.name == "unity_BaseInstanceID"
+                    && p.offset == 0
+                    && p.cols == 1
+                    && p.rows == 1)),
+            "missing Unity base instance"
+        );
+        arrays.push(InstanceArray(
+            constant_slot(shared, local, &group.name)?,
+            constant_slot(shared, local, "UnityDrawCallInfo")?,
+            (record.size / 16).try_into()?,
+        ));
+    }
+    arrays.sort_unstable();
+    Ok(arrays)
+}
+
 #[derive(Default)]
 struct PassLayout {
     registers: BTreeMap<String, RegisterSet>,
@@ -228,6 +270,7 @@ struct StageLayout {
 
 #[derive(Default)]
 struct Planner {
+    instancing: bool,
     parsed: BTreeMap<usize, Parameters>,
     additions: HashMap<Vec<u8>, usize>,
     layout: Layout,
@@ -339,6 +382,18 @@ impl Planner {
                 stage.parameter_blob_indices[entry.tier][entry.index] = q.try_into()?;
             }
             let (moves, updated) = pass.relocate(&local, &plan.shared)?;
+            if self.instancing {
+                let arrays = instance_arrays(&plan.shared, &local)?;
+                match self.layout.instances.entry(entry.program) {
+                    MapEntry::Vacant(slot) => {
+                        slot.insert(arrays);
+                    }
+                    MapEntry::Occupied(slot) => ensure!(
+                        *slot.get() == arrays,
+                        "shared program has different instance arrays"
+                    ),
+                }
+            }
             if let Some(old) = self.layout.moves.insert(entry.program, moves.clone()) {
                 ensure!(
                     old == moves,
@@ -359,8 +414,16 @@ impl Planner {
     }
 }
 
-pub fn prepare(shader: &mut Shader, table: &mut Table, selection: &Selection) -> Result<Layout> {
-    let mut planner = Planner::default();
+pub fn prepare(
+    shader: &mut Shader,
+    table: &mut Table,
+    selection: &Selection,
+    instancing: bool,
+) -> Result<Layout> {
+    let mut planner = Planner {
+        instancing,
+        ..Default::default()
+    };
     for (si, sub) in shader.parsed_form.sub_shaders.iter_mut().enumerate() {
         for (pi, render_pass) in sub.passes.iter_mut().enumerate() {
             if selection.omitted.contains(&(si, pi)) {
@@ -401,6 +464,56 @@ pub fn prepare(shader: &mut Shader, table: &mut Table, selection: &Selection) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn flexible_arrays_need_unity_metadata_and_the_draw_binding() -> Result<()> {
+        use crate::params::{Binding, Structure};
+        let binding = |name: &str, index| Binding {
+            name: name.into(),
+            kind: CONSTANT,
+            index,
+            ..Default::default()
+        };
+        let mut p = Parameters::default();
+        let base = Field {
+            name: "unity_BaseInstanceID".into(),
+            ty: 0,
+            rows: 1,
+            cols: 1,
+            matrix: 0,
+            array: 0,
+            offset: 0,
+        };
+        p.groups.push(Group {
+            name: "UnityDrawCallInfo".into(),
+            size: 16,
+            fields: vec![base],
+            ..Default::default()
+        });
+        let mut local = Parameters::default();
+        let record = Structure {
+            name: "PropsArray".into(),
+            array: 2,
+            size: 80,
+            offset: 0,
+            members: vec![],
+        };
+        local.groups.push(Group {
+            name: "Fixed".into(),
+            size: 160,
+            structs: vec![record],
+            ..Default::default()
+        });
+        assert!(instance_arrays(&p, &local)?.is_empty());
+        local.groups[0].name = "UnityInstancing_Props".into();
+        local.bindings.push(binding("UnityInstancing_Props", 2));
+        assert!(instance_arrays(&p, &local).is_err());
+        p.bindings.push(binding("UnityDrawCallInfo", 1));
+        assert_eq!(instance_arrays(&p, &local)?, [InstanceArray(2, 1, 5)]);
+        local.groups[0].structs[0].size = 79;
+        assert!(instance_arrays(&p, &local).is_err());
+        Ok(())
+    }
+
     #[test]
     fn register_ownership_is_per_pass() -> Result<()> {
         let field = |name: &str, offset, cols| Field {

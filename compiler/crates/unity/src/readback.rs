@@ -77,8 +77,15 @@ fn hashes(table: &Table) -> Vec<Digest> {
 
 pub fn snapshot(
     data: &Path,
-    color_tag: Option<&str>,
     mut emit: impl FnMut(Stage, Digest, &[u8]) -> Result<()>,
+) -> Result<Snapshot> {
+    named_snapshot(data, |_, stage, key, text| emit(stage, key, text))
+}
+
+/// Keep every owning Unity shader name, including aliases of the same Metal program.
+pub fn named_snapshot(
+    data: &Path,
+    mut emit: impl FnMut(&str, Stage, Digest, &[u8]) -> Result<()>,
 ) -> Result<Snapshot> {
     let mut output = Snapshot::default();
     let tpk = Schemas::embedded();
@@ -99,17 +106,21 @@ pub fn snapshot(
                         records.push(hashes(&d3d));
                         let metal = Table::read(shader, METAL)?;
                         records.push(hashes(&metal));
-                        let interfaces = graphics(&metal, &parser, &mut emit)?;
+                        let interfaces = graphics(&metal, &parser, &mut |stage, key, text| {
+                            emit(&shader.parsed_form.name, stage, key, text)
+                        })?;
                         output
                             .pipelines
-                            .include(shader, &d3d, &metal, &interfaces, color_tag)?;
+                            .include(shader, &d3d, &metal, &interfaces)?;
                         shader.compressed_blob.clear();
                         shader.offsets.clear();
                         shader.compressed_lengths.clear();
                         shader.decompressed_lengths.clear();
                         interfaces.values().map(|record| record.digest).collect()
                     }
-                    Object::Compute(shader) => compute.verify(shader, &mut emit)?,
+                    Object::Compute(shader) => compute.verify(shader, |stage, key, text| {
+                        emit(&shader.name, stage, key, text)
+                    })?,
                 };
                 let metadata = Digest::of(&obj.encode(node)?);
                 let digest = Digest::of_record(&(metadata, records))?;
@@ -139,5 +150,5 @@ pub fn snapshot(
 }
 
 pub fn readback(data: &Path) -> Result<Readback> {
-    Ok(snapshot(data, None, |_, _, _| Ok(()))?.programs)
+    Ok(snapshot(data, |_, _, _| Ok(()))?.programs)
 }

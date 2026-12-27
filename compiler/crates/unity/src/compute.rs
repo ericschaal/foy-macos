@@ -1,8 +1,10 @@
 //! Construct stripped D3D11 compute reflection from Unity's typed kernel records.
 //! Based on the MIT-licensed MetalPort compute adapter (see the workspace README).
 mod check;
+mod layout;
 mod pack;
 pub use check::Check;
+pub use layout::ComputeLayout;
 pub use pack::pack;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -91,7 +93,7 @@ fn texture_dimension(dim: i32) -> Result<u32> {
 fn compile_input(
     platform: &ComputeShaderPlatformVariant,
     kernel: &ComputeShaderKernel,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, ComputeLayout)> {
     ensure!(
         kernel.cb_variant_indices.len() == kernel.cbs.len(),
         "constant binding count mismatch"
@@ -131,11 +133,16 @@ fn compile_input(
                 .or_insert_with(|| format!("sampler{}", texture.name));
         }
     }
+    let mut inline = BTreeMap::new();
     for sampler in &kernel.builtin_samplers {
         if sampler.bind_point >= 0 {
-            samplers
-                .entry(sampler.bind_point)
-                .or_insert(sampler_name(sampler.sampler)?);
+            let name = sampler_name(sampler.sampler)?;
+            if let std::collections::btree_map::Entry::Vacant(slot) =
+                samplers.entry(sampler.bind_point)
+            {
+                slot.insert(name);
+                inline.insert(sampler.bind_point.try_into()?, sampler.sampler);
+            }
         }
     }
     for (reg, name) in samplers {
@@ -185,15 +192,19 @@ fn compile_input(
             reg,
         ));
     }
-    dx.with_reflection(Reflection {
+    let reflection = Reflection {
         version: code.version,
         compute: true,
         constants,
         resources,
-    })
+    };
+    Ok((
+        dx.with_reflection(&reflection)?,
+        ComputeLayout { reflection, inline },
+    ))
 }
 
-pub fn prepare(shader: &ComputeShader) -> Result<Vec<Vec<u8>>> {
+pub fn prepare(shader: &ComputeShader) -> Result<Vec<(Vec<u8>, ComputeLayout)>> {
     ensure!(
         !shader.variants.iter().any(|v| v.target_renderer == METAL),
         "already has a Metal compute renderer"

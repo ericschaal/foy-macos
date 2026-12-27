@@ -89,12 +89,7 @@ impl GraphicsPlan {
         Ok(tables)
     }
 
-    pub fn pack(
-        self,
-        shader: &mut Shader,
-        products: &[&Product],
-        color_tag: Option<&str>,
-    ) -> Result<()> {
+    pub fn pack(self, shader: &mut Shader, products: &[&Product]) -> Result<()> {
         ensure!(
             self.variants.stages.len() == products.len(),
             "graphics program count changed"
@@ -166,9 +161,6 @@ impl GraphicsPlan {
             records: retained,
         };
         table.append_metal(shader, !compact && !table.records.is_empty())?;
-        if let Some(tag) = color_tag {
-            crate::colors::annotate(shader, &table, tag)?;
-        }
         Ok(())
     }
 }

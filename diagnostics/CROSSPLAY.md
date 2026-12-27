@@ -34,18 +34,22 @@ the app's local code signature and nested resource seals through macOS
 `codesign`. The signature establishes local integrity. The following
 checks compare the signed contents with independent release inputs.
 
-* The [tracked release checksums](../titles/foy/checksums/windows-26728037.json) cover
+* The [tracked release checksums](../titles/foy/checksums/windows-27436499.json) cover
   the original managed DLLs, startup files, Windows Steam library, scene
   files, streams and two Unity files used to resolve the build name.
   Changing the same file on both sides fails this comparison.
-* The supplied and packaged managed assembly lists must match. The verifier
-  derives all 148 expected DLL digests from the original Windows release,
+* The verifier derives the 148 baseline DLL digests from the Windows release,
   pinned Unity inventories and reviewed package recipes. It also checks the
   manifest against that result. The six gameplay and
-  networking assemblies below, both startup manifests, `app.info`, levels
+  networking assemblies below, `app.info`, levels
   and scene streams must match the original bytes. The two Unity resource
   files are compared with the converter's output hashes. The check resolves
   the Photon version, scene order and Unity player identity on each side.
+* Both startup manifests normally match the Windows bytes. With
+  [`--coop-patch`](../integrations/packages/coop/) the verifier rebuilds
+  the two expected lists from the checked Windows inputs, appends the single
+  receive callback and checks the exact result. The one additional DLL must
+  match the title profile pin. The report sets `crossplay.coop_patch` to true.
 * The [Steamworks.NET build](../integrations/packages/steam/README.md) pins the wrapper and
   original universal Steam library. During conversion the builder compares the native imports
   and tests callback packing. The verifier checks the reviewed wrapper. It hashes the ARM64
@@ -62,13 +66,13 @@ both two-player tests below open.
 
 ## What matched in the playable bundle
 
-The comparison used the supplied Steam build **26728037** under `game/` and
-`out/Survival Fountain of Youth.app`. Full SHA-256 digests matched for the
-files below. These prefixes identify the compared revisions.
+The 27 December comparison used Steam build **27436499** under `game/`
+and the default Mac conversion. Full SHA-256 digests matched for the files
+below. These prefixes identify the compared revisions.
 
 | Managed file | SHA-256 prefix on both platforms |
 | --- | --- |
-| `Assembly-CSharp.dll` | `5b83e186f6621aab` |
+| `Assembly-CSharp.dll` | `ecdad44bdb2fe99c` |
 | `Assembly-CSharp-firstpass.dll` | `f84043b1ad9c015c` |
 | `Photon.Realtime.dll` | `509c3ea90fe86009` |
 | `PhotonClient.dll` | `b551b383869ea210` |
@@ -83,7 +87,7 @@ files below. These prefixes identify the compared revisions.
   library match the verified Mac build. The Mac wrapper uses four-byte
   packing for local Steam callbacks. Photon serializes gameplay separately.
 - [x] The startup scene supplies the same Photon Realtime application
-  settings. `BuildInfo` resolves the embedded build name to **Coop_1842**
+  settings. `BuildInfo` resolves the embedded build name to **Coop_1854**
   on both platforms. `NetworkConnectionManager.MaintainConnection` supplies
   this value as the Photon app version. The Photon client library version
   is **5.1.5.0**. Its `RealtimeClient` selects **GpBinaryV18**. Both builds

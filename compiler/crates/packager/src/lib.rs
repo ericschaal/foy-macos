@@ -20,7 +20,7 @@
 //!         jobs: NonZeroUsize::MIN,
 //!         cache: Some(work.join("cache")),
 //!     };
-//!     let pack = bundle::build(&compilation, &work.join("shaders"), None)?;
+//!     let pack = bundle::build(&compilation, &work.join("shaders"))?;
 //!     let app = Bundle::at(&work.join("Player.app"));
 //!     let contents = app.stage(input, player, &pack, packages)?;
 //!     ensure!(contents.omitted_windows_plugins.is_empty(), "review native plug-ins");
@@ -52,5 +52,6 @@ pub use runtime::{Runtime, UNITY_2022_3_7F1, UnityRelease};
 pub use signing::{sign, verify_signature};
 pub use source::{Installation, Inventory, SourceReport};
 pub use unity_mac::{
-    bundle, driver::Compilation, gpu, paths::resolve_output, planning::Source, run_bounded,
+    Backend as ShaderBackend, bundle, driver::Compilation, gpu, paths::resolve_output,
+    planning::Source, run_bounded,
 };

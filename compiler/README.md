@@ -10,9 +10,9 @@ separate game project is required to build or test the framework.
 ## Build
 
 Run `make` in the workspace root. `make cli` builds the Rust shader CLI.
-`make tools` builds its native helpers. The four programs in `target/release/`
-are relocatable together. Keep `unity-mac`, `unity-hlslcc`, `check` and
-`check-links` in one directory or pass an explicit `--tools DIR`.
+For Rust-only translation, `target/release/unity-mac` can run by itself.
+`make tools` builds the C++ worker `unity-hlslcc` and the Metal validators
+`check` and `check-links`. Keep the helpers beside the CLI or pass `--tools DIR`.
 The CLI writes JSON to stdout and progress to stderr. Its default translation
 cache is `~/Library/Caches/unity-mac`.
 
@@ -20,6 +20,35 @@ In a Git checkout, `make source` exports this committed directory to
 `dist/unity-mac-<revision>.tar.gz` at the Git root. Extract into an empty
 directory and run the same commands there. For offline builds, prepopulate
 Cargo's registry cache and set `CARGO_NET_OFFLINE=true`.
+
+## Rust HLSLcc and shader library
+
+The [Rust compiler](crates/hlslcc/) translates SM4/5 graphics and
+SM5 compute DXBC to Metal. Run `make shaders` to build it and fetch the pinned
+Unity built-ins, Post Processing and Crest sources. The [shader library guide](shaders/)
+covers FXC and vkd3d surveys, replay, GPU readback and paired Metal timings
+against the C++ worker. See the [M5 Pro results](shaders/RESULTS.md).
+Use `make replay-tools` for the [Metal profiling and shader replay loop](shaders/PROFILING.md).
+It links GPU costs in a captured frame to verified shaders and tests a new
+Rust build against saved C++ or Rust Metal on the same inputs.
+The [local player survey](shaders/README.md#survey-a-local-unity-player)
+can also check shipped DXBC from a Unity Data directory, including
+IL2CPP players and local UnityFS bundles, without starting the game.
+The [compiler map](crates/hlslcc/README.md) explains the pass order,
+value tracking and correctness checks.
+
+Choose the same `--backend` for `plan`, `compile` and `build`. Each backend
+uses separate cache keys derived from the executables it actually needs.
+
+| Backend | Translation | Required executables |
+| --- | --- | --- |
+| `cpp` (default) | Bundled C++ translator | CLI and worker |
+| `rust` | Rust for every job. Any unsupported layout fails the build. | CLI |
+| `hybrid` | Rust with C++ fallback for raw byte-address views only | CLI and worker |
+
+Both Rust paths support structured buffers and compute counters. The
+[Unity adapter](crates/unity/src/translation.rs) supplies the pipeline layout.
+For GPU verification add both Metal validators, regardless of backend.
 
 ## Inspect and translate a project
 
@@ -33,6 +62,9 @@ tool=target/release/unity-mac
 "$tool" plan "$game"
 "$tool" build "$game" --output target/first.shaderpack
 "$tool" verify target/first.shaderpack --source "$game" --gpu
+"$tool" plan "$game" --backend rust
+"$tool" build "$game" --backend rust --output target/rust.shaderpack
+"$tool" verify target/rust.shaderpack --source "$game" --gpu
 ```
 
 The schema generator uses Unity 2022.3.7 and the reader checks actual type
@@ -56,7 +88,8 @@ example](crates/packager/src/lib.rs). The caller owns title-specific policy.
    The cache holds the selected files only. Existing installer archives in
    `<cache>/runtime/` remain untouched.
 2. Point `Compilation.input.tools` to the built helpers. Use `bundle::build`
-   to create a checked shader pack. A profile is optional.
+   to create a checked shader pack. For strict Rust translation use
+   `bundle::build_with_backend` with `ShaderBackend::Rust`.
 3. Stage the bundle in an empty private directory with `Bundle::stage`.
    The caller supplies any rebuilt managed DLLs under `Resources/Data/Managed`,
    compatible macOS native libraries under `PlugIns` and notices under
@@ -77,20 +110,23 @@ descriptor and inventory. Each pair has a separate cache key.
 
 ## Tests
 
-* In a Git checkout, `make test-source` exports the committed framework and
-  runs `test` and `test-native` from an isolated temporary directory. This
-  catches build inputs accidentally left outside the kit.
+* In a Git checkout, `make test-source` exports the committed framework,
+  runs `test` and `test-native`, and builds `replay-tools` in an isolated
+  temporary directory. This catches build inputs missing from the kit.
 * `make test` runs formatting, Clippy, workspace tests and Rust examples.
 * `UNITY_MAC_CACHE=/absolute/path/to/cache make test-runtime` checks the
   pinned player and managed libraries offline, using a populated cache.
 * `make test-native` adds a standalone integration check. It builds a
   read-only Unity project in a temporary directory, translates vertex,
-  fragment and compute DXBC through the worker, checks a repeat build
-  from cache and verifies source and output integrity.
+  fragment and compute DXBC with each backend, checks cache isolation
+  and verifies source and output integrity.
 * `make test-gpu` adds Metal compilation, compute pipeline creation and
   render pipeline linking on a local GPU. The [draw tests](crates/unity/src/tests/native/draws.rs)
   read programs back from the packed assets. They check seven sampler states
-  and 80 storage draws under Metal API and shader validation.
+  and 80 storage draws per backend under Metal API and shader validation.
+* `make test-replay PLAYER_DATA="/path/to/Survival Fountain of Youth_Data"`
+  checks the [capture and replay loop](shaders/PROFILING.md) end to end
+  with a frozen Rust reference and two real GPU captures.
 
 ## Commands
 
@@ -103,8 +139,8 @@ Inspection does not establish that the game is playable.
 `plan` reads D3D11 programs and reconstructs reflection, including compute
 counter usage. It selects compatible passes and plans buffer and sampler
 layouts across variants. Add `--full` for JSON with every job and its
-destinations. The plan records the worker digest for each stage.
-Use `--tools DIR` to select an alternate build.
+destinations. The plan records a toolchain digest for each stage.
+Use `--tools DIR` to select an alternate native helper build.
 
 `compile` runs each distinct translation once. The cache binds the executable,
 flags, reconstructed bytecode, constant relocations and inline sampler state
@@ -121,12 +157,6 @@ reads back the packed shaders and publishes the directory on success.
 The overlay is an intermediate artifact. Producing a playable app also
 requires the matching Unity player, runtime dependencies and signing.
 
-The optional `--profile PATH` takes a JSON object with `version` set to 1,
-the exact `unity` version string and an `identical_color_targets_tag`
-identifier. It tags passes where all variants provably produce identical
-color targets. Use it only with a compatible runtime consumer.
-The generic compiler has no game names, object IDs or shader allowlists.
-
 `verify` checks file digests and shader placements against the pack
 manifest. It independently checks resource slots, stage references,
 keywords, varyings, attachment formats and point topology. Add
@@ -135,14 +165,14 @@ the original job assignments and all repeated uses of a translation.
 This needs no translator binaries. The manifest checks consistency and
 does not authenticate its author. Add `--against PATH` for comparison of
 serialized shader fields, bindings and decompressed program tables. Use an
-app or folder built with the same profile. LZ4 encoders can produce
+app or folder built from the same input. LZ4 encoders can produce
 different compressed bytes for identical tables.
 
 With `--gpu`, the native checker compiles each distinct packed source at
 Metal 2.3, verifies its entry point and stage, and creates the compute
 pipelines on this Mac. It also links representative render pipelines
 matched by hardware tier, shared keywords and varying layout. Attachment
-formats include RGB expansion and any verified shared-color alternatives.
+formats include RGB expansion where required.
 Every requested program and pipeline must return a matching success.
 The CLI removes temporary source files on normal exit.
 

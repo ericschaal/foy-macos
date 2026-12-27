@@ -1,0 +1,10 @@
+(version 1)
+; The .NET SDK and system libraries live outside the user's home.
+(allow default)
+(deny file-read* (subpath "/Users") (subpath (param "HOME_DIR")))
+(deny file-write*)
+(allow file-write* (subpath (param "SCRATCH")) (literal "/dev/null"))
+(deny network*)
+(allow network-bind (local udp4 "*:*"))
+(allow network-inbound (local udp4 "localhost:*"))
+(allow network-outbound (remote udp4 "localhost:*"))

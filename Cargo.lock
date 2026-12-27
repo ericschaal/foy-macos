@@ -452,6 +452,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hlslcc"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dxbc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1194,6 +1204,7 @@ dependencies = [
  "glam",
  "heck",
  "hex",
+ "hlslcc",
  "indexmap",
  "lz4",
  "lz4_flex",

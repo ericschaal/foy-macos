@@ -2,18 +2,17 @@
 // contains only the MSL source files for this run and the JSON manifest.
 #import "metal_source.h"
 
-static NSString *validate(id<MTLDevice> device, MTLCompileOptions *options,
-                          NSString *key, NSString *stage) {
-    MTLFunctionType type;
-    if ([stage isEqual:@"vertex"]) type = MTLFunctionTypeVertex;
-    else if ([stage isEqual:@"fragment"]) type = MTLFunctionTypeFragment;
-    else if ([stage isEqual:@"compute"]) type = MTLFunctionTypeKernel;
-    else return @"Unknown shader stage";
 
+static NSString *validate(id<MTLDevice> device, MTLCompileOptions *options,
+                          NSString *key, id stage) {
     id<MTLFunction> fn = nil;
-    NSString *issue = compileStage(device, options, @".", key, type, &fn);
+    NSString *issue = compileTarget(device, options, @".", key, stage, YES, &fn);
     if (issue) return issue;
-    if (type == MTLFunctionTypeKernel) {
+    if ([stage isKindOfClass:NSDictionary.class] && (stage[@"vertex_prepass"] || stage[@"rasterization_disabled"])) {
+        id<MTLRenderPipelineState> state;
+        return vertexOnlyPipeline(device, fn, &state);
+    }
+    if (fn.functionType == MTLFunctionTypeKernel) {
         NSError *error = nil;
         id<MTLComputePipelineState> pipeline = [device newComputePipelineStateWithFunction:fn
                                                                                   error:&error];
@@ -27,9 +26,8 @@ static NSString *validate(id<MTLDevice> device, MTLCompileOptions *options,
 int main(void) {
     @autoreleasepool {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
-        NSData *bytes = [NSData dataWithContentsOfFile:@"sources.json"];
-        NSDictionary *manifest = bytes ? [NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL] : nil;
-        if (!device || ![manifest isKindOfClass:NSDictionary.class] || !manifest.count) return 2;
+        NSDictionary *manifest = shaderTargets(@".");
+        if (!device || !manifest.count) return 2;
         NSArray *keys = manifest.allKeys;
         NSUInteger workers = MIN(8, keys.count);
         __block NSUInteger completed = 0, failures = 0;

@@ -108,7 +108,7 @@ requires a fresh output directory.
 | `runtime = true` | Enable the [native entry and settings](../runtime/native/README.md). Requires Steamworks.NET and post-processing. Add `--launcher` during conversion for an embedded panel. |
 | `gpu_instancer = true` | Validate GPU Instancer settings and run the [dispatch tests](compatibility/README.md). |
 | `crest = true` | Run the [Crest and FFT probes](compatibility/README.md) for the supported kernel layouts. |
-| `[coop]` | Check the named text `resource` against `version` and preserve listed `assemblies` byte for byte. Live network testing remains separate. |
+| `[coop]` | Check the named text `resource` against `version` and preserve listed `assemblies` byte for byte. An optional `receive_patch_sha256` pins the extra [receive callback](../integrations/packages/coop/) for `convert --coop-patch`. |
 
 Put top-level fields before the first TOML table. Start with only the
 integrations your title requires. A rebuild of a gameplay or network DLL

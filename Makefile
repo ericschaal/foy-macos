@@ -32,10 +32,21 @@ test-ui:
 
 test-gpu:
 	$(MAKE) -C compiler test-gpu
+	cargo test --locked --release -p unity-integrations spatial_scaler_readback -- --ignored
 
 test-app: export UNITY_PORT_PROFILE ?= titles/foy/profile.toml
 test-app: checks
 	cargo test --locked --release -p unity-port offline_application -- --ignored --nocapture
+
+ifneq ($(wildcard experiments/coop/bench/run.py),)
+.PHONY: test-coop test-coop-smoke
+test-coop:
+	/usr/bin/python3 -B experiments/coop/bench/run.py --case joining --pieces 64 --variant guest --profile typical $(COOP_BENCH_ARGS)
+
+test-coop-smoke:
+	/usr/bin/python3 -B -m unittest discover -s experiments/coop/bench
+	/usr/bin/python3 -B experiments/coop/bench/run.py --case adaptive joining ownership inventory rejoin --pieces 64 --profile typical $(COOP_BENCH_ARGS)
+endif
 
 source:
 	$(MAKE) -C compiler source
@@ -44,10 +55,12 @@ source:
 		compiler/notices/MetalPort-MIT.txt compiler/notices/shaderconv-LICENSE.txt \
 		compiler/runtime/2022.3.7f1-mono.json \
 		cli/Cargo.toml cli/CMakeLists.txt cli/src/main.rs cli/compatibility/metal_audit.mm \
-		titles/foy/profile.toml titles/foy/checksums/windows-26728037.json titles/foy/expected.json \
+		titles/foy/profile.toml titles/foy/checksums/windows-27436499.json titles/foy/expected.json \
 		integrations/Cargo.toml integrations/packages/steam/CheckLayout.cs \
 		integrations/packages/input/xbox-paths.patch integrations/packages/text/ActiveQuadIndices.cs \
-		integrations/packages/postprocessing/Warmup.cs integrations/packages/postprocessing/profile.json \
+		integrations/src/coop.rs integrations/packages/coop/ReceivePump.cs \
+		integrations/packages/postprocessing/Warmup.cs integrations/packages/postprocessing/Spatial.cs \
+		integrations/packages/postprocessing/MetalFX.m integrations/packages/postprocessing/MetalFXTests.m \
 		runtime/Cargo.toml runtime/native/Launcher.h runtime/native/LauncherApp.m \
 		runtime/native/Launcher.m runtime/native/PlayerEntry.mm \
 		integrations/vendor/steamworks.net/Steam.cs integrations/vendor/steamworks.net/LICENSE.md

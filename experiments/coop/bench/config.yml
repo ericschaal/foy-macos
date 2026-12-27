@@ -1,0 +1,18 @@
+Servers:
+  NameServer:
+    - port: 27000
+      external_address: 127.0.0.1:27000
+  MasterServer:
+    - port: 27001
+      external_address: 127.0.0.1:27001
+  GameServer:
+    - port: 27003
+      external_address: 127.0.0.1:27002
+EnableIPv6: false
+MaxConnections: 32
+MaxGamePeers: 0
+Regions:
+  - europe
+HTTP:
+  enabled: false
+NoBanner: true

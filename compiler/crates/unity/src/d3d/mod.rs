@@ -95,7 +95,7 @@ impl<'a> Container<'a> {
         Instructions::new(raw)
     }
 
-    pub fn with_reflection(&self, reflection: Reflection) -> Result<Vec<u8>> {
+    pub fn with_reflection(&self, reflection: &Reflection) -> Result<Vec<u8>> {
         let mut chunks = vec![WritableChunk {
             fourcc: *b"RDEF",
             data: reflection.encode()?,

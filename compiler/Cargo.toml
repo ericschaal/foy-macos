@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/core", "crates/cli", "crates/unity", "crates/packager"]
+members = ["crates/core", "crates/cli", "crates/unity", "crates/packager", "crates/hlslcc", "shaders"]
 resolver = "3"
 
 [workspace.package]

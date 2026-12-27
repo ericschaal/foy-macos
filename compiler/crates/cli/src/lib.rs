@@ -9,4 +9,5 @@ pub mod planning;
 mod tools;
 mod translation;
 
-pub use tools::run as run_bounded;
+pub use tools::{Backend, Toolchain, run as run_bounded};
+pub use translation::translate as translate_dxbc;

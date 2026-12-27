@@ -1,2 +1,3 @@
-# Keep research data and experimental player sources out of the converter kit.
+# Keep development tools, research data and experimental players out of the converter kit.
+/.agents export-ignore
 /experiments export-ignore

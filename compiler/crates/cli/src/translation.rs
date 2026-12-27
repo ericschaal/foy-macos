@@ -1,5 +1,5 @@
-//! HLSLcc runs in a separate process. Keep source and reflection from one
-//! invocation together and drain diagnostics without blocking on pipe capacity.
+//! Keep source and reflection from one translation together. Drain native
+//! diagnostics without blocking on pipe capacity.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     fs::File,
@@ -61,11 +61,28 @@ fn decode(bytes: &[u8], stage: Stage) -> Result<Product> {
     })
 }
 
+pub(crate) fn prepared(
+    source: &crate::planning::Prepared,
+    work: &Path,
+    job: &Job,
+) -> Result<Product> {
+    if source.tools.backend.uses_rust() {
+        if let Some(product) = source.code.translate_rust(job)? {
+            return Ok(product);
+        }
+        ensure!(
+            source.tools.backend == crate::Backend::Hybrid,
+            "Rust translation needs buffer view lengths for byte-address access"
+        );
+    }
+    translate(&source.tools, work, job, source.code.get(job.bytecode)?)
+}
+
 pub fn translate(tool: &Toolchain, work: &Path, job: &Job, code: &[u8]) -> Result<Product> {
+    let mut command = Command::new(tool.worker()?);
     let folder = TempDir::new_in(work)?;
     let input = folder.path().join("input.dxbc");
     File::create_new(&input)?.write_all(code)?;
-    let mut command = Command::new(&tool.worker);
     match job.stage {
         Stage::Compute => {
             command.arg("compute").arg(input);

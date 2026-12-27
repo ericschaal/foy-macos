@@ -4,6 +4,7 @@ use std::{collections::BTreeSet, fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
+use unity_integrations::coop;
 use unity_packager::{
     Bundle, Installation, SHADER_RECEIPT, audit_binaries, bundle, gpu, sha256, verify,
     verify_signature,
@@ -77,11 +78,22 @@ fn required_digest<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
 
 /// Check all files against their declared provenance. Only known categories
 /// of converted records can differ. This includes the original scene streams.
-fn assets(profile: &Profile, data: &Path, manifest: &Value) -> Result<usize> {
+fn assets(profile: &Profile, source: &Path, data: &Path, manifest: &Value) -> Result<usize> {
     let mut expected = BTreeSet::new();
     let prefix = format!("{}_Data/", profile.product);
+    let mut managed = json!(profile.managed);
+    let mut startup = if manifest["coop_patch"] == true {
+        let patch = profile.receive_patch()?;
+        let name = format!("Managed/{}", coop::DLL);
+        verify(&data.join(&name), &patch.sha256)?;
+        expected.insert(name);
+        managed[coop::DLL] = json!(patch);
+        coop::startup(source)?
+    } else {
+        Default::default()
+    };
     ensure!(
-        json!(profile.managed) == manifest["managed"],
+        managed == manifest["managed"],
         "assembly inventory differs from the supported release"
     );
     for (name, (_, original)) in &profile.files {
@@ -89,6 +101,14 @@ fn assets(profile: &Profile, data: &Path, manifest: &Value) -> Result<usize> {
             continue;
         };
         if rel.starts_with("Plugins/") {
+            continue;
+        }
+        expected.insert(rel.to_owned());
+        if let Some(bytes) = startup.remove(rel) {
+            ensure!(
+                fs::read(data.join(rel))? == bytes,
+                "unexpected co-op registration in {rel}"
+            );
             continue;
         }
         let stock = original.to_string();
@@ -110,8 +130,11 @@ fn assets(profile: &Profile, data: &Path, manifest: &Value) -> Result<usize> {
             &stock
         };
         verify(&data.join(rel), digest).with_context(|| format!("checking {rel}"))?;
-        expected.insert(rel.to_owned());
     }
+    ensure!(
+        startup.is_empty(),
+        "missing co-op startup files in source inventory"
+    );
     let count = expected.len();
     for entry in WalkDir::new(data) {
         let entry = entry?;
@@ -130,6 +153,50 @@ fn assets(profile: &Profile, data: &Path, manifest: &Value) -> Result<usize> {
     }
     ensure!(expected.is_empty(), "missing game files {expected:?}");
     Ok(count)
+}
+
+#[cfg(test)]
+#[test]
+fn receive_patch_requires_the_pinned_dll_and_exact_startup_edits() -> Result<()> {
+    let source = tempfile::tempdir()?;
+    let app = tempfile::tempdir()?;
+    let data = app.path();
+    let mut profile = profile::test_profile();
+    for (name, value) in [
+        ("ScriptingAssemblies.json", json!({"names":[],"types":[]})),
+        ("RuntimeInitializeOnLoads.json", json!({"root":[]})),
+    ] {
+        let file = source.path().join(name);
+        let bytes = serde_json::to_vec(&value)?;
+        fs::write(&file, &bytes)?;
+        fs::write(data.join(name), &bytes)?;
+        profile.files.insert(
+            format!("{}_Data/{name}", profile.product),
+            serde_json::from_value(json!([bytes.len(), sha256(&file)?]))?,
+        );
+    }
+    let stock = json!({"managed":{}});
+    assert_eq!(assets(&profile, source.path(), data, &stock)?, 2);
+    fs::create_dir(data.join("Managed"))?;
+    let dll = data.join("Managed").join(coop::DLL);
+    fs::write(&dll, b"expected")?;
+    assert!(assets(&profile, source.path(), data, &stock).is_err());
+    profile.coop = Some(profile::Coop {
+        resource: "version".into(),
+        version: "v1".into(),
+        assemblies: vec!["Network.dll".into()],
+        receive_patch_sha256: Some(sha256(&dll)?),
+    });
+    let mut report = json!({"coop_patch":true,"managed":{(coop::DLL):profile.receive_patch()?}});
+    assert!(assets(&profile, source.path(), data, &report).is_err());
+    for (name, bytes) in coop::startup(source.path())? {
+        fs::write(data.join(name), bytes)?;
+    }
+    assert_eq!(assets(&profile, source.path(), data, &report)?, 3);
+    fs::write(&dll, b"other")?;
+    report["managed"][coop::DLL]["sha256"] = json!(sha256(&dll)?);
+    assert!(assets(&profile, source.path(), data, &report).is_err());
+    Ok(())
 }
 
 fn player_info(profile: &Profile, app: &Bundle, manifest: &Value) -> Result<()> {
@@ -259,8 +326,11 @@ pub fn application(
             "stale {package} report"
         );
     }
-    let checked = assets(profile, &app.data, &report)?;
-    let crossplay = same_program(profile, source, &app)?;
+    let checked = assets(profile, &source.data, &app.data, &report)?;
+    let mut crossplay = same_program(profile, source, &app)?;
+    if profile.coop.is_some() {
+        crossplay["coop_patch"] = json!(report["coop_patch"] == true);
+    }
     let threads = if profile.gpu_instancer {
         let mut dispatch = instancer::verify(&app.data)?;
         // Only the pre-conversion state is historical.

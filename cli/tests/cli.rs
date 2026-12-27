@@ -74,7 +74,13 @@ fn stock_profile_needs_no_packages_or_steam() -> Result<()> {
     assert!(report.get("dotnet").is_none());
     assert!(report.get("steam_build").is_none());
     invoke(root, &["convert", "Windows", "--launcher"], 1)?;
-    invoke(root, &["fixes", "--aa", "taa"], 1)?;
+    let failed = invoke(root, &["convert", "Windows", "--coop-patch"], 1)?;
+    assert!(
+        failed["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("--coop-patch"))
+    );
+    invoke(root, &["fixes", "--aa", "fxaa"], 1)?;
     assert!(!root.join("out").exists());
     fs::write(root.join("Sample Title/windows.json"), b"{}")?;
     let failed = invoke(root, &["doctor"], 1)?;
@@ -144,10 +150,10 @@ fn rejects_linked_inventory_even_with_matching_hash() -> Result<()> {
 fn argument_errors_and_failure_to_open_settings_have_distinct_exit_codes() -> Result<()> {
     let root = tempfile::tempdir()?;
     kit(root.path())?;
-    invoke(root.path(), &["fixes", "--reset", "--aa", "taa"], 2)?;
+    invoke(root.path(), &["fixes", "--reset", "--aa", "fxaa"], 2)?;
     invoke(
         root.path(),
-        &["fixes", "-o", "missing output", "--aa", "taa"],
+        &["fixes", "-o", "missing output", "--aa", "fxaa"],
         1,
     )?;
     assert!(!root.path().join("missing output").exists());

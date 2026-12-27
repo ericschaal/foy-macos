@@ -1,0 +1,312 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Model.Entities;
+using PhoGa;
+using Photon.Client;
+using Photon.Realtime;
+using UnityEngine;
+
+static class Pacing
+{
+    const int Guest = 2;
+    static readonly byte[] Events = { 1, 22, 23, 24, 26, 28, 31 };
+    static readonly FieldInfo Adaptive = typeof(ReliableQueueDelayManager).GetField("_instance",
+        BindingFlags.Static | BindingFlags.NonPublic);
+
+    static void Require(bool ok, string step)
+    {
+        if (!ok) throw new InvalidOperationException("pacing: " + step);
+    }
+
+    sealed class Probe : SyncComponent
+    {
+        bool called;
+        protected override byte[] SyncEvents() => throw new NotSupportedException();
+        public override bool ReceiveEvent(EventData evt, object[] data) => throw new NotSupportedException();
+        public override void SendInitSync(int actor)
+        {
+            Require(actor == Guest && !called, "wrong or duplicate initial sync");
+            called = true;
+        }
+    }
+
+    static SyncedObject Place(int id, float x)
+    {
+        var go = new GameObject("fixture");
+        var piece = go.AddComponent<SyncedObject>();
+        piece.name = "{fixture}";
+        piece.NetworkId = id;
+        piece.OwnerId = 1;
+        piece.transform.position = new Vector3 { x = x };
+        NetworkObjectManager.Instance.NetworkObjects.Add(id, piece);
+        return piece;
+    }
+
+    static void Piece(int id, int components, float x)
+    {
+        var piece = Place(id, x);
+        piece.gameObject.AddComponent<BuildingComponent>();
+        Building.Attach(piece.gameObject);
+        // The two real syncers send state. Additional components exercise dispatch deduplication.
+        for (byte i = 2; i < components; i++)
+        {
+            var probe = new Probe();
+            piece.AddReceiver(i, probe);
+            piece.AddReceiver((byte)(i + 100), probe);
+        }
+    }
+
+    static void AddRequester()
+    {
+        typeof(NetworkObjectManager).GetProperty("Instance").SetValue(null, new NetworkObjectManager());
+        var actor = new GameObject("requester").AddComponent<SyncedObject>();
+        actor.OwnerId = actor.NetworkId = Guest;
+        NetworkObjectManager.Instance.NetworkObjects.Add(Guest, actor);
+    }
+
+    static FixtureClient Start()
+    {
+        var client = new FixtureClient();
+        AddRequester();
+        return client;
+    }
+
+    public static object[] Removals(int rows, int firstId = 2000)
+    {
+        var client = Start();
+        NetworkSceneManager.ClearDeletedSceneIdsCache();
+        for (int i = rows - 1; i >= 0; i--)
+            NetworkSceneManager.RegisterDeletedSceneId(firstId + i, new Vector3 { x = i, y = 1, z = -i });
+        NetworkSceneManager.SendDeletedSceneIdsSnapshot(Guest);
+        NetworkSceneManager.ClearDeletedSceneIdsCache();
+        FixtureClient.Unbind();
+        var sent = client.Sent.Single();
+        Require(sent.Code == 153 && sent.Targets.Single() == Guest && sent.Options.Reliability, "snapshot");
+        var result = (object[])sent.Data;
+        Require(result.Length == rows, "snapshot count");
+        for (int i = 0; i < rows; i++)
+            Require((int)((object[])result[i])[0] == firstId + i, "snapshot order");
+        return result;
+    }
+
+    static int Send(Action onWait = null)
+    {
+        int ticks = 0;
+        var manager = NetworkObjectManager.Instance;
+        NetworkSceneManager.SendObjectsOnScene(Guest);
+        while (manager.Routine.MoveNext())
+        {
+            var send = (IEnumerator)manager.Routine.Current;
+            while (send.MoveNext())
+            {
+                Require(send.Current is WaitForSeconds pause && pause.Seconds == 0.01f, "unexpected pause");
+                onWait?.Invoke();
+                ticks++;
+            }
+        }
+        return ticks;
+    }
+
+    static void AddPieces(int count)
+    {
+        // Artificial distances and component counts matching the aggregate 210-piece census.
+        (int N, int Components, int Offset)[] groups = {
+            (146, 4, 0), (32, 5, 0), (13, 6, 0), (4, 7, 0), (1, 8, 0),
+            (1, 4, 201), (1, 5, 201), (6, 6, 201), (4, 4, 501), (2, 6, 501)
+        };
+        var model = groups.SelectMany(g => Enumerable.Repeat((g.Components, g.Offset), g.N)).ToArray();
+        new Random(7).Shuffle(model);
+        for (int i = 0; i < count; i++)
+        {
+            var (components, start) = model[i % model.Length];
+            Piece(10000 + i, components, start + (i + 1) * 90f / count);
+        }
+    }
+
+    public static int[] Waits(int count = 210, Action<byte, object[]> onSend = null)
+    {
+        var client = Start();
+        AddPieces(count);
+        var waits = new int[count];
+        var ids = new HashSet<int>();
+        float distance = -1;
+        Send(() =>
+        {
+            if (client.Sent.Count > 0)
+            {
+                Require(client.Sent.Select(e => e.Code).SequenceEqual(Events), "initial event order");
+                var create = (object[])client.Sent[0].Data;
+                int id = (int)create[0];
+                float x = ((Vector3)create[3]).x;
+                Require(id >= 10000 && id < 10000 + count && (int)create[1] == 1, "id or owner");
+                Require(ids.Add(id) && x > distance, "duplicate or out-of-order create");
+                distance = x;
+                foreach (var sent in client.Sent)
+                {
+                    var data = (object[])sent.Data;
+                    Require((int)data[0] == id && sent.Targets.Single() == Guest && sent.Options.Reliability,
+                        "wrong object, target or delivery");
+                    onSend?.Invoke(sent.Code, data);
+                }
+                client.Sent.Clear();
+            }
+            waits[ids.Count - 1]++;
+        });
+        Require(ids.Count == count && client.Sent.Count == 0, "missing or extra events");
+        FixtureClient.Unbind();
+        return waits;
+    }
+
+    static readonly System.Diagnostics.Stopwatch Clock = new();
+    public static int Replies { get; private set; }
+    public static int LastRttMs { get; private set; }
+    public static void UpdateTime() => Time.time = (float)Clock.Elapsed.TotalSeconds;
+
+    public static void AttachLive(RealtimeClient client)
+    {
+        Require(client.CurrentRoom.PlayerCount == 2 && client.CurrentRoom.Players.ContainsKey(Guest),
+            "expected one host and guest");
+        FixtureClient.Bind(client);
+        // Route only the ping and ownership events through the general dispatcher.
+        client.RemoveCallbackTarget(PhotonEventManager.Instance);
+        Adaptive.SetValue(null, new ReliableQueueDelayManager { VerboseLogs = false });
+        Replies = LastRttMs = 0;
+        Clock.Restart();
+        client.EventReceived += e =>
+        {
+            if (e.Code != 164 && e.Code != 165) return;
+            bool host = client.LocalPlayer.IsMasterClient;
+            Require(e.Code == (host ? 165 : 164) && e.Sender == (host ? Guest : 1), "ping direction");
+            UpdateTime();
+            PhotonEventManager.Instance.OnEvent(e);
+            if (host) Replies++;
+        };
+    }
+
+    public static int SendLive(RealtimeClient client, int count, Action tick)
+    {
+        Require(CoopGame.IsHost && client == PhotonNetworkManager.Instance.Client, "wrong host");
+        AddRequester();
+        AddPieces(count);
+        UpdateTime();
+        ReliableQueueDelayManager.BeginSession(Guest);
+        int waits = Send(() =>
+        {
+            // Resume each 10 ms pause after two 6.5 ms host frames.
+            tick();
+            tick();
+            UpdateTime();
+        });
+        if (ReliableQueueDelayManager.TryGetLastRttMsForTarget(Guest, out int ms)) LastRttMs = ms;
+        ReliableQueueDelayManager.EndSession(Guest);
+        return waits;
+    }
+
+    static void CheckOrder()
+    {
+        var client = Start();
+        Place(101, 1).gameObject.AddComponent<Rigidbody>().isKinematic = false;
+        Place(102, 2);
+        Piece(103, 4, 3);
+        var child = Place(104, 4);
+        child.isChild = true;
+        Place(105, 5).OwnerId = Guest;
+        var parent = Place(99999, 150);
+        parent.isParent = true;
+        parent.gameObject.Children.Add(child.gameObject);
+        var scene = parent.gameObject.AddComponent<NetworkSceneId>();
+        typeof(NetworkSceneId).GetField("id", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(scene, parent.NetworkId);
+        Require(Send() == 11, "unexpected waits for scene or remote objects");
+        Require(client.Sent[0].Code == 2 && client.Sent[1].Code == 101 &&
+            (int)((object[])client.Sent[1].Data)[2] == child.NetworkId, "priority scene parent and child");
+        var order = client.Sent.Where(e => e.Code == 1).Select(e => (int)((object[])e.Data)[0]);
+        Require(order.SequenceEqual(new[] { 103, 102, 101 }), "building, ordinary, moving body priority");
+        FixtureClient.Unbind();
+    }
+
+    static void CheckInterruptedJoin()
+    {
+        var client = Start();
+        for (int i = 1; i <= 32; i++) Place(100 + i, i);
+        var objects = NetworkObjectManager.Instance.NetworkObjects;
+        int step = 0;
+        Send(() =>
+        {
+            switch (++step)
+            {
+                case 1:
+                    objects[Guest].transform.position = new Vector3 { x = 33 };
+                    objects[132].gameObject = null; // Deleted before the next batch.
+                    break;
+                case 20: objects.Remove(Guest); break;
+                case 21: client.CurrentRoom.Players.Remove(Guest); break;
+                case 22: throw new InvalidOperationException("still sending after departure");
+            }
+        });
+        var order = client.Sent.Select(e => (int)((object[])e.Data)[0]);
+        var expected = Enumerable.Range(101, 10).Concat(Enumerable.Range(122, 10).Reverse());
+        Require(step == 21 && order.SequenceEqual(expected), "movement, pending deletion or departure");
+        FixtureClient.Unbind();
+    }
+
+    static void CheckAdaptive()
+    {
+        var client = Start();
+        Adaptive.SetValue(null, new ReliableQueueDelayManager { VerboseLogs = false });
+        ReliableQueueDelayManager.BeginSession(Guest);
+
+        object Echo()
+        {
+            Time.time += 3;
+            client.Sent.Clear();
+            ReliableQueueDelayManager.GetWaitMultiplierForTarget(Guest);
+            var ping = client.Sent.Single();
+            Require(ping.Code == 164 && ping.Targets.Single() == Guest, "adaptive ping");
+            FixtureClient.Deliver(164, 1, ping.Data);
+            var reply = client.Sent[1];
+            Require(reply.Code == 165 && reply.Targets.Single() == 1, "adaptive echo");
+            return reply.Data;
+        }
+
+        int RoundTrip(int ms)
+        {
+            var reply = Echo();
+            Time.time += ms / 1000f;
+            FixtureClient.Deliver(165, Guest, reply);
+            Require(ReliableQueueDelayManager.TryGetLastRttMsForTarget(Guest, out int measured) &&
+                measured == ms, "unexpected accepted RTT");
+            return ReliableQueueDelayManager.GetWaitMultiplierForTarget(Guest);
+        }
+
+        var stale = Echo();
+        Echo(); // The first echo is already past its timeout when this next ping goes out.
+        FixtureClient.Deliver(165, Guest, stale);
+        Require(!ReliableQueueDelayManager.TryGetLastRttMsForTarget(Guest, out _), "accepted stale echo");
+        for (int i = 0; i < 3; i++)
+            Require(RoundTrip(15) == 1, "minimum pacing at stable RTT");
+        Require(RoundTrip(200) == 3, "missing response to RTT spike");
+        Piece(10000, 4, 1);
+        Require(Send() == 15, "multiplier did not affect actual send");
+        Require(RoundTrip(15) == 1, "recovery after spike");
+        ReliableQueueDelayManager.EndSession(Guest);
+        Adaptive.SetValue(null, null);
+        FixtureClient.Unbind();
+    }
+
+    public static void Check()
+    {
+        var waits = Waits();
+        var histogram = waits.GroupBy(n => n).OrderBy(g => g.Key).Select(g => g.Count());
+        Require(waits.Sum() == 1175 && waits.Take(196).Sum() == 1054 &&
+            histogram.SequenceEqual(new[] { 146, 32, 14, 9, 7, 2 }), "baseline wait distribution");
+        Removals(220);
+        CheckOrder();
+        CheckInterruptedJoin();
+        CheckAdaptive();
+        Console.WriteLine("pacing pieces=210 waits=1175 removals=220 waitMultiplier=1,3,1");
+    }
+}

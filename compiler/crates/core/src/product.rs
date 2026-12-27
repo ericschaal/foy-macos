@@ -20,6 +20,13 @@ pub struct GraphicsReflection {
 pub struct BufferSlots(pub u32);
 
 impl BufferSlots {
+    pub fn pack(data: u8, counter: Option<u8>) -> Result<Self, ProductError> {
+        let high = counter.map_or(0, |slot| u32::from(slot) + 1);
+        let slots = Self((high << 16) | u32::from(data));
+        slots.split()?;
+        Ok(slots)
+    }
+
     pub fn split(self) -> Result<(u8, Option<u8>), ProductError> {
         let data = self.0 & 0xffff;
         let counter = (self.0 >> 16).checked_sub(1);
@@ -102,6 +109,18 @@ pub enum ProductError {
     Sampler(u8),
 }
 
+impl Stage {
+    /// Metal function name emitted by the Unity packer, before driver specialization.
+    pub fn metal_entry(self, source: Digest) -> String {
+        let prefix = match self {
+            Stage::Compute => return "computeMain".into(),
+            Stage::Vertex => 'v',
+            Stage::Fragment => 'f',
+        };
+        format!("{prefix}{}", &source.to_string()[..10])
+    }
+}
+
 impl Product {
     pub fn validate(&self, job: &Job) -> Result<(), ProductError> {
         if self.msl.contains('\0') {
@@ -165,13 +184,8 @@ impl Product {
                 packed
             }
             Stage::Vertex | Stage::Fragment => {
-                let prefix = if stage == Stage::Vertex { 'v' } else { 'f' };
-                let symbol = Digest::of(self.msl.as_bytes()).to_string();
-                format!(
-                    "#define xlatMtlMain {prefix}{}\n{}",
-                    &symbol[..10],
-                    self.msl
-                )
+                let symbol = stage.metal_entry(Digest::of(self.msl.as_bytes()));
+                format!("#define xlatMtlMain {symbol}\n{}", self.msl)
             }
         }
     }

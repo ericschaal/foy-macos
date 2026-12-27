@@ -10,7 +10,10 @@ use anyhow::{Context, Result, ensure};
 use clap::Args;
 use serde_json::{Value, json};
 use unity_packager::Installation;
-use unity_port_runtime::{launcher, options::Overrides};
+use unity_port_runtime::{
+    launcher,
+    options::{Aa, Overrides},
+};
 
 use crate::{
     Input,
@@ -21,6 +24,12 @@ use crate::{
 
 #[derive(Args)]
 pub struct Conversion {
+    /// Include the profile's co-op receive patch in the signed game.
+    #[arg(long)]
+    coop_patch: bool,
+    /// Select the shader translator. Rust never falls back to the C++ worker.
+    #[arg(long, value_enum, default_value = "cpp")]
+    shader_backend: unity_packager::ShaderBackend,
     /// Embed the settings panel in the game executable and show it on Finder launch.
     #[arg(long, conflicts_with = "no_launcher")]
     launcher: bool,
@@ -91,6 +100,10 @@ pub fn convert(
     offline: bool,
     opts: Conversion,
 ) -> Result<Value> {
+    let coop_patch = opts
+        .coop_patch
+        .then(|| profile.receive_patch())
+        .transpose()?;
     ensure!(
         profile.runtime || (!opts.launcher && !opts.overrides.requested()),
         "this profile uses the stock Unity entry and does not support a launcher or runtime overrides"
@@ -119,11 +132,13 @@ pub fn convert(
     let build = Build {
         root,
         profile,
+        coop_patch,
         source: &source,
         cache: &cache,
         offline,
         memory,
         jobs: opts.jobs,
+        shader_backend: opts.shader_backend,
         launcher,
         settings,
     };
@@ -155,10 +170,11 @@ pub fn fixes(output: &Path, profile: &Profile, overrides: Overrides) -> Result<V
     let _lock = publish::locked(output)?;
     let current = publish::installed(output, false, profile)?.context("no playable conversion")?;
     let settings = overrides.apply(current.settings)?;
-    let changed = overrides.requested() && settings != current.settings;
-    if changed {
-        settings.write(output)?;
-    }
+    ensure!(
+        settings.aa != Aa::Metalfx || current.metalfx,
+        "reconvert this player to enable MetalFX"
+    );
+    let changed = overrides.requested() && settings.write(output)?;
     Ok(json!({"fixes":settings,"changed":changed}))
 }
 

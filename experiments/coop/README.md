@@ -1,0 +1,73 @@
+# FoY co-op receive patch for Apple silicon
+
+For the Mac port of Steam build `27436499` (`Coop_1854`). Try it on the **guest**
+first if the guest sees the house appear slowly. You can patch either or both
+Macs. Each copy only speeds up its own incoming queue. Play through the
+usual Steam and Photon region menus.
+
+## Build into the regular Mac app
+
+With the Windows installation under `game/`, close the game and run
+`./foy convert --launcher --shader-backend rust --coop-patch`. If all inputs
+are cached, add `--offline`. The app in `out/` includes the patch. Launch
+it normally. The verifier reports `crossplay.coop_patch` as true.
+Include the flag on future conversions to keep it. Omit it to build
+with the original network dispatch rate.
+
+## Install from FoyCoop.zip
+
+Use the ZIP only for a Mac that has the unpatched app and no converter.
+
+1. Quit the game and launcher. Unzip the kit. Keep the files together.
+2. In Terminal, run the following command using the folder containing your
+   original Mac app and `manifest.json`. You can drag the script and then the
+   folder into Terminal after typing `/bin/zsh -f `.
+
+   ```sh
+   /bin/zsh -f "$HOME/Downloads/FoyCoop/install.zsh" "/path/to/foy-macos/out"
+   ```
+
+3. Open the **new** app at the printed path in `out-preview/coop.…/`.
+   Keep it with its sidecar files. Close it before reopening the original.
+
+The script copies your own port, checks its signature and game files, adds
+one DLL, registers it in the copy's two Unity startup lists and signs the
+copy locally. Allow up to 25 GB of free space if the volume can't share data
+between copies. The original app and converter receipt stay in place.
+
+**Both copies use the same saves.** Back up the save or use a disposable
+world for the first session. To turn the patch off, quit and launch your
+original app as usual. You can then remove the separate `coop.…` folder.
+
+## What to check
+
+Look for `[FoyCoop] Enabled` in
+`~/Library/Logs/Odinsoft/Survival Fountain of Youth/Player.log`. The patch
+waits for at least two players in the room, the local player to spawn and
+the loading transition to finish. A host alone uses the game's original
+dispatch rate. The patch checks again after each extra dispatch in
+`LateUpdate`. It stops on an empty dispatch, scene, room or client change,
+or after three more commands.
+It checks a 1 ms budget between calls. A single callback can take longer.
+An exception disables extra dispatch for that launch.
+
+Active five-second windows and scene or room exit can log the extra command count,
+peak reported queue depth, frames reaching the budget and longest extra
+pass in milliseconds. These lines contain no player or room identifiers.
+Photon's queue count omits unsequenced messages.
+
+Leave the host on the original app in the same private session. Have the
+guest join from the same spot with each app, keeping the region and frame
+cap fixed. Record the time from the first to last visible piece, check
+for hitches and compare a chest and a wall on both screens. Save just
+the `[FoyCoop]` lines before relaunching. The full log can contain private
+room details. The host still sends the house in stages. Ownership rules,
+movement interpolation and saves are unchanged.
+
+## Export the guest ZIP
+
+From the port root after the patched conversion, run
+`/bin/zsh -f experiments/coop/build.zsh`. Optional arguments are the output
+directory and the Windows `_Data` directory. This verifies the app, tests
+the dispatch limits in Unity Mono, compares a fresh compile against the
+installed DLL and prints the ZIP path. Only the ZIP needs to travel.

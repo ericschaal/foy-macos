@@ -2,7 +2,7 @@
 
 // Shared by the launcher and the read-only Unity entry point.
 FOUNDATION_EXPORT const char UnityPortSettingsFile[];
-FOUNDATION_EXPORT NSString *const UnityPortSharedTAA;
+FOUNDATION_EXPORT NSString *const UnityPortMetalFX;
 enum { UnityPortSettingsLimit = 4096 };
 FOUNDATION_EXPORT BOOL UnityPortValidSettings(NSDictionary *settings);
 FOUNDATION_EXPORT NSDictionary *UnityPortCanonicalSettings(NSDictionary *settings);

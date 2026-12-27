@@ -1,6 +1,7 @@
 //! Opt-in Unity packages built from verified sources. Only the private staging
 //! directory's `Contents` subtree goes into a player.
 mod checks;
+pub mod coop;
 mod scripts;
 mod steam;
 mod unity;
@@ -87,23 +88,6 @@ impl Packages {
         Ok(())
     }
 
-    /// Keep the compiler's capability tag in sync with the pinned renderer.
-    pub fn shader_profile(&self, root: &Path) -> Result<Option<PathBuf>> {
-        self.validate()?;
-        if !self.has_postprocessing() {
-            return Ok(None);
-        }
-        let profile = root.join("integrations/packages/postprocessing/profile.json");
-        ensure!(
-            serde_json::from_slice::<serde_json::Value>(&fs::read(&profile)?)?
-                == serde_json::from_str::<serde_json::Value>(include_str!(
-                    "../packages/postprocessing/profile.json"
-                ))?,
-            "shader profile changed since the integrations were built"
-        );
-        Ok(Some(profile))
-    }
-
     pub fn build(
         &self,
         root: &Path,
@@ -155,6 +139,22 @@ impl Packages {
     }
 }
 
+fn compiler(runtime: &Path) -> Command {
+    let mut compiler = Command::new("dotnet");
+    compiler
+        .args(["--roll-forward", "Major"])
+        .arg(runtime.join("roslyn/csc.dll"))
+        .args([
+            "-nologo",
+            "-noconfig",
+            "-nostdlib+",
+            "-langversion:9.0",
+            "-optimize+",
+            "-deterministic+",
+        ]);
+    compiler
+}
+
 impl Build<'_> {
     fn compile(
         &self,
@@ -170,19 +170,8 @@ impl Build<'_> {
             arg
         }
 
-        let mut compiler = Command::new("dotnet");
-        compiler
-            .args(["--roll-forward", "Major"])
-            .arg(self.runtime.join("roslyn/csc.dll"))
-            .args([
-                "-nologo",
-                "-noconfig",
-                "-nostdlib+",
-                "-langversion:9.0",
-                "-optimize+",
-                "-deterministic+",
-            ])
-            .args(options);
+        let mut compiler = compiler(self.runtime);
+        compiler.args(options);
         if let Some(symbols) = symbols {
             compiler
                 .arg("-target:library")
@@ -234,24 +223,8 @@ mod tests {
         let missing = root.path().join("missing");
         pins.build(&missing, &missing, &missing, &missing, &missing, true)?;
         assert!(pins.is_empty() && pins.assemblies().is_empty());
-        assert!(pins.shader_profile(&missing)?.is_none());
         assert_eq!(pins.verify_installed(&missing)?, json!({}));
         assert!(!missing.exists());
-        Ok(())
-    }
-
-    #[test]
-    fn renderer_rejects_a_mismatched_shader_profile() -> Result<()> {
-        let pins: Packages = serde_json::from_value(json!({"postprocessing": "3.0.1"}))?;
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .context("missing kit")?;
-        let profile = pins.shader_profile(root)?.context("missing profile")?;
-        let temp = tempfile::tempdir()?;
-        let file = temp.path().join(profile.strip_prefix(root)?);
-        fs::create_dir_all(file.parent().context("missing parent")?)?;
-        fs::write(file, "{}")?;
-        assert!(pins.shader_profile(temp.path()).is_err());
         Ok(())
     }
 

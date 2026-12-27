@@ -1,4 +1,4 @@
-//! Resolve explicitly built native translators. Do not search the game or PATH.
+//! Identify only the compilers a build can invoke. Never search the game or PATH.
 use std::{
     fs::File,
     path::{Path, PathBuf},
@@ -10,9 +10,38 @@ use anyhow::{Context, Result, bail, ensure};
 use unity_shader_plan::{Digest, Tools};
 use wait_timeout::ChildExt;
 
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    clap::ValueEnum,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    /// Original HLSLcc worker for all stages.
+    #[default]
+    Cpp,
+    /// Rust graphics and compute with the C++ worker for byte-address buffers.
+    Hybrid,
+    /// Translate every stage in Rust. Never load the C++ worker.
+    Rust,
+}
+
+impl Backend {
+    pub(crate) fn uses_rust(self) -> bool {
+        matches!(self, Self::Rust | Self::Hybrid)
+    }
+}
+
 pub struct Toolchain {
-    pub worker: PathBuf,
+    worker: Option<PathBuf>,
     pub identity: Tools,
+    pub(crate) backend: Backend,
 }
 
 fn hash(binary: &Path) -> Result<Digest> {
@@ -71,25 +100,46 @@ pub fn run(command: &mut Command, budget: Duration) -> Result<ExitStatus> {
 
 impl Toolchain {
     pub fn load(folder: Option<&Path>) -> Result<Self> {
-        let root = directory(folder)?;
-        let worker = root.join("unity-hlslcc");
-        let digest = hash(&worker)?;
-        // Existing receipts identify the backend per stage. Both stages now
-        // use the same executable. Prior receipts remain independently readable.
-        let identity = Tools {
+        Self::using(folder, Backend::Cpp)
+    }
+
+    pub fn worker(&self) -> Result<&Path> {
+        self.worker
+            .as_deref()
+            .context("Rust-only build has no C++ worker")
+    }
+
+    fn identity(worker: Option<&Path>, backend: Backend) -> Result<Tools> {
+        let native = || hash(worker.context("missing C++ worker")?);
+        let digest = match backend {
+            Backend::Cpp => native()?,
+            Backend::Hybrid => {
+                Digest::of_record(&("hybrid", hash(&std::env::current_exe()?)?, native()?))?
+            }
+            Backend::Rust => Digest::of_record(&("rust", hash(&std::env::current_exe()?)?))?,
+        };
+        Ok(Tools {
             graphics: digest,
             compute: digest,
-        };
+        })
+    }
+
+    pub(crate) fn using(folder: Option<&Path>, backend: Backend) -> Result<Self> {
+        let worker = (backend != Backend::Rust)
+            .then(|| directory(folder).map(|p| p.join("unity-hlslcc")))
+            .transpose()?;
+        let identity = Self::identity(worker.as_deref(), backend)?;
         Ok(Self {
-            worker: worker.canonicalize()?,
+            worker: worker.map(|p| p.canonicalize()).transpose()?,
             identity,
+            backend,
         })
     }
 
     pub fn check(&self) -> Result<()> {
         ensure!(
-            hash(&self.worker)? == self.identity.graphics,
-            "native translator changed during the build"
+            Self::identity(self.worker.as_deref(), self.backend)? == self.identity,
+            "translator changed during the build"
         );
         Ok(())
     }
@@ -103,12 +153,22 @@ mod tests {
     fn both_stages_share_one_verified_worker() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("unity-hlslcc");
+        let rust = Toolchain::using(Some(dir.path()), Backend::Rust)?;
+        assert!(rust.worker().is_err());
         std::fs::write(&path, "first")?;
         let tool = Toolchain::load(Some(dir.path()))?;
+        let hybrid = Toolchain::using(Some(dir.path()), Backend::Hybrid)?;
+        assert_ne!(rust.identity, hybrid.identity);
+        assert_ne!(rust.identity, tool.identity);
+        assert_ne!(tool.identity.graphics, hybrid.identity.graphics);
+        assert_ne!(tool.identity.compute, hybrid.identity.compute);
+        hybrid.check()?;
         assert_eq!(tool.identity.graphics, tool.identity.compute);
         tool.check()?;
         std::fs::write(&path, "changed")?;
         assert!(tool.check().is_err());
+        assert!(hybrid.check().is_err());
+        rust.check()?;
         Ok(())
     }
 

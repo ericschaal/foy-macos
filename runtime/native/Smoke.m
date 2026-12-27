@@ -64,9 +64,9 @@ static void Exercise(void) {
     CHECK(prewarm.enabled && prewarm.state == NSControlStateValueOn);
     CHECK(reports.enabled && reports.state == NSControlStateValueOn);
     NSPopUpButton *aa = menus[@"Anti-aliasing"];
-    CHECK([[aa.itemArray valueForKey:@"representedObject"] isEqual:@[@"game", @"taa", @"taa-shared", @"fxaa", @"smaa", @"off"]]);
+    CHECK([[aa.itemArray valueForKey:@"representedObject"] isEqual:@[@"game", @"fxaa", @"smaa", @"metalfx", @"off"]]);
     CHECK([aa.itemArray.firstObject.title isEqual:@"Use game setting"]);
-    CHECK([aa.selectedItem.representedObject isEqual:UnityPortSharedTAA]);
+    CHECK([aa.selectedItem.representedObject isEqual:UnityPortMetalFX]);
     CHECK(!buttons[@"Save"].enabled && buttons[@"Play"].enabled && buttons[@"Restore Defaults"].enabled);
     [buttons[@"Restore Defaults"] performClick:nil];
     CHECK(![store load] && [store.values isEqual:UnityPortDefaults()]);
@@ -81,7 +81,7 @@ static void Exercise(void) {
     [buttons[@"Save"] performClick:nil];
     CHECK(![store load] && [store.values[@"aa"] isEqual:@"game"] && [store.values[@"prewarm"] boolValue]);
     CHECK([store.values[@"hang_reports"] boolValue]);
-    for (NSString *choice in @[@"taa-shared", @"fxaa", @"smaa", @"off", @"game"]) {
+    for (NSString *choice in @[@"metalfx", @"fxaa", @"smaa", @"off", @"game"]) {
         Choose(aa, choice);
         CHECK(buttons[@"Save"].enabled);
         [buttons[@"Save"] performClick:nil];
@@ -94,13 +94,13 @@ static void Exercise(void) {
     [prewarm performClick:nil];
     [buttons[@"Save"] performClick:nil];
     CHECK(![store load] && [store.values isEqual:UnityPortDefaults()]);
-    Choose(aa, @"taa");
+    Choose(aa, @"fxaa");
     [prewarm performClick:nil];
     [reports performClick:nil];
     [buttons[@"Play"] performClick:nil];
     CHECK(prompts == 1 && buttons[@"Play"].enabled && buttons[@"Save"].enabled);
     CHECK(![store load] && [store.values isEqual:UnityPortDefaults()]);
-    CHECK([aa.selectedItem.representedObject isEqual:@"taa"] &&
+    CHECK([aa.selectedItem.representedObject isEqual:@"fxaa"] &&
           prewarm.state == NSControlStateValueOn && reports.state == NSControlStateValueOn);
     clientRunning = YES;
     // Files can change between opening Steam and returning to the panel.

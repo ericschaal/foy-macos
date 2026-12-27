@@ -17,3 +17,8 @@
 -            m_Camera.AddCommandBuffer(CameraEvent.BeforeImageEffectsOpaque, m_LegacyCmdBufferOpaque);
 +            m_Camera.AddCommandBuffer(CameraEvent.BeforeForwardAlpha, m_LegacyCmdBufferOpaque);
              m_Camera.AddCommandBuffer(CameraEvent.BeforeImageEffects, m_LegacyCmdBuffer);
+@@ -379,3 +379,3 @@
+                 if (m_LegacyCmdBufferOpaque != null)
+-                    m_Camera.RemoveCommandBuffer(CameraEvent.BeforeImageEffectsOpaque, m_LegacyCmdBufferOpaque);
++                    m_Camera.RemoveCommandBuffer(CameraEvent.BeforeForwardAlpha, m_LegacyCmdBufferOpaque);
+                 if (m_LegacyCmdBuffer != null)

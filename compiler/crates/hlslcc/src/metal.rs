@@ -1,0 +1,649 @@
+//! Lower the decoded SM5 program into Metal, tracking every temporary component.
+mod arguments;
+mod control;
+mod declarations;
+mod dispatch;
+mod ir;
+mod lookup;
+mod loops;
+mod memory;
+mod moves;
+mod numbering;
+mod operands;
+mod plan;
+mod resources;
+mod tables;
+
+use ir::buffer::{Array, BufferOp, Fence, Row};
+use ir::{Block, Definitions, Expression, Flow, Header, Mask, Pair, Predicate};
+use numbering::{Available, Mark};
+use resources::{Access, Buffer, Dimension, Storage, Texture, View, ViewLength};
+use std::rc::Rc;
+
+use crate::{
+    Shader, Stage,
+    alu::{Source, arithmetic},
+    graphics::{Interface, scalar_output},
+    layout::{BufferSlots, StageLayout},
+    values::{
+        Base, Lane, Symbol, Type,
+        Type::{Float, Uint},
+        channels, component, expression, index, plain,
+    },
+};
+use anyhow::{Context, Result, bail, ensure};
+use dxbc::shex::{
+    ComponentSelect as Select, Instruction, InstructionKind as Kind, Opcode as Op, Operand,
+    OperandIndex::{Imm32, Relative, RelativePlusImm},
+    Program, RegisterType as Reg, ReturnType,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fmt::Write,
+};
+
+#[derive(Clone, PartialEq, Eq)]
+struct ValueKey {
+    opcode: Op,
+    saturate: bool,
+    fused_mad: bool,
+    width: u8,
+    args: Box<[Source]>,
+}
+
+// dxbc::Opcode implements equality but not Hash.
+impl std::hash::Hash for ValueKey {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (
+            self.opcode.to_u32(),
+            self.saturate,
+            self.fused_mad,
+            self.width,
+            &self.args,
+        )
+            .hash(state);
+    }
+}
+
+type Changes = BTreeMap<(usize, usize), Option<Lane>>;
+
+struct Table {
+    components: u32,
+    rows: TableRows,
+}
+
+enum TableRows {
+    Fixed(Vec<[Option<Lane>; 4]>),
+    Mutable { size: u32, version: u32 },
+}
+
+impl Table {
+    fn size(&self) -> u32 {
+        match &self.rows {
+            TableRows::Fixed(rows) => rows.len() as u32,
+            TableRows::Mutable { size, .. } => *size,
+        }
+    }
+}
+
+struct Branch {
+    mark: Mark,
+    start: u32,
+    first_merge: u32,
+    first_row: u32,
+    outer: Block,
+    condition: Predicate,
+    uniform: bool,
+    quad_exit: bool,
+    before: Changes,
+    written: BTreeMap<u32, u8>,
+    then_arm: Option<(Block, Changes)>,
+}
+
+#[derive(Clone, Copy)]
+enum TailGuard {
+    QuadVote,
+    LoopEntry,
+}
+
+// One DXBC instruction may address several independent constant rows.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Producer {
+    Instruction(u32),
+    Indexed(u32),
+}
+
+#[derive(Default)]
+struct Emitter {
+    buffers: BTreeMap<View, Buffer>,
+    indirect_buffers: bool,
+    sample_positions: BTreeSet<u32>,
+    atomic_views: BTreeSet<View>,
+    raster_ordered: BTreeSet<View>,
+    counters: BTreeSet<View>,
+    stage: Stage,
+    interface: Interface,
+    samplers: BTreeMap<u32, bool>,
+    threads: Option<[u32; 3]>,
+    grid: u8,
+    group: u8,
+    local: u8,
+    group_index: bool,
+    branches_on_low_bit: bool,
+    constants: BTreeMap<u32, u32>,
+    textures: BTreeMap<View, Texture>,
+    temps: Vec<[Option<Lane>; 4]>,
+    branches: Vec<Branch>,
+    sampling_tail: Option<TailGuard>,
+    divergent_return: bool,
+    guarded: BTreeMap<(usize, usize), moves::Guarded>,
+    loops: Vec<loops::Loop>,
+    merges: u32,
+    prologue: Block,
+    body: Block,
+    available: Available,
+    definitions: Definitions,
+    promote: BTreeMap<Producer, usize>,
+    tables: BTreeMap<u32, Table>,
+    immediate: Vec<[u32; 4]>,
+    row_indices: Vec<Row>,
+}
+
+impl Emitter {
+    // Both layouts are four raw 32-bit lanes. Graphics constants are mostly
+    // floats, so use the floating view there and bitcast only integer uses.
+    fn constant_type(&self) -> Type {
+        if self.stage == Stage::Compute {
+            Uint
+        } else {
+            Float
+        }
+    }
+
+    fn derivatives_allowed(&self) -> bool {
+        self.stage == Stage::Fragment && self.uniform_flow()
+    }
+
+    fn uniform_flow(&self) -> bool {
+        !self.divergent_return && self.branches.iter().all(|branch| branch.uniform)
+    }
+
+    fn bump_mutable_tables(&mut self) {
+        for table in self.tables.values_mut() {
+            if let TableRows::Mutable { version, .. } = &mut table.rows {
+                *version += 1;
+            }
+        }
+    }
+
+    fn destination(&mut self, id: Producer) -> &mut Block {
+        match self.promote.get(&id) {
+            Some(&depth) if depth < self.branches.len() => &mut self.branches[depth].outer,
+            _ => &mut self.body,
+        }
+    }
+
+    fn define(&mut self, id: u32, ty: Type, width: usize, rhs: Expression) {
+        self.definitions.define(id, &rhs);
+        self.destination(Producer::Instruction(id))
+            .define(id, ty, width, rhs);
+    }
+
+    // min(ftou(x), k) can clamp before conversion for exactly representable
+    // bounds. fmax maps NaNs to zero and fmin bounds positive infinity.
+    fn bounded_ftou(&mut self, id: u32, cast: &Instruction, min: &Instruction) -> Result<bool> {
+        let ([dst, src], [out, value, limit]) = (cast.operands(), min.operands()) else {
+            return Ok(false);
+        };
+        let Select::Mask(mask @ 1..=15) = dst.components else {
+            return Ok(false);
+        };
+        let lanes = channels(mask);
+        if min.opcode != Op::UMin
+            || cast.saturate
+            || min.saturate
+            || cast.precise_mask != 0
+            || min.precise_mask != 0
+            || dst.reg_type != Reg::Temp
+            || dst != out
+            || value.reg_type != Reg::Temp
+            || dst.indices != value.indices
+            || limit.reg_type != Reg::Immediate32
+            || limit.abs
+            || limit.negate
+            || value.abs
+            || value.negate
+            || !lanes.iter().all(|&c| component(value, c).ok() == Some(c))
+        {
+            return Ok(false);
+        }
+        let cap = self.source(limit, lanes)?;
+        if !cap
+            .values()
+            .iter()
+            .all(|v| matches!(v, Lane::Literal(n) if *n <= 1 << 24))
+        {
+            return Ok(false);
+        }
+        let src = self.source(src, lanes)?;
+        let uniform = src.values().iter().all(Lane::uniform);
+        self.define(
+            id,
+            Uint,
+            lanes.len(),
+            Expression::Clamped(Rc::new((src, cap))),
+        );
+        self.result(
+            dst,
+            lanes,
+            Base::Result {
+                id,
+                uniform,
+                width: lanes.len() as u8,
+            },
+            Uint,
+        )?;
+        Ok(true)
+    }
+
+    fn instruction(&mut self, id: u32, inst: &Instruction, ops: &[Operand]) -> Result<()> {
+        use Op::*;
+        let opcode = inst.opcode;
+        ensure!(inst.precise_mask == 0, "unsupported precise modifier");
+        if inst.saturate {
+            ensure!(
+                matches!(
+                    opcode,
+                    Mov | Movc
+                        | Add
+                        | Mul
+                        | Div
+                        | Mad
+                        | Min
+                        | Max
+                        | Dp2
+                        | Dp3
+                        | Dp4
+                        | Frc
+                        | Exp
+                        | Log
+                        | Sqrt
+                        | Rcp
+                        | Rsq
+                        | Round_ne
+                        | Round_ni
+                        | Round_pi
+                        | Round_z
+                ) || crate::alu::derivative(opcode),
+                "unsupported saturation modifier"
+            );
+        }
+        if let Some(target) = memory::atomic_target(opcode) {
+            return self.atomic(id, inst, target, ops);
+        }
+        match (opcode, ops) {
+            (Sync, []) => {
+                ensure!(
+                    self.stage == Stage::Compute && self.uniform_flow(),
+                    "barrier requires uniform compute flow"
+                );
+                // Only non-globally-coherent UAVs are accepted. Both UAV fence
+                // scopes therefore order accesses within this threadgroup.
+                let fence = match inst.sync_flags {
+                    1 => Fence::Execution,
+                    3 => Fence::Shared,
+                    5 | 9 => Fence::Device,
+                    7 | 11 => Fence::Both,
+                    _ => bail!("expected a threadgroup execution barrier"),
+                };
+                self.body.buffer(BufferOp::Barrier(fence));
+                return Ok(());
+            }
+            (Sincos, [sin, cos, src])
+                if sin.reg_type != Reg::Null
+                    && cos.reg_type != Reg::Null
+                    && sin.components == cos.components =>
+            {
+                let Select::Mask(mask @ 1..=15) = sin.components else {
+                    bail!("invalid result mask")
+                };
+                let lanes = channels(mask);
+                let x = self.source(src, lanes)?;
+                self.pair(id, Pair::SinCos(x));
+                return self.write_pair(&mut [
+                    (sin, lanes, Base::Named(id, Symbol::Sin), Float),
+                    (cos, lanes, Base::Named(id, Symbol::Cos), Float),
+                ]);
+            }
+            (Sincos | UDiv | Swapc, [first, second, ..]) => {
+                if opcode == Swapc {
+                    ensure!(
+                        first.reg_type != second.reg_type || first.indices != second.indices,
+                        "aliased swap destinations"
+                    );
+                }
+                let mut results = Vec::new();
+                // Both destinations see the old source even when one aliases it.
+                for (which, dst) in [first, second].into_iter().enumerate() {
+                    plain(dst)?;
+                    if dst.reg_type == Reg::Null {
+                        continue;
+                    }
+                    let Select::Mask(mask @ 1..=15) = dst.components else {
+                        bail!("invalid result mask")
+                    };
+                    let lanes = channels(mask);
+                    let rhs = match (opcode, &ops[2..]) {
+                        (Swapc, [test, a, b]) => {
+                            let (x, y) = [(a, b), (b, a)][which];
+                            Pair::Swap {
+                                a: self.uints(x, lanes)?,
+                                b: self.uints(y, lanes)?,
+                                test: self.uints(test, lanes)?,
+                                right: which == 1,
+                            }
+                        }
+                        (Sincos, [input]) => {
+                            let x = self.source(input, lanes)?;
+                            if which == 0 {
+                                Pair::Sin(x)
+                            } else {
+                                Pair::Cos(x)
+                            }
+                        }
+                        (UDiv, [left, right]) => Pair::Divide {
+                            a: self.uints(left, lanes)?,
+                            b: self.uints(right, lanes)?,
+                            remainder: which == 1,
+                        },
+                        _ => bail!("invalid operands"),
+                    };
+                    let (base, ty) = self.pair(id, rhs);
+                    results.push((dst, lanes, base, ty));
+                }
+                return self.write_pair(&mut results);
+            }
+            (Discard | If | Case | Else | Ret | Retc, _) => return self.control(id, inst, ops),
+            (StoreStructured | StoreRaw | StoreUavTyped, _) => {
+                return self.store(opcode, ops);
+            }
+            _ => (),
+        }
+        let ops = match (opcode, ops) {
+            (IMul | UMul, [high, tail @ ..]) => {
+                plain(high)?;
+                ensure!(high.reg_type == Reg::Null, "multiply-high result");
+                tail
+            }
+            _ => ops,
+        };
+        let (dst, src) = ops.split_first().context("expected destination")?;
+        let mask = match dst.components {
+            Select::OneComponent if scalar_output(dst.reg_type).is_some() => 1,
+            Select::Mask(mask @ 1..=15) => mask,
+            _ => bail!("invalid write mask"),
+        };
+        let lanes = channels(mask);
+        if opcode == Movc
+            && !inst.saturate
+            && dst.reg_type == Reg::Temp
+            && let [test, yes, no] = src
+            && !yes.abs
+            && !yes.negate
+            && !no.abs
+            && !no.negate
+        {
+            return self.select_temp(id, inst, dst, lanes, [test, yes, no]);
+        }
+        if matches!(opcode, Eval_sampleIndex | Eval_centroid) {
+            let Some((input, tail)) = src.split_first() else {
+                bail!("missing interpolant")
+            };
+            let slot = index(input, Reg::Input)?;
+            let mut values = self.source(input, lanes)?.values().to_vec();
+            for lane in &mut values {
+                let Lane::Value {
+                    base: base @ Base::Input(_, true),
+                    ty: Float,
+                    ..
+                } = lane
+                else {
+                    bail!("expected a floating-point interpolant");
+                };
+                *base = Base::Result {
+                    id,
+                    uniform: false,
+                    width: 4,
+                };
+            }
+            let sample = match (opcode, tail) {
+                (Eval_sampleIndex, [sample]) => Some(self.uint(sample, 0)?),
+                (Eval_centroid, []) => None,
+                _ => bail!("invalid interpolation operands"),
+            };
+            self.body.interpolate(id, slot, sample);
+            return self.write(dst, lanes, &values);
+        }
+        if let (Mov, [s]) = (opcode, src)
+            && !inst.saturate
+            && !s.abs
+            && !s.negate
+        {
+            if dst.reg_type == Reg::Temp && s.reg_type == Reg::Temp {
+                return self.copy_temp(dst, lanes, s);
+            }
+            let source = self.source(s, lanes)?;
+            return self.write(dst, lanes, source.values());
+        }
+        if let (crate::decode::CHECK_MAPPED, [status]) = (opcode, src) {
+            let status = self.source(status, lanes)?;
+            ensure!(
+                !status.abs
+                    && !status.negate
+                    && status.values().iter().all(|v| matches!(
+                        v,
+                        Lane::Value {
+                            base: Base::Named(_, Symbol::Residency),
+                            ..
+                        }
+                    )),
+                "expected texture residency status"
+            );
+            return self.write(dst, lanes, status.values());
+        }
+        if crate::decode::resource_read(opcode) {
+            return self.load(id, inst, dst, lanes, src);
+        }
+        // Value numbering uses immutable register lanes, never emitted source text.
+        // Dot products consume the first N source lanes regardless of the destination mask.
+        let read_lanes: &[u8] = match opcode {
+            Dp2 => &[0, 1],
+            Dp3 => &[0, 1, 2],
+            Dp4 => &[0, 1, 2, 3],
+            _ => lanes,
+        };
+        let mut args = Vec::with_capacity(src.len());
+        for op in src {
+            args.push(self.source(op, read_lanes)?);
+        }
+        let mut early_derivative = false;
+        if crate::alu::derivative(opcode) && !self.derivatives_allowed() {
+            if self.can_promote_gradient() {
+                // Only the value moves. A conditional destination still belongs to its arm.
+                let [arg] = args.as_slice() else {
+                    bail!("expected a derivative operand")
+                };
+                let depth = self.promote_inputs(arg.values().to_vec())?;
+                self.promote.insert(Producer::Instruction(id), depth);
+            } else {
+                // A direct stage input is available before a divergent return.
+                ensure!(
+                    self.stage == Stage::Fragment
+                        && self.divergent_return
+                        && self.branches.is_empty()
+                        && self.loops.is_empty()
+                        && matches!(src, [input] if input.reg_type == Reg::Input),
+                    "derivative outside uniform fragment flow"
+                );
+                early_derivative = true;
+            }
+        }
+        self.number(
+            id,
+            inst,
+            dst,
+            lanes,
+            args.into_boxed_slice(),
+            early_derivative,
+        )
+    }
+}
+
+pub fn emit(stage: Stage, program: Program, interface: Interface) -> Result<Shader> {
+    let plan = plan::Plan::new(stage, program)?;
+    let retry_interface = (stage == Stage::Fragment).then(|| interface.clone());
+    let mut emitter = lower(&plan, interface, BTreeMap::new())?;
+    // Only re-emit if a gradient required moving earlier pure operations.
+    if !emitter.promote.is_empty() {
+        let retry = retry_interface.context("unexpected gradient promotion outside fragment")?;
+        emitter = lower(&plan, retry, emitter.promote)?;
+    }
+    if emitter
+        .textures
+        .values()
+        .any(|t| t.access == Some(Access::Compare))
+    {
+        emitter.body.resolve_depth_reads(&emitter.textures)?;
+    }
+    let normals = if emitter
+        .interface
+        .layout
+        .graphics()
+        .is_some_and(|g| g.guard_zero_normals)
+    {
+        emitter.interface.semantics.normal_inputs
+    } else {
+        0
+    };
+    emitter.body.optimize(
+        stage,
+        &emitter.definitions,
+        normals,
+        &emitter.row_indices,
+        emitter.threads,
+    );
+    emitter.finish()
+}
+
+fn lower(
+    plan: &plan::Plan,
+    interface: Interface,
+    promote: BTreeMap<Producer, usize>,
+) -> Result<Emitter> {
+    let body = &plan.body;
+    let mut emitter = Emitter {
+        stage: plan.stage,
+        raster_ordered: plan.raster_ordered.clone(),
+        interface,
+        promote,
+        definitions: Definitions::new(body.len()),
+        ..Default::default()
+    };
+    let mut started = false;
+    emitter.body.reserve(body.len());
+    emitter.available.reserve(body.len());
+    emitter.reserve_arguments(plan)?;
+    let mut instructions = body.iter().enumerate();
+    while let Some((i, inst)) = instructions.next() {
+        let id = u32::try_from(i)?;
+        if matches!(inst.opcode, Op::Else | Op::EndIf)
+            && let Some(scope) = emitter.loops.last()
+        {
+            ensure!(
+                emitter.branches.len() > scope.depth,
+                "conditional crosses loop boundary"
+            );
+        }
+        // Old conditional copies can die before an unrelated branch. A back
+        // edge can still read them, so use textual last reads only outside loops.
+        if inst.opcode == Op::If && emitter.loops.is_empty() && !emitter.guarded.is_empty() {
+            emitter
+                .guarded
+                .retain(|&(r, _), _| plan.live.last_read.get(r).is_none_or(|&last| last >= i));
+        }
+        let result = match &inst.kind {
+            Kind::Generic { operands }
+                if !started
+                    && matches!(
+                        inst.opcode,
+                        Op::DclThreadGroupSharedMemoryStructured
+                            | Op::DclThreadGroupSharedMemoryRaw
+                    ) =>
+            {
+                emitter.shared(operands)
+            }
+            Kind::Generic { operands }
+                if matches!(
+                    inst.opcode,
+                    Op::Loop | Op::EndLoop | Op::Break | Op::Breakc | Op::Continue | Op::Continuec
+                ) =>
+            {
+                ensure!(
+                    !inst.saturate && inst.precise_mask == 0,
+                    "invalid loop instruction"
+                );
+                started = true;
+                if inst.opcode == Op::Loop {
+                    ensure!(operands.is_empty(), "invalid loop");
+                    if emitter.enter_loop(id, &body[i + 1..])? {
+                        // The comparison and conditional break became the while condition.
+                        instructions.nth(1);
+                    }
+                    Ok(())
+                } else {
+                    emitter.loop_edge(inst, operands)
+                }
+            }
+            Kind::Generic { operands }
+                if inst.opcode == Op::EndIf
+                    && operands.is_empty()
+                    && !inst.saturate
+                    && inst.precise_mask == 0 =>
+            {
+                emitter.merge(&plan.live.joins[&i])
+            }
+            Kind::Generic { operands } => {
+                started = true;
+                if inst.opcode == Op::Ftou
+                    && let Some(min) = body.get(i + 1)
+                    && emitter
+                        .bounded_ftou(id, inst, min)
+                        .with_context(|| format!("instruction {i} Ftou"))?
+                {
+                    instructions.next();
+                    Ok(())
+                } else {
+                    emitter.instruction(id, inst, operands)
+                }
+            }
+            Kind::DclConstantBuffer { .. } if !started => Ok(()),
+            _ if !started => emitter.declare(inst, &plan.mutable_tables),
+            _ => bail!("late declaration at {i}"),
+        };
+        result.with_context(|| format!("instruction {i} {:?}", inst.opcode))?;
+        if inst.opcode == Op::If && emitter.sampling_tail.is_some() && !emitter.loops.is_empty() {
+            emitter.mark_quad_exit(&body[i + 1..])?;
+        }
+        if plan.sampling_tail == Some(i)
+            && let [outer] = emitter.branches.as_mut_slice()
+            && !outer.uniform
+            && emitter.loops.is_empty()
+            && !emitter.divergent_return
+        {
+            outer.uniform = true;
+            emitter.sampling_tail = Some(TailGuard::QuadVote);
+        }
+    }
+    Ok(emitter)
+}

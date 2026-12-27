@@ -107,6 +107,7 @@ mod tests {
             bytecode: Digest::of(b"input"),
             moves: vec![],
             samplers: vec![],
+            instances: vec![],
         };
         let (a, b) = (JobId(Digest::of(b"a")), JobId(Digest::of(b"b")));
         let product = Product {

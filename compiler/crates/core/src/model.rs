@@ -54,6 +54,10 @@ pub struct Relocation(pub u8, pub u16, pub u8, pub u16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct InlineSampler(pub u8, pub u32);
 
+/// Unity flexible instance buffer, UnityDrawCallInfo buffer and float4 rows per instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct InstanceArray(pub u8, pub u8, pub u16);
+
 /// Prepared bytecode already includes recovered reflection and structural lowerings.
 /// Locations in the source installation never participate in translation identity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,15 +67,32 @@ pub struct Job {
     pub bytecode: Digest,
     pub moves: Vec<Relocation>,
     pub samplers: Vec<InlineSampler>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instances: Vec<InstanceArray>,
 }
 
 impl Job {
     pub(crate) fn canonicalize(&mut self) -> Result<(), &'static str> {
-        if self.stage == Stage::Compute && (!self.moves.is_empty() || !self.samplers.is_empty()) {
+        if self.stage == Stage::Compute
+            && (!self.moves.is_empty() || !self.samplers.is_empty() || !self.instances.is_empty())
+        {
             return Err("compute kernel has graphics layout options");
         }
         self.moves.sort_unstable();
         self.samplers.sort_unstable();
+        self.instances.sort_unstable();
+        let mut arrays = BTreeSet::new();
+        for &InstanceArray(slot, draw, rows) in &self.instances {
+            if slot >= 14
+                || draw >= 14
+                || slot == draw
+                || draw != self.instances[0].1
+                || !(1..=2048).contains(&rows)
+                || !arrays.insert(slot)
+            {
+                return Err("invalid or duplicate Unity instance array");
+            }
+        }
         let mut sources = BTreeSet::new();
         let mut destinations = BTreeSet::new();
         for &Relocation(slot, reg, lane, target) in &self.moves {

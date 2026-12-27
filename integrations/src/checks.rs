@@ -126,17 +126,15 @@ pub(super) fn run(
                 "WarmupTests.cs",
             ]
             .map(|p| post.join(p));
-            let targets = ["TemporalTargets.cs", "TemporalTargetTests.cs"].map(|p| post.join(p));
             let dir = "temporary config with spaces";
             fs::create_dir(work.join(dir))?;
-            let a = fixture(
+            let cases = fixture(
                 "Policy",
                 &policy,
                 &refs,
                 &[dir, "-max-async-pso-job-count", "1"],
             )?;
-            let b = fixture("Targets", &targets, &refs, &[])?;
-            ensure!(a + b == 315, "incomplete rendering policy checks");
+            ensure!(cases == 267, "incomplete rendering policy checks");
         }
     }
     Ok(())

@@ -108,6 +108,28 @@ fn graphics(name: &str, vs: &[u32], ps: &[u32], parameters: [Parameters; 2]) -> 
     Ok(object)
 }
 
+#[test]
+fn unity_sampler_bits_are_checked_before_emission() -> Result<()> {
+    let bytes = dxbc::build_dxbc(&[instructions(
+        0x50050,
+        &[
+            0x0400009b, 8, 1, 1, 0x0300085a, 0x106000, 4, 0x0300005a, 0x106000, 7,
+        ],
+    )]);
+    let emit = |state| crate::translation::translate_compute(&bytes, [(4, state)].into());
+    let sampler = emit(256 | 2 | (1 << 2) | (2 << 4))?.context("missing compute shader")?;
+    assert!(sampler.msl.contains("constexpr sampler s4(compare_func::greater_equal, filter::linear, mip_filter::linear, s_address::clamp_to_edge, t_address::mirrored_repeat, r_address::repeat)"));
+    assert!(!sampler.bindings.contains_key("s4"));
+    assert_eq!(sampler.bindings["s7"], 0);
+    for state in [0, 259, 256 | 12, 256 | 48, 256 | 192, 768] {
+        assert!(
+            emit(state).is_err(),
+            "accepted invalid sampler state {state}"
+        );
+    }
+    Ok(())
+}
+
 fn compute_shader() -> ComputeShader {
     let code = dxbc::build_dxbc(&[instructions(0x50050, &[0x0400009b, 8, 1, 1])]);
     let kernel = ComputeShaderKernel {
@@ -128,6 +150,35 @@ fn compute_shader() -> ComputeShader {
             ..Default::default()
         }],
     }
+}
+
+#[test]
+fn survey_separates_empty_kernel_slots_from_malformed_bytecode() -> Result<()> {
+    use crate::corpus::{self, Payload};
+    for width in [0, 1] {
+        let temp = tempfile::tempdir()?;
+        let mut shader = compute_shader();
+        shader.variants[0].kernels[0]
+            .unique_variants
+            .push(ComputeShaderKernel {
+                thread_group_size: vec![width; 3],
+                ..Default::default()
+            });
+        let file = installation(temp.path(), &[], Some(shader))?;
+        let mut count = 0;
+        let result = corpus::scan(&[file], |program| {
+            assert!(matches!(program, Payload::Dxbc(Some(Stage::Compute), _)));
+            count += 1;
+            Ok(())
+        });
+        assert_eq!(count, 1);
+        if width == 0 {
+            assert_eq!(result?.empty_kernels, 1);
+        } else {
+            assert!(result.is_err());
+        }
+    }
+    Ok(())
 }
 
 fn installation(
@@ -225,6 +276,14 @@ fn converts_a_read_only_installation_without_external_interpreters() -> Result<(
         "1",
     ])?;
     assert_eq!(second["cache_hits"], 3);
+    let receipt = root.join("first/shader-pack.json");
+    let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&receipt)?)?;
+    assert!(manifest.get("profile").is_none());
+    manifest["profile"] = serde_json::json!({});
+    fs::write(&receipt, manifest.to_string())?;
+    assert!(run(&["verify", "first"]).is_err());
+    manifest["profile"] = serde_json::Value::Null;
+    fs::write(&receipt, manifest.to_string())?;
     let mut verify = vec![
         "verify",
         "first",
@@ -242,6 +301,52 @@ fn converts_a_read_only_installation_without_external_interpreters() -> Result<(
         assert_eq!(report["metal_programs_checked"], 3);
         assert_eq!(report["render_pipelines_linked"], 1);
     }
+    // Both stage caches must be isolated from the default build.
+    let hybrid = run(&[
+        "build",
+        "Windows",
+        "--backend",
+        "hybrid",
+        "-o",
+        "mixed",
+        "--cache",
+        "cache",
+    ])?;
+    assert_eq!(hybrid["cache_hits"], 0);
+    assert_ne!(first["summary"]["plan"], hybrid["summary"]["plan"]);
+    assert_eq!(hybrid["render_pipeline_requests"], 1);
+    assert_eq!(hybrid["packed_sources_verified"], true);
+    let plan = run(&["plan", "Windows", "--backend", "hybrid"])?;
+    assert_eq!(plan, hybrid["summary"]);
+    let cached = run(&[
+        "compile",
+        "Windows",
+        "--backend",
+        "hybrid",
+        "--cache",
+        "cache",
+    ])?;
+    assert_eq!(cached["cache_hits"], 3);
+    // Rust must be independent of both native jobs and the worker's location.
+    let rust = run(&[
+        "build",
+        "Windows",
+        "--backend",
+        "rust",
+        "--tools",
+        "absent",
+        "-o",
+        "rust",
+        "--cache",
+        "cache",
+    ])?;
+    assert_eq!(rust["cache_hits"], 0);
+    assert_ne!(rust["summary"]["plan"], hybrid["summary"]["plan"]);
+    assert_eq!(rust["packed_sources_verified"], true);
+    assert_eq!(
+        run(&["verify", "rust", "--source", "Windows"])?["verified"],
+        true
+    );
     assert_eq!(fs::read(&asset)?, bytes);
     assert!(asset.metadata()?.permissions().readonly());
     Ok(())

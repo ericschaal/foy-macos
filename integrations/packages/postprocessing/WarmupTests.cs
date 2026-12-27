@@ -184,7 +184,7 @@ namespace UnityEngine.Rendering.PostProcessing
             Check(RuntimeUtilities.HasParallelWarmup(new[] { "app", "-batchmode", jobs, "1" }), "one PSO worker");
             Check(RuntimeUtilities.HasParallelWarmup(new[] { "app", "-" + jobs.ToUpperInvariant(), "2" }),
                   "honor explicit parallel job settings");
-            const string enabled = "{\"version\":1,\"aa\":\"taa\",\"prewarm\":true}";
+            const string enabled = "{\"version\":1,\"aa\":\"metalfx\",\"prewarm\":true}";
             const string plan = "4\t4\tFirst\t0000030001010400\tLIGHT WIND\t0000\n" +
                                 "16\t8\tSecond\t00000300\t\t8191\n";
             string path = Path.Combine(app, "Resources/UnityPortWarmup.tsv");
@@ -204,36 +204,36 @@ namespace UnityEngine.Rendering.PostProcessing
                 File.WriteAllText(file, value);
                 return RuntimeUtilities.LocalAntialiasing();
             }
-            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 0 && Bridge.begins == 0,
+            Check(Start(enabled) == "metalfx" && ShaderWarmup.calls == 0 && Bridge.begins == 0,
                   "missing plan does not affect AA or claim preparation");
             File.WriteAllText(path, plan);
             foreach (string value in new[] {
-                "{\"version\":1,\"aa\":\"taa\",\"prewarm\":\"true\"}",
-                "{\"version\":1,\"aa\":\"taa\",\"prewarm\":1}",
-                "{\"version\":1,\"aa\":\"taa\",\"prewarm\":null}",
-                "{\"version\":1,\"aa\":\"taa\",\"hang_reports\":1}",
-                "{\"version\":1,\"aa\":\"taa\",\"hang_reports\":\"true\"}",
-                "{\"version\":1,\"aa\":\"taa\",\"hang_reports\":null}",
-                "{\"version\":1,\"aa\":\"taa\",\"hang_reports\":false,\"hang\\u005freports\":true}",
+                "{\"version\":1,\"aa\":\"metalfx\",\"prewarm\":\"true\"}",
+                "{\"version\":1,\"aa\":\"metalfx\",\"prewarm\":1}",
+                "{\"version\":1,\"aa\":\"metalfx\",\"prewarm\":null}",
+                "{\"version\":1,\"aa\":\"metalfx\",\"hang_reports\":1}",
+                "{\"version\":1,\"aa\":\"metalfx\",\"hang_reports\":\"true\"}",
+                "{\"version\":1,\"aa\":\"metalfx\",\"hang_reports\":null}",
+                "{\"version\":1,\"aa\":\"metalfx\",\"hang_reports\":false,\"hang\\u005freports\":true}",
                 "{\"version\":1,\"prewarm\":true,\"prew\\u0061rm\":true}",
-                "{\"version\":1,\"aa\":\"off\",\"aa\":\"taa\"}",
+                "{\"version\":1,\"aa\":\"off\",\"aa\":\"metalfx\"}",
                 "{\"version\":1,\"aa\":\"x\",\"prewarm\":true}",
-                "{\"version\":true,\"aa\":\"taa\",\"prewarm\":true}",
-                "{\"version\":1,\"aa\":\"taa\",\"prewarm\":true,}"
+                "{\"version\":true,\"aa\":\"metalfx\",\"prewarm\":true}",
+                "{\"version\":1,\"aa\":\"metalfx\",\"prewarm\":true,}"
             }) Check(Start(value) == "game" && ShaderWarmup.calls == 0, "reject malformed combined setting");
-            Check(Start(Config("taa")) == "taa" && ShaderWarmup.calls == 0 &&
+            Check(Start(Config("metalfx")) == "metalfx" && ShaderWarmup.calls == 0 &&
                   Catalog.requests.Count == 0 && Bridge.begins == 0, "no shader load when disabled or invalid");
-            Check(Start("{\"prewarm\":false,\"aa\":\"taa\",\"version\":1}") == "taa" &&
+            Check(Start("{\"prewarm\":false,\"aa\":\"metalfx\",\"version\":1}") == "metalfx" &&
                   ShaderWarmup.calls == 0, "explicit off keeps AA");
             Check(Start("{\"prew\\u0061rm\":true,\"aa\":\"game\",\"version\":1}") == "game" &&
                   ShaderWarmup.calls == 1, "warmup independent of AA override");
-            Check(Start("{\"version\":1,\"hang_reports\":true,\"aa\":\"taa\"}") == "taa" &&
+            Check(Start("{\"version\":1,\"hang_reports\":true,\"aa\":\"metalfx\"}") == "metalfx" &&
                   ShaderWarmup.calls == 0, "native reporting does not enable warmup");
             Check(Start("{\"version\":1,\"aa\":\"fxaa\",\"hang_reports\":true,\"prewarm\":true}") == "fxaa" &&
                   ShaderWarmup.calls == 1, "all optional settings can coexist");
             Check(Start("{\"hang\\u005freports\":false,\"prewarm\":true,\"aa\":\"smaa\",\"version\":1}") == "smaa" &&
                   ShaderWarmup.calls == 1, "native reporting does not disable rendering settings");
-            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 1 && Object.destroyed == 1,
+            Check(Start(enabled) == "metalfx" && ShaderWarmup.calls == 1 && Object.destroyed == 1,
                   "one available variant and temporary collection released");
             Check(Requested() == "0000,8191" && ShaderWarmup.variant.shader == first &&
                   RuntimeUtilities.Failures == 1, "resolve precise catalog paths and count a missing shader");
@@ -264,40 +264,40 @@ namespace UnityEngine.Rendering.PostProcessing
                   "a new instance of the same catalog entry is eligible");
             Catalog.assets["0000"] = first;
             File.WriteAllText(path, plan + "4\t4\tFirst\t0000030001010400\tOTHER\t0012\n");
-            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 3 && ShaderWarmup.entries == 3 &&
+            Check(Start(enabled) == "metalfx" && ShaderWarmup.calls == 3 && ShaderWarmup.entries == 3 &&
                   ShaderWarmup.variant.shader == twin && Requested() == "0000,8191,0012",
                   "same-name assets with matching layouts require separate submissions");
             File.WriteAllText(path, plan);
             Catalog.assets["0000"] = new Shader { name = "first", id = 78 };
-            Check(Start(enabled) == "taa" && RuntimeUtilities.Failures == 1 && ShaderWarmup.entries == 1 &&
+            Check(Start(enabled) == "metalfx" && RuntimeUtilities.Failures == 1 && ShaderWarmup.entries == 1 &&
                   ShaderWarmup.variant.shader == second, "require an ordinal name match at the exact catalog key");
             Catalog.assets.Remove("0000");
-            Check(Start(enabled) == "taa" && RuntimeUtilities.Failures == 1 && ShaderWarmup.entries == 1 &&
+            Check(Start(enabled) == "metalfx" && RuntimeUtilities.Failures == 1 && ShaderWarmup.entries == 1 &&
                   ShaderWarmup.variant.shader == second, "an unavailable exact key cannot fall back to another copy");
             Catalog.assets["0000"] = first;
             Catalog.throwing = "0000";
-            Check(Start(enabled) == "taa" && RuntimeUtilities.Failures == 1 && ShaderWarmup.entries == 1 &&
+            Check(Start(enabled) == "metalfx" && RuntimeUtilities.Failures == 1 && ShaderWarmup.entries == 1 &&
                   ShaderWarmup.variant.shader == second, "one resource exception does not block another asset");
             Catalog.throwing = null;
             Catalog.cost = 2.5;
-            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 0 && Requested() == "0000" &&
+            Check(Start(enabled) == "metalfx" && ShaderWarmup.calls == 0 && Requested() == "0000" &&
                   RuntimeUtilities.Limits == 1, "slow lookup can consume the startup budget");
             Catalog.cost = 0;
             ShaderWarmup.cost = 2.5;
-            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 1 && Requested() == "0000",
+            Check(Start(enabled) == "metalfx" && ShaderWarmup.calls == 1 && Requested() == "0000",
                   "limit cold work before resolving the next asset");
             ShaderWarmup.cost = 0;
             SystemInfo.graphicsDeviceType = GraphicsDeviceType.Other;
-            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 0 && Bridge.begins == 0, "skip non-Metal player");
+            Check(Start(enabled) == "metalfx" && ShaderWarmup.calls == 0 && Bridge.begins == 0, "skip non-Metal player");
             SystemInfo.graphicsDeviceType = GraphicsDeviceType.Metal;
             first.isSupported = false;
-            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 1, "skip unsupported shader");
+            Check(Start(enabled) == "metalfx" && ShaderWarmup.calls == 1, "skip unsupported shader");
             first.isSupported = true;
             string shared = "";
             for (int i = 0; i < 10; ++i)
                 shared += $"4\t4\tFirst\t00000300\tK{i}\t0000\n";
             File.WriteAllText(path, shared + plan);
-            Check(Start(enabled) == "taa" && ShaderWarmup.calls == 4 && ShaderWarmup.entries == 12,
+            Check(Start(enabled) == "metalfx" && ShaderWarmup.calls == 4 && ShaderWarmup.entries == 12,
                   "batch only variants for the same shader and declaration");
             Check(Requested() == "0000,8191", "cache each lookup across batches and layouts");
             SceneManager.Load(2);
@@ -316,14 +316,14 @@ namespace UnityEngine.Rendering.PostProcessing
             SceneManager.Load(4);
             Check(ShaderWarmup.entries == 13, "later scene still gets its own batch member");
             File.WriteAllText(path, "4\t4\tFirst\t00000300\tREJECT\t0000\n4\t4\tFirst\t00000300\tINVALID\t0000\n" + shared);
-            Check(Start(enabled) == "taa" && ShaderWarmup.entries == 11, "rejected variant cannot block its batch");
+            Check(Start(enabled) == "metalfx" && ShaderWarmup.entries == 11, "rejected variant cannot block its batch");
             SceneManager.Load(2);
             Check(ShaderWarmup.entries == 11, "rejected variant cannot force repeat submissions");
             string ranked = "4\t4\tFirst\t00000300\tCOMMON\t0000\n";
             for (int i = 0; i < 127; ++i)
                 ranked += $"4\t4\tUnloaded\t00000300\tK{i}\t0200\n";
             File.WriteAllText(path, ranked + "4\t4\tFirst\t00000300\tRARE\t0000\n");
-            Check(Start(enabled) == "taa" && ShaderWarmup.entries == 2 && ShaderWarmup.calls == 2,
+            Check(Start(enabled) == "metalfx" && ShaderWarmup.entries == 2 && ShaderWarmup.calls == 2,
                   "do not promote rare variants into a highly ranked batch");
             File.WriteAllText(path, plan + "16\t4\tFirst\t0000030001010400\tRARE\t0000\n");
             Start(enabled);
@@ -336,7 +336,7 @@ namespace UnityEngine.Rendering.PostProcessing
             string many = "";
             for (int i = 0; i < 2100; ++i) many += $"4\t4\tFirst\t00000300\tK{i}\t0000\n";
             File.WriteAllText(path, plan + many);
-            Check(Start(enabled) == "taa" && ShaderWarmup.entries == 2048, "cap queued startup requests");
+            Check(Start(enabled) == "metalfx" && ShaderWarmup.entries == 2048, "cap queued startup requests");
             SceneManager.Load(2);
             Check(ShaderWarmup.entries == 2072, "cap queued scene requests");
             SceneManager.Load(2);
@@ -344,7 +344,7 @@ namespace UnityEngine.Rendering.PostProcessing
             Check(ShaderWarmup.entries == 2102, "resume batches on the next eligible load");
             const string once = "-unity-port-prepare-shaders";
             Environment.command = new[] { "app", once, jobs, "0" };
-            Check(Start(enabled) == "taa" && ShaderWarmup.entries == 0 &&
+            Check(Start(enabled) == "metalfx" && ShaderWarmup.entries == 0 &&
                   Catalog.requests.Count == 0 && Bridge.begins == 0 && !RuntimeUtilities.Full,
                   "no forced fallback to dummy geometry");
             Environment.command = new[] { "app", once, jobs, "1" };
@@ -361,7 +361,7 @@ namespace UnityEngine.Rendering.PostProcessing
             Check(ShaderWarmup.entries == 2103 && Bridge.progress.Count == reports && Bridge.ends == 1,
                   "one-time preparation keeps the scene time limit and stops progress");
             Bridge.decision = 0;
-            Check(Start(enabled) == "taa" && RuntimeUtilities.Full && !RuntimeUtilities.Automatic &&
+            Check(Start(enabled) == "metalfx" && RuntimeUtilities.Full && !RuntimeUtilities.Automatic &&
                   ShaderWarmup.entries == 2102 && Bridge.ends == 1, "manual full pass even without a store");
             ShaderWarmup.cost = 0;
             Environment.command = null;
@@ -370,7 +370,7 @@ namespace UnityEngine.Rendering.PostProcessing
             Bridge.decision = 1;
             Application.isBatchMode = true;
             ShaderWarmup.cost = 2.5;
-            Check(Start(enabled) == "taa" && RuntimeUtilities.Full && RuntimeUtilities.Automatic &&
+            Check(Start(enabled) == "metalfx" && RuntimeUtilities.Full && RuntimeUtilities.Automatic &&
                   ShaderWarmup.entries == 13 && RuntimeUtilities.Limits == 0, "automatic full startup ignores the budget");
             Check(Bridge.total == 13 && Bridge.force == 0 && Bridge.batch == 1 && Bridge.ends == 1 &&
                   Bridge.success == 1 && string.Join(",", Bridge.progress) == "8,11,12,13",
@@ -384,11 +384,11 @@ namespace UnityEngine.Rendering.PostProcessing
                   "automatic preparation cannot remove scene budgets or continue progress");
             Application.isBatchMode = false;
             Bridge.decision = 0;
-            Check(Start(enabled) == "taa" && !RuntimeUtilities.Full && !RuntimeUtilities.Automatic &&
+            Check(Start(enabled) == "metalfx" && !RuntimeUtilities.Full && !RuntimeUtilities.Automatic &&
                   Bridge.batch == 0 && Bridge.begins == 1 && Bridge.ends == 0 && Bridge.progress.Count == 0 &&
                   ShaderWarmup.entries == 8 && RuntimeUtilities.Limits == 1, "a cache hit keeps bounded startup");
             Bridge.missingBegin = true;
-            Check(Start(enabled) == "taa" && !RuntimeUtilities.Full && ShaderWarmup.entries == 8 &&
+            Check(Start(enabled) == "metalfx" && !RuntimeUtilities.Full && ShaderWarmup.entries == 8 &&
                   Bridge.ends == 0, "unavailable native entry keeps automatic work bounded");
             Environment.command = new[] { "app", once, jobs, "1" };
             Bridge.missingEnd = true;
@@ -400,24 +400,24 @@ namespace UnityEngine.Rendering.PostProcessing
             Bridge.decision = 1;
             File.WriteAllText(path, plan);
             first.isSupported = false;
-            Check(Start(enabled) == "taa" && Bridge.ends == 1 && Bridge.success == 0 &&
+            Check(Start(enabled) == "metalfx" && Bridge.ends == 1 && Bridge.success == 0 &&
                   ShaderWarmup.entries == 1 && RuntimeUtilities.Failures == 0,
                   "an unsupported row cannot be marked complete even without failures");
             first.isSupported = true;
             Catalog.throwing = "0000";
-            Check(Start(enabled) == "taa" && Bridge.success == 0 && ShaderWarmup.entries == 1,
+            Check(Start(enabled) == "metalfx" && Bridge.success == 0 && ShaderWarmup.entries == 1,
                   "missing resource leaves preparation incomplete");
             Catalog.throwing = null;
             ShaderWarmup.throwOn = 2;
-            Check(Start(enabled) == "taa" && Bridge.ends == 1 && Bridge.success == 0 &&
+            Check(Start(enabled) == "metalfx" && Bridge.ends == 1 && Bridge.success == 0 &&
                   string.Join(",", Bridge.progress) == "1", "thrown submission closes progress without claiming success");
             ShaderWarmup.throwOn = 0;
             Bridge.missingProgress = true;
-            Check(Start(enabled) == "taa" && Bridge.ends == 1 && Bridge.success == 0 && ShaderWarmup.entries == 2,
+            Check(Start(enabled) == "metalfx" && Bridge.ends == 1 && Bridge.success == 0 && ShaderWarmup.entries == 2,
                   "a broken progress bridge cannot interfere with later shader calls");
             Bridge.missingProgress = false;
             File.WriteAllText(path, plan + "4\t4\tFirst\t0000030001010400\tREJECT\t0000\n");
-            Check(Start(enabled) == "taa" && Bridge.success == 0 && string.Join(",", Bridge.progress) == "1,2",
+            Check(Start(enabled) == "metalfx" && Bridge.success == 0 && string.Join(",", Bridge.progress) == "1,2",
                   "partial batches only report accepted rows");
             foreach (string invalid in new[] { "", "bad", plan + "1\t4\tWrong\t00000000\t\t0033\n",
                      plan + plan.Replace("16\t8", "4\t8"),
@@ -429,7 +429,7 @@ namespace UnityEngine.Rendering.PostProcessing
                      plan.Replace("00000300", "00010300") })
             {
                 File.WriteAllText(path, invalid);
-                Check(Start(enabled) == "taa" && ShaderWarmup.calls == 0 && Catalog.requests.Count == 0 &&
+                Check(Start(enabled) == "metalfx" && ShaderWarmup.calls == 0 && Catalog.requests.Count == 0 &&
                       Bridge.begins == 0 && Bridge.ends == 0,
                       "validate the whole plan before loading any asset");
             }
@@ -437,7 +437,7 @@ namespace UnityEngine.Rendering.PostProcessing
                                             "000 ", "000\0", "00\u06601", "8192", "9999" })
             {
                 File.WriteAllText(path, plan.Replace("8191", key));
-                Check(Start(enabled) == "taa" && Catalog.requests.Count == 0,
+                Check(Start(enabled) == "metalfx" && Catalog.requests.Count == 0,
                       "catalog IDs require exactly four ASCII digits in range");
             }
         }

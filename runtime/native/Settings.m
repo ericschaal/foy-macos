@@ -17,7 +17,7 @@ static BOOL Playable(int dir) {
         || ![fixes isKindOfClass:NSDictionary.class] || ![fixes[@"version"] isEqual:@1]
         || fixes[@"aa"] != (__bridge id)kCFBooleanTrue
         || ![fixes[@"controls"] isEqual:@[@"aa", @"prewarm", @"prepare-shaders",
-                                               @"automatic-prewarm", @"hang-reports", UnityPortSharedTAA]]
+                                               @"automatic-prewarm", @"hang-reports", UnityPortMetalFX]]
         || ![manifest[@"arch"] isEqual:@"arm64"] || ![manifest[@"bundle_identifier"] isEqual:UnityPortPlayerID]) return NO;
     int app = UnityPortOpenDirectory(dir, (UNITY_PORT_NAME @".app").fileSystemRepresentation);
     if (app < 0) return NO;
