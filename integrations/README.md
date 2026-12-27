@@ -19,6 +19,10 @@ and rebuilt assembly against their recorded digests. The [Steam recipe](src/stea
 checks SDK and wrapper compatibility against the original Windows player.
 Different inputs need a separate recipe review.
 
+The [co-op receive patch](packages/coop/) is an optional additional assembly.
+Its digest comes from the title's `[coop]` table. Request it explicitly with
+`convert --coop-patch`.
+
 | Integration | What changes |
 | --- | --- |
 | [TextMesh Pro](packages/text/) | Submit only the indices that belong to active text geometry. |

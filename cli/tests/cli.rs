@@ -74,6 +74,12 @@ fn stock_profile_needs_no_packages_or_steam() -> Result<()> {
     assert!(report.get("dotnet").is_none());
     assert!(report.get("steam_build").is_none());
     invoke(root, &["convert", "Windows", "--launcher"], 1)?;
+    let failed = invoke(root, &["convert", "Windows", "--coop-patch"], 1)?;
+    assert!(
+        failed["error"]
+            .as_str()
+            .is_some_and(|s| s.contains("--coop-patch"))
+    );
     invoke(root, &["fixes", "--aa", "taa"], 1)?;
     assert!(!root.join("out").exists());
     fs::write(root.join("Sample Title/windows.json"), b"{}")?;

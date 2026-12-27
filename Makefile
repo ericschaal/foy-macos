@@ -47,6 +47,7 @@ source:
 		titles/foy/profile.toml titles/foy/checksums/windows-27436499.json titles/foy/expected.json \
 		integrations/Cargo.toml integrations/packages/steam/CheckLayout.cs \
 		integrations/packages/input/xbox-paths.patch integrations/packages/text/ActiveQuadIndices.cs \
+		integrations/src/coop.rs integrations/packages/coop/ReceivePump.cs \
 		integrations/packages/postprocessing/Warmup.cs integrations/packages/postprocessing/profile.json \
 		runtime/Cargo.toml runtime/native/Launcher.h runtime/native/LauncherApp.m \
 		runtime/native/Launcher.m runtime/native/PlayerEntry.mm \

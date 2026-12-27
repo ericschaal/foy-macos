@@ -21,6 +21,9 @@ use crate::{
 
 #[derive(Args)]
 pub struct Conversion {
+    /// Include the profile's co-op receive patch in the signed game.
+    #[arg(long)]
+    coop_patch: bool,
     /// Select the shader translator. Rust never falls back to the C++ worker.
     #[arg(long, value_enum, default_value = "cpp")]
     shader_backend: unity_packager::ShaderBackend,
@@ -94,6 +97,10 @@ pub fn convert(
     offline: bool,
     opts: Conversion,
 ) -> Result<Value> {
+    let coop_patch = opts
+        .coop_patch
+        .then(|| profile.receive_patch())
+        .transpose()?;
     ensure!(
         profile.runtime || (!opts.launcher && !opts.overrides.requested()),
         "this profile uses the stock Unity entry and does not support a launcher or runtime overrides"
@@ -122,6 +129,7 @@ pub fn convert(
     let build = Build {
         root,
         profile,
+        coop_patch,
         source: &source,
         cache: &cache,
         offline,

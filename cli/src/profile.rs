@@ -50,6 +50,7 @@ pub struct Coop {
     pub resource: String,
     pub version: String,
     pub assemblies: Vec<String>,
+    pub receive_patch_sha256: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +223,13 @@ impl Profile {
         self.managed =
             expected_assemblies(originals, RUNTIME.inventory, self.packages.assemblies())?;
         if let Some(coop) = &self.coop {
+            if let Some(hash) = &coop.receive_patch_sha256 {
+                ensure!(
+                    hex::decode(hash).is_ok_and(|bytes| bytes.len() == 32)
+                        && !self.managed.contains_key(unity_integrations::coop::DLL),
+                    "invalid receive patch pin or conflicting player assembly"
+                );
+            }
             for name in &coop.assemblies {
                 ensure!(
                     self.managed
@@ -232,6 +240,18 @@ impl Profile {
             }
         }
         Ok(())
+    }
+
+    pub fn receive_patch(&self) -> Result<Assembly> {
+        let sha256 = self
+            .coop
+            .as_ref()
+            .and_then(|c| c.receive_patch_sha256.clone())
+            .context("this profile does not support --coop-patch")?;
+        Ok(Assembly {
+            source: Origin::Rebuilt,
+            sha256,
+        })
     }
 
     pub fn app(&self) -> String {
@@ -347,6 +367,7 @@ mod tests {
                 resource: "version".into(),
                 version: "v1".into(),
                 assemblies: vec![name.into()],
+                receive_patch_sha256: None,
             })
         };
         p.coop = protect("Network.dll");

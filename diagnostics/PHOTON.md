@@ -1,0 +1,73 @@
+# Photon Realtime and co-op delays in Survival: Fountain of Youth
+
+27 December 2026 · Steam build **27436499** · **Coop_1854** · [Realtime 5.1.5, UDP, GpBinaryV18](LAN.md#what-has-to-work)
+
+**Try the receive patch on the guest first.** In the [loopback test](LAN.md#which-mac-needs-the-patch), extra guest dispatches cut building-message delay from 2,422 to 90 ms (median 95th percentile across three runs). Patching only the host gave 2,427 ms. The simulated host granted every request. Actual locks and missing items remain untested.
+
+FoY also spaces out the creation of each piece. For a nearby standalone building, the host waits at least once for distance, then once per distinct initial sync component at the default minimum multiplier. Each wait yields a Unity coroutine for 10 ms and resumes on an eligible [later frame](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/WaitForSeconds.html). A single component can send several events. Measure time from the first to last create separately from the delay on individual messages. A guest that keeps up can still watch the house appear in stages.
+
+## Large base replay
+
+Two local Photon clients exchanged a 220-row removal snapshot and 210 simulated building pieces over loopback. The host sent seven reliable messages per piece, with 1,175 waits of 13 ms spread over the stream. The guest ran the compiled patch in a simulated Unity frame loop. The table measures the time between the first and last creation callbacks. It excludes rendering and the rest of the join.
+
+| Guest target | Original | Patched | Peak queued commands, original → patched |
+| --- | ---: | ---: | ---: |
+| 30 fps | 51.41 s | 15.17 s | 1,091 → 11 |
+| 60 fps | 25.70 s | 15.15 s | 641 → 12 |
+| 120 fps | 15.18 s | 15.27 s | 14 → 12 |
+
+Each 60 fps result is the median of three runs. The other settings ran once each. All ten runs delivered all 1,470 building messages. At 60 fps, the 95th percentile of building-message delay fell from 10,236 to 111 ms. At 120 fps the original guest already kept up with the host. A two-player game is still needed to measure visible loading and the cost of the callbacks on frame time.
+
+## What this build sends
+
+In the shipped `OwnerSyncer.AskOwnershipViaEvent`, request **8** defaults to unreliable, unsequenced delivery. Looking at an object and deliberately interacting can share this method's one-second cooldown. `InteractionManager.CanAddInteraction` and `BuildingBehaviour.ValidateOwnershipForChange` use the default. The hook and winch already request reliable delivery. Transfer **6** is reliable. FoY counts send attempts without checking the `OpRaiseEvent` result.
+
+For deliberate interactions, test the existing [reliable option for one-off events](https://doc.photonengine.com/realtime/v5/getting-started/quick-start). Keep the separate two-second per-object throttle on requests triggered by looking. Trace cooldown suppression, enqueue result, receipt, [lock decision](LAN.md#would-a-lan-server-fix-co-op-synchronization), transfer and applied owner. Count repeated requests per object and owner. Reliable delivery cannot help a request suppressed before sending. Preserve lock checks and never replay inventory changes on a timer.
+
+## What to measure
+
+Compare both clients during a base join and after loading. Time each request and reply pair on one clock. Keep timings and counts without identities or payloads.
+
+The [v5 traffic counters](https://doc.photonengine.com/realtime/v5/reference/traffic-stats-cs) below are present in the bundled `client.RealtimePeer.Stats`. Both queue counts are on the peer itself. Compare numeric snapshots over nonzero intervals. Start over on reconnect or server switch. The [v5 migration guide](https://doc.photonengine.com/realtime/v5/getting-started/migration-v4-to-v5) supersedes the [4.1.4.8 .NET reference](https://doc-api.photonengine.com/en/dotnet/current/index.html).
+
+| Observation | Next check |
+| --- | --- |
+| Guest delay grows despite low ping | Sample `QueuedIncomingCommands` before and after the [receive pump](../integrations/packages/coop/ReceivePump.cs). Track frames hitting its limits. In 5.1.5 this count excludes unsequenced traffic and the pending command queue. Zero can hide work. |
+| Replies wait after a callback | Check `QueuedOutgoingCommands` after the stock send and late callbacks. It excludes acknowledgements. [Look for regular returns to zero](https://doc.photonengine.com/realtime/v5/reference/low-level-transport). |
+| Loading freezes | Compare frame gaps with `LongestDeltaBetweenDispatchCalls` and `LongestDeltaBetweenSendOutgoingCalls`. These are maxima. `LastDispatchDuration` covers only the latest call. |
+| Calls stay regular but latency jumps | Compare live `RoundtripTime`, `RoundtripTimeVariance` and `UdpReliableCommandsInFlight` with interval changes in `UdpReliableCommandsResent`, `UdpFragmentsIn`, `UdpFragmentsOut`, `BytesIn` and `BytesOut`. Resends indicate late or missing acknowledgements. |
+
+## When queues grow
+
+1. **Check the send phase.** Photon's [C# workflow](https://doc.photonengine.com/realtime/v5/connection-and-authentication/realtime-workflow-cs) describes 30 full `Service()` cycles per second or one per frame as common. Each cycle repeats `DispatchIncomingCommands()` while true, then does the same for `SendOutgoingCommands()`. When splitting them, dispatch early and send after game updates. FoY's extra dispatch runs after the stock send. If data remains, test a late main-thread send and repeat only while true, counting the stock call toward [three consecutive sends](https://doc.photonengine.com/realtime/v5/reference/performance-tips). Compare reply time, packet count and frame time against receive-only.
+2. **Reduce repeated state.** [Coalesce redundant samples and interpolate movement](https://doc.photonengine.com/realtime/v5/reference/performance-tips). Preserve creates, deletes and transactions. [UDP channels](https://doc.photonengine.com/realtime/v5/reference/low-level-transport) sequence independently and lower numbers send first. Missing reliable commands can stall later sequenced updates on their channel. Keep dependent reliable building events (1, 22–24, 26, 28) ordered. Nearby movement event 5 is already unreliable and unsequenced. The inspected path has no explicit per-sample sequence or time in the movement payload. Measure arrival gaps and existing position corrections before changing the send rate or adding another smoothing step.
+3. **Check size before batching.** The [default 1,200-byte datagram includes overhead](https://doc.photonengine.com/realtime/v5/reference/performance-tips). Oversized events need reliable fragments and wait for reassembly. The [8 KiB unsequenced failure](LAN.md#why-four-clients-need-a-real-gameplay-test) involved synthetic data on LuxonServer. Photon Cloud remains untested.
+
+### Testing two extra sends
+
+I used an earlier build of the receive patch on both synthetic clients. The host tried up to two extra sends after its normal send, only for queued data and within a 1 ms soft limit. It repeated only while the prior extra call returned true. Results are medians of three runs of the 36-piece loopback test per setting. The figures measure creation to callback, including scheduling.
+
+| Six reliable events per piece | Usual host send, p95 | With extra sends, p95 |
+| --- | ---: | ---: |
+| Small events queued before the usual send | 87 ms | 85 ms |
+| The same events queued after it | 108 ms | 89 ms |
+| 650 extra bytes per event to force separate packets | 1,984 ms | 55 ms |
+
+The last row deliberately overloaded the sender. The peak remaining queue dropped from 115 to four commands. Neither case recorded resends or fragmentation. Check whether a real join leaves outgoing data queued across frames before adding more calls. The distributed patch only changes receive processing.
+
+### Removed objects on join
+
+The host handles request **11** by starting the object stream and sending a targeted, reliable **153** snapshot. Request **152** also has a snapshot handler. The presence of that handler alone cannot establish that the guest asks twice. The snapshot sorts deletions by distance and contains a nested array of scene ID and position per row. The receiver reads the first field. This is separate from Photon's room cache.
+
+Two effects are worth measuring independently.
+
+* **Delivery.** With 1,024 artificial rows, the original shape took 17 reliable fragments. Keeping only the ID in each nested row took five. The game handler accepted both shapes and removed only the expected test objects with stub Unity objects. More send calls drained the original queue sooner but left the fragment count unchanged. Keep the original format until compatibility, ordering and other client builds have been checked.
+* **Processing.** The guest checks its live network objects and scene registry first. For each unresolved ID, `NetworkEventHandlerObjects.FindSceneIdIncludingInactive` calls [Unity's scene-wide search](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Object.FindObjectsOfType.html). A found object can be registered. A genuinely absent ID can cause another full scan. In a separate Unity startup test with thousands of temporary components, repeated misses scaled up to a visible hitch. Registered lookups took microseconds.
+
+Log the snapshot count per scene, rows, hits in each registry, fallback scans, unresolved IDs and elapsed time. If misses repeat, test one fallback scan on the first miss per snapshot. Keep the existing removal and ordering rules and discard temporary results immediately. Verify inactive objects, duplicate IDs, deleted objects and a scene change. A receive budget cannot interrupt an expensive callback.
+
+## Scene transitions and errors
+
+Keep the game's [send and acknowledgement path active during loads](https://doc.photonengine.com/realtime/v5/reference/performance-tips). The [receive patch](../integrations/packages/coop/ReceivePump.cs) also checks the player count, spawn registry and loading transition. A private Steam host test showed that local spawn event 4 can execute during restoration and take over 200 ms at the original rate. The game initializes scene and entity synchronization in that callback. Trace missing receivers against object creation. If [room caching](https://doc.photonengine.com/realtime/v5/gameplay/cached-events) is in use, properties precede cached events and live traffic can wait. Early operations can return `-3`. Actor-targeted events bypass that cache. [Master changes](https://doc.photonengine.com/realtime/v5/gameplay/hostmigration) do not redirect events already addressed to the old master.
+
+Record operation failures, disconnect causes and the first callback exception. [An uncaught exception can skip later listeners](https://doc.photonengine.com/realtime/v5/connection-and-authentication/dotnet-callbacks) for that callback. The [SDK release notes](https://doc.photonengine.com/realtime/v5/getting-started/release-notes) list later fixes for concurrent UDP sends and fragment numbering in 5.1.10, delta formatting in 5.1.12 and acknowledgement processing in 5.1.15. Their impact on FoY is unknown.

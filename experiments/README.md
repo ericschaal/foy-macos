@@ -1,8 +1,11 @@
 # Prototype research
 
 These files document the work that led to the [Rust converter](../compiler/README.md).
-They stay out of the release archive and the playable app. Build and verify
+They stay out of the release archive and the default app. Build and verify
 the current player with the [release checklist](../RELEASE.md#repeatable-checks).
+
+The [guest kit exporter](coop/) packages the receive patch for a second
+Mac after a normal conversion with `--coop-patch`.
 
 | Area | Contents |
 | --- | --- |
@@ -13,7 +16,7 @@ the current player with the [release checklist](../RELEASE.md#repeatable-checks)
 
 ## Reproducing historical work
 
-The prototype sources here are references. The automated test player and
+The other prototype sources are references. The automated test player and
 island viewer depended on the old assembly process. Git revision `fec3113`
 holds the matching runners and instructions. Inspect them without changing
 the working tree.

@@ -13,6 +13,7 @@ use plist::Dictionary;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use unity_integrations::coop;
 use unity_packager::{Bundle, Compilation, Identity, Installation, Source, bundle, sha256};
 use unity_serialized::{instancer, managed, mesh, settings, warmup};
 
@@ -64,6 +65,7 @@ pub fn write_report(path: &Path, report: &Value) -> Result<()> {
 pub struct Build<'a> {
     pub root: &'a Path,
     pub profile: &'a Profile,
+    pub coop_patch: Option<unity_packager::Assembly>,
     pub cache: &'a Path,
     pub source: &'a Installation,
     pub jobs: NonZeroUsize,
@@ -209,6 +211,12 @@ impl Build<'_> {
         if let Some(coop) = &profile.coop {
             report["photon_version"] = json!(coop.version);
         }
+        if let Some(patch) = &self.coop_patch {
+            eprintln!("Building and verifying the co-op receive patch");
+            coop::build(self.root, runtime.path(), &app.data, &patch.sha256)?;
+            report["managed"][coop::DLL] = json!(patch);
+            report["coop_patch"] = json!(true);
+        }
         if let Some(dispatch) = gpu {
             report["gpu_instancer"] = json!(dispatch);
         }
@@ -327,6 +335,7 @@ mod tests {
         let build = Build {
             root,
             profile: &profile,
+            coop_patch: None,
             cache: &cache,
             source: &source,
             jobs: NonZeroUsize::new(4).context("jobs")?,

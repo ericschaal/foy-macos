@@ -1,6 +1,7 @@
 //! Opt-in Unity packages built from verified sources. Only the private staging
 //! directory's `Contents` subtree goes into a player.
 mod checks;
+pub mod coop;
 mod scripts;
 mod steam;
 mod unity;
@@ -155,6 +156,22 @@ impl Packages {
     }
 }
 
+fn compiler(runtime: &Path) -> Command {
+    let mut compiler = Command::new("dotnet");
+    compiler
+        .args(["--roll-forward", "Major"])
+        .arg(runtime.join("roslyn/csc.dll"))
+        .args([
+            "-nologo",
+            "-noconfig",
+            "-nostdlib+",
+            "-langversion:9.0",
+            "-optimize+",
+            "-deterministic+",
+        ]);
+    compiler
+}
+
 impl Build<'_> {
     fn compile(
         &self,
@@ -170,19 +187,8 @@ impl Build<'_> {
             arg
         }
 
-        let mut compiler = Command::new("dotnet");
-        compiler
-            .args(["--roll-forward", "Major"])
-            .arg(self.runtime.join("roslyn/csc.dll"))
-            .args([
-                "-nologo",
-                "-noconfig",
-                "-nostdlib+",
-                "-langversion:9.0",
-                "-optimize+",
-                "-deterministic+",
-            ])
-            .args(options);
+        let mut compiler = compiler(self.runtime);
+        compiler.args(options);
         if let Some(symbols) = symbols {
             compiler
                 .arg("-target:library")

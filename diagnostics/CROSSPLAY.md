@@ -38,14 +38,18 @@ checks compare the signed contents with independent release inputs.
   the original managed DLLs, startup files, Windows Steam library, scene
   files, streams and two Unity files used to resolve the build name.
   Changing the same file on both sides fails this comparison.
-* The supplied and packaged managed assembly lists must match. The verifier
-  derives all 148 expected DLL digests from the original Windows release,
+* The verifier derives the 148 baseline DLL digests from the Windows release,
   pinned Unity inventories and reviewed package recipes. It also checks the
   manifest against that result. The six gameplay and
-  networking assemblies below, both startup manifests, `app.info`, levels
+  networking assemblies below, `app.info`, levels
   and scene streams must match the original bytes. The two Unity resource
   files are compared with the converter's output hashes. The check resolves
   the Photon version, scene order and Unity player identity on each side.
+* Both startup manifests normally match the Windows bytes. With
+  [`--coop-patch`](../integrations/packages/coop/) the verifier rebuilds
+  the two expected lists from the checked Windows inputs, appends the single
+  receive callback and checks the exact result. The one additional DLL must
+  match the title profile pin. The report sets `crossplay.coop_patch` to true.
 * The [Steamworks.NET build](../integrations/packages/steam/README.md) pins the wrapper and
   original universal Steam library. During conversion the builder compares the native imports
   and tests callback packing. The verifier checks the reviewed wrapper. It hashes the ARM64

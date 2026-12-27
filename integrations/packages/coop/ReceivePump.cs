@@ -1,0 +1,84 @@
+using System;
+using Common.Islander;
+using PhoGa;
+using UnityEngine;
+
+namespace FoyCoop
+{
+    public sealed class ReceivePump : MonoBehaviour
+    {
+        const int MaxExtra = 3;
+        const double Budget = 0.001;
+        static bool installed;
+        int extra, peakQueued, budgetHits;
+        double nextReport, longest;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        public static void Boot()
+        {
+            if (installed) return;
+            installed = true;
+            var root = new GameObject("FoY co-op receive pump");
+            DontDestroyOnLoad(root);
+            root.AddComponent<ReceivePump>();
+            Debug.Log("[FoyCoop] Enabled. Up to 3 extra dispatches per frame, 1 ms soft limit.");
+        }
+
+        // The game can mark the local player spawned while it is still restoring the scene.
+        static bool Ready(PhotonNetworkManager manager)
+        {
+            if (manager == null || !manager.isActiveAndEnabled) return false;
+            var client = manager.Client;
+            if (client == null || !client.InRoom || client.CurrentRoom.PlayerCount < 2 ||
+                !SpawnedPlayersRegistry.IsSpawned(client.LocalPlayer?.ActorNumber ?? -1)) return false;
+            var loader = LoadManager.Instance;
+            return loader != null && !loader.IsTransitionInProgress;
+        }
+
+        // The game has already serviced its main client and sent outgoing commands in Update.
+        internal void LateUpdate()
+        {
+            try
+            {
+                var manager = PhotonNetworkManager.Instance;
+                if (!Ready(manager))
+                {
+                    if (nextReport != 0) Report();
+                    return;
+                }
+
+                var client = manager.Client;
+                var room = client.CurrentRoom;
+                double start = Time.realtimeSinceStartupAsDouble;
+                if (nextReport == 0) nextReport = start + 5;
+                // Photon's counter excludes unsequenced messages. Zero doesn't mean empty.
+                peakQueued = Math.Max(peakQueued, client.RealtimePeer.QueuedIncomingCommands);
+                for (int i = 0; i < MaxExtra; i++)
+                {
+                    if (Time.realtimeSinceStartupAsDouble - start >= Budget) break;
+                    if (!client.DispatchIncomingCommands()) break;
+                    extra++;
+                    if (manager != PhotonNetworkManager.Instance || !Ready(manager) ||
+                        manager.Client != client || client.CurrentRoom != room) break;
+                }
+                double elapsed = Time.realtimeSinceStartupAsDouble - start;
+                longest = Math.Max(longest, elapsed);
+                if (elapsed >= Budget) budgetHits++;
+                if (start >= nextReport) Report();
+            }
+            catch (Exception e)
+            {
+                enabled = false;
+                Debug.LogWarning("[FoyCoop] Extra dispatch disabled after " + e.GetType().Name);
+            }
+        }
+
+        void Report()
+        {
+            if (extra != 0 || peakQueued != 0 || budgetHits != 0)
+                Debug.Log($"[FoyCoop] extra={extra} peakQueued={peakQueued} budgetHits={budgetHits} maxMs={longest * 1000:F2}");
+            extra = peakQueued = budgetHits = 0;
+            longest = nextReport = 0;
+        }
+    }
+}
