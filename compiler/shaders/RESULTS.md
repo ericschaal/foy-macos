@@ -771,6 +771,40 @@ These are local observations of the title scene. Each diagnostic player
 quit there without starting a game or loading a save. The measurements
 do not establish gameplay performance or parity in other scenes.
 
+#### Black dots in the title scene
+
+On 27 December, temporary copies of build 27436499 ran the menu at
+3456 × 2168 on the M5 Pro. In `Islander/Vegetation V2`, a leaf on the
+spotlight's projection plane yielded a zero shadow divisor. In each of 63
+affected frames out of 112, the first invalid pixel we traced had an
+infinite projected coordinate and a NaN in the shadow filter. A diagnostic
+substitution for that zero divisor alone eliminated all invalid pixels in
+150 frames with Unity's NaN check off. The compiler leaves division alone.
+
+Unity's check combines three comparisons against zero. Under Metal fast
+math both original backends let NaNs through. Depth of field spread a
+single bad pixel into a patch typically 29 × 29 pixels across. Turning off
+depth of field reduced the patches to 2 × 2 or 3 × 3. Rust now checks
+the magnitude bits for this comparison pattern. Only four of 28,943
+programs changed, all in post-processing. Reflection stayed identical.
+
+We counted frames with nonfinite RGB values across the opaque camera
+target. In a 650 × 910 region around the palms, we counted connected
+patches of more than 300 dark pixels in the final image.
+
+| Menu run with depth of field | Frames | Frames with invalid colors | Dark patches |
+| --- | ---: | ---: | ---: |
+| C++ | 100 | 54 | 37 |
+| Rust before | 76 | 39 | 35 |
+| Rust fixed | 100 | 47 | 0 |
+| Same run, NaN check off | 100 | 46 | 34 |
+| Same run, check restored | 100 | 44 | 0 |
+
+Wind changed between runs. The menu camera used a direct final blit,
+so selecting MetalFX still gave 1× rendering. The [GPU regression](src/gpu/bytecode.rs)
+in `make test-proton` checks the mask with fast math on and off without
+requiring game assets.
+
 #### Island fragment performance
 
 On 22 December 2026, [`make bench-islands`](README.md) translated four fragment
