@@ -2,35 +2,14 @@
 //! reciprocal used to normalize that same normal, never a general rsqrt.
 use super::*;
 
-fn plain_float(stmt: &Statement) -> Option<(u32, Op, &[Source])> {
-    let (id, Float, _, key) = stmt.arithmetic()? else {
-        return None;
-    };
-    (!key.saturate && !key.args.iter().any(|s| s.negate || s.abs))
-        .then_some((id, key.opcode, &key.args))
-}
-
 fn scalar(lane: Lane, id: u32) -> bool {
     matches!(lane, Lane::Value {
         base: Base::Result { id: value, width: 1, .. }, ty: Float, component: None
     } if id == value)
 }
 
-fn xyz(src: &Source) -> Option<Base> {
-    let Lane::Value { base, .. } = src.lanes[0] else {
-        return None;
-    };
-    (src.values()
-        == [0, 1, 2].map(|i| Lane::Value {
-            base,
-            ty: Float,
-            component: Some(i),
-        }))
-    .then_some(base)
-}
-
 fn matrix_row(src: &Source, rows: &[Row]) -> Option<Row> {
-    match xyz(src)? {
+    match float_vector(src, 3)? {
         Base::Constant(slot, offset) => Some(Row {
             array: Array::Constant(slot),
             offset,
@@ -80,10 +59,10 @@ fn measured_normal(
     }
     let mut origin = None;
     for (i, stmt) in before[before.len() - 3..].iter().enumerate() {
-        let (id, Op::Dp3, [input, matrix]) = plain_float(stmt)? else {
+        let (id, _, Op::Dp3, [input, matrix]) = stmt.plain_float()? else {
             return None;
         };
-        let Base::Input(slot, false) = xyz(input)? else {
+        let Base::Input(slot, false) = float_vector(input, 3)? else {
             return None;
         };
         if normals & (1 << slot) == 0 || !scalar(vector[i], id) {
@@ -102,13 +81,13 @@ fn normal_scale(code: &[Statement], normals: u32, rows: &[Row], live: &Live) -> 
     let [before @ .., dot, rsq, mul] = code else {
         return None;
     };
-    let (_, Op::Mul, [a, b]) = plain_float(mul)? else {
+    let (_, _, Op::Mul, [a, b]) = mul.plain_float()? else {
         return None;
     };
-    let (scale, Op::Rsq, [d]) = plain_float(rsq)? else {
+    let (scale, _, Op::Rsq, [d]) = rsq.plain_float()? else {
         return None;
     };
-    let (length, Op::Dp2 | Op::Dp3 | Op::Dp4, [x, y]) = plain_float(dot)? else {
+    let (length, _, Op::Dp2 | Op::Dp3 | Op::Dp4, [x, y]) = dot.plain_float()? else {
         return None;
     };
     if live.values[scale as usize]

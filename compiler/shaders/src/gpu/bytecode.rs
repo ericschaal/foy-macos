@@ -282,7 +282,7 @@ fn unity_only_guards_normalization_of_the_measured_normal() -> Result<()> {
     Ok(())
 }
 
-fn vertex_dot_sum() -> Result<()> {
+fn vertex_with_texcoord(ops: &[u32]) -> Result<hlslcc::Shader> {
     let outputs = [
         SignatureElement {
             system_value: 1,
@@ -293,6 +293,16 @@ fn vertex_dot_sum() -> Result<()> {
             ..field("TEXCOORD")
         },
     ];
+    let code = graphics_shader(0x10050, &[field("POSITION")], &outputs, ops);
+    hlslcc::translate(&code)
+}
+
+const TEXCOORD: &str = r#"#include <metal_stdlib>
+using namespace metal;
+struct Input { float4 sum [[user(locn1)]]; };
+fragment float4 xlatMtlMain(Input i [[stage_in]]) { return i.sum; }"#;
+
+fn vertex_dot_sum() -> Result<()> {
     #[rustfmt::skip]
     let ops = [
         0x04000059,0x208e46,0,3, 0x0300005f,0x1010f2,0,
@@ -305,23 +315,98 @@ fn vertex_dot_sum() -> Result<()> {
         0x07000000,0x100082,0,0x10000a,0,0x10003a,0, // r0.w = x + w
         0x05000036,0x1020f2,1,0x100e46,0, 0x0100003e,
     ];
-    let code = graphics_shader(0x10050, &[field("POSITION")], &outputs, &ops);
-    let vertex = hlslcc::translate(&code)?;
-    let fragment = r#"#include <metal_stdlib>
-using namespace metal;
-struct Input { float4 sum [[user(locn1)]]; };
-fragment float4 xlatMtlMain(Input i [[stage_in]]) { return i.sum; }"#;
+    let vertex = vertex_with_texcoord(&ops)?;
     // Both other groupings round the unit term away in binary32.
     let [x, y, z] = [1.0f32, 33554432., -33554432.];
     let rows = [x, y, z].map(|w| [0, 0, 0, w.to_bits()]);
     verify(
         "Vertex dot sum",
         &json!({
-            "vertex":vertex.msl, "fragment":fragment, "fastVertexMath":true,
+            "vertex":vertex.msl, "fragment":TEXCOORD, "fastVertexMath":true,
             "buffers":[rows.as_flattened()],
             "expected":([x,y,z,x+(y+z)].map(f32::to_bits).repeat(64))
         }),
     )
+}
+
+fn transform_ops() -> Vec<u32> {
+    #[rustfmt::skip]
+    let mut ops = vec![
+        0x04000059,0x208e46,0,6, 0x0300005f,0x1010f2,0,
+        0x04000067,0x1020f2,0,1, 0x03000065,0x1020f2,1, 0x02000068,4,
+        0x05000036,0x1020f2,0,0x101e46,0,
+        0x09000038,0x1000f2,0,0x208e46,0,4,0x208e46,0,5, // mul r0, b0[4], b0[5]
+    ];
+    for (row, src) in [0x100e46, 0x100396, 0x1004e6].into_iter().enumerate() {
+        for col in [3, 1, 0, 2] {
+            let dst = 0x100002 | (0x10 << col);
+            ops.extend([0x08000011, dst, 1 + row as u32, src, 0, 0x208e46, 0, col]);
+        }
+    }
+    // Accumulate the bits before interpolation so a lost zero sign is observable.
+    for row in [2, 3] {
+        ops.extend([0x07000057, 0x1000f2, 1, 0x100e46, 1, 0x100e46, row]);
+    }
+    ops.extend([0x05000056, 0x1020f2, 1, 0x100e46, 1, 0x0100003e]); // utof
+    ops
+}
+
+#[test]
+fn transform_requires_complete_unmodified_columns() -> Result<()> {
+    let mut ops = transform_ops();
+    assert!(vertex_with_texcoord(&ops)?.msl.contains("transformRows("));
+    let last = ops
+        .iter()
+        .rposition(|&x| x == 0x08000011)
+        .context("missing dp4")?;
+    for (offset, replacement) in [(0, 0x08002011), (5, 0x208396), (7, 4)] {
+        let old = std::mem::replace(&mut ops[last + offset], replacement);
+        assert!(!vertex_with_texcoord(&ops)?.msl.contains("transformRows("));
+        ops[last + offset] = old;
+    }
+    Ok(())
+}
+
+fn vertex_transform() -> Result<()> {
+    let vertex = vertex_with_texcoord(&transform_ops())?;
+    for (x, y) in [
+        ([-0., -1., -2., 4.], 0.),
+        ([-0., -1., -2., -4.], 0.),
+        ([-0., 1., -2., -4.], -0.),
+        ([1., 2., 3., 4.], 0.5),
+    ] {
+        let columns: [[f32; 4]; 4] = [
+            [1., y, 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 1., 0.],
+            [1., 2., -1., 0.5],
+        ];
+        let expected = columns.map(|col| {
+            let mut bits = 0;
+            for row in 0..3 {
+                let [a, b, c, d] = [0, 1, 2, 3].map(|k| x[(k + row) % 4] * col[k]);
+                bits ^= (a + b + c + d).to_bits();
+            }
+            (bits as f32).to_bits()
+        });
+        let mut constants = columns.to_vec();
+        constants.extend([x, [1.; 4]]);
+        let cb = constants
+            .as_flattened()
+            .iter()
+            .map(|x| x.to_bits())
+            .collect::<Vec<_>>();
+        for fast in [false, true] {
+            verify(
+                "Vertex transform",
+                &json!({
+                    "vertex":vertex.msl, "fragment":TEXCOORD, "fastVertexMath":fast,
+                    "buffers":[cb], "expected":expected.repeat(64)
+                }),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn unity_normals() -> Result<()> {
@@ -1096,6 +1181,7 @@ fn conformance() -> Result<()> {
     march::readback()?;
     unity_graphics_mad()?;
     vertex_dot_sum()?;
+    vertex_transform()?;
     unity_normals()?;
     instance_bounds()?;
     shared_words()?;

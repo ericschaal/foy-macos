@@ -23,6 +23,7 @@ impl Statement {
             Self::Buffer(op) => op.visit_inputs(visit),
             Self::Record(record) => visit(&[record.index]),
             Self::Interpolate { sample, .. } => visit(sample.as_slice()),
+            Self::Transform(matrix) => matrix.visit_inputs(visit),
             Self::Pair(_, pair) => match pair.as_ref() {
                 Pair::SinCos(x) | Pair::Sin(x) | Pair::Cos(x) => visit(x.values()),
                 Pair::Divide { a, b, .. } => {

@@ -429,6 +429,35 @@ inline T maskedSad(T ref, T src, T acc) {
 ",
             );
         }
+        if self.stage == Stage::Vertex && self.body.uses_transform() {
+            // In a dot against a unit vector, zero is negative only when every
+            // product is negative zero. Keep the final translation dot intact.
+            msl.push_str(
+                "inline float3x4 transformRows(float3x4 rows, float4x4 columns) {
+    float3x4 result;
+#if defined(__FAST_MATH__) && __FAST_MATH__ && defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__
+    const float4x4 identity(1.0f);
+    uint4 difference = 0u;
+    for (uint j = 0; j < 3; ++j)
+        difference |= as_type<uint4>(columns[j]) ^ as_type<uint4>(identity[j]);
+    if (all(difference == 0u)) {
+        for (uint i = 0; i < 3; ++i) {
+            uint4 bits = as_type<uint4>(rows[i]);
+            float zero = as_type<float>(bits.x & bits.y & bits.z & bits.w & 0x80000000u);
+            result[i] = float4(rows[i].xyz + zero, dot(rows[i], columns[3]));
+        }
+        return result;
+    }
+#endif
+    for (uint i = 0; i < 3; ++i)
+        for (uint j = 0; j < 4; ++j)
+            result[i][j] = dot(rows[i], columns[j]);
+    return result;
+}
+
+",
+            );
+        }
         if self.stage == Stage::Vertex && self.body.uses_binary(&[BinaryFn::OrderedAdd]) {
             msl.push_str(
                 "inline float orderedAdd(float x, float y) {

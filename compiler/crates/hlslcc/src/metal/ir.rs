@@ -16,6 +16,7 @@ pub(super) mod ranges;
 mod schedule;
 mod specialize;
 pub(super) mod texture;
+mod transform;
 mod vertex;
 use super::*;
 
@@ -196,6 +197,7 @@ enum Statement {
         sample: Option<Lane>,
     },
     Pair(u32, Box<Pair>),
+    Transform(Box<transform::Transform>),
     Flow(Box<Flow>),
     Buffer(Box<BufferOp>),
     Texture(Box<texture::TextureOp>),
@@ -209,7 +211,30 @@ enum Statement {
     },
 }
 
+fn float_vector(src: &Source, width: usize) -> Option<Base> {
+    let Lane::Value { base, .. } = src.lanes[0] else {
+        return None;
+    };
+    (src.values() == &float_lanes(base)[..width]).then_some(base)
+}
+
+fn float_lanes(base: Base) -> [Lane; 4] {
+    [0, 1, 2, 3].map(|i| Lane::Value {
+        base,
+        ty: Float,
+        component: Some(i),
+    })
+}
+
 impl Statement {
+    fn plain_float(&self) -> Option<(u32, usize, Op, &[Source])> {
+        let (id, Float, width, key) = self.arithmetic()? else {
+            return None;
+        };
+        (!key.saturate && !key.args.iter().any(|s| s.negate || s.abs))
+            .then_some((id, width, key.opcode, &key.args))
+    }
+
     fn pure_arithmetic(&self) -> bool {
         matches!(self, Self::Define {
             rhs: Expression::Arithmetic { key, .. } | Expression::Binary { key, .. }, ..
@@ -395,6 +420,7 @@ impl Block {
                         out.push_str("centroid();");
                     }
                 }
+                Statement::Transform(matrix) => matrix.render(out, indent)?,
                 Statement::Flow(flow) => flow.render(out, indent)?,
                 Statement::Buffer(op) => op.render(out, indent)?,
                 Statement::Texture(op) => op.render(out, indent)?,

@@ -40,6 +40,7 @@ impl Block {
             if self.uses_any(&[Op::Movc]) {
                 self.sink_branches(stage, defs, &mut Live::new(defs));
             }
+            self.specialize_transform();
         }
         if stage == Stage::Fragment {
             if self.uses_any(&[Op::Movc, Op::Mad]) {
@@ -136,6 +137,7 @@ impl Block {
         self.0.retain(|statement| match statement {
             Statement::Output(_)
             | Statement::Pair(..)
+            | Statement::Transform(_)
             | Statement::Interpolate { .. }
             | Statement::Record(_)
             | Statement::Flow(_)
