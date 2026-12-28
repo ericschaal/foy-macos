@@ -56,9 +56,11 @@ Look for `[FoyCoop] Enabled` in
 waits for at least two players in the room, the local player to spawn and
 the loading transition to finish. A host alone uses the game's original
 dispatch rate. The patch checks again after each extra dispatch in
-`LateUpdate`. It stops on an empty dispatch, scene, room or client change,
-or after three more commands.
-It checks a 1 ms budget between calls. A single callback can take longer.
+`LateUpdate`. It stops on an empty dispatch, scene, room or client change.
+It normally dispatches up to three extra commands. A local ownership
+request raises that limit to 31 while the queue drains, for up to one
+second. Both paths check a 1 ms budget between calls. A single callback
+can take longer.
 An exception disables extra dispatch for that launch.
 
 Active five-second windows and scene or room exit can log the extra command count,

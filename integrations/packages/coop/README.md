@@ -81,8 +81,12 @@ veto a speedup. It never advances an ownership or inventory operation.
 Following [Photon's queue guidance](https://doc.photonengine.com/realtime/v5/reference/performance-tips),
 the [receive pump](ReceivePump.cs) runs in `LateUpdate` after loading ends
 when the local player has spawned and the room has at least two players.
-It processes up to three additional commands. The 1 ms check between calls
-cannot interrupt a long callback. The game still sends objects in stages.
+It normally processes up to three additional commands. After a successful
+local ownership request, a backlogged guest can dispatch up to 31 extra
+commands in order. Catch-up ends when the queue drains or after one second,
+matching the game's request cooldown. The same 1 ms check between calls
+applies throughout and cannot interrupt a long callback. The game still
+sends objects in stages. This adds no requests or retries.
 Ownership rules, movement interpolation and saving are unchanged.
 
 Look for `[FoyCoop] Enabled` in

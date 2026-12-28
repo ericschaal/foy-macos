@@ -16,6 +16,7 @@ namespace FoyCoop
         readonly PendingSupports pending;
         JoinPacing pacing = new();
         bool disabled;
+        public double CatchUpUntil { get; private set; }
 
         SceneSender(RealtimeClient client, PhotonEventManager events)
         {
@@ -53,7 +54,11 @@ namespace FoyCoop
             return active ? new SceneSender(client, events) : null;
         }
 
-        public void Drained(double now) => pacing?.Drained(now);
+        public void Drained(double now)
+        {
+            CatchUpUntil = 0;
+            pacing?.Drained(now);
+        }
 
         void DisablePacing(Exception e)
         {
@@ -90,7 +95,12 @@ namespace FoyCoop
                     Debug.LogWarning("[FoyCoop] Support ordering disabled after " + e.GetType().Name);
                 }
             }
-            return client.OpRaiseEvent(code, data, args, options);
+            bool sent = client.OpRaiseEvent(code, data, args, options);
+            // Match the game's one-second request cooldown. Forwarded asks are for another player.
+            if (sent && code == NetworkEventIds.AskToBeOwner && client.CurrentRoom == CurrentRoom &&
+                data is object[] ask && ask.Length >= 2 && ask[1] is int actor && actor == client.LocalPlayer.ActorNumber)
+                CatchUpUntil = Time.realtimeSinceStartupAsDouble + 1;
+            return sent;
         }
 
         object[] SendSupport(int id, object[] fields)
