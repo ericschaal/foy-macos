@@ -17,6 +17,8 @@ from fixture import HERE
 from network import PROFILES, Relay
 
 PHYSICS = ("items", "demolition", "split")
+JOINS = ("joining", "restore")
+ADAPTIVE = ("adaptive", *JOINS)
 
 
 def stop(process):
@@ -97,7 +99,7 @@ def summarize(logs, case, variant, pieces, stats):
         sent = host["stamps"]
         if len(sent) != 7 * pieces or len(host["motionTimes"]) != host["motionSent"]:
             raise ValueError("Host count mismatch")
-        if case in ("adaptive", "joining") and pieces >= 210 and not host["pongs"]:
+        if case in ADAPTIVE and pieces >= 210 and not host["pongs"]:
             raise ValueError("No game pacing replies during adaptive join")
         peers["host"]["waits"] = host["waits"]
         peers["host"]["motionSent"] = host["motionSent"]
@@ -111,8 +113,10 @@ def summarize(logs, case, variant, pieces, stats):
             if len(sent) != len(arrivals) or host["motionSent"] != guest["motionSent"]:
                 raise ValueError("Peer counts disagree")
             peer = peers[role]
-            if case == "joining":
+            if case in JOINS:
                 peer.update(join_times(logs, sent, arrivals))
+                if case == "restore" and peer["early"]["queue"] <= 3:
+                    raise ValueError("Restore finished without a backlog")
             samples = guest["movements"]
             times = guest["motionTimes"]
             if guest["extraBuildings"] > peer["extra"] or (peer["patched"] and pieces >= 36 and not guest["extraBuildings"]):
@@ -193,7 +197,7 @@ def check_demolition(peers, variant):
 
 
 def play(work, env, client, case, variant, profile, fps, pieces, rows, players, seed):
-    timeout = 40 + math.ceil(pieces * 7 / fps) + (pieces // 2 if case in ("adaptive", "joining") else 0)
+    timeout = 40 + math.ceil(pieces * 7 / fps) + (pieces // 2 if case in ADAPTIVE else 0)
     leave = work / "leave"
     leave.unlink(missing_ok=True)
     for port in (27000, 27001, 27002, 27003):
@@ -271,23 +275,24 @@ def play(work, env, client, case, variant, profile, fps, pieces, rows, players, 
 
 def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), variant=None,
            fps=(60,), players=2, pieces=None, rows=220, repeat=1, seed=7):
+    joining = bool(set(case).intersection(JOINS))
     if pieces is None:
-        pieces = 210 if "joining" in case else 36
+        pieces = 210 if joining else 36
     if not (0 <= pieces <= 1000 and 0 <= rows <= 2048 and 1 <= repeat <= 100):
         raise ValueError("Choose 0–1000 pieces, 0–2048 rows and 1–100 repeats")
     if "adaptive" in case and pieces == 0:
         raise ValueError("Use --case world for an empty scene")
-    if "joining" in case and pieces < 64:
+    if joining and pieces < 64:
         raise ValueError("Use at least 64 pieces to keep the stream active through the spawn hold")
     if "rejoin" in case and rows == 0:
         raise ValueError("The rejoin check needs a removal snapshot")
     if "split" in case and players != 3:
         raise ValueError("Use --players 3 for split ownership")
-    if set(case) & {"ownership", "inventory", "adaptive", "joining", "rejoin"} and players != 2:
+    if set(case) & {"ownership", "inventory", *ADAPTIVE, "rejoin"} and players != 2:
         raise ValueError("Use --case world, items or demolition for three or four clients")
     cases = [name for name in case if name != "logic"]
     for name, link, rate, run in itertools.product(cases, profile, fps, range(repeat)):
-        size = (pieces, rows) if name in ("world", "adaptive", "joining", "rejoin") else (0, 0)
+        size = (pieces, rows) if name in ("world", *ADAPTIVE, "rejoin") else (0, 0)
         placements = variant or (("stock", "host", "both") if name == "items" else ("stock", "guest"))
         for placement in (placements if run % 2 == 0 else reversed(placements)):
             yield dict(case=name, variant=placement, profile=link, fps=rate, pieces=size[0],
@@ -312,13 +317,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--managed", type=Path, default=fixture.MANAGED)
     parser.add_argument("--player", type=Path, default=fixture.ROOT / "out" / (fixture.TITLE + ".app"),
-                        help="Converted Unity app for the items physics check")
+                        help="Converted Unity app for the physics checks")
     parser.add_argument("--patch", type=Path, default=fixture.PATCH)
     parser.add_argument("--patch-sha256", default=fixture.PATCH_SHA)
     parser.add_argument("--server", type=Path, default=fixture.SERVER)
     parser.add_argument("--server-sha256", default=fixture.SERVER_SHA)
     parser.add_argument("--baseline", action="store_true", help="run the full reference matrix")
-    parser.add_argument("--case", nargs="+", choices=["logic", "world", "adaptive", "joining", "ownership",
+    parser.add_argument("--case", nargs="+", choices=["logic", "world", *ADAPTIVE, "ownership",
                                                        "inventory", "rejoin", *PHYSICS])
     parser.add_argument("--variant", nargs="+", choices=["stock", "host", "guest", "both"])
     parser.add_argument("--profile", nargs="+", choices=PROFILES)
@@ -364,7 +369,7 @@ def main():
             result = play(work, env, unity if params["case"] in PHYSICS else client, **params)
             print(json.dumps({**params, **result, "patch": args.patch_sha256, "server": args.server_sha256}),
                   flush=True)
-            if params["case"] == "joining":
+            if params["case"] in JOINS:
                 guest = result["peers"]["guest1"]
                 early, late = guest["early"], guest["late"]
                 print(f"Grant during join {early['grantMs']} ms, after load {late['grantMs']} ms. "

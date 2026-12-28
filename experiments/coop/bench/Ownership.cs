@@ -204,10 +204,25 @@ static class Ownership
             public int Queue { get; set; }
         }
 
-        public Joining(RealtimeClient client)
+        readonly Common.Islander.LoadManager loader;
+
+        public Joining(RealtimeClient client, bool restoring)
         {
             this.client = client;
             host = client.LocalPlayer.IsMasterClient;
+            if (restoring && !host)
+            {
+                loader = Common.Islander.LoadManager.Instance;
+                Transition(true);
+            }
+        }
+
+        void Transition(bool active)
+        {
+            if (loader == null) return;
+            typeof(Common.Islander.LoadManager).GetField("_isTransitionInProgress",
+                BindingFlags.NonPublic | BindingFlags.Instance).SetValue(loader, active);
+            Require(loader.IsTransitionInProgress == active, "loader phase");
         }
 
         public bool Done => attempts.All(a => host ? a.Confirm > 0 : a.Usable > 0);
@@ -233,6 +248,7 @@ static class Ownership
             if (attempts[0].Ask == 0 && Environment.TickCount64 - start >= NetworkConstants.GuestSpawnHoldSeconds * 1000)
             {
                 Require(!world.Complete && world.Creating, "no active join at first request");
+                Transition(false);
                 Ask(0);
             }
             for (int i = 0; i < attempts.Length; i++)

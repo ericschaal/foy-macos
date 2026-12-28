@@ -34,14 +34,15 @@ try
     int players = int.Parse(args[2]), fps = int.Parse(args[3]);
     bool transfer = args[4] == "ownership";
     bool inventory = args[4] == "inventory";
-    bool adaptive = args[4] is "adaptive" or "joining";
+    bool probe = args[4] is "joining" or "restore";
+    bool adaptive = args[4] == "adaptive" || probe;
     Ownership.Joining joining = null;
     bool rejoin = args[4] == "rejoin";
     int newActor = 0;
     int pieces = int.Parse(args[5]), rows = int.Parse(args[6]);
     int timeout = int.Parse(args[7]);
     var replay = transfer || inventory ? null : new World(host, pieces, rows, adaptive);
-    var client = new Peer { NickName = host && args[4] == "joining" ? Ownership.Joining.HostName : args[0] };
+    var client = new Peer { NickName = host && probe ? Ownership.Joining.HostName : args[0] };
     var lobby = new TypedLobby("defaultLobby", LobbyType.Default);
     var clock = Stopwatch.StartNew();
     var receipts = new HashSet<int>();
@@ -208,7 +209,7 @@ try
         }
         var stats = client.RealtimePeer.Stats;
         var before = stats.ToSnapshot();
-        if (args[4] == "joining") joining = new Ownership.Joining(client);
+        if (probe) joining = new Ownership.Joining(client, args[4] == "restore");
         track = true;
         if (transfer) Ownership.Wire(client, Tick);
         else if (inventory) Inventory.Wire(client, Tick);

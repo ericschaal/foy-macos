@@ -57,6 +57,10 @@ python3 -B "$bench/run.py" --case split --players 3 --variant stock host guest b
 # Request two unlocked items, one during initial sync and one after it.
 /usr/bin/python3 -B "$bench/run.py" --case joining --profile direct typical --repeat 3
 
+# Request the first item as soon as the loading transition ends.
+/usr/bin/python3 -B "$bench/run.py" --case restore --pieces 96 --variant both \
+    --fps 30 60 --profile direct typical --repeat 3
+
 # Full reference suite. Use a fresh results file and check the exit status.
 mkdir -p .build
 results="$(mktemp .build/coop-results.XXXXXXXX)"
@@ -90,6 +94,7 @@ all 222 distinct trials. Both modes reject duplicate trials and mixed builds.
 | `logic` | Always runs first. Includes the existing receive-pump tests, ordering, movement during a join, a vanished object, a departing requester, stale ping replies, pacing recovery, lock cooldowns, competing owners, late parent registration, rejected inventory changes and invalid payloads. |
 | `adaptive` | Two players. FoY's `SendObjectsOnScene` coroutine, `ReliableQueueDelayManager` and ping events 164/165 run live. The receiver checks the ordered stream and applies building and resource state. |
 | `joining` | During the adaptive stream, request an already registered, unlocked object after the game's three-second guest spawn hold. Ask for an identical second object after the last update and drain. Require both grants, confirmations and final ownership. |
+| `restore` | Run the same handoffs while the guest's loading transition blocks extra dispatches up to the first request. Check that the normal three extra calls cannot clear the initial backlog in one frame. |
 | `world` | Two to four players. Records the same game-generated messages and waits at minimum pacing, then replays them at fixed times. Use this to separate receiver throughput from host feedback. |
 | `ownership` | The host denies a locked request. The guest checks cooldown suppression, requests the unlocked object and returns it. After 1,250 ms without a grant the fixture simulates a deliberate second click using the reliable option. |
 | `inventory` | Move a single item from a shared chest to the guest's bag, back to the chest and into the host's bag. Verify both peers, reliable echoes and the full correction after an excessive withdrawal. |
@@ -129,7 +134,7 @@ synthetic objects and does not test the original prefab loader or a Steam
 session.
 
 The default world has 36 pieces and 220 deletion rows. Select 0–1,000 pieces
-and 0–2,048 rows. Selecting `joining` sets the default to 210 pieces and
+and 0–2,048 rows. Selecting `joining` or `restore` sets the default to 210 pieces and
 requires at least 64 to keep the stream active for the first request.
 Use `--case world --pieces 0 --rows 0` for motion alone.
 Each piece emits create event 1 followed by 22, 23, 24, 26, 28 and 31.
@@ -145,7 +150,7 @@ The game decodes the position, rotation, velocity, input and speed. The
 offline check includes a three-axis turn and exponential smoothing.
 Missing unreliable samples are measured.
 
-The `joining` comparison uses FoY's reliable request option both times so
+Both handoff comparisons use FoY's reliable request option both times so
 that a dropped first click cannot explain the difference. It checks events
 8 (request), 6 (grant) and 7 (confirmation), then the game's actual
 ownership and transfer guards. The spawned-player registry is complete.

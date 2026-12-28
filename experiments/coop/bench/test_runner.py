@@ -27,6 +27,7 @@ class BenchTests(unittest.TestCase):
                          [("stock", 7), ("guest", 7), ("guest", 8), ("stock", 8)])
         self.assertTrue(all(r["pieces"] == r["rows"] == 0 for r in runs))
         for invalid in [dict(players=4), dict(rows=-1), dict(pieces=0), dict(repeat=101), dict(case=["joining"], pieces=50),
+                        dict(case=["restore"], pieces=50), dict(case=["restore"], players=3),
                         dict(case=["rejoin"], rows=0)]:
             with self.assertRaises(ValueError):
                 list(run.trials(**invalid))
