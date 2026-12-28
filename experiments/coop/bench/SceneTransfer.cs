@@ -1,6 +1,5 @@
-// Two-player loopback experiment. The installed patch never reads or sends this protocol.
+// Observe the installed sender and guest through Photon. This fixture never builds or delivers a batch.
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -27,9 +26,9 @@ namespace Bench
 
     sealed class SceneTransfer : RealtimeClient
     {
-        const byte Receipt = 195, Batch = 196, Boundary = 197;
-        const int Host = 1, Guest = 2, Window = 16;
-        const int PacketBytes = 960, MaxEvents = 36;
+        const byte Control = 195, Batch = 196;
+        const int Host = 1, Guest = 2;
+        const BindingFlags Hidden = BindingFlags.Static | BindingFlags.NonPublic;
         static readonly byte[] States = { BuildingStatusChanged, BuildingPlacementStatusChanged,
             BuildingProgressChanged, BuildingFlagsChanged, BuildingStructuralUpdate };
 
@@ -38,7 +37,7 @@ namespace Bench
         {
             public int batches, peakSends, pending, maxBytes, created, online, pongs, peakDispatch;
             public string digest;
-            public double drainMs, prepMs, worstStepMs, worstAfterFirstMs;
+            public double drainMs, worstStepMs, worstAfterFirstMs;
 
             public void Step(double before)
             {
@@ -51,18 +50,24 @@ namespace Bench
         readonly Result result = new();
         readonly Protocol serializer = new Protocol18();
         readonly MemoryStream proof = new();
-        readonly List<object> batch = new();
         readonly Queue<double> sends = new();
         readonly HashSet<int> objects = new();
         readonly Dictionary<int, int> states = new();
         readonly bool packed;
-        IEnumerator stream, phase;
-        bool capturing, finished;
-        int creates, size, confirmed, frame, dispatched;
+        bool finished;
+        int confirmed, frame, dispatched;
         double start;
 
         public SceneTransfer(bool packed) => this.packed = packed;
-        public byte Request => packed ? Boundary : AskForObjectsOnScene;
+        public byte Request => packed ? Control : AskForObjectsOnScene;
+        public bool CanRequest { get; private set; }
+
+        public void Spawn(PhotonEventManager events)
+        {
+            // The host sends the new player their spawn first, then announces existing players.
+            events.RaiseEventToActor(SpawnPlayerFromEvent,
+                new object[] { Guest, Guest, Vector3.zero, Quaternion.identity, 0, -1 }, Guest, SendOptions.SendReliable);
+        }
 
         public PhotonNetworkManager Activate(GameObject player, GameObject inactive, bool host)
         {
@@ -119,39 +124,34 @@ namespace Bench
             Debug.Log("SCENE " + JsonUtility.ToJson(result));
         }
 
-        // Reproduce SendObjectsOnScene's setup so this test can advance the original coroutine itself.
-        const BindingFlags Hidden = BindingFlags.Static | BindingFlags.NonPublic;
-        static readonly Type Scene = typeof(NetworkSceneManager);
-        static IDictionary Table(string name) => (IDictionary)Scene.GetField(name, Hidden).GetValue(null);
-
-        void Begin()
+        void Record(object payload)
         {
-            double before = Time.realtimeSinceStartupAsDouble;
-            var owned = NetworkObjectManager.Instance.NetworkObjects.Values.Where(o => o.OwnerId == Host).ToList();
-            var priority = Scene.GetMethod("ExtractPriorityObjects", Hidden).Invoke(null, new object[] { owned });
-            Table("objectsForPlayerToSend").Add(Guest, owned);
-            Table("sentOrIgnoredObjectIdsByTarget").Add(Guest, new HashSet<int>());
-            stream = (IEnumerator)Scene.GetMethod("SendPriorityThenSortedObjectsCoroutine", Hidden)
-                .Invoke(null, new object[] { Guest, priority });
-            NetworkSceneManager.SendDeletedSceneIdsSnapshot(Guest);
-            result.prepMs = 1000 * (Time.realtimeSinceStartupAsDouble - before);
+            Check(packed && !finished && payload is object[] data && data.Length == 4 &&
+                data[1] is int seq && seq == result.batches + 1, "unexpected scene packet");
+            byte[] bytes = serializer.Serialize(payload);
+            proof.Write(bytes, 0, bytes.Length);
+            result.maxBytes = Math.Max(result.maxBytes, bytes.Length);
+            result.batches++;
         }
-
-        static bool SceneEvent(byte code) => code == CreateObjectEvent || Array.IndexOf(States, code) >= 0;
 
         public override bool OpRaiseEvent(byte code, object data, RaiseEventArgs args, SendOptions options)
         {
-            if (capturing && code != JoinSyncPingRequestEvent)
+            if (code == Batch || code == Control)
             {
-                Check(SceneEvent(code) && args.TargetActors is [Guest] && options.Reliability &&
-                    options.Channel == 0 && !options.Encrypt, "unexpected event inside scene coroutine");
-                // The game reuses arrays between callbacks. Copy before returning.
-                var bytes = serializer.Serialize(new object[] { code, data });
-                proof.Write(bytes, 0, bytes.Length);
-                batch.Add(bytes);
-                size += bytes.Length + 3; // Type and up to two length bytes for each nested array.
-                if (code == CreateObjectEvent) creates++;
-                return true;
+                bool host = LocalPlayer.ActorNumber == Host;
+                Check(packed && args.TargetActors?.Length == 1 && args.TargetActors[0] == (host ? Guest : Host) &&
+                    options.Reliability && options.Channel == 0, "unexpected scene target");
+                if (code == Batch)
+                {
+                    Check(host, "guest sent scene");
+                    Record(data);
+                    result.pending = Math.Max(result.pending, result.batches - confirmed);
+                }
+                else if (host)
+                {
+                    Check(data is int[] end && end.Length == 3 && end[2] == -1, "bad end marker");
+                    finished = true;
+                }
             }
             double now = Time.realtimeSinceStartupAsDouble;
             while (sends.Count > 0 && sends.Peek() + 1 <= now) sends.Dequeue();
@@ -160,111 +160,49 @@ namespace Bench
             return base.OpRaiseEvent(code, data, args, options);
         }
 
-        void Send(byte code, object payload, int target) =>
-            Check(OpRaiseEvent(code, payload, new RaiseEventArgs { TargetActors = new[] { target } },
-                SendOptions.SendReliable), "failed to send scene event");
-
-        bool Step()
+        public override void OnEvent(EventData e)
         {
-            while (phase == null || !phase.MoveNext())
-            {
-                if (!stream.MoveNext()) return false;
-                phase = (IEnumerator)stream.Current;
-            }
-            Check(phase.Current is WaitForSeconds, "unexpected scene suspension");
-            return true;
-        }
-
-        public void Advance()
-        {
-            if (stream == null || result.batches - confirmed >= Window || RealtimePeer.QueuedOutgoingCommands > 3 ||
-                RealtimePeer.Stats.UdpReliableCommandsInFlight >= 48) return;
+            bool batch = e.Code == Batch;
             double before = Time.realtimeSinceStartupAsDouble;
-            size = creates = 0;
-            capturing = true;
-            try
-            {
-                for (int i = 0; i < 64; i++)
-                {
-                    if (!Step()) { stream = null; break; }
-                    // Leave room for a building create and all five states from one indivisible step.
-                    if (creates >= 12 || size >= PacketBytes - 192 || batch.Count >= MaxEvents - 6 ||
-                        Time.realtimeSinceStartupAsDouble - before >= .001) break;
-                }
-            }
-            finally { capturing = false; }
-            if (batch.Count > 0)
-            {
-                var payload = new object[] { ++result.batches, batch.ToArray() };
-                result.maxBytes = Math.Max(result.maxBytes, serializer.Serialize(payload).Length);
-                Check(result.maxBytes < PacketBytes && batch.Count <= MaxEvents, "oversize scene packet");
-                Send(Batch, payload, Guest);
-                result.pending = Math.Max(result.pending, result.batches - confirmed);
-                batch.Clear();
-            }
-            if (stream == null)
-            {
-                Check(Table("objectsForPlayerToSend").Count == 0 && Table("sentOrIgnoredObjectIdsByTarget").Count == 0,
-                    "undrained game queues");
-                Send(Boundary, result.batches, Guest);
-                finished = true;
-            }
-            result.Step(before);
+            base.OnEvent(e);
+            if (batch) result.Step(before);
         }
 
-        void Apply(object payload, Action<EventData> deliver)
-        {
-            double before = Time.realtimeSinceStartupAsDouble;
-            Check(payload is object[] data && data is [int seq, object[]] && seq == result.batches + 1,
-                "unexpected scene sequence");
-            var packets = (object[])((object[])payload)[1];
-            Check(packets.Length is > 0 and <= MaxEvents, "bad scene batch");
-            foreach (byte[] bytes in packets)
-            {
-                Check(bytes.Length is > 0 and < PacketBytes, "bad scene event size");
-                var item = (object[])serializer.Deserialize(bytes);
-                Check(item is [byte code, object[]] && SceneEvent(code), "unexpected inner event");
-                var next = new EventData { Code = (byte)item[0] };
-                next.Parameters.Add(next.SenderKey, Host);
-                next.Parameters.Add(next.CustomDataKey, item[1]);
-                deliver(next);
-                proof.Write(bytes, 0, bytes.Length);
-            }
-            if (++result.batches % 2 == 0) Send(Receipt, result.batches, Host);
-            result.Step(before);
-        }
-
-        public bool Receive(EventData e, Action<EventData> deliver)
+        public bool Receive(EventData e)
         {
             bool host = LocalPlayer.ActorNumber == Host;
-            if (e.Code is Receipt or Batch or Boundary)
+            if (e.Code == SpawnPlayerFromEvent)
             {
-                Check(packed && CurrentRoom.PlayerCount == 2 && e.Sender == (host ? Guest : Host), "unexpected peer");
-                if (host && e.Code == Boundary)
-                {
-                    Check(stream == null && !finished && e.CustomData is Guest, "duplicate scene request");
-                    Begin();
-                    return false; // Let the host start its normal ownership test.
-                }
-                if (host)
-                {
-                    Check(e.Code == Receipt && e.CustomData is int n && n == confirmed + 2 && n <= result.batches,
-                        "unexpected scene receipt");
-                    confirmed += 2;
-                    return true;
-                }
-                Check(start > 0 && !finished, "scene data outside the transfer");
-                if (e.Code == Boundary)
-                {
-                    Check(e.CustomData is int total && total == result.batches, "incomplete scene");
-                    finished = true;
-                    return true;
-                }
-                Check(e.Code == Batch, "unexpected message to guest");
-                Apply(e.CustomData, deliver);
+                Check(!host && e.Sender == Host && e.CustomData is object[] fields && fields.Length == 7,
+                    "missing scene offer");
+                CanRequest = true;
                 return true;
             }
-            if (!host && SceneEvent(e.Code))
+            if (e.Code == Control)
+            {
+                Check(packed && e.Sender == (host ? Guest : Host) && e.CustomData is int[] values &&
+                    values.Length == 3, "bad scene control");
+                int step = ((int[])e.CustomData)[2];
+                if (!host)
+                {
+                    Check(step == -1 && !finished, "unexpected boundary");
+                    finished = true;
+                }
+                else if (step == 0) return false;
+                else
+                {
+                    Check(step == confirmed + 2 && step <= result.batches, "invalid scene receipt");
+                    confirmed = step;
+                }
+                return true;
+            }
+            if (e.Code == Batch)
+            {
+                Check(!host && start > 0 && e.Sender == Host, "unexpected scene packet");
+                Record(e.CustomData);
+                return true;
+            }
+            if (!host && (e.Code == CreateObjectEvent || Array.IndexOf(States, e.Code) >= 0))
             {
                 var data = (object[])e.CustomData;
                 int id = (int)data[0];

@@ -58,7 +58,6 @@ namespace Bench
         void Update()
         {
             client.DispatchIncomingCommands();
-            scene?.Advance();
             client.SendOutgoingCommands();
         }
 
@@ -228,7 +227,7 @@ namespace Bench
 
         void Receive(EventData e)
         {
-            if (scene != null && scene.Receive(e, Receive)) return;
+            if (scene != null && scene.Receive(e)) return;
             if (split && e.Sender == 3)
             {
                 if (e.Code == Phase) { removing = true; return; }
@@ -433,14 +432,17 @@ namespace Bench
             {
                 foreach (int id in new[] { Early, Late, Bottom, Top })
                     Check(Item(id).GetComponent<Rigidbody>().IsSleeping(), "planks must start settled");
+                if (scene != null && scene.Request != NetworkEventIds.AskForObjectsOnScene) scene.Spawn(events);
                 while (requested.Count != players - 1) yield return null;
                 Item(Early).TransferOwnership(NewOwner);
                 while (settled.Count != players - 1) yield return null;
             }
             else
             {
+                if (scene != null && scene.Request != NetworkEventIds.AskForObjectsOnScene)
+                    while (!scene.CanRequest) yield return null;
                 scene?.StartTimer();
-                events.RaiseEventToActor(scene?.Request ?? NetworkEventIds.AskForObjectsOnScene, actor, 1, SendOptions.SendReliable);
+                events.RaiseEventToActor(NetworkEventIds.AskForObjectsOnScene, actor, 1, SendOptions.SendReliable);
                 while (!unrelated) yield return null;
                 result.gap = firstFloor - lastPlank;
                 if (actor == NewOwner)
