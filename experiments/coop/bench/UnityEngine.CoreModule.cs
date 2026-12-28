@@ -118,7 +118,9 @@ namespace UnityEngine
     {
         public static float time { get; set; }
         public static float unscaledTime => time;
-        public static double realtimeSinceStartupAsDouble => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
+        public static double ClockOffset;
+        public static double realtimeSinceStartupAsDouble => ClockOffset +
+            System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
         public static float realtimeSinceStartup => time;
     }
     public static class Debug
@@ -136,6 +138,10 @@ namespace UnityEngine
         public static Vector3 operator *(Vector3 v, float n) =>
             new Vector3 { x = v.x * n, y = v.y * n, z = v.z * n };
         public static Vector3 zero => default;
+        public static bool operator ==(Vector3 a, Vector3 b) => (a - b).sqrMagnitude < 1e-10f;
+        public static bool operator !=(Vector3 a, Vector3 b) => !(a == b);
+        public override bool Equals(object obj) => obj is Vector3 v && x == v.x && y == v.y && z == v.z;
+        public override int GetHashCode() => HashCode.Combine(x, y, z);
         public static Vector3 operator -(Vector3 a, Vector3 b) =>
             new Vector3 { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z };
         public float sqrMagnitude => x * x + y * y + z * z;

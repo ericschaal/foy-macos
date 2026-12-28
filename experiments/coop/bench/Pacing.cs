@@ -263,6 +263,83 @@ static class Pacing
         FixtureClient.Unbind();
     }
 
+    static void CheckPendingSupports()
+    {
+        var client = new FixtureClient(local: 3, count: 3);
+        AddRequester();
+        PhotonNetworkManager.Instance.enabled = false;
+        // Stand in for the prefab loader. Exercise the real Photon callback list after creation.
+        client.RemoveCallbackTarget(PhotonEventManager.Instance);
+        var (pump, tick) = FixtureClient.StartPump();
+        tick();
+        var item = Place(1402, 1);
+        item.OwnerId = 2;
+        item.gameObject.AddComponent<InventoryItemComponent>();
+        var body = item.gameObject.AddComponent<Rigidbody>();
+        void Create(int floor = 1888, int owner = 2, int sender = 2)
+        {
+            FixtureClient.Deliver(1, sender, new object[] { 1402, owner, "fixture", Vector3.zero,
+                Quaternion.identity, new int[] { floor, 1 } }, client);
+            tick();
+            Require(pump.enabled, "receiver disabled");
+        }
+
+        Create(sender: 1);
+        Create(owner: 1, sender: 1);
+        Create(1402);
+        Create(-1);
+        Require(!body.IsSleeping(), "invalid dependency accepted");
+        body.velocity = Vector3.one;
+        Create();
+        Require(!body.IsSleeping(), "moving plank put to sleep");
+        body.velocity = Vector3.zero;
+        Create();
+        Require(body.IsSleeping(), "unresolved support");
+        FixtureClient.Deliver(3, 2, 1888, client);
+        tick();
+        Require(body.IsSleeping(), "unrelated actor cancelled support");
+        FixtureClient.Deliver(3, 1, 1888, client);
+        tick();
+        Require(!body.IsSleeping(), "removed support still blocking");
+
+        Create();
+        Time.ClockOffset = 31;
+        tick();
+        Time.ClockOffset = 0;
+        Require(!body.IsSleeping(), "missing floor blocked forever");
+        Create();
+        body.position = Vector3.one;
+        tick();
+        Require(!body.IsSleeping(), "held through movement");
+        Create();
+        var floor = Place(1888, 2).gameObject.AddComponent<BuildingComponent>();
+        floor.BuildingStatus = BuildingStatus.Unknown;
+        tick();
+        Require(body.IsSleeping(), "missing building status counted as ready");
+        floor.BuildingStatus = BuildingStatus.Online;
+        tick();
+        Require(!body.IsSleeping(), "completed floor did not release plank");
+        Create();
+        Require(!body.IsSleeping(), "already supported item suspended");
+        Create(1889);
+        var host = client.CurrentRoom.Players[1];
+        client.CurrentRoom.Players.Remove(1);
+        tick();
+        Require(!body.IsSleeping(), "departed floor owner still blocking");
+        client.CurrentRoom.Players[1] = host;
+        Create(1889);
+        NetworkObjectManager.Instance.NetworkObjects.Remove(1402);
+        tick();
+        Require(!body.IsSleeping(), "removed plank still tracked");
+        NetworkObjectManager.Instance.NetworkObjects.Add(1402, item);
+        Create(1889);
+        Require(body.IsSleeping(), "missing floor after rejoin");
+        client.State = ClientState.Disconnected;
+        tick();
+        Require(!body.IsSleeping(), "lost room left an item asleep");
+        FixtureClient.Unbind();
+    }
+
     static void CheckAdaptive(bool patched)
     {
         var client = Start();
@@ -347,6 +424,7 @@ static class Pacing
         CheckInterruptedJoin();
         CheckAdaptive(false);
         CheckAdaptive(true);
+        CheckPendingSupports();
         Console.WriteLine("pacing pieces=210 waits=1175 removals=220 waitMultiplier=1,3,1");
     }
 }

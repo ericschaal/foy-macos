@@ -13,6 +13,7 @@ namespace FoyCoop
     {
         readonly RealtimeClient client;
         readonly PhotonEventManager events;
+        readonly PendingSupports pending;
         JoinPacing pacing = new();
         bool disabled;
 
@@ -24,6 +25,8 @@ namespace FoyCoop
             State = client.State;
             events.Initialize(this);
             client.EventReceived += Observe;
+            pending = new PendingSupports(CurrentRoom);
+            client.AddCallbackTarget(pending);
         }
 
         public static SceneSender Bind(SceneSender current, RealtimeClient client)
@@ -33,8 +36,14 @@ namespace FoyCoop
             if (current != null)
             {
                 if (active && current.events == events && current.client == client &&
-                    current.CurrentRoom == client.CurrentRoom) return current;
+                    current.CurrentRoom == client.CurrentRoom)
+                {
+                    current.pending.Update();
+                    return current;
+                }
                 current.client.EventReceived -= current.Observe;
+                current.client.RemoveCallbackTarget(current.pending);
+                current.pending.Clear();
                 if (current.events != null && current.events.isActiveAndEnabled &&
                     (client == null || current.client == client))
                     current.events.Initialize(current.client);
@@ -74,7 +83,7 @@ namespace FoyCoop
                 args.TargetActors?.Length == 1 && args.Receivers == ReceiverGroup.All &&
                 client.CurrentRoom == CurrentRoom && data is object[] fields && fields.Length > 0 && fields[0] is int id)
             {
-                try { SendSupport(id); }
+                try { data = SendSupport(id, fields); }
                 catch (Exception e)
                 {
                     disabled = true;
@@ -84,17 +93,23 @@ namespace FoyCoop
             return client.OpRaiseEvent(code, data, args, options);
         }
 
-        void SendSupport(int id)
+        object[] SendSupport(int id, object[] fields)
         {
             var world = NetworkObjectManager.Instance;
-            if (world == null || !world.NetworkObjects.TryGetValue(id, out var item) || !Loose(item)) return;
+            if (world == null || !world.NetworkObjects.TryGetValue(id, out var item) ||
+                !Loose(item) || !item.IsOwner) return fields;
 
             // The game's flush removes a pending object from every queue before looking up its requester.
             foreach (int actor in CurrentRoom.Players.Keys)
                 if (actor != client.LocalPlayer.ActorNumber &&
-                    (!world.NetworkObjects.TryGetValue(actor, out var avatar) || avatar == null)) return;
+                    (!world.NetworkObjects.TryGetValue(actor, out var avatar) || avatar == null)) return fields;
 
-            SendUnderneath(item);
+            var support = SendUnderneath(item);
+            if (support == null || !CurrentRoom.Players.ContainsKey(support.OwnerId)) return fields;
+            // The other owner's queue runs independently. Carry the dependency with the create.
+            Array.Resize(ref fields, fields.Length + 1);
+            fields[fields.Length - 1] = new int[] { support.NetworkId, support.OwnerId };
+            return fields;
         }
 
         internal static bool Loose(SyncedObject item) => item != null && !item.isChild &&
@@ -118,10 +133,12 @@ namespace FoyCoop
                 ? building.GetComponent<SyncedObject>() : null;
         }
 
-        static void SendUnderneath(SyncedObject item)
+        static SyncedObject SendUnderneath(SyncedObject item)
         {
             var body = item.GetComponent<Rigidbody>();
-            if (!Resting(body)) return;
+            if (!Resting(body)) return null;
+            SyncedObject remote = null;
+            bool local = false;
 
             foreach (var collider in item.GetComponentsInChildren<Collider>())
             {
@@ -136,10 +153,16 @@ namespace FoyCoop
                     Physics.AllLayers, QueryTriggerInteraction.Ignore))
                 {
                     var support = Support(other, below);
-                    if (support != null && !support.isChild && support.IsOwner)
+                    if (support == null || support.isChild) continue;
+                    if (support.IsOwner)
+                    {
                         NetworkSceneManager.CheckIfNeedToSendAndSync(support.NetworkId);
+                        local = true;
+                    }
+                    else remote = support;
                 }
             }
+            return local ? null : remote;
         }
     }
 }
