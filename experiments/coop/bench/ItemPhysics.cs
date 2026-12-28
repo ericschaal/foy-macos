@@ -132,7 +132,8 @@ namespace Bench
             var support = Place(id, position);
             support.gameObject.SetActive(false);
             var building = support.gameObject.AddComponent<BuildingComponent>();
-            building.BuildingStatus = result.host ? BuildingStatus.Online : BuildingStatus.Unknown;
+            // ReInitRuntime puts a new, incomplete building on the ghost layer until its online sync.
+            building.BuildingStatus = result.host ? BuildingStatus.Online : BuildingStatus.Construction;
             support.GetComponent<Entity>().enabled = false;
             support.gameObject.AddComponent<BuildingSyncer>();
             var shape = new GameObject("HOUSE_T1_FLOOR").AddComponent<BoxCollider>();

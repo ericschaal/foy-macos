@@ -34,8 +34,19 @@ namespace FoyCoop
             {
                 if (e.Code == NetworkEventIds.RemoveObjectEvent && e.CustomData is int removed)
                 {
-                    for (int i = waiting.Count - 1; i >= 0; --i)
-                        if (waiting[i].Support == removed && waiting[i].Actor == e.Sender) Release(i);
+                    Resolve(removed, e.Sender);
+                    return;
+                }
+                // A fresh prefab can report Construction before its first authoritative status.
+                if (waiting.Count != 0 && e.Code == NetworkEventIds.BuildingStatusChanged &&
+                    e.CustomData is object[] state && state.Length >= 2 && state[0] is int updated &&
+                    state[1] is int or BuildingStatus && (BuildingStatus)state[1] != BuildingStatus.Unknown)
+                {
+                    var manager = NetworkObjectManager.Instance;
+                    if (manager != null && manager.NetworkObjects.TryGetValue(updated, out var floor) &&
+                        floor != null && floor.OwnerId == e.Sender &&
+                        floor.GetComponent<BuildingComponent>()?.BuildingStatus == (BuildingStatus)state[1])
+                        Resolve(updated, e.Sender);
                     return;
                 }
                 if (e.Code != NetworkEventIds.CreateObjectEvent && e.Code != NetworkEventIds.InitSceneObjectEvent) return;
@@ -70,7 +81,7 @@ namespace FoyCoop
         {
             if (!world.NetworkObjects.TryGetValue(id, out var support) || support == null) return false;
             var building = support.GetComponent<BuildingComponent>();
-            return building == null || building.BuildingStatus != BuildingStatus.Unknown;
+            return building == null || building.BuildingStatus == BuildingStatus.Online;
         }
 
         static bool Idle(Rigidbody body) => body != null && !body.isKinematic && body.useGravity &&
@@ -100,6 +111,12 @@ namespace FoyCoop
                 }
                 Release(i);
             }
+        }
+
+        void Resolve(int id, int actor)
+        {
+            for (int i = waiting.Count - 1; i >= 0; --i)
+                if (waiting[i].Support == id && waiting[i].Actor == actor) Release(i);
         }
 
         void Release(int index)

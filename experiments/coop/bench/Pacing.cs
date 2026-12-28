@@ -295,6 +295,9 @@ static class Pacing
         body.velocity = Vector3.zero;
         Create();
         Require(body.IsSleeping(), "unresolved support");
+        FixtureClient.Deliver(22, 1, new object[] { 1888, BuildingStatus.Online }, client);
+        tick();
+        Require(body.IsSleeping(), "a status without the floor counted as support");
         FixtureClient.Deliver(3, 2, 1888, client);
         tick();
         Require(body.IsSleeping(), "unrelated actor cancelled support");
@@ -302,6 +305,8 @@ static class Pacing
         tick();
         Require(!body.IsSleeping(), "removed support still blocking");
 
+        Create();
+        Time.ClockOffset = 29;
         Create();
         Time.ClockOffset = 31;
         tick();
@@ -316,11 +321,22 @@ static class Pacing
         floor.BuildingStatus = BuildingStatus.Unknown;
         tick();
         Require(body.IsSleeping(), "missing building status counted as ready");
+        floor.BuildingStatus = BuildingStatus.Construction;
+        tick();
+        Require(body.IsSleeping(), "placeholder floor still uses ghost colliders");
         floor.BuildingStatus = BuildingStatus.Online;
         tick();
         Require(!body.IsSleeping(), "completed floor did not release plank");
         Create();
         Require(!body.IsSleeping(), "already supported item suspended");
+        floor.BuildingStatus = BuildingStatus.Construction;
+        Create();
+        FixtureClient.Deliver(22, 2, new object[] { 1888, BuildingStatus.Construction }, client);
+        tick();
+        Require(body.IsSleeping(), "accepted a floor status from the wrong actor");
+        FixtureClient.Deliver(22, 1, new object[] { 1888, (int)BuildingStatus.Construction }, client);
+        tick();
+        Require(!body.IsSleeping(), "authoritative unfinished floor left the plank suspended");
         Create(1889);
         var host = client.CurrentRoom.Players[1];
         client.CurrentRoom.Players.Remove(1);
