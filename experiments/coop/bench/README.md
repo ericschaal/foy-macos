@@ -5,7 +5,7 @@ on one Apple silicon Mac. The host uses a synthetic base with the same
 aggregate size and component mix as the large-base test. The guest has to
 apply the updates. [Baseline and limitations](BASELINE.md) · [CSV](baseline.csv)
 
-**No save or Steam account is needed.** The bench never launches the app,
+**No save or Steam account is needed.** The bench never launches the installed app,
 opens a save, redirects the installed game, or connects to Photon Cloud.
 It reads five pinned DLLs from the original game and the compiled
 `FoyCoop.dll` from the Mac port. The live patch stays unchanged.
@@ -35,6 +35,9 @@ make -s test-coop >/dev/null
 
 # Broader checks and ten two-peer trials.
 make test-coop-smoke
+
+# Two headless Unity players. Use Python 3.10+ with UnityPy (tested with 1.25.4).
+python3 -B "$bench/run.py" --case items --profile direct typical
 
 # Three matched comparisons with adaptive pacing, including host-only.
 /usr/bin/python3 -B "$bench/run.py" --case adaptive --pieces 210 --rows 220 \
@@ -79,6 +82,7 @@ all 222 distinct trials. Both modes reject duplicate trials and mixed builds.
 | `world` | Two to four players. Records the same game-generated messages and waits at minimum pacing, then replays them at fixed times. Use this to separate receiver throughput from host feedback. |
 | `ownership` | The host denies a locked request. The guest checks cooldown suppression, requests the unlocked object and returns it. After 1,250 ms without a grant the fixture simulates a deliberate second click using the reliable option. |
 | `inventory` | Move a single item from a shared chest to the guest's bag, back to the chest and into the host's bag. Verify both peers, reliable echoes and the full correction after an excessive withdrawal. |
+| `items` | Compare an unpatched control, a patched host and two patched peers. Transfer one plank before the floor is active and another after. Check actual rigid body heights on both sides. |
 | `rejoin` | Receive a deletion snapshot, disconnect the guest, wait for the host to observe departure, reconnect with a new actor number, reconstruct the scene and receive a fresh snapshot and fixed building stream. |
 
 With no scenario options the runner compares stock and guest-only in
@@ -86,6 +90,15 @@ With no scenario options the runner compares stock and guest-only in
 patches all guests. `--variant both` patches everyone. The test only calls
 the compiled pump after join and simulated spawn. Every loaded patched
 guest must process building events through it.
+
+The [items check](ItemPhysics.cs) uses a trusted local conversion (`--player`)
+for its Unity runtime and physics settings. It builds a separate app with an
+empty scene, no original startup callbacks and two independent processes.
+The host runs the game's scene sender with 30 nearer objects ahead of the
+support. The guest instantiates test colliders instead of game prefabs. The
+test rejects a gap under 250 ms, a missing ownership change or disagreement
+between either player's final heights and the expected surface. The stock
+control must reproduce the fall to the lower surface three metres below.
 
 The default world has 36 pieces and 220 deletion rows. Select 0–1,000 pieces
 and 0–2,048 rows. Selecting `joining` sets the default to 210 pieces and
@@ -139,7 +152,7 @@ Each simulated frame dispatches once and sends once, then optionally
 runs the compiled pump's `LateUpdate`. The host targets a 6.5 ms frame so
 a 10 ms coroutine wait spans two ticks. Guests target 30, 60 or 120 fps
 with `--fps` (default 60). Cross-process timings use the same Mac's uptime.
-There is no Unity player, rendering, prefab instantiation, physics loop,
+Except for the `items` physics check, there is no Unity player, rendering, prefab instantiation, physics loop,
 Steam login, persistence or actual remote connection. See the [measurement
 notes](BASELINE.md) before interpreting the results.
 

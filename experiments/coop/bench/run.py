@@ -73,9 +73,11 @@ def summarize(logs, case, variant, pieces, stats):
     peers = {role: parse(log, "PEER") for role, log in logs.items()}
     for role, peer in peers.items():
         enabled = patched(role, variant)
-        if enabled != peer["patched"] or (not enabled and peer["extra"]):
+        if enabled != peer["patched"] or (case != "items" and not enabled and peer["extra"]):
             raise ValueError("Unexpected patch activity")
-    if case in ("ownership", "inventory"):
+    if case == "items":
+        check_items(peers, variant)
+    elif case in ("ownership", "inventory"):
         for role, log in logs.items():
             peers[role].update(parse(log, case.upper()))
             if peers[role]["host"] != (role == "host"):
@@ -126,6 +128,18 @@ def summarize(logs, case, variant, pieces, stats):
             peer.update(createSpanMs=arrivals[-7] - arrivals[0], p95Ms=delays[math.ceil(0.95 * len(delays)) - 1],
                         maxMs=delays[-1], drainMs=arrivals[-1] - sent[0])
     return {"peers": peers, "relay": stats}
+
+
+def check_items(peers, variant):
+    expected = 0.065 if patched("host", variant) else -2.965
+    for role, result in peers.items():
+        if result["host"] != (role == "host") or result["owner"] != 2:
+            raise ValueError("Missing ownership handoff")
+        for item in ("earlyY", "lateY"):
+            if not abs(result[item] - expected) < 0.04:
+                raise ValueError(f"{role}: {item} plank at {result[item]}, expected {expected}")
+    if not peers["guest1"]["gap"] >= 0.25:
+        raise ValueError("The planks need to precede their floor by at least 250 ms")
 
 
 def play(work, env, client, case, variant, profile, fps, pieces, rows, players, seed):
@@ -202,7 +216,7 @@ def play(work, env, client, case, variant, profile, fps, pieces, rows, players, 
         stop(backend)
 
 
-def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), variant=("stock", "guest"),
+def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), variant=None,
            fps=(60,), players=2, pieces=None, rows=220, repeat=1, seed=7):
     if pieces is None:
         pieces = 210 if "joining" in case else 36
@@ -214,12 +228,13 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
         raise ValueError("Use at least 64 pieces to keep the stream active through the spawn hold")
     if "rejoin" in case and rows == 0:
         raise ValueError("The rejoin check needs a removal snapshot")
-    if set(case) & {"ownership", "inventory", "adaptive", "joining", "rejoin"} and players != 2:
+    if set(case) & {"ownership", "inventory", "adaptive", "joining", "rejoin", "items"} and players != 2:
         raise ValueError("Use --case world for three or four clients")
     cases = [name for name in case if name != "logic"]
     for name, link, rate, run in itertools.product(cases, profile, fps, range(repeat)):
         size = (pieces, rows) if name in ("world", "adaptive", "joining", "rejoin") else (0, 0)
-        for placement in (variant if run % 2 == 0 else reversed(variant)):
+        placements = variant or (("stock", "host", "both") if name == "items" else ("stock", "guest"))
+        for placement in (placements if run % 2 == 0 else reversed(placements)):
             yield dict(case=name, variant=placement, profile=link, fps=rate, pieces=size[0],
                        rows=size[1], players=players, seed=seed + run)
 
@@ -241,13 +256,15 @@ def baseline():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--managed", type=Path, default=fixture.MANAGED)
+    parser.add_argument("--player", type=Path, default=fixture.ROOT / "out" / (fixture.TITLE + ".app"),
+                        help="Converted Unity app for the items physics check")
     parser.add_argument("--patch", type=Path, default=fixture.PATCH)
     parser.add_argument("--patch-sha256", default=fixture.PATCH_SHA)
     parser.add_argument("--server", type=Path, default=fixture.SERVER)
     parser.add_argument("--server-sha256", default=fixture.SERVER_SHA)
     parser.add_argument("--baseline", action="store_true", help="run the full reference matrix")
     parser.add_argument("--case", nargs="+", choices=["logic", "world", "adaptive", "joining", "ownership",
-                                                       "inventory", "rejoin"])
+                                                       "inventory", "rejoin", "items"])
     parser.add_argument("--variant", nargs="+", choices=["stock", "host", "guest", "both"])
     parser.add_argument("--profile", nargs="+", choices=PROFILES)
     parser.add_argument("--fps", nargs="+", type=int, choices=[30, 60, 120])
@@ -284,9 +301,12 @@ def main():
         server.write_bytes(fixture.checked(args.server, args.server_sha256))
         server.chmod(0o700)
         shutil.copyfile(HERE / "config.yml", work / "config.yml")
+        if "items" in (args.case or ()):
+            from items import physics_client
+            unity = physics_client(args.player, work)
         for params in schedule:
             print("Running", *params.values(), file=sys.stderr, flush=True)
-            result = play(work, env, client, **params)
+            result = play(work, env, unity if params["case"] == "items" else client, **params)
             print(json.dumps({**params, **result, "patch": args.patch_sha256, "server": args.server_sha256}),
                   flush=True)
             if params["case"] == "joining":

@@ -78,6 +78,21 @@ class BenchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unaccounted"):
             result()
 
+    def test_item_physics_requires_both_replicas_and_a_late_floor(self):
+        self.assertEqual([r["variant"] for r in run.trials(["items"])], ["stock", "host", "both"])
+        peers = {role: dict(host=role == "host", owner=2, earlyY=.065, lateY=.065, gap=.5)
+                 for role in ("guest1", "host")}
+        run.check_items(peers, "host")
+        for role, key, wrong in (("guest1", "gap", .1), ("host", "owner", 1),
+                                 ("guest1", "lateY", -2.965), ("host", "earlyY", -2.965)):
+            good = peers[role][key]
+            peers[role][key] = wrong
+            with self.assertRaises(ValueError):
+                run.check_items(peers, "both")
+            peers[role][key] = good
+        with self.assertRaises(ValueError):
+            run.check_items(peers, "stock")
+
     def test_join_handoff(self):
         host = [dict(Request=t+10, Grant=t+12, Confirm=t+90, Resumed=0) for t in (100, 800)]
         guest = [dict(Ask=t, Apply=t+60, Usable=t+170, Queue=11) for t in (100, 800)]
