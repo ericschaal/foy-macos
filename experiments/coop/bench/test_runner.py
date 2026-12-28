@@ -79,14 +79,15 @@ class BenchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unaccounted"):
             result()
 
-    def test_item_physics_checks_arrival_order_and_temporary_falls_on_both_peers(self):
+    def test_item_physics_checks_arrival_order_and_temporary_falls_on_all_peers(self):
         self.assertEqual([r["variant"] for r in run.trials(["items"])], ["stock", "host", "both"])
+        self.assertEqual(next(run.trials(["items"], players=4))["players"], 4)
         peers = {role: dict(host=role == "host", owner=2, earlyY=.065, lateY=.065, minY=.065,
                             topY=.135, bottomY=.065, floorFirst=True, dropSeconds=3.5)
-                 for role in ("guest1", "host")}
+                 for role in ("guest1", "guest2", "host")}
         run.check_items(peers, "host")
         for role, key, wrong in (("guest1", "floorFirst", False), ("host", "owner", 1), ("guest1", "minY", -.003),
-                                 ("guest1", "topY", .065), ("host", "bottomY", .135),
+                                 ("guest2", "floorFirst", False), ("guest1", "topY", .065), ("host", "bottomY", .135),
                                  ("host", "dropSeconds", 0), ("guest1", "dropSeconds", 10),
                                  ("guest1", "lateY", -2.965), ("host", "earlyY", -2.965)):
             good = peers[role][key]

@@ -43,6 +43,9 @@ python3 -B "$bench/run.py" --case items --profile direct typical
 python3 -B "$bench/run.py" --case items --variant host both stock guest \
     --profile direct typical poor stress --fps 30 60 120
 
+# Three guests request the same scene together.
+python3 -B "$bench/run.py" --case items --players 4 --variant host both
+
 # Three matched comparisons with adaptive pacing, including host-only.
 /usr/bin/python3 -B "$bench/run.py" --case adaptive --pieces 210 --rows 220 \
     --profile direct typical --variant stock host guest both --repeat 3
@@ -86,7 +89,7 @@ all 222 distinct trials. Both modes reject duplicate trials and mixed builds.
 | `world` | Two to four players. Records the same game-generated messages and waits at minimum pacing, then replays them at fixed times. Use this to separate receiver throughput from host feedback. |
 | `ownership` | The host denies a locked request. The guest checks cooldown suppression, requests the unlocked object and returns it. After 1,250 ms without a grant the fixture simulates a deliberate second click using the reliable option. |
 | `inventory` | Move a single item from a shared chest to the guest's bag, back to the chest and into the host's bag. Verify both peers, reliable echoes and the full correction after an excessive withdrawal. |
-| `items` | Two headless Unity players. Transfer one plank while a join is in progress and one after a second floor arrives. Check the stack, both transfers, a deliberate drop and removal of a support. |
+| `items` | Two to four headless Unity players. Transfer one plank while a join is in progress and one after a second floor arrives. Check the stack, both transfers, a deliberate drop and removal of a support. |
 | `rejoin` | Receive a deletion snapshot, disconnect the guest, wait for the host to observe departure, reconnect with a new actor number, reconstruct the scene and receive a fresh snapshot and fixed building stream. |
 
 With no scenario options the runner compares stock and guest-only in
@@ -97,22 +100,25 @@ guest in the large building streams must process building events through it.
 
 The [items check](ItemPhysics.cs) uses a trusted local conversion (`--player`)
 for its Unity runtime and physics settings. It builds a separate app with an
-empty scene, no original startup callbacks and two independent processes.
+empty scene, no original startup callbacks and one process per player.
 The host runs the game's scene sender with 30 nearer objects ahead of two
-supports. The guest creates test colliders and enables each floor when
+supports. Each guest creates test colliders and enables each floor when
 the game's building syncer receives its online status. The fixture keeps
-the production login loop inactive. Both sides dispatch once per frame to
-isolate send order from extra receive calls.
+the production login loop inactive. Every client dispatches once per frame
+to isolate send order from extra receive calls. All guests request the same
+scene. The first takes ownership and the others observe both transfers.
 
 With a stock sender, the first floor must arrive at least 250 ms after
 the last plank. Both transferred planks must reach the lower surface three
-metres below on both machines. With a patched sender, each floor must be
+metres below on every client. With a patched sender, each floor must be
 active before its items arrive, including the bottom plank before the top
 one. The check rejects even a temporary fall. An unrelated building with
-an overlapping trigger must stay in the normal queue. Finally, the test
-moves one plank off the floor and disables the other floor. Both items
-must stay on the ground for half a second on both sides within ten seconds.
-The host also waits for the owner's reliable resting update. This uses
+an overlapping trigger must stay in the normal queue. Finally, the owner
+moves one plank and syncs the other just before its floor is disabled.
+This keeps demolition separate from a stock bug where an item checked
+within its first 50 cm of free fall can go to sleep in midair. Both items
+must stay on the ground for half a second on all clients within ten seconds.
+Non-owners also wait for the owner's reliable resting update. This uses
 synthetic objects and does not test the original prefab loader or a Steam
 session.
 

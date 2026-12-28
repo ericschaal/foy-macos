@@ -1,6 +1,7 @@
-// Two independent Unity players on the same impaired loopback link as the console tests.
+// Independent Unity players on the same impaired loopback link as the console tests.
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using FoyCoop;
@@ -16,6 +17,7 @@ namespace Bench
     {
         const int Early = 1401, Late = 1402, Bottom = 1403, Top = 1404;
         const int Floor = 1888, OtherFloor = 1889, Unrelated = 1890;
+        const int NewOwner = 2;
         const byte Phase = 197;
         const string RoomName = "item-physics";
 
@@ -33,7 +35,8 @@ namespace Bench
         NetworkObjectManager world;
         PhotonEventManager events;
         BoxCollider floor, otherFloor;
-        bool requested, settled, unrelated, removing, dropConfirmed;
+        readonly HashSet<int> requested = new(), settled = new();
+        bool unrelated, removing, dropConfirmed;
         float lastPlank, firstFloor;
         string work;
 
@@ -59,7 +62,7 @@ namespace Bench
 
         void FixedUpdate()
         {
-            if (world == null || removing) return;
+            if (world == null || result.owner != 0) return;
             Record(Early);
             Record(Late);
             Record(Top);
@@ -158,17 +161,17 @@ namespace Bench
             typeof(PhotonNetworkManager).GetProperty("Instance").SetValue(null, manager);
             typeof(PhotonNetworkManager).GetProperty("Client").SetValue(manager, client);
             CoopGame.SetCoopGameState(result.host ? CoopGame.CoopGameStateType.hostRoom : CoopGame.CoopGameStateType.joinRoom);
-            SpawnedPlayersRegistry.AddSpawnedPlayer(1);
-            SpawnedPlayersRegistry.AddSpawnedPlayer(2);
+            foreach (int id in client.CurrentRoom.Players.Keys) SpawnedPlayersRegistry.AddSpawnedPlayer(id);
             events = gameObject.AddComponent<PhotonEventManager>();
             events.Initialize(client);
-            // Only the guest needs a prefab substitute. Keep the host on the game's normal callback path.
+            // Only guests need a prefab substitute. Keep the host on the game's normal callback path.
             if (!result.host) client.RemoveCallbackTarget(events);
             client.EventReceived += Receive;
             world = gameObject.AddComponent<NetworkObjectManager>();
             world.NetworkObjectOwnerManager.enabled = false; // Exercise both transfer times deterministically.
             Place(1, new Vector3(18, 0, 0), 1).name = "host";
-            Place(2, Vector3.zero, 2).name = "guest";
+            foreach (int id in client.CurrentRoom.Players.Keys)
+                if (id != 1) Place(id, Vector3.zero, id).name = "guest";
 
             var terrain = new GameObject("terrain").AddComponent<BoxCollider>();
             terrain.center = new Vector3(6, -3.1f, 0);
@@ -191,12 +194,12 @@ namespace Bench
 
         void Receive(EventData e)
         {
+            if (removing && e.Sender == NewOwner && e.Code == NetworkEventIds.SyncTransformFixed &&
+                (int)((object[])e.CustomData)[0] == Early) dropConfirmed = true;
             if (result.host)
             {
-                if (e.Code == NetworkEventIds.AskForObjectsOnScene) requested = true;
-                if (e.Code == Phase) settled = true;
-                if (removing && e.Sender == 2 && e.Code == NetworkEventIds.SyncTransformFixed &&
-                    (int)((object[])e.CustomData)[0] == Early) dropConfirmed = true;
+                if (e.Code == NetworkEventIds.AskForObjectsOnScene) Check(requested.Add(e.Sender), "duplicate request");
+                if (e.Code == Phase) Check(settled.Add(e.Sender), "duplicate receipt");
                 return;
             }
             if (e.Code == Phase) { removing = true; return; }
@@ -251,6 +254,7 @@ namespace Bench
             work = args[first];
             result.host = args[first + 1] == "host";
             result.patched = bool.Parse(args[first + 2]);
+            int players = int.Parse(args[first + 3]);
             Application.targetFrameRate = int.Parse(args[first + 4]);
             if (result.patched) ReceivePump.Boot();
 
@@ -267,8 +271,9 @@ namespace Bench
             Check(result.host ? client.OpCreateRoom(enter) : client.OpJoinRoom(enter), "enter room");
             while (!client.InRoom) yield return null;
             Debug.Log("JOINED");
-            while (client.CurrentRoom.PlayerCount != 2) yield return null;
-            Check(client.LocalPlayer.ActorNumber == (result.host ? 1 : 2), "unexpected actors");
+            while (client.CurrentRoom.PlayerCount != players) yield return null;
+            int actor = client.LocalPlayer.ActorNumber;
+            Check(args[first + 1] == (actor == 1 ? "host" : $"guest{actor - 1}"), "unexpected actors");
             Scene();
             yield return new WaitForSeconds(1.5f);
             if (result.host && result.patched)
@@ -285,20 +290,23 @@ namespace Bench
             {
                 foreach (int id in new[] { Early, Late, Bottom, Top })
                     Check(Item(id).GetComponent<Rigidbody>().IsSleeping(), "planks must start settled");
-                while (!requested) yield return null;
-                Item(Early).TransferOwnership(2);
-                while (!settled) yield return null;
+                while (requested.Count != players - 1) yield return null;
+                Item(Early).TransferOwnership(NewOwner);
+                while (settled.Count != players - 1) yield return null;
             }
             else
             {
-                events.RaiseEventToActor(NetworkEventIds.AskForObjectsOnScene, 2, 1, SendOptions.SendReliable);
+                events.RaiseEventToActor(NetworkEventIds.AskForObjectsOnScene, actor, 1, SendOptions.SendReliable);
                 while (!unrelated) yield return null;
                 result.gap = firstFloor - lastPlank;
-                Check(Item(Early).IsOwner && !Item(Late).IsOwner, "missed early handoff");
-                Item(Late).AskOwnership(true);
-                while (!Item(Late).IsOwner) yield return null;
+                if (actor == NewOwner)
+                {
+                    Check(Item(Early).IsOwner && !Item(Late).IsOwner, "missed early handoff");
+                    Item(Late).AskOwnership(true);
+                }
+                while (Item(Early).OwnerId != NewOwner || Item(Late).OwnerId != NewOwner) yield return null;
                 yield return new WaitForSeconds(2.5f);
-                events.RaiseEventToActor(Phase, 2, 1, SendOptions.SendReliable);
+                events.RaiseEventToActor(Phase, actor, 1, SendOptions.SendReliable);
             }
 
             yield return new WaitForSeconds(.5f);
@@ -312,11 +320,14 @@ namespace Bench
             if (result.host)
             {
                 removing = true;
-                events.RaiseEventToActor(Phase, 1, 2, SendOptions.SendReliable);
+                events.RaiseEventToSpawned(Phase, 1, SendOptions.SendReliable, ReceiverGroup.Others);
             }
-            else
+            while (!removing) yield return null;
+            if (actor == NewOwner)
             {
-                while (!removing) yield return null;
+                // Start demolition on a full sync boundary. Stock can sleep a moving body mid-fall
+                // if its first position check lands within 50 cm of the removed support.
+                Item(Late).GetComponent<PositionSyncer>().SyncHardIfNeeded();
                 var body = Item(Early).GetComponent<Rigidbody>();
                 body.position = new Vector3(2, 1, 0);
                 body.WakeUp();
@@ -332,7 +343,7 @@ namespace Bench
                 yield return null;
                 bool grounded = Vector3.Distance(early.position, landed) < .1f &&
                     Mathf.Abs(late.position.y - landed.y) < .04f;
-                if (!grounded || (result.host && !dropConfirmed)) stableSince = Time.time;
+                if (!grounded || (actor != NewOwner && !dropConfirmed)) stableSince = Time.time;
                 if (Time.time - start >= 10)
                     throw new Exception($"drop failed at {early.position}, {late.position}, confirmed={dropConfirmed}");
             }

@@ -146,11 +146,12 @@ def check_items(peers, variant):
         if fixed or result["host"]:
             if not (abs(result["bottomY"] - .065) < .02 and abs(result["topY"] - .135) < .02):
                 raise ValueError(f"{role}: lost or inverted the plank stack")
-    guest = peers["guest1"]
-    if guest["floorFirst"] != fixed:
-        raise ValueError("Only a patched sender should deliver every support first")
-    if not fixed and not guest["gap"] >= 0.25:
-        raise ValueError("The floor needs to arrive at least 250 ms late in the control")
+        if role == "host":
+            continue
+        if result["floorFirst"] != fixed:
+            raise ValueError(f"{role}: only a patched sender should deliver every support first")
+        if not fixed and not result["gap"] >= 0.25:
+            raise ValueError(f"{role}: the floor needs to arrive at least 250 ms late in the control")
 
 
 def play(work, env, client, case, variant, profile, fps, pieces, rows, players, seed):
@@ -242,8 +243,8 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
         raise ValueError("Use at least 64 pieces to keep the stream active through the spawn hold")
     if "rejoin" in case and rows == 0:
         raise ValueError("The rejoin check needs a removal snapshot")
-    if set(case) & {"ownership", "inventory", "adaptive", "joining", "rejoin", "items"} and players != 2:
-        raise ValueError("Use --case world for three or four clients")
+    if set(case) & {"ownership", "inventory", "adaptive", "joining", "rejoin"} and players != 2:
+        raise ValueError("Use --case world or items for three or four clients")
     cases = [name for name in case if name != "logic"]
     for name, link, rate, run in itertools.product(cases, profile, fps, range(repeat)):
         size = (pieces, rows) if name in ("world", "adaptive", "joining", "rejoin") else (0, 0)
