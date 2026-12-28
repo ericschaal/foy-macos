@@ -106,6 +106,11 @@ class BenchTests(unittest.TestCase):
     def test_split_requires_late_floor_transfer_and_real_release(self):
         with self.assertRaisesRegex(ValueError, "players 3"):
             list(run.trials(case=["split"]))
+        for variant, target in (("sender", "guest1"), ("receiver", "guest2")):
+            with self.assertRaisesRegex(ValueError, "split"):
+                list(run.trials(case=["items"], variant=[variant], players=3))
+            roles = ("host", "guest1", "guest2")
+            self.assertEqual([r for r in roles if run.patched(r, variant)], [target])
         plank = dict(owner=3, earlyY=.065, lateY=-2.965, minY=.065, floorFirst=False, gap=.7)
         peers = {role: plank.copy() for role in ("host", "guest1", "guest2")}
         run.check_split(peers, "both")

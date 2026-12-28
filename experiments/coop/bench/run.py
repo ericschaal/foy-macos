@@ -17,6 +17,7 @@ from fixture import HERE
 from network import PROFILES, Relay
 
 PHYSICS = ("items", "demolition", "split")
+SPLIT_PEERS = {"sender": "guest1", "receiver": "guest2"}
 JOINS = ("joining", "restore")
 ADAPTIVE = ("adaptive", *JOINS)
 
@@ -41,6 +42,8 @@ def parse(log, tag):
 
 
 def patched(role, variant):
+    if variant in SPLIT_PEERS:
+        return role == SPLIT_PEERS[variant]
     return variant in ("both", "host" if role == "host" else "guest")
 
 
@@ -291,6 +294,8 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
     if set(case) & {"ownership", "inventory", *ADAPTIVE, "rejoin"} and players != 2:
         raise ValueError("Use --case world, items or demolition for three or four clients")
     cases = [name for name in case if name != "logic"]
+    if set(variant or ()).intersection(SPLIT_PEERS) and cases != ["split"]:
+        raise ValueError("Use sender and receiver variants with --case split only")
     for name, link, rate, run in itertools.product(cases, profile, fps, range(repeat)):
         size = (pieces, rows) if name in ("world", *ADAPTIVE, "rejoin") else (0, 0)
         placements = variant or (("stock", "host", "both") if name == "items" else ("stock", "guest"))
@@ -325,7 +330,7 @@ def main():
     parser.add_argument("--baseline", action="store_true", help="run the full reference matrix")
     parser.add_argument("--case", nargs="+", choices=["logic", "world", *ADAPTIVE, "ownership",
                                                        "inventory", "rejoin", *PHYSICS])
-    parser.add_argument("--variant", nargs="+", choices=["stock", "host", "guest", "both"])
+    parser.add_argument("--variant", nargs="+", choices=["stock", "host", "guest", "both", *SPLIT_PEERS])
     parser.add_argument("--profile", nargs="+", choices=PROFILES)
     parser.add_argument("--fps", nargs="+", type=int, choices=[30, 60, 120])
     parser.add_argument("--players", type=int, choices=[2, 3, 4])

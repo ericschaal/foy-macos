@@ -48,7 +48,7 @@ python3 -B "$bench/run.py" --case items --variant host both stock guest \
 python3 -B "$bench/run.py" --case items --players 4 --variant host both
 
 # An existing guest sends a plank before the host sends its floor.
-python3 -B "$bench/run.py" --case split --players 3 --variant stock host guest both
+python3 -B "$bench/run.py" --case split --players 3 --variant stock host sender receiver guest both
 
 # Three matched comparisons with adaptive pacing, including host-only.
 /usr/bin/python3 -B "$bench/run.py" --case adaptive --pieces 210 --rows 220 \
@@ -105,7 +105,9 @@ all 222 distinct trials. Both modes reject duplicate trials and mixed builds.
 
 With no scenario options the runner compares stock and guest-only in
 `adaptive`, `ownership` and `inventory` on direct loopback. `--variant guest`
-patches all guests. `--variant both` patches everyone. The console tests
+patches all guests. `--variant both` patches everyone. In `split`, `sender`
+patches only the existing guest and `receiver` only the joining guest.
+Both one-sided controls must reproduce the fall. The console tests
 call the compiled pump after join and simulated spawn. Every loaded patched
 guest in the large building streams must process building events through it.
 

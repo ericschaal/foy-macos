@@ -288,7 +288,17 @@ static class Pacing
         Create(owner: 1, sender: 1);
         Create(1402);
         Create(-1);
+        FixtureClient.Deliver(2, 2, new object[] { 1402, 2, new CGUID() }, client);
+        FixtureClient.Deliver(2, 2, new object[] { 1402, 2, new int[] { 1888 } }, client);
+        FixtureClient.Deliver(2, 2, new object[] { 1402, 2, "invalid", new int[] { 1888, 1 } }, client);
+        tick();
         Require(!body.IsSleeping(), "invalid dependency accepted");
+        FixtureClient.Deliver(2, 2, new object[] { 1402, 2, new CGUID(), new int[] { 1888, 1 } }, client);
+        tick();
+        Require(body.IsSleeping(), "scene initialization lost an optional GUID or dependency");
+        FixtureClient.Deliver(3, 1, 1888, client);
+        tick();
+        Require(!body.IsSleeping(), "scene object did not release on removal");
         body.velocity = Vector3.one;
         Create();
         Require(!body.IsSleeping(), "moving plank put to sleep");
