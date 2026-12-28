@@ -432,6 +432,24 @@ static class Pacing
         Require(RoundTrip(90) == (patched ? 3 : 5), "second spike");
         for (int i = 0; i < 5; i++)
             Require(RoundTrip(90) >= 3, "sped up during sustained latency");
+        var stats = client.RealtimePeer.Stats;
+        var flight = typeof(TrafficStatsBase).GetProperty(nameof(stats.UdpReliableCommandsInFlight));
+        for (int i = 1; i <= 12; i++)
+        {
+            flight.SetValue(stats, i);
+            Require(RoundTrip(90) >= 3, "sped up while unacknowledged sends accumulated");
+        }
+        flight.SetValue(stats, 0);
+
+        // Recorded join. The native three-sample baseline settles at 156 ms with a 5x wait.
+        ReliableQueueDelayManager.BeginSession(Guest);
+        foreach (int ms in new[] { 72, 52, 86, 51, 122 })
+            RoundTrip(ms);
+        Require(RoundTrip(157) == 5, "recorded backoff");
+        foreach (int ms in new[] { 156, 154, 156, 157, 156, 156, 156, 139, 156, 157, 156, 155, 156, 156 })
+            RoundTrip(ms);
+        Require(RoundTrip(156) == (patched ? 1 : 5), "stuck above a stable new round trip");
+        Require(RoundTrip(381) == (patched ? 3 : 7), "new spike after recovery");
         ReliableQueueDelayManager.BeginSession(Guest);
         Require(RoundTrip(15) == 1, "new join inherited old delays");
         ReliableQueueDelayManager.EndSession(Guest);
