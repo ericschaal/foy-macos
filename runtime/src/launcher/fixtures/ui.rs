@@ -61,7 +61,7 @@ fn embedded_panel_restarts_the_same_binary_and_reaches_player_main() -> Result<(
     compile_player(
         source_root(),
         &binary,
-        &sources(source_root()).join("EntryFixture.cpp"),
+        &sources(source_root()).join("EntryFixture.mm"),
         player,
         &["Smoke.m"],
         true,

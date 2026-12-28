@@ -131,7 +131,11 @@ fn compile_player(
         cmd.arg("-DUNITY_PORT_EMBEDDED_LAUNCHER=1");
     }
     cmd.arg(unity).args(["-lc++", "-Wl,-export_dynamic"]);
-    compile(cmd, binary, &["Foundation", "Metal", "AppKit"])
+    compile(
+        cmd,
+        binary,
+        &["Foundation", "Metal", "AppKit", "QuartzCore"],
+    )
 }
 
 pub fn entry(root: &Path, contents: &Path, player: Player<'_>, embedded: bool) -> Result<()> {

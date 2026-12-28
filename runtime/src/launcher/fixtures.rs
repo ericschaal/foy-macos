@@ -197,7 +197,7 @@ const ON: &str = r#"{"version":2,"prewarm":true}"#;
 const OFF: &str = r#"{"version":2,"metalfx":true,"prewarm":false}"#;
 const LIMIT: &str = "-max-async-pso-job-count";
 
-// EntryFixture.cpp returns 41 if the original arguments passed through and
+// EntryFixture.mm returns 41 if the original arguments passed through and
 // 42 if the startup job limit was appended. No other changes are allowed.
 const ORIGINAL: i32 = 41;
 const APPENDED: i32 = 42;
@@ -222,7 +222,7 @@ pub(super) fn entry(root: &Path, work: &Path, embedded: bool) -> Result<()> {
     compile_player(
         root,
         &binary,
-        &super::sources(root).join("EntryFixture.cpp"),
+        &super::sources(root).join("EntryFixture.mm"),
         SAMPLE,
         &providers,
         embedded,

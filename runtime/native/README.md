@@ -93,8 +93,11 @@ helper inside the bundle stays responsive while Unity prepares shaders.
 The entry sets `UNITY_DISPLAYLINK_BLIT=0` before `PlayerMain` unless the
 caller already set it. On the bundled Unity 2022.3.7f1 player this selects
 direct rendering to the drawable. The display-link copy can present an older
-image even when Unity submitted consecutive frames. The game still owns
-VSync, resolution and the frame rate limit.
+image even when Unity submitted consecutive frames. On the direct path the
+entry limits the main window's Metal layer to two drawables to reduce the
+delay between rendering and presentation. A caller-supplied setting leaves
+both the engine option and drawable count alone. The game still owns VSync,
+resolution and the frame rate limit.
 
 This is an undocumented engine setting. On any player upgrade, repeat the
 [frame order check](../../experiments/renderer/pacing/) with and without
@@ -209,7 +212,7 @@ contents. If an upgrade was interrupted, use the converter's recovery command
 ## Developer checks
 
 The game [entry builder](../src/launcher/) runs checks with a
-[stand-in for PlayerMain](EntryFixture.cpp). They cover the app folder,
+[stand-in for PlayerMain](EntryFixture.mm). They cover the app folder,
 missing or invalid settings, argument preservation, explicit overrides
 and return codes. A [Steam fixture](SteamFixture.m) checks missing and
 running clients, duplicate failure notifications and unattended modes.

@@ -3,6 +3,8 @@
 #import "HangReports.h"
 #import "ManagedFrames.h"
 #import "SteamStartup.h"
+#import <AppKit/AppKit.h>
+#import <QuartzCore/CAMetalLayer.h>
 #ifdef UNITY_PORT_EMBEDDED_LAUNCHER
 #import "Launcher.h"
 #include <vector>
@@ -95,6 +97,21 @@ static bool LoadOptions() {
     }
 }
 
+static void ConfigurePresentation() {
+    // Unity 2022's display-link blit can present a stale frame when the renderer falls behind.
+    const char *flag = "UNITY_DISPLAYLINK_BLIT";
+    if (std::getenv(flag) || setenv(flag, "0", 0) != 0) return;
+
+    // Two drawables keep the direct path from queuing an extra frame of movement.
+    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeMainNotification
+        object:nil queue:nil usingBlock:^(NSNotification *event) {
+            NSWindow *window = event.object;
+            CALayer *layer = window.contentView.layer;
+            if ([layer isKindOfClass:CAMetalLayer.class])
+                ((CAMetalLayer *)layer).maximumDrawableCount = 2;
+        }];
+}
+
 static int RunPlayer(int argc, const char *argv[]) {
     @autoreleasepool {
         if (ProductionPlayer()) {
@@ -107,9 +124,8 @@ static int RunPlayer(int argc, const char *argv[]) {
                 return EX_UNAVAILABLE;
             }
         }
+        ConfigurePresentation();
     }
-    // Unity 2022's display-link blit can present a stale frame when the renderer falls behind.
-    setenv("UNITY_DISPLAYLINK_BLIT", "0", 0);
     bool prewarm = LoadOptions();
     struct StopMonitor { ~StopMonitor() { UnityPortStopHangReports(); } } stop;
     if (!prewarm || argc < 1 || argc > INT_MAX - 2 || HasJobLimit(argc, argv))
