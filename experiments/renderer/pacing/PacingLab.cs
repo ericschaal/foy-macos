@@ -13,7 +13,8 @@ namespace Renderer
     [DefaultExecutionOrder(500)]
     public sealed class PacingLab : MonoBehaviour
     {
-        [DllImport("PacingWindow")] static extern void BeginPacingWindow(string path);
+        [DllImport("PacingWindow")] static extern void BeginPacingWindow(string path, int capture);
+        [DllImport("PacingWindow")] static extern IntPtr PacingQueueEvent();
         [DllImport("PacingWindow")] static extern int PacingWindowState();
         [DllImport("PacingWindow")] static extern int PacingWindowVisible();
         [DllImport("PacingWindow")] static extern void EndPacingWindow();
@@ -196,11 +197,13 @@ namespace Renderer
         {
             var end = new WaitForEndOfFrame();
             string path = Environment.GetEnvironmentVariable("PACING_CSV");
-            bool window = Environment.GetEnvironmentVariable("PACING_WINDOW") != "0";
+            string mode = Environment.GetEnvironmentVariable("PACING_WINDOW");
+            bool window = mode != "0";
             if (window)
             {
                 yield return end;
-                BeginPacingWindow(path + ".window");
+                GL.IssuePluginEvent(PacingQueueEvent(), 0);
+                BeginPacingWindow(path + ".window", mode == "metal" ? 0 : 1);
                 double deadline = Time.realtimeSinceStartupAsDouble + 8;
                 while (PacingWindowState() == 0 && Time.realtimeSinceStartupAsDouble < deadline)
                     yield return null;

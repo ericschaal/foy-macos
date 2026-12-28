@@ -10,10 +10,21 @@ static atomic_uint windowID;
 static SCStream *stream;
 static dispatch_queue_t queue;
 static FILE *logFile;
+NSWindow *ObservePresentation(const char *path);
 
 static void fail(NSString *reason) {
     NSLog(@"Pacing window: %@", reason);
     atomic_store(&state, -1);
+}
+
+int PacingMarker(const unsigned char *row, size_t width) {
+    uint32_t bits = 0;
+    for (size_t i = 0; i < 32; ++i) {
+        unsigned char red = row[4 * ((2 * i + 1) * width / 64) + 2];
+        if (red > 172) bits |= 1u << i;
+        else if (red > 84) return -1;
+    }
+    return (bits & 0x8000) && ((bits ^ (bits >> 16)) & 0xffff) == 0xffff ? bits & 0x7fff : -1;
 }
 
 // The title bar shifts the strip vertically. Find its self-checking code around mid-height.
@@ -24,13 +35,8 @@ static int decode(CVPixelBufferRef buffer) {
     const unsigned char *pixels = CVPixelBufferGetBaseAddress(buffer);
     if (!pixels || width < 256 || height < 16) return -1;
     for (size_t y = height * 2 / 5; y < height * 3 / 5; y += 2) {
-        uint32_t bits = 0;
-        for (size_t i = 0; i < 32; ++i) {
-            unsigned char red = pixels[y * stride + 4 * ((2 * i + 1) * width / 256) + 2];
-            if (red > 172) bits |= 1u << i;
-            else if (red > 84) { bits = 0; break; }
-        }
-        if ((bits & 0x8000) && ((bits ^ (bits >> 16)) & 0xffff) == 0xffff) return bits & 0x7fff;
+        int marker = PacingMarker(pixels + y * stride, width / 4);
+        if (marker != -1) return marker;
     }
     return -1;
 }
@@ -63,30 +69,26 @@ static int decode(CVPixelBufferRef buffer) {
 
 static PacingWindow *sink;
 
-void BeginPacingWindow(const char *path) {
+void BeginPacingWindow(const char *path, int capture) {
+    NSWindow *test = ObservePresentation(path);
+    if (!test) { fail(@"Could not observe the lab's Metal layer"); return; }
+    atomic_store(&windowID, test.windowNumber);
+    if (!capture) { atomic_store(&state, 1); return; }
     logFile = fopen(path, "wx");
     if (!logFile) { fail(@"Could not open measurements"); return; }
     fprintf(logFile, "time,id\n");
     queue = dispatch_queue_create("local.foy.render-pacing.window", DISPATCH_QUEUE_SERIAL);
-    NSMutableSet *owned = [NSMutableSet set];
-    for (NSWindow *w in NSApp.windows)
-        if (w.windowNumber > 0 && w.contentView.bounds.size.width > 200)
-            [owned addObject:@(w.windowNumber)];
     [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:
         ^(SCShareableContent *content, NSError *error) {
         if (error) { fail(error.localizedDescription); return; }
         SCWindow *window = nil;
         for (SCWindow *w in content.windows) {
-            if (![owned containsObject:@(w.windowID)] ||
+            if (w.windowID != atomic_load(&windowID) ||
                 (w.owningApplication && w.owningApplication.processID != getpid())) continue;
-            if (!window || w.frame.size.width > window.frame.size.width) window = w;
+            window = w;
+            break;
         }
-        if (!window) {
-            fail([NSString stringWithFormat:@"No matching lab window (%lu owned, %lu available)",
-                  (unsigned long)owned.count, (unsigned long)content.windows.count]);
-            return;
-        }
-        atomic_store(&windowID, window.windowID);
+        if (!window) { fail(@"No matching lab window"); return; }
         SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
         SCStreamConfiguration *config = [SCStreamConfiguration new];
         config.width = 1024;
@@ -121,6 +123,7 @@ int PacingWindowVisible(void) {
 }
 
 void EndPacingWindow(void) {
+    if (!stream) { atomic_store(&state, 2); return; }
     [stream stopCaptureWithCompletionHandler:^(NSError *error) {
         dispatch_async(queue, ^{
             int result = fclose(logFile);

@@ -15,7 +15,9 @@ def main():
     parser.add_argument("player", type=Path, help="Local converted .app")
     parser.add_argument("results", type=Path, help="New directory for measurements")
     parser.add_argument("--native", action="store_true", help="Disable MetalFX")
-    parser.add_argument("--render-only", action="store_true", help="Check Unity output only, without window sampling")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--render-only", action="store_true", help="Check Unity output only, without window sampling")
+    mode.add_argument("--no-capture", action="store_true", help="Observe Metal presentation without ScreenCaptureKit")
     parser.add_argument("--uniform", action="store_true", help="Use one material across all submeshes")
     parser.add_argument("--floors", type=int, default=5)
     parser.add_argument("--frames", type=int, default=1600)
@@ -39,7 +41,7 @@ def main():
         settings = {"version": 2, "metalfx": not args.native}
         (app.parent / "unity-port-fixes.json").write_text(json.dumps(settings))
         env = dict(os.environ, PACING_CSV=str(path), PACING_FRAMES=str(args.frames),
-                   PACING_WINDOW=str(int(not args.render_only)),
+                   PACING_WINDOW="metal" if args.no_capture else str(int(not args.render_only)),
                    PACING_FLOORS=str(args.floors), PACING_UNIFORM=str(int(args.uniform)))
         require_idle()
         with (dest / "console.log").open("xb") as console:
@@ -56,10 +58,12 @@ def main():
             ("MetalFX Spatial:" in text) == args.native or "MetalFX Spatial unavailable" in text or
             any(needle in text for needle in ("Shader error", "Exception:", "script on this Behaviour"))):
         parser.error(f"Unexpected rendering configuration, see {log}")
-    result = summarize(path, args.frames, not args.native, not args.render_only)
-    result["window_sampled"] = not args.render_only
+    result = summarize(path, args.frames, not args.native,
+                       window=not (args.render_only or args.no_capture), presentation=not args.render_only)
+    result["window_sampled"] = "window" in result
     print(json.dumps(result, indent=2))
-    if result.get("input_mismatches") or result["output_mismatches"] or result.get("window", {}).get("reversals"):
+    if (result.get("input_mismatches") or result["output_mismatches"]
+            or any(result.get(stage, {}).get("reversals") for stage in ("window", "presentation"))):
         raise SystemExit(1)
 
 

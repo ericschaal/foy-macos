@@ -178,7 +178,8 @@ def build(player, work):
     scripts(source, dest)
     subprocess.run(["clang", "-fobjc-arc", "-bundle", "-mmacosx-version-min=14.4", "-O2",
                     "-Wall", "-Werror", "-framework", "ScreenCaptureKit", "-framework", "AppKit",
-                    "-framework", "CoreMedia", "-framework", "CoreVideo", HERE / "Window.m",
+                    "-framework", "CoreMedia", "-framework", "CoreVideo",
+                    "-framework", "Metal", "-framework", "QuartzCore", HERE / "Window.m", HERE / "Presentation.m",
                     "-o", root / "PlugIns/PacingWindow.bundle"], check=True)
     subprocess.run(["codesign", "--force", "--timestamp=none", "-s", "-", app], check=True)
     subprocess.run(["codesign", "--verify", "--deep", app], check=True)

@@ -18,14 +18,16 @@ python3 experiments/renderer/pacing/run.py \
     "out/Survival Fountain of Youth.app" /tmp/pacing-scaled
 python3 experiments/renderer/pacing/run.py \
     "out/Survival Fountain of Youth.app" /tmp/pacing-native --native
+python3 experiments/renderer/pacing/run.py \
+    "out/Survival Fountain of Youth.app" /tmp/pacing-uncaptured --native --no-capture
 ```
 
 The lab closes automatically. Leave its window visible until it exits. Use the
 same `--size`, `--floors` and `--frames` on both runs. The defaults are
 2560x1440, five floors and 1,600 frames. Use `--uniform` to replace the
 original materials with one shared material while keeping the same submeshes.
-Use `--render-only` for Unity readback checks when window sampling is unavailable.
-This mode still needs a graphical session.
+Use `--no-capture` to check Unity and Metal with ScreenCaptureKit disabled.
+Use `--render-only` to skip both presentation probes. All modes need a graphical session.
 
 ## Reading a run
 
@@ -35,6 +37,13 @@ This mode still needs a graphical session.
 - `frames.csv.window` holds timestamps and marker IDs from ScreenCaptureKit
   for just the lab window. No images or sound are saved. An ID of -1 at the
   beginning or end falls outside measurement.
+- `frames.csv.window.metal` records each drawable's ID, surface, Metal presentation
+  time and the previous marker on that surface. The lab observes only its own
+  layer. It copies one strip on Unity's command queue when the surface becomes
+  available again, before Unity can overwrite it. Reading at callback time can
+  pick up a newer frame. The report joins markers to the previous drawable on
+  the same surface, then sorts by presentation time. Zero means skipped.
+  If a surface is discarded or its marker cannot be recovered, discard the run.
 - A reversal means that a later sample contains an earlier frame ID. For
   example, 232, 233, 232, 235 is a reversal. Equal frames and forward gaps
   are counted separately. Missing samples make brief reversals easy to miss.
@@ -43,7 +52,9 @@ This mode still needs a graphical session.
   any failure without a summary as an invalid run. Check the player and
   console logs before drawing conclusions.
 
-Window capture and physical display can disagree. A reversed marker in the
-window with correct Unity output narrows the search to presentation or capture.
-Confirm with an independent presentation trace covering the same event before
-attributing it to a particular component. Frame rates include readback overhead.
+Compare `output_mismatches`, `presentation.reversals` and `window.reversals`.
+Repeat with `--no-capture` before attributing an event to the recorder. Metal
+timestamps and recovered markers describe the presented buffers. Physical
+scanout remains unmeasured. Frame times include readback overhead.
+This lab cannot reproduce player or camera simulation. Validate gameplay fixes
+on the same route through a saved construction.

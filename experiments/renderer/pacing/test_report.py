@@ -2,14 +2,53 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from report import summarize, window_metrics
+from report import presentation_metrics, summarize, window_metrics
 
 
 def samples(ids):
     return [dict(time=i / 60, id=value) for i, value in enumerate(ids)]
 
 
+def drawables(ids):
+    # The marker for frame i is read the next time its surface becomes available.
+    surfaces = [7, 8, 9, 7, 9, 8, 7, 8, 9]
+    last = {}
+    events = []
+    for i, surface in enumerate(surfaces):
+        events.append(dict(drawable=100+i, resource=surface, time=10+i/60,
+                           previous=last.get(surface, -1)))
+        last[surface] = ids[i] if i < len(ids) else -1
+    return events
+
+
 class FrameOrder(unittest.TestCase):
+    def test_presented_content_can_go_back_with_ordered_timestamps(self):
+        events = drawables([1, 2, 3, 2, 5, 6])
+        report = presentation_metrics(events[::-1], 6)
+        self.assertEqual(report["reversals"], 1)
+        self.assertEqual(report["examples"], [[2, 3, 2, 5]])
+        self.assertEqual(report["p99_ms"], 16.67)
+
+    def test_presentation_order_is_independent_of_capture_and_callbacks(self):
+        events = drawables([1, 2, 3, 4, 5, 6])
+        self.assertEqual(window_metrics(samples([1, 2, 3, 2, 5, 6]), 6)["reversals"], 1)
+        self.assertEqual(presentation_metrics(events[::-1], 6)["reversals"], 0)
+        events[2]["time"], events[3]["time"] = events[3]["time"], events[2]["time"]
+        self.assertEqual(presentation_metrics(events, 6)["reversals"], 1)
+        events[3]["time"] = 0
+        report = presentation_metrics(events, 6)
+        self.assertEqual((report["skipped"], report["reversals"]), (1, 0))
+
+    def test_broken_presentation_trace_is_inconclusive(self):
+        for field, value in (("time", float("nan")), ("time", 10), ("time", -1),
+                             ("drawable", 100), ("previous", -1), ("previous", 0)):
+            events = drawables([1, 2, 3, 4, 5, 6])
+            events[4][field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                presentation_metrics(events, 6)
+        with self.assertRaises(ValueError):
+            presentation_metrics(drawables([1, 2, 3, 4, 5, 6])[:-1], 6)
+
     def test_return_and_forward_gap(self):
         report = window_metrics(samples([-1, 1, 2, 3, 2, 5, 6, 6, -1]), 6)
         self.assertEqual(report["reversals"], 1)
