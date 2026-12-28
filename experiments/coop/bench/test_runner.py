@@ -43,6 +43,12 @@ class BenchTests(unittest.TestCase):
         self.assertEqual([r["variant"] for r in runs], ["both", "packed"])
         self.assertTrue(all(run.patched(role, "packed") for role in ("host", "guest1")))
 
+    def test_packed_room_rate_counts_requests_and_deliveries(self):
+        stats = {d: dict(attempted=1, delivered=1, dropped=0) for d in ("up", "down")}
+        logs = dict(host='PEER {"peakSends":200}', guest1='PEER {"peakSends":50}')
+        with self.assertRaisesRegex(ValueError, "500 application messages"):
+            run.summarize(logs, "adaptive", "packed", 350, stats)
+
     def test_matrix_requires_one_complete_build(self):
         records = [dict(**r, peers=dict.fromkeys(range(r["players"])), patch="a", server="b")
                    for r in run.baseline()]

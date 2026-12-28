@@ -484,6 +484,21 @@ static class Pacing
         FixtureClient.Unbind();
     }
 
+    static void CheckPackedTail()
+    {
+        var stream = new Snapshot(null, 5);
+        var target = new RaiseEventArgs { TargetActors = new[] { Guest } };
+        var lengths = new List<int>();
+        Waits(5, (code, data) =>
+        {
+            object payload = data;
+            if (!stream.Capture(ref code, ref payload, target, SendOptions.SendReliable))
+                lengths.Add(((object[])payload).Length);
+        });
+        stream.Check(true);
+        Require(lengths.SequenceEqual(new[] { 3 * Events.Length, 2 * Events.Length }), "partial final batch");
+    }
+
     public static void Check()
     {
         var waits = Waits();
@@ -491,6 +506,7 @@ static class Pacing
         Require(waits.Sum() == 1175 && waits.Take(196).Sum() == 1054 &&
             histogram.SequenceEqual(new[] { 146, 32, 14, 9, 7, 2 }), "baseline wait distribution");
         Removals(220);
+        CheckPackedTail();
         CheckOrder();
         CheckInterruptedJoin();
         CheckAdaptive(false);

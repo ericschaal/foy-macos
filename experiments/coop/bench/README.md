@@ -104,9 +104,9 @@ Neither the converter nor the installed co-op patch sends these messages.
 ```
 
 The [experiment](Snapshot.cs) drives the same scene coroutine and replaces
-its per-component delays with a budget of 100 reliable messages per second.
-Each carries one or two of the fixture's buildings. The guest applies the
-seven original updates in order and acknowledges every eight buildings.
+its per-component delays with a target of 200 buildings per second.
+Each reliable message carries up to three buildings. The guest applies the
+seven original updates in order and acknowledges every six buildings.
 The host pauses at 48 outstanding buildings, a nonempty outgoing queue or
 48 reliable commands in flight. A fragmented building message fails the run.
 The normal deletion snapshot can still fragment.

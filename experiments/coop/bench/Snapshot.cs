@@ -7,7 +7,7 @@ using Photon.Realtime;
 sealed class Snapshot
 {
     const byte Applied = 58;
-    const int Group = 2, Stride = 8, Window = 48;
+    const int Group = 3, Stride = 2 * Group, Window = 48;
     readonly Peer client;
     readonly int count;
     readonly object[] fields = new object[World.Order.Length * Group];
@@ -28,7 +28,7 @@ sealed class Snapshot
             data[0] is not int id || field != 0 && (int)((object[])fields[index - field])[0] != id)
             throw new Exception("incompatible initial sync");
         fields[index++] = data.Clone();
-        if (field + 1 != World.Order.Length || index < fields.Length && sent + 1 < count) return true;
+        if (index < Math.Min(Group, count - sent) * World.Order.Length) return true;
         payload = index == fields.Length ? fields : fields[..index];
         sent += index / World.Order.Length;
         index = 0;
@@ -58,11 +58,11 @@ sealed class Snapshot
         if (sent == scheduled) return;
         scheduled = sent;
         var peer = client.RealtimePeer;
-        // Target 100 groups/s, with no accumulated credit after a stall.
+        // Target 200 buildings/s, with no accumulated credit after a stall.
         do tick();
         while (Environment.TickCount64 < due || sent - confirmed >= Window || peer.QueuedOutgoingCommands > 0 ||
                peer.Stats.UdpReliableCommandsInFlight >= Window);
-        due = Math.Max(due + 10, Environment.TickCount64);
+        due = Math.Max(due + 5 * Group, Environment.TickCount64);
     }
 
     public bool Receive(EventData e, World world, bool inPump)
