@@ -63,7 +63,8 @@ def prepare(work, managed, patch, digest):
     build(physics, [HERE / "UnityEngine.PhysicsModule.cs"], [core])
     unity = [core, physics]
     build("UnityEngine.dll", [HERE / "UnityEngine.cs"], unity)
-    sources = ["Player", "FixtureClient", "Pacing", "Building", "Motion", "Inventory", "Ownership", "Removals", "World", "Snapshot"]
+    sources = ["Player", "FixtureClient", "Pacing", "SceneChecks", "Building", "Motion", "Inventory",
+               "Ownership", "Removals", "World", "Snapshot"]
     build("Player.dll", [HERE / (name + ".cs") for name in sources], libs + unity + ["UnityEngine.dll"], "exe")
     coop = ROOT / "integrations/packages/coop"
     build("Checks.dll", [coop / "ReceivePump.cs", coop / "ReceivePumpTests.cs"], kind="exe")

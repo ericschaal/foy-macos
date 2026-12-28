@@ -33,7 +33,7 @@ static class Pacing
         }
     }
 
-    static SyncedObject Place(int id, float x)
+    internal static SyncedObject Place(int id, float x)
     {
         var go = new GameObject("fixture");
         var piece = go.AddComponent<SyncedObject>();
@@ -45,7 +45,7 @@ static class Pacing
         return piece;
     }
 
-    static void Piece(int id, int components, float x)
+    internal static void Piece(int id, int components, float x)
     {
         var piece = Place(id, x);
         piece.gameObject.AddComponent<BuildingComponent>();

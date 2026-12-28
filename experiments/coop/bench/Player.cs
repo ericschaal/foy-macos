@@ -18,7 +18,7 @@ try
     {
         switch (args[1])
         {
-            case "pacing": Pacing.Check(); break;
+            case "pacing": Pacing.Check(); SceneChecks.Run(); break;
             case "building": Building.Check(); break;
             case "motion": Motion.Check(); break;
             case "ownership": Ownership.Check(); break;

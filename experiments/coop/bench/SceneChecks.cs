@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using PhoGa;
+using Photon.Client;
+using Photon.Realtime;
+using UnityEngine;
+using static PhoGa.NetworkEventIds;
+
+// Exercise only the installed callback boundary. No private stream fields or helper methods.
+static class SceneChecks
+{
+    const byte Control = 195, Batch = 196;
+    const int Host = 1, Guest = 2, Other = 3;
+
+    static void Check(bool ok, string step)
+    {
+        if (!ok) throw new InvalidOperationException("scene: " + step);
+    }
+
+    static object[] Spawn(int actor) => new object[] { actor, actor, Vector3.zero, Quaternion.identity, 0, -1 };
+
+    static void Send(byte code, object data, int actor) =>
+        PhotonEventManager.Instance.RaiseEventToActor(code, data, actor, SendOptions.SendReliable);
+
+    static (FixtureClient, Action) Room(int local)
+    {
+        var client = new FixtureClient(local, Other);
+        typeof(NetworkObjectManager).GetProperty("Instance").SetValue(null, new NetworkObjectManager());
+        for (int i = 1; i <= Other; i++)
+        {
+            var avatar = Pacing.Place(i, 0);
+            avatar.name = "player";
+            avatar.OwnerId = i;
+        }
+        PhotonNetworkManager.Instance.enabled = false;
+        if (local != Host) client.RemoveCallbackTarget(PhotonEventManager.Instance);
+        var (pump, update) = FixtureClient.StartPump();
+        void Tick()
+        {
+            update();
+            Check(pump.enabled, "pump stopped");
+        }
+        Tick();
+        return (client, Tick);
+    }
+
+    static int[] Offer(FixtureClient client, int actor)
+    {
+        Send(SpawnPlayerFromEvent, Spawn(actor), actor);
+        var fields = (object[])client.Sent.Last().Data;
+        Check(fields.Length == 7 && fields[6] is int[] tag && tag.Length == 2 && tag[1] > 0, "spawn offer");
+        return (int[])fields[6];
+    }
+
+    static void Command(FixtureClient client, int actor, int[] offer, int step = 0) =>
+        FixtureClient.Deliver(Control, actor, new int[] { offer[0], offer[1], step }, client);
+
+    static void Receive(int[] tag)
+    {
+        var (client, tick) = Room(Guest);
+        var received = new List<byte>();
+        client.EventReceived += e => { if (e.Code is 1 or 2 or 22 or 7) received.Add(e.Code); };
+        void Announce(int sender, int[] offer)
+        {
+            var spawn = Spawn(Guest).Append((object)offer).ToArray();
+            FixtureClient.Deliver(SpawnPlayerFromEvent, sender, spawn, client);
+        }
+        void Ask(byte expected, int target = Host)
+        {
+            client.Sent.Clear();
+            Send(AskForObjectsOnScene, Guest, target);
+            var message = client.Sent.Single();
+            Check(message.Code == expected && message.Targets.Single() == target && message.Options.Reliability,
+                "unexpected scene negotiation");
+        }
+        Ask(AskForObjectsOnScene);
+        Announce(Other, tag);
+        Ask(AskForObjectsOnScene);
+        Announce(Host, new[] { tag[0] + 1, tag[1] });
+        Ask(AskForObjectsOnScene);
+        Announce(Host, tag);
+        Ask(AskForObjectsOnScene, Other);
+        Ask(Control);
+        Check(((int[])client.Sent.Single().Data).SequenceEqual(new[] { tag[0], tag[1], 0 }), "ticket changed");
+
+        object[] Init(int id, int owner = Host) => new object[] { id, owner };
+        void Deliver(byte[] kinds, object[] data, int actor = Host, int step = 1, int? ticket = null) =>
+            FixtureClient.Deliver(Batch, actor, new object[] { ticket ?? tag[1], step, kinds, data }, client);
+        byte[] init = { InitSceneObjectEvent };
+        object[] valid = { Init(82) };
+        Deliver(init, valid, Other);
+        Deliver(init, valid, ticket: tag[1] + 1);
+        Deliver(init, valid, step: 2);
+        Deliver(init, new object[] { Init(82, Guest) });
+        Deliver(init, new object[] { Init(-1) });
+        Deliver(init, Array.Empty<object>());
+        Deliver(init, new object[] { new object[] { 82, Host, new int[] { 82, Other } } });
+        Deliver(new byte[] { 2, 7 }, new object[] { Init(82), Init(82, Guest) });
+        Deliver(new byte[] { 2, 22 }, new object[] { Init(82), Init(83) });
+        Deliver(new byte[] { 2, 22 }, new object[] { Init(82), Init(82, -99) });
+        Deliver(new byte[] { 2, 22 }, new object[] { Init(82), new object[] { 82, 0, 0 } });
+        Deliver(new byte[] { 1 }, new object[] {
+            new object[] { 82, Host, "wood", new Vector3 { x = float.NaN }, Quaternion.identity } });
+        Deliver(Enumerable.Repeat((byte)2, 13).ToArray(), Enumerable.Range(100, 13).Select(i => (object)Init(i)).ToArray());
+        Check(received.Count == 0 && client.Sent.Count == 1, "invalid packet applied or acknowledged");
+        Deliver(init, valid);
+        Deliver(init, valid);
+        Deliver(new byte[] { 2, 22 }, new object[] { Init(83), Init(83, 0) }, step: 2);
+        Check(received.SequenceEqual(new byte[] { 2, 2, 22 }) && client.Sent.Count == 2 &&
+            ((int[])client.Sent.Last().Data)[2] == 2, "wrong application order or receipt");
+        Command(client, Host, tag, -1);
+        Deliver(init, valid, step: 3);
+        Check(received.Count == 3, "packet after end");
+        client.CurrentRoom.Players.Remove(Host);
+        tick();
+        FixtureClient.Unbind();
+    }
+
+    static int[] SendToTwo()
+    {
+        var (client, tick) = Room(Host);
+        for (int i = 100; i < 510; i++) Pacing.Place(i, i);
+        var first = Offer(client, Guest);
+        var second = Offer(client, Other);
+        Check(first[1] != second[1], "reused ticket");
+        client.Sent.Clear();
+        Command(client, Other, first);
+        Command(client, Guest, second);
+        tick();
+        Check(client.Sent.Count == 0, "accepted a ticket issued to someone else");
+        Command(client, Guest, first);
+        Command(client, Other, second);
+        Command(client, Guest, first);
+        for (int i = 0; i < 50; i++) tick();
+        int Count(int actor) => client.Sent.Count(m => m.Code == Batch && m.Targets.Single() == actor);
+        Check(Count(Guest) == 16 && Count(Other) == 16, "concurrent senders did not stop at their window");
+        Command(client, Guest, first, 20);
+        Command(client, Other, first, 2);
+        tick();
+        Check(Count(Guest) == 16 && Count(Other) == 16, "incorrect receipt opened window");
+        Command(client, Guest, first, 2);
+        Command(client, Guest, first, 2);
+        for (int i = 0; i < 5; i++) tick();
+        Check(Count(Guest) == 18 && Count(Other) == 16, "receipts changed another player's window");
+        client.CurrentRoom.Players.Remove(Guest);
+        tick();
+        Time.ClockOffset += 11;
+        tick();
+        Time.ClockOffset -= 11;
+        Check(client.Sent.Count(m => m.Code == Control && ((int[])m.Data)[2] == -1) == 1,
+            "stalled guest did not return to native pacing");
+        var resume = NetworkObjectManager.Instance.Routine;
+        Check(resume != null, "missing native continuation");
+        while (resume.MoveNext())
+            while (((System.Collections.IEnumerator)resume.Current).MoveNext()) { }
+        var ids = client.Sent.Where(m => m.Targets.Single() == Other && m.Code is Batch or CreateObjectEvent)
+            .SelectMany(m => m.Code == Batch ? (object[])((object[])m.Data)[3] : new[] { m.Data })
+            .Select(d => (int)((object[])d)[0]).ToArray();
+        Check(ids.SequenceEqual(Enumerable.Range(100, 410)), "lost or repeated objects on timeout");
+        FixtureClient.Unbind();
+        return first;
+    }
+
+    public static void Run()
+    {
+        CustomTypesProject.Register();
+        typeof(RealtimeClient).Assembly.GetType("Photon.Realtime.CustomTypesUnity", true)
+            .GetMethod("Register", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+            .Invoke(null, null);
+        Receive(SendToTwo());
+        Console.WriteLine("Scene negotiation, payload rejection, concurrent windows and timeout recovery passed.");
+    }
+}
