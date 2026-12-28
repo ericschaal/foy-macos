@@ -25,7 +25,7 @@ namespace Bench
             public bool host, patched, floorFirst = true;
             public int owner;
             public long resends;
-            public float earlyY, lateY, gap, minY = 1, topY, bottomY;
+            public float earlyY, lateY, gap, minY = 1, topY, bottomY, dropSeconds;
         }
 
         readonly Result result = new Result();
@@ -33,7 +33,7 @@ namespace Bench
         NetworkObjectManager world;
         PhotonEventManager events;
         BoxCollider floor, otherFloor;
-        bool requested, settled, unrelated, removing;
+        bool requested, settled, unrelated, removing, dropConfirmed;
         float lastPlank, firstFloor;
         string work;
 
@@ -195,6 +195,8 @@ namespace Bench
             {
                 if (e.Code == NetworkEventIds.AskForObjectsOnScene) requested = true;
                 if (e.Code == Phase) settled = true;
+                if (removing && e.Sender == 2 && e.Code == NetworkEventIds.SyncTransformFixed &&
+                    (int)((object[])e.CustomData)[0] == Early) dropConfirmed = true;
                 return;
             }
             if (e.Code == Phase) { removing = true; return; }
@@ -320,11 +322,21 @@ namespace Bench
                 body.WakeUp();
             }
             floor.enabled = false;
-            yield return new WaitForSeconds(3);
-            Check(Vector3.Distance(Item(Early).GetComponent<Rigidbody>().position, new Vector3(2, -2.965f, 0)) < .1f,
-                "dropped plank stayed pinned");
-            Check(Mathf.Abs(Item(Late).GetComponent<Rigidbody>().position.y + 2.965f) < .04f,
-                "plank floated after its support was removed");
+            // Wait for the owner's reliable resting update and for both bodies to stay on the ground.
+            var early = Item(Early).GetComponent<Rigidbody>();
+            var late = Item(Late).GetComponent<Rigidbody>();
+            var landed = new Vector3(2, -2.965f, 0);
+            float start = Time.time, stableSince = start;
+            while (Time.time - stableSince < .5f)
+            {
+                yield return null;
+                bool grounded = Vector3.Distance(early.position, landed) < .1f &&
+                    Mathf.Abs(late.position.y - landed.y) < .04f;
+                if (!grounded || (result.host && !dropConfirmed)) stableSince = Time.time;
+                if (Time.time - start >= 10)
+                    throw new Exception($"drop failed at {early.position}, {late.position}, confirmed={dropConfirmed}");
+            }
+            result.dropSeconds = Time.time - start;
             result.resends = client.RealtimePeer.Stats.UdpReliableCommandsResent;
             Debug.Log("PEER " + JsonUtility.ToJson(result));
             Debug.Log("DONE");

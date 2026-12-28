@@ -111,8 +111,10 @@ active before its items arrive, including the bottom plank before the top
 one. The check rejects even a temporary fall. An unrelated building with
 an overlapping trigger must stay in the normal queue. Finally, the test
 moves one plank off the floor and disables the other floor. Both items
-must reach the ground again on both sides. This uses synthetic objects
-and does not test the original prefab loader or a Steam session.
+must stay on the ground for half a second on both sides within ten seconds.
+The host also waits for the owner's reliable resting update. This uses
+synthetic objects and does not test the original prefab loader or a Steam
+session.
 
 The default world has 36 pieces and 220 deletion rows. Select 0–1,000 pieces
 and 0–2,048 rows. Selecting `joining` sets the default to 210 pieces and

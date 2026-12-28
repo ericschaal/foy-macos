@@ -138,6 +138,8 @@ def check_items(peers, variant):
     for role, result in peers.items():
         if result["host"] != (role == "host") or result["owner"] != 2:
             raise ValueError("Missing ownership handoff")
+        if not 0.5 <= result["dropSeconds"] < 10:
+            raise ValueError(f"{role}: deliberate drop did not settle")
         for item in ("earlyY", "lateY", "minY"):
             if not abs(result[item] - expected) < 0.04:
                 raise ValueError(f"{role}: {item} plank at {result[item]}, expected {expected}")
