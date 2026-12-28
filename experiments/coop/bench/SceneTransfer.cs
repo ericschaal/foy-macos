@@ -41,6 +41,8 @@ namespace Bench
             public string digest;
             public Link[] links;
             public double drainMs, worstStepMs, worstAfterFirstMs;
+            public int createdAtAsk;
+            public double grantMs;
             public double p99HostMs, maxHostMs;
             public int slowHostPasses;
 
@@ -70,7 +72,7 @@ namespace Bench
         readonly bool packed;
         bool Finished => links.Count > 0 && links.Values.All(l => l.finished);
         int frame, dispatched;
-        double start;
+        double start, asked;
 
         readonly List<double> passes = new();
         double beforePass;
@@ -136,6 +138,19 @@ namespace Bench
             Check(RealtimePeer.QueuedIncomingCommands == 0 && objects.Count == 0 && states.Count == 0,
                 "setup traffic before request");
             start = Time.realtimeSinceStartupAsDouble;
+        }
+
+        public void BeginInteraction()
+        {
+            result.createdAtAsk = objects.Count;
+            Check(objects.Count > 0 && objects.Count < Pieces, "ownership probe missed the active join");
+            asked = Time.realtimeSinceStartupAsDouble;
+        }
+
+        public void EndInteraction()
+        {
+            result.grantMs = 1000 * (Time.realtimeSinceStartupAsDouble - asked);
+            Check(asked >= start && result.grantMs > 0, "missing ownership request");
         }
 
         public bool Ready()

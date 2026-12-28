@@ -151,8 +151,10 @@ The [Unity fixture](SceneTransfer.cs) starts the timer when the
 guest asks for the scene. The guest must register all objects (350 by
 default), apply six ordered updates including the empty resource container
 on each of 197 buildings, and verify all are online. `drainMs` ends there.
-The benchmark also checks ownership transfers and physics. The
-stack, drop and floor removal checks from `items` run afterward.
+The first guest asks for a plank while the scene is arriving.
+`createdAtAsk` records how many objects it already has. `grantMs`
+ends when it owns both planks. The stack, drop and floor removal
+checks from `items` run afterward.
 The host builds the fixture before registering the players as spawned
 so initial broadcasts cannot substitute for the requested scene.
 

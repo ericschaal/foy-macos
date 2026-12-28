@@ -452,9 +452,11 @@ namespace Bench
                 if (actor == NewOwner)
                 {
                     Check(Item(Early).IsOwner && !Item(Late).IsOwner, "missed early handoff");
+                    scene?.BeginInteraction();
                     Item(Late).AskOwnership(true);
                 }
                 while (Item(Early).OwnerId != NewOwner || Item(Late).OwnerId != NewOwner) yield return null;
+                if (actor == NewOwner) scene?.EndInteraction();
                 while (scene != null && !scene.Ready()) yield return null;
                 yield return new WaitForSeconds(2.5f);
                 events.RaiseEventToActor(Phase, actor, 1, SendOptions.SendReliable);
