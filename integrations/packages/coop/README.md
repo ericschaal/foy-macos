@@ -2,6 +2,8 @@
 
 * **Materials fall through a floor when a guest joins.** Patch the sender,
   usually the host. A patched host can send supports first to a stock guest.
+  If different players own the plank and the floor, patch the player
+  sending the plank and the joining player.
 * **A plank hangs in the air after demolition.** Patch the player who owns
   the plank. Either player can acquire ownership, so patch both if possible.
 * **A house takes a long time to appear.** Patch the guest to process more
@@ -45,11 +47,20 @@ the game's own `CheckIfNeedToSendAndSync` to send pending supports, including
 their initial state, before forwarding the item. The same check applies to
 lower items in a pile. Each step must have a lower centre of mass.
 
-This orders objects in the same sender's queue. It cannot order packets
-from different owners or recover an item that already fell. If a remote
-player has no registered avatar yet, it leaves the queue alone because the
-game's immediate send can otherwise discard that player's pending object.
-The patch never sets positions, toggles gravity or freezes items.
+This only orders one sender's queue. If a remote player has no registered
+avatar yet, the sender leaves the queue alone because the game's immediate
+send can otherwise discard that player's pending object.
+
+[Photon orders reliable messages per sender and channel](https://doc.photonengine.com/realtime/v5/reference/low-level-transport).
+When another player owns the support, the item owner appends the support
+and actor IDs to the targeted create or scene initialization (1/2).
+The [receiver](PendingSupports.cs) checks the source, object and ownership
+before letting the stationary body sleep while the support is missing.
+It releases the item on support arrival, removal by its owner, movement,
+departure or room change. A missing support times out after 30 seconds.
+This never sets a position, changes gravity or grants ownership.
+It cannot recover an item that already fell. The original handlers in
+build `27436499` ignore these optional fields.
 
 The [owner's rest check](RestCheck.cs) runs before the game's position
 check. When a loose item's linear kinetic energy per unit mass exceeds its
@@ -72,7 +83,7 @@ the [receive pump](ReceivePump.cs) runs in `LateUpdate` after loading ends
 when the local player has spawned and the room has at least two players.
 It processes up to three additional commands. The 1 ms check between calls
 cannot interrupt a long callback. The game still sends objects in stages.
-Ownership, movement and saving are unchanged.
+Ownership rules, movement interpolation and saving are unchanged.
 
 Look for `[FoyCoop] Enabled` in
 `~/Library/Logs/Odinsoft/Survival Fountain of Youth/Player.log`. Compare

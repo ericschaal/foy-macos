@@ -47,6 +47,9 @@ python3 -B "$bench/run.py" --case items --variant host both stock guest \
 # Three guests request the same scene together.
 python3 -B "$bench/run.py" --case items --players 4 --variant host both
 
+# An existing guest sends a plank before the host sends its floor.
+python3 -B "$bench/run.py" --case split --players 3 --variant stock host guest both
+
 # Three matched comparisons with adaptive pacing, including host-only.
 /usr/bin/python3 -B "$bench/run.py" --case adaptive --pieces 210 --rows 220 \
     --profile direct typical --variant stock host guest both --repeat 3
@@ -92,6 +95,7 @@ all 222 distinct trials. Both modes reject duplicate trials and mixed builds.
 | `inventory` | Move a single item from a shared chest to the guest's bag, back to the chest and into the host's bag. Verify both peers, reliable echoes and the full correction after an excessive withdrawal. |
 | `items` | Two to four headless Unity players. Transfer one plank while a join is in progress and one after a second floor arrives. Check the stack, both transfers, a deliberate drop and removal of a support. |
 | `demolition` | Remove a floor 190–250 ms before the next owner position check. The unpatched owner must sleep in midair. With a patched owner, all peers must see the plank on the ground and receive the reliable final update. |
+| `split` | Player 2 sends a resting plank to player 3 and hands over ownership while the host is still sending the scene. Require the floor to arrive over 250 ms late, all players to agree on the height, and the plank to fall after demolition. |
 | `rejoin` | Receive a deletion snapshot, disconnect the guest, wait for the host to observe departure, reconnect with a new actor number, reconstruct the scene and receive a fresh snapshot and fixed building stream. |
 
 With no scenario options the runner compares stock and guest-only in
@@ -176,8 +180,9 @@ Each simulated frame dispatches once and sends once, then optionally
 runs the compiled pump's `LateUpdate`. The host targets a 6.5 ms frame so
 a 10 ms coroutine wait spans two ticks. Guests target 30, 60 or 120 fps
 with `--fps` (default 60). Cross-process timings use the same Mac's uptime.
-Except for the `items` physics check, there is no Unity player, rendering, prefab instantiation, physics loop,
-Steam login, persistence or actual remote connection. See the [measurement
+Only `items`, `demolition` and `split` use a headless Unity player and physics.
+No case runs the original prefab loader, Steam login or save system, or
+connects to a remote server. See the [measurement
 notes](BASELINE.md) before interpreting the results.
 
 ## Isolation

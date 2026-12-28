@@ -49,7 +49,7 @@ inventory_sha256 = ""
   It requires `receive_patch_sha256` in `[coop]`. Use `--coop-patch` or
   `--no-coop-patch` to override the profile for a single conversion.
   The opt-out omits the DLL and startup hook, restoring the original
-  scene order and dispatch rate.
+  item physics, scene loading and message formats.
 
 ## Recording the Windows files
 

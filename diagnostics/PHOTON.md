@@ -4,7 +4,7 @@
 
 **For building latency, try the patch on the guest first.** In the [initial loopback test](LAN.md#which-mac-needs-the-patch), extra guest dispatches cut building-message delay from 2,422 to 90 ms (median 95th percentile across three runs). Patching only the host gave 2,427 ms. The simulated host granted every request.
 
-**For falling materials, patch the sender.** The [scene sender](../integrations/packages/coop/) can bring forward a pending floor or lower item before sending the one above it. The measurements below predate that change.
+**For falling materials, patch the sender.** The [scene sender](../integrations/packages/coop/) can send a pending support before the item resting on it. If two players own those objects, the item sender and the joining player need the patch. A separate owner-side check keeps falling items awake after demolition. The measurements below predate those changes.
 
 The full Git checkout includes a one-Mac testbench in `experiments/coop/bench/`. It exercises the game's adaptive sender, ownership checks, inventory corrections and movement decoder over impaired loopback links. See `BASELINE.md` there for the results with synthetic scenes and the existing receive patch. The earlier fixed-rate measurements below isolate guest throughput.
 
@@ -57,7 +57,7 @@ I used an earlier build of the receive patch on both synthetic clients. The host
 | The same events queued after it | 108 ms | 89 ms |
 | 650 extra bytes per event to force separate packets | 1,984 ms | 55 ms |
 
-The last row deliberately overloaded the sender. The peak remaining queue dropped from 115 to four commands. Neither case recorded resends or fragmentation. Check whether a real join leaves outgoing data queued across frames before adding more calls. The distributed patch only changes receive processing.
+The last row deliberately overloaded the sender. The peak remaining queue dropped from 115 to four commands. Neither case recorded resends or fragmentation. Check whether a real join leaves outgoing data queued across frames before adding more calls. The [pacing check](../integrations/packages/coop/JoinPacing.cs) uses the existing join probes to recover after a short stall. It adds no send calls.
 
 ### Removed objects on join
 
