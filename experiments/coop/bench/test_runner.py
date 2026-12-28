@@ -110,7 +110,7 @@ class BenchTests(unittest.TestCase):
         peers = {role: plank.copy() for role in ("host", "guest1", "guest2")}
         run.check_split(peers, "both")
         for role, key, wrong in (("guest2", "floorFirst", True), ("guest2", "minY", -.2),
-                                 ("guest1", "lateY", .065), ("host", "owner", 2),
+                                 ("guest1", "lateY", .065), ("host", "owner", 2), ("guest1", "minY", -.1),
                                  ("guest2", "gap", .1), ("guest1", "earlyY", -2.965)):
             with self.assertRaises(ValueError):
                 run.check_split({**peers, role: {**plank, key: wrong}}, "guest")

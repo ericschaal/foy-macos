@@ -175,8 +175,8 @@ def check_split(peers, variant):
             raise ValueError(f"{role}: wrong authority or plank height {result['earlyY']}")
         if not abs(result["lateY"] + 2.965) < .04:
             raise ValueError(f"{role}: failed to release plank on removal")
-    if fixed and not abs(receiver["minY"] - before) < .04:
-        raise ValueError("Joining owner dipped below the missing floor")
+        if fixed and not abs(result["minY"] - before) < .04:
+            raise ValueError(f"{role}: plank dipped below the missing floor")
 
 
 def check_demolition(peers, variant):
