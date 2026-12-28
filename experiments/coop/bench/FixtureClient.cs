@@ -17,7 +17,7 @@ sealed class FixtureClient : RealtimeClient
         CurrentRoom = new Room("fixture", new RoomOptions(), isOffline: true);
         ChangeLocalID(local);
         for (int id = 1; id <= count; id++)
-            if (id != local) CurrentRoom.AddPlayer(CreatePlayer("peer", id, false, null));
+            if (id != local) AddPeer(id);
         CurrentRoom.CustomProperties["haid"] = 1;
         typeof(Room).GetProperty("MasterClientId").SetValue(CurrentRoom, 1);
         State = ClientState.Joined;
@@ -26,6 +26,8 @@ sealed class FixtureClient : RealtimeClient
         typeof(PhotonNetworkManager).GetProperty("Client").SetValue(manager, this);
         Bind(this);
     }
+
+    public void AddPeer(int id) => CurrentRoom.AddPlayer(CreatePlayer("peer", id, false, null));
 
     public static void Bind(RealtimeClient client)
     {

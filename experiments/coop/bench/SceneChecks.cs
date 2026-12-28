@@ -179,6 +179,52 @@ static class SceneChecks
         FixtureClient.Unbind();
     }
 
+    static void CheckSessions()
+    {
+        string previous = Environment.GetEnvironmentVariable("FOY_FAST_JOIN");
+        try
+        {
+            Environment.SetEnvironmentVariable("FOY_FAST_JOIN", "0");
+            var (disabled, _) = Room(Host);
+            Send(SpawnPlayerFromEvent, Spawn(Guest), Guest);
+            Check(((object[])disabled.Sent.Last().Data).Length == 6, "opt-out changed the spawn");
+            FixtureClient.Unbind();
+        }
+        finally { Environment.SetEnvironmentVariable("FOY_FAST_JOIN", previous); }
+
+        var (client, tick) = Room(Host);
+        for (int id = 100; id < 150; id++) Pacing.Place(id, id);
+        var first = Offer(client, Guest);
+        Check(Offer(client, Guest).SequenceEqual(first), "duplicate spawn changed a live ticket");
+        Command(client, Guest, first);
+        tick();
+        Check(client.Sent.Any(m => m.Code == Batch), "transfer did not start");
+        client.CurrentRoom.Players.Remove(Guest);
+        client.AddPeer(Guest);
+        var second = Offer(client, Guest);
+        Check(second[1] != first[1], "reused a departed player's ticket");
+        client.Sent.Clear();
+        Command(client, Guest, first);
+        tick();
+        Check(client.Sent.Count == 0, "delivered to a replacement peer");
+        Command(client, Guest, second);
+        for (int i = 0; i < 10; i++) tick();
+        Check(client.Sent.Any(m => m.Code == Control) && client.Sent.Where(m => m.Code == Batch)
+            .Sum(m => ((byte[])((object[])m.Data)[2]).Length) == 50, "replacement peer missed objects");
+
+        var unused = Offer(client, Guest);
+        FixtureClient.Deliver(AskForObjectsOnScene, Guest, Guest, client);
+        var native = NetworkObjectManager.Instance.Routine;
+        Check(native != null, "native request ignored");
+        while (native.MoveNext())
+            if (native.Current is System.Collections.IEnumerator child) while (child.MoveNext()) { }
+        client.Sent.Clear();
+        Command(client, Guest, unused);
+        tick();
+        Check(client.Sent.Count == 0, "native request left a usable fast ticket");
+        FixtureClient.Unbind();
+    }
+
     static int[] SendToTwo()
     {
         var (client, tick) = Room(Host);
@@ -231,6 +277,7 @@ static class SceneChecks
             .GetMethod("Register", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
             .Invoke(null, null);
         CheckSelection();
+        CheckSessions();
         Receive(SendToTwo());
         Console.WriteLine("Scene negotiation, payload rejection, concurrent windows and timeout recovery passed.");
     }

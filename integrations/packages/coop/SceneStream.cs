@@ -76,10 +76,14 @@ namespace FoyCoop
                 PhotonNetworkHelper.IsHost && room.Players.TryGetValue(actor, out var player) &&
                 !player.IsInactive && SceneQueue.Available)
             {
-                if (guests.Exists(t => t.Actor == actor)) return false;
-                if (nextTicket == int.MaxValue) nextTicket = 0;
-                var transfer = new Transfer(player, ++nextTicket);
-                guests.Add(transfer);
+                var transfer = guests.Find(t => t.Actor == actor);
+                if (transfer == null || !Current(transfer.Peer))
+                {
+                    if (transfer != null) Cancel(transfer);
+                    if (nextTicket == int.MaxValue) nextTicket = 0;
+                    transfer = new Transfer(player, ++nextTicket);
+                    guests.Add(transfer);
+                }
                 Array.Resize(ref spawn, 7);
                 spawn[6] = new int[] { Version, transfer.Ticket };
                 data = spawn;
@@ -93,10 +97,22 @@ namespace FoyCoop
             return requested;
         }
 
+        void Cancel(Transfer flow)
+        {
+            flow.Queue?.Cancel();
+            guests.Remove(flow);
+        }
+
         public void Receive(EventData e)
         {
             int actor = e.Sender;
             if (actor <= 0 || !room.Players.TryGetValue(actor, out var peer) || peer.IsLocal || peer.IsInactive) return;
+            if (e.Code == AskForObjectsOnScene)
+            {
+                if (e.CustomData is int requester && requester == actor &&
+                    guests.Find(t => t.Actor == actor) is Transfer native) Cancel(native);
+                return;
+            }
             if (e.Code == SpawnPlayerFromEvent && actor == PhotonNetworkHelper.HostActorId &&
                 e.CustomData is object[] fields && fields.Length >= 6 &&
                 fields[0] is int id && fields[1] is int owner && id == client.LocalPlayer.ActorNumber && owner == id)
@@ -131,7 +147,6 @@ namespace FoyCoop
             if (step == 0 && flow.Queue == null && SpawnedPlayersRegistry.IsSpawned(actor))
             {
                 flow.Queue = new SceneQueue(actor, client.LocalPlayer.ActorNumber);
-                flow.Progress = Time.realtimeSinceStartupAsDouble;
                 NetworkSceneManager.SendDeletedSceneIdsSnapshot(actor);
             }
             else if (step == flow.Confirmed + 2 && step <= flow.Sent)
@@ -165,7 +180,9 @@ namespace FoyCoop
             if (client.OpRaiseEvent(Batch, data, flow.Target, SendOptions.SendReliable))
             {
                 flow.Sent++;
-                traffic.Enqueue(Time.realtimeSinceStartupAsDouble);
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (flow.Sent - flow.Confirmed == 2) flow.Progress = now;
+                traffic.Enqueue(now);
                 return;
             }
             var codes = (byte[])data[2];
@@ -196,7 +213,7 @@ namespace FoyCoop
                     continue;
                 }
                 if (flow.Queue == null) continue;
-                if (flow.Sent > flow.Confirmed && now - flow.Progress > 10)
+                if (flow.Sent - flow.Confirmed >= 2 && now - flow.Progress > 10)
                 {
                     flow.Queue.Resume();
                     Signal(flow, -1);
