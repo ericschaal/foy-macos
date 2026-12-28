@@ -45,11 +45,13 @@ namespace FoyCoop
             foreach (var sync in (List<PositionSyncer>)registered.GetValue(manager))
             {
                 if (now < nextCheck(sync)) continue;
+                // Remote syncers never advance this timer. Skip them before touching Unity physics.
+                var item = sync.mySyncedObject;
+                if (item == null || !item.IsOwner) continue;
                 var body = sync.GetComponent<Rigidbody>();
                 if (body == null || body.IsSleeping() || body.isKinematic || !body.useGravity ||
                     body.velocity.sqrMagnitude * .5f <= body.sleepThreshold) continue;
-                var item = sync.mySyncedObject;
-                if (SceneSender.Loose(item) && item.IsOwner) stillSince.SetValue(sync, Moving);
+                if (SceneSender.Loose(item)) stillSince.SetValue(sync, Moving);
             }
         }
     }
