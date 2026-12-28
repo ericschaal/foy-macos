@@ -14,17 +14,17 @@ namespace Bench
 {
     public sealed class ItemPhysics : MonoBehaviour
     {
-        const int Early = 1401, Late = 1402, Floor = 1888;
-        const byte Settled = 197;
+        const int Early = 1401, Late = 1402, Floor = 1888, Unrelated = 1889;
+        const byte Phase = 197;
         const string RoomName = "item-physics";
 
         [Serializable]
         sealed class Result
         {
-            public bool host, patched;
+            public bool host, patched, floorFirst;
             public int owner;
             public long resends;
-            public float earlyY, lateY, gap;
+            public float earlyY, lateY, gap, minY = 1;
         }
 
         readonly Result result = new Result();
@@ -32,8 +32,8 @@ namespace Bench
         NetworkObjectManager world;
         PhotonEventManager events;
         BoxCollider floor;
-        bool requested, settled;
-        float lastPlank;
+        bool requested, settled, unrelated, removing;
+        float lastPlank, floorTime;
         string work;
 
         public static void Boot()
@@ -52,6 +52,19 @@ namespace Bench
         {
             client.DispatchIncomingCommands();
             client.SendOutgoingCommands();
+        }
+
+        void FixedUpdate()
+        {
+            if (world == null || removing) return;
+            Record(Early);
+            Record(Late);
+        }
+
+        void Record(int id)
+        {
+            if (world.NetworkObjects.TryGetValue(id, out var item))
+                result.minY = Mathf.Min(result.minY, item.GetComponent<Rigidbody>().position.y);
         }
 
         IEnumerator Start()
@@ -93,7 +106,9 @@ namespace Bench
             go.AddComponent<InventoryItemComponent>();
             go.GetComponent<Entity>().enabled = false;
             go.SetActive(true);
-            go.AddComponent<BoxCollider>().size = new Vector3(.30f, .070014f, 2f);
+            var shape = new GameObject("plank collider");
+            shape.transform.SetParent(go.transform, false);
+            shape.AddComponent<BoxCollider>().size = new Vector3(.30f, .070014f, 2f);
             var body = go.AddComponent<Rigidbody>();
             body.drag = body.angularDrag = 1f;
             body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
@@ -103,6 +118,24 @@ namespace Bench
         }
 
         SyncedObject Item(int id) => world.NetworkObjects[id];
+
+        void Building(int id, Vector3 position)
+        {
+            var support = Place(id, position);
+            support.gameObject.SetActive(false);
+            var building = support.gameObject.AddComponent<BuildingComponent>();
+            building.BuildingStatus = result.host ? BuildingStatus.Online : BuildingStatus.Unknown;
+            support.GetComponent<Entity>().enabled = false;
+            support.gameObject.AddComponent<BuildingSyncer>();
+            var shape = new GameObject("HOUSE_T1_FLOOR").AddComponent<BoxCollider>();
+            shape.transform.SetParent(support.transform, false);
+            shape.gameObject.layer = 30;
+            shape.center = new Vector3(0, -.1325464f, 0);
+            shape.size = new Vector3(4, .325943f, 4);
+            shape.enabled = result.host;
+            if (id == Floor) floor = shape;
+            support.gameObject.SetActive(true);
+        }
 
         void Scene()
         {
@@ -117,7 +150,8 @@ namespace Bench
             SpawnedPlayersRegistry.AddSpawnedPlayer(2);
             events = gameObject.AddComponent<PhotonEventManager>();
             events.Initialize(client);
-            client.RemoveCallbackTarget(events);
+            // Only the guest needs a prefab substitute. Keep the host on the game's normal callback path.
+            if (!result.host) client.RemoveCallbackTarget(events);
             client.EventReceived += Receive;
             world = gameObject.AddComponent<NetworkObjectManager>();
             world.NetworkObjectOwnerManager.enabled = false; // Exercise both transfer times deterministically.
@@ -127,18 +161,10 @@ namespace Bench
             var terrain = new GameObject("terrain").AddComponent<BoxCollider>();
             terrain.center = new Vector3(6, -3.1f, 0);
             terrain.size = new Vector3(15, .2f, 15);
-            floor = new GameObject("HOUSE_T1_FLOOR").AddComponent<BoxCollider>();
-            floor.gameObject.layer = 30;
-            floor.center = new Vector3(6, -.1325464f, 0);
-            floor.size = new Vector3(4, .325943f, 4);
-            floor.enabled = result.host;
             if (!result.host) return;
 
-            var support = Place(Floor, new Vector3(6, 0, 0));
-            support.gameObject.SetActive(false);
-            support.gameObject.AddComponent<BuildingComponent>().BuildingStatus = BuildingStatus.Online;
-            support.GetComponent<Entity>().enabled = false;
-            support.gameObject.SetActive(true);
+            Building(Floor, new Vector3(6, 0, 0));
+            Building(Unrelated, new Vector3(11, 0, 0));
             Plank(Early, new Vector3(4.7f, .067f, 0));
             Plank(Late, new Vector3(4.25f, .067f, 0));
             // The sender ranks buildings only within its nearest 30 candidates.
@@ -148,26 +174,47 @@ namespace Bench
 
         void Receive(EventData e)
         {
-            if (e.Code == Settled) { settled = true; return; }
+            if (result.host)
+            {
+                if (e.Code == NetworkEventIds.AskForObjectsOnScene) requested = true;
+                if (e.Code == Phase) settled = true;
+                return;
+            }
+            if (e.Code == Phase) { removing = true; return; }
             if (e.Code == NetworkEventIds.CreateObjectEvent)
             {
                 var data = (object[])e.CustomData;
                 int id = (int)data[0];
                 if (id == Early || id == Late)
                 {
-                    Check(!floor.enabled && (int)data[1] == 1, "wrong initial owner or loaded floor");
+                    Check((int)data[1] == 1, "wrong initial owner");
                     Plank(id, (Vector3)data[3]);
                     lastPlank = Time.time;
                 }
                 if (id == Floor)
                 {
-                    result.gap = Time.time - lastPlank;
-                    floor.enabled = true;
+                    Check(floor == null, "duplicate floor");
+                    Building(id, (Vector3)data[3]);
+                }
+                if (id == Unrelated)
+                {
+                    Check(floor != null && floor.enabled && lastPlank != 0, "unrelated floor promoted");
+                    unrelated = true;
                 }
                 return;
             }
-            if (e.Code == NetworkEventIds.AskForObjectsOnScene) requested = true;
-            if (e.Code == NetworkEventIds.AskForObjectsOnScene || e.Code == NetworkEventIds.SyncTransform ||
+            if (e.Code == NetworkEventIds.BuildingStatusChanged && floor != null &&
+                (int)((object[])e.CustomData)[0] == Floor)
+            {
+                events.OnEvent(e);
+                Check(Item(Floor).GetComponent<BuildingComponent>().BuildingStatus == BuildingStatus.Online,
+                    "missing building status");
+                result.floorFirst = lastPlank == 0;
+                floorTime = Time.time;
+                floor.enabled = true;
+                return;
+            }
+            if (e.Code == NetworkEventIds.SyncTransform ||
                 e.Code == NetworkEventIds.SyncTransformFixed || e.Code == NetworkEventIds.MakeReceiverOwnerEvent ||
                 e.Code == NetworkEventIds.OwnershipSetEvent || e.Code == NetworkEventIds.AskToBeOwner)
                 events.OnEvent(e);
@@ -213,12 +260,13 @@ namespace Bench
             else
             {
                 events.RaiseEventToActor(NetworkEventIds.AskForObjectsOnScene, 2, 1, SendOptions.SendReliable);
-                while (!floor.enabled) yield return null;
+                while (!unrelated) yield return null;
+                result.gap = floorTime - lastPlank;
                 Check(Item(Early).IsOwner && !Item(Late).IsOwner, "missed early handoff");
                 Item(Late).AskOwnership(true);
                 while (!Item(Late).IsOwner) yield return null;
                 yield return new WaitForSeconds(2.5f);
-                events.RaiseEventToActor(Settled, 2, 1, SendOptions.SendReliable);
+                events.RaiseEventToActor(Phase, 2, 1, SendOptions.SendReliable);
             }
 
             yield return new WaitForSeconds(.5f);
@@ -226,6 +274,25 @@ namespace Bench
             Check(Item(Late).OwnerId == result.owner, "split authority");
             result.earlyY = Item(Early).GetComponent<Rigidbody>().position.y;
             result.lateY = Item(Late).GetComponent<Rigidbody>().position.y;
+            // Removing a floor and dropping a carried item must still move both replicas.
+            if (result.host)
+            {
+                removing = true;
+                events.RaiseEventToActor(Phase, 1, 2, SendOptions.SendReliable);
+            }
+            else
+            {
+                while (!removing) yield return null;
+                var body = Item(Early).GetComponent<Rigidbody>();
+                body.position = new Vector3(2, 1, 0);
+                body.WakeUp();
+            }
+            floor.enabled = false;
+            yield return new WaitForSeconds(3);
+            Check(Vector3.Distance(Item(Early).GetComponent<Rigidbody>().position, new Vector3(2, -2.965f, 0)) < .1f,
+                "dropped plank stayed pinned");
+            Check(Mathf.Abs(Item(Late).GetComponent<Rigidbody>().position.y + 2.965f) < .04f,
+                "plank floated after its support was removed");
             result.resends = client.RealtimePeer.Stats.UdpReliableCommandsResent;
             Debug.Log("PEER " + JsonUtility.ToJson(result));
             Debug.Log("DONE");

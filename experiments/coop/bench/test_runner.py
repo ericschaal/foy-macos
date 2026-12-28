@@ -70,6 +70,7 @@ class BenchTests(unittest.TestCase):
                              ("movement", log(True, [20] * 14, [500, 700], [2, 2])),
                              ("counts", log(True, [20] * 13, [], [])),
                              ("patch", log(False, [20] * 14, [], [])),
+                             ("disabled", logs["guest1"] + "\n[FoyCoop] Support ordering disabled after Exception"),
                              ("one PEER", logs["guest1"] + "\nPEER {}")]:
             logs["guest1"] = bad
             with self.assertRaisesRegex(ValueError, failure):
@@ -78,19 +79,23 @@ class BenchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unaccounted"):
             result()
 
-    def test_item_physics_requires_both_replicas_and_a_late_floor(self):
+    def test_item_physics_checks_arrival_order_and_temporary_falls_on_both_peers(self):
         self.assertEqual([r["variant"] for r in run.trials(["items"])], ["stock", "host", "both"])
-        peers = {role: dict(host=role == "host", owner=2, earlyY=.065, lateY=.065, gap=.5)
+        peers = {role: dict(host=role == "host", owner=2, earlyY=.065, lateY=.065, minY=.065, floorFirst=True)
                  for role in ("guest1", "host")}
         run.check_items(peers, "host")
-        for role, key, wrong in (("guest1", "gap", .1), ("host", "owner", 1),
+        for role, key, wrong in (("guest1", "floorFirst", False), ("host", "owner", 1), ("guest1", "minY", -.003),
                                  ("guest1", "lateY", -2.965), ("host", "earlyY", -2.965)):
             good = peers[role][key]
             peers[role][key] = wrong
             with self.assertRaises(ValueError):
                 run.check_items(peers, "both")
             peers[role][key] = good
-        with self.assertRaises(ValueError):
+        for peer in peers.values():
+            peer.update(earlyY=-2.965, lateY=-2.965, minY=-2.965, floorFirst=False, gap=.5)
+        run.check_items(peers, "guest")
+        peers["guest1"]["gap"] = .1
+        with self.assertRaisesRegex(ValueError, "250 ms"):
             run.check_items(peers, "stock")
 
     def test_join_handoff(self):

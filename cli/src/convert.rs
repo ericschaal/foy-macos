@@ -210,7 +210,7 @@ impl Build<'_> {
             report["photon_version"] = json!(coop.version);
         }
         if let Some(patch) = &self.coop_patch {
-            eprintln!("Building and verifying the co-op receive patch");
+            eprintln!("Building and verifying the co-op patch");
             coop::build(self.root, runtime.path(), &app.data, &patch.sha256)?;
             report["managed"][coop::DLL] = json!(patch);
             report["coop_patch"] = json!(true);

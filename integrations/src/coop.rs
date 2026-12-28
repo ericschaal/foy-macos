@@ -1,4 +1,4 @@
-//! A single opt-in receive callback for the Mac co-op player.
+//! Opt-in co-op synchronization for the Mac player.
 use std::{collections::BTreeMap, fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
@@ -63,13 +63,17 @@ pub fn build(root: &Path, runtime: &Path, data: &Path, sha256: &str) -> Result<(
         "System.Core",
         "netstandard",
         "UnityEngine.CoreModule",
+        "UnityEngine.PhysicsModule",
         "Photon.Realtime",
         "PhotonClient",
         "Assembly-CSharp",
     ] {
         command.arg(format!("-r:{name}.dll"));
     }
-    run(command.arg(root.join("integrations/packages/coop/ReceivePump.cs")))?;
+    let src = root.join("integrations/packages/coop");
+    run(command
+        .arg(src.join("ReceivePump.cs"))
+        .arg(src.join("SceneSender.cs")))?;
     verify(&dll, sha256)?;
     for (name, bytes) in files {
         fs::write(data.join(name), bytes)?;

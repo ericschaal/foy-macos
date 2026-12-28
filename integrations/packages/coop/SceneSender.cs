@@ -1,0 +1,98 @@
+using System;
+using Model.Entities;
+using PhoGa;
+using Photon.Client;
+using Photon.Realtime;
+using UnityEngine;
+
+namespace FoyCoop
+{
+    // PhotonEventManager sends through OpRaiseEvent. Keep the game's connected client
+    // and its incoming callbacks intact. Only decorate sends while in the same room.
+    sealed class SceneSender : RealtimeClient
+    {
+        readonly RealtimeClient client;
+        readonly PhotonEventManager events;
+        bool disabled;
+
+        SceneSender(RealtimeClient client, PhotonEventManager events)
+        {
+            this.client = client;
+            this.events = events;
+            CurrentRoom = client.CurrentRoom;
+            State = client.State;
+            events.Initialize(this);
+        }
+
+        public static SceneSender Bind(SceneSender current, RealtimeClient client)
+        {
+            var events = PhotonEventManager.Instance;
+            bool active = client != null && client.InRoom && events != null && events.isActiveAndEnabled;
+            if (current != null)
+            {
+                if (active && current.events == events && current.client == client &&
+                    current.CurrentRoom == client.CurrentRoom) return current;
+                if (current.events != null && current.events.isActiveAndEnabled)
+                    current.events.Initialize(current.client);
+                else
+                    current.client.RemoveCallbackTarget(current.events);
+            }
+            return active ? new SceneSender(client, events) : null;
+        }
+
+        public override bool OpRaiseEvent(byte code, object data, RaiseEventArgs args, SendOptions options)
+        {
+            if (!disabled && (code == NetworkEventIds.CreateObjectEvent || code == NetworkEventIds.InitSceneObjectEvent)
+                && args.TargetActors?.Length == 1 && data is object[] fields && fields.Length > 0 && fields[0] is int id
+                && client.InRoom && client.CurrentRoom == CurrentRoom)
+            {
+                try { SendSupport(id); }
+                catch (Exception e)
+                {
+                    disabled = true;
+                    Debug.LogWarning("[FoyCoop] Support ordering disabled after " + e.GetType().Name);
+                }
+            }
+            return client.OpRaiseEvent(code, data, args, options);
+        }
+
+        void SendSupport(int id)
+        {
+            var world = NetworkObjectManager.Instance;
+            if (world == null || !world.NetworkObjects.TryGetValue(id, out var item) || item == null ||
+                item.isChild || item.OwnerHolder != null || item.GetComponent<InventoryItemComponent>() == null) return;
+            // The game's flush removes a pending object from every queue before looking up its requester.
+            foreach (int actor in CurrentRoom.Players.Keys)
+                if (actor != client.LocalPlayer.ActorNumber &&
+                    (!world.NetworkObjects.TryGetValue(actor, out var avatar) || avatar == null)) return;
+
+            SendUnderneath(item);
+        }
+
+        static void SendUnderneath(SyncedObject item)
+        {
+            var body = item.GetComponent<Rigidbody>();
+            if (body == null || body.isKinematic || !body.useGravity || !body.IsSleeping()) return;
+
+            foreach (var collider in item.GetComponentsInChildren<Collider>())
+            {
+                if (!collider.enabled || collider.isTrigger || collider.attachedRigidbody != body) continue;
+                var bounds = collider.bounds;
+                var center = bounds.center;
+                var extents = bounds.extents;
+                center.y = bounds.min.y;
+                extents.y = collider.contactOffset + Physics.defaultContactOffset;
+                foreach (var other in Physics.OverlapBox(center, extents, Quaternion.identity,
+                    Physics.AllLayers, QueryTriggerInteraction.Ignore))
+                {
+                    if (other.attachedRigidbody == body) continue;
+                    var building = other.GetComponentInParent<BuildingComponent>();
+                    if (building == null || building.BuildingStatus != BuildingStatus.Online) continue;
+                    var support = building.GetComponent<SyncedObject>();
+                    if (support != null && !support.isChild && support.IsOwner && support != item)
+                        NetworkSceneManager.CheckIfNeedToSendAndSync(support.NetworkId);
+                }
+            }
+        }
+    }
+}

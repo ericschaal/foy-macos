@@ -72,6 +72,8 @@ def summarize(logs, case, variant, pieces, stats):
             raise ValueError("Relay bypassed or packets unaccounted for")
     peers = {role: parse(log, "PEER") for role, log in logs.items()}
     for role, peer in peers.items():
+        if any(line.startswith("[FoyCoop]") and "disabled after" in line for line in logs[role].splitlines()):
+            raise ValueError(f"{role}: co-op patch disabled during run")
         enabled = patched(role, variant)
         if enabled != peer["patched"] or (case != "items" and not enabled and peer["extra"]):
             raise ValueError("Unexpected patch activity")
@@ -131,15 +133,17 @@ def summarize(logs, case, variant, pieces, stats):
 
 
 def check_items(peers, variant):
-    expected = 0.065 if patched("host", variant) else -2.965
+    fixed = patched("host", variant)
+    expected = 0.065 if fixed else -2.965
     for role, result in peers.items():
         if result["host"] != (role == "host") or result["owner"] != 2:
             raise ValueError("Missing ownership handoff")
-        for item in ("earlyY", "lateY"):
+        for item in ("earlyY", "lateY", "minY"):
             if not abs(result[item] - expected) < 0.04:
                 raise ValueError(f"{role}: {item} plank at {result[item]}, expected {expected}")
-    if not peers["guest1"]["gap"] >= 0.25:
-        raise ValueError("The planks need to precede their floor by at least 250 ms")
+    guest = peers["guest1"]
+    if guest["floorFirst"] != fixed or (not fixed and not guest["gap"] >= 0.25):
+        raise ValueError("Expected the floor first with a patched sender, at least 250 ms late in the control")
 
 
 def play(work, env, client, case, variant, profile, fps, pieces, rows, players, seed):
@@ -208,6 +212,9 @@ def play(work, env, client, case, variant, profile, fps, pieces, rows, players, 
         return summarize(logs(), case, variant, pieces, relay.stats())
     except Exception:
         for role, text in logs().items():
+            if case == "items":
+                text = text.partition("UnloadTime:")[2] or text
+                text = text.partition("Memory Statistics:")[0]
             print(role, text[-1500:], file=sys.stderr)
         raise
     finally:

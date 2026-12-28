@@ -234,7 +234,7 @@ impl Profile {
                 ensure!(
                     hex::decode(hash).is_ok_and(|bytes| bytes.len() == 32)
                         && !self.managed.contains_key(unity_integrations::coop::DLL),
-                    "invalid receive patch pin or conflicting player assembly"
+                    "invalid co-op patch pin or conflicting player assembly"
                 );
             }
             for name in &coop.assemblies {

@@ -26,12 +26,12 @@ env -u MONO_ENV_OPTIONS MONO_PATH="${managed:A}" MONO_CFG_DIR="${contents:A}/Mon
     "$contents/Frameworks/libmonobdwgc-2.0.dylib" "$work/Tests.exe" mac
 
 refs=()
-for name in System System.Core netstandard UnityEngine.CoreModule Photon.Realtime PhotonClient Assembly-CSharp; do
+for name in System System.Core netstandard UnityEngine.CoreModule UnityEngine.PhysicsModule Photon.Realtime PhotonClient Assembly-CSharp; do
     refs+=("-r:$managed/$name.dll")
 done
-"$csc[@]" -target:library "-out:$kit/FoyCoop.dll" "$refs[@]" "$src/ReceivePump.cs"
+"$csc[@]" -target:library "-out:$kit/FoyCoop.dll" "$refs[@]" "$src"/{ReceivePump,SceneSender}.cs
 cmp "$kit/FoyCoop.dll" "$managed/FoyCoop.dll"
-cp "$here"/{install.zsh,README.md} "$src/ReceivePump.cs" "$kit/"
+cp "$here"/{install.zsh,README.md} "$src"/{ReceivePump,SceneSender}.cs "$kit/"
 (cd "$stock" && shasum -a 256 ScriptingAssemblies.json RuntimeInitializeOnLoads.json \
     Managed/{Assembly-CSharp,Assembly-CSharp-firstpass,Photon.Realtime,PhotonClient,Photon.Chat,Newtonsoft.Json}.dll) > "$kit/stock.sha256"
 (cd "$kit" && shasum -a 256 FoyCoop.dll > patch.sha256)

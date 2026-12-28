@@ -21,10 +21,10 @@ use crate::{
 
 #[derive(Args)]
 pub struct Conversion {
-    /// Include the co-op receive patch (enabled by default for FoY).
+    /// Include co-op support ordering and faster message dispatch (default for FoY).
     #[arg(long, conflicts_with = "no_coop_patch")]
     coop_patch: bool,
-    /// Use the original network dispatch rate for this build.
+    /// Keep the original co-op send order and dispatch rate. Omit FoyCoop.dll.
     #[arg(long)]
     no_coop_patch: bool,
     /// Override the profile's shader translator (Rust for FoY).

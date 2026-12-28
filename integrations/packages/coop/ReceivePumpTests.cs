@@ -4,6 +4,19 @@ using FoyCoop;
 using PhoGa;
 using UnityEngine;
 
+namespace FoyCoop
+{
+    class SceneSender
+    {
+        public static FakeClient Bound;
+        public static SceneSender Bind(SceneSender sender, FakeClient client)
+        {
+            Bound = client;
+            return sender;
+        }
+    }
+}
+
 namespace UnityEngine
 {
     public class MonoBehaviour
@@ -111,6 +124,7 @@ class ReceivePumpTests
         var loader = Common.Islander.LoadManager.Instance = new Common.Islander.LoadManager();
         loader.IsTransitionInProgress = true;
         Tick("spawned during restore", () => {}, 0);
+        Check(SceneSender.Bound == client, "order scene sends during restore");
         loader.IsTransitionInProgress = false;
         client.CurrentRoom.PlayerCount = 1;
         Tick("host alone", () => {}, 0);

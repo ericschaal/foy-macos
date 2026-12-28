@@ -10,6 +10,7 @@ namespace FoyCoop
         const int MaxExtra = 3;
         const double Budget = 0.001;
         static bool installed;
+        SceneSender sender;
         int extra, peakQueued, budgetHits;
         double nextReport, longest;
 
@@ -35,12 +36,16 @@ namespace FoyCoop
             return loader != null && !loader.IsTransitionInProgress;
         }
 
+        void OnDisable() => sender = SceneSender.Bind(sender, null);
+
         // The game has already serviced its main client and sent outgoing commands in Update.
         internal void LateUpdate()
         {
             try
             {
                 var manager = PhotonNetworkManager.Instance;
+                // Scene sends can begin while the loading screen still blocks extra dispatch.
+                sender = SceneSender.Bind(sender, manager == null ? null : manager.Client);
                 if (!Ready(manager))
                 {
                     if (nextReport != 0) Report();
