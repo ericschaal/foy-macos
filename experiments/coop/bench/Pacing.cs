@@ -263,9 +263,16 @@ static class Pacing
         FixtureClient.Unbind();
     }
 
-    static void CheckAdaptive()
+    static void CheckAdaptive(bool patched)
     {
         var client = Start();
+        if (patched)
+        {
+            PhotonNetworkManager.Instance.enabled = false;
+            var (pump, tick) = FixtureClient.StartPump();
+            tick();
+            Require(pump.enabled, "pacing patch did not bind");
+        }
         Adaptive.SetValue(null, new ReliableQueueDelayManager { VerboseLogs = false });
         ReliableQueueDelayManager.BeginSession(Guest);
 
@@ -282,11 +289,12 @@ static class Pacing
             return reply.Data;
         }
 
-        int RoundTrip(int ms)
+        int RoundTrip(int ms, byte? depth = null)
         {
-            var reply = Echo();
+            var reply = (object[])Echo();
+            if (depth.HasValue) reply = new object[] { reply[0], reply[1], depth.Value };
             Time.time += ms / 1000f;
-            FixtureClient.Deliver(165, Guest, reply);
+            FixtureClient.Deliver(165, Guest, reply, client);
             Require(ReliableQueueDelayManager.TryGetLastRttMsForTarget(Guest, out int measured) &&
                 measured == ms, "unexpected accepted RTT");
             return ReliableQueueDelayManager.GetWaitMultiplierForTarget(Guest);
@@ -302,6 +310,20 @@ static class Pacing
         Piece(10000, 4, 1);
         Require(Send() == 15, "multiplier did not affect actual send");
         Require(RoundTrip(15) == 1, "recovery after spike");
+        ReliableQueueDelayManager.BeginSession(Guest);
+        for (int i = 0; i < 3; i++)
+            Require(RoundTrip(15) == 1, "initial pacing");
+        Require(RoundTrip(90) == 3, "moderate spike");
+        for (int i = 0; i < 5; i++)
+            Require(RoundTrip(15, 48) == 3, "sped up while the receiver was busy");
+        Require(RoundTrip(15) == 3, "sped up from only one sample");
+        for (int i = 0; i < 4; i++) RoundTrip(15);
+        Require(RoundTrip(15) == (patched ? 1 : 3), "stuck delay after the queue drained");
+        Require(RoundTrip(90) == (patched ? 3 : 5), "second spike");
+        for (int i = 0; i < 5; i++)
+            Require(RoundTrip(90) >= 3, "sped up during sustained latency");
+        ReliableQueueDelayManager.BeginSession(Guest);
+        Require(RoundTrip(15) == 1, "new join inherited old delays");
         ReliableQueueDelayManager.EndSession(Guest);
         Adaptive.SetValue(null, null);
         FixtureClient.Unbind();
@@ -316,7 +338,8 @@ static class Pacing
         Removals(220);
         CheckOrder();
         CheckInterruptedJoin();
-        CheckAdaptive();
+        CheckAdaptive(false);
+        CheckAdaptive(true);
         Console.WriteLine("pacing pieces=210 waits=1175 removals=220 waitMultiplier=1,3,1");
     }
 }

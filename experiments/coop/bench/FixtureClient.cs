@@ -52,12 +52,13 @@ sealed class FixtureClient : RealtimeClient
         UnityEngine.Time.time = 0;
     }
 
-    public static void Deliver(byte code, int sender, object payload)
+    public static void Deliver(byte code, int sender, object payload, RealtimeClient client = null)
     {
         var e = new EventData { Code = code };
         e.Parameters.Add(e.SenderKey, sender);
         e.Parameters.Add(e.CustomDataKey, payload);
-        PhotonEventManager.Instance.OnEvent(e);
+        if (client == null) PhotonEventManager.Instance.OnEvent(e);
+        else client.OnEvent(e);
     }
 
     public static (FoyCoop.ReceivePump, Action) StartPump()
