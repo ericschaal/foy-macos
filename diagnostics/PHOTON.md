@@ -4,7 +4,7 @@
 
 **For building latency, try the patch on the guest first.** In the [initial loopback test](LAN.md#which-mac-needs-the-patch), extra guest dispatches cut building-message delay from 2,422 to 90 ms (median 95th percentile across three runs). Patching only the host gave 2,427 ms. The simulated host granted every request.
 
-**For falling materials, patch the sender.** The [scene sender](../integrations/packages/coop/) can send a pending support before the item resting on it. If two players own those objects, the item sender and the joining player need the patch. A separate owner-side check keeps falling items awake after demolition. The measurements below predate those changes.
+**For falling materials, patch the sender.** The [scene sender](../integrations/packages/coop/) can send a pending support before the item resting on it. If two players own those objects, the item sender and the joining player need the patch. A separate owner-side check keeps falling items awake after demolition.
 
 The full Git checkout includes a one-Mac testbench in `experiments/coop/bench/`. It exercises the game's adaptive sender, ownership checks, inventory corrections and movement decoder over impaired loopback links. See `BASELINE.md` there for the results with synthetic scenes and the existing receive patch. The earlier fixed-rate measurements below isolate guest throughput.
 
@@ -21,6 +21,21 @@ Two local Photon clients exchanged a 220-row removal snapshot and 210 simulated 
 | 120 fps | 15.18 s | 15.27 s | 14 → 12 |
 
 Each 60 fps result is the median of three runs. The other settings ran once each. All ten runs delivered all 1,470 building messages. At 60 fps, the 95th percentile of building-message delay fell from 10,236 to 111 ms. At 120 fps the original guest already kept up with the host. A two-player game is still needed to measure visible loading and the cost of the callbacks on frame time.
+
+## Interactions during a join
+
+The host can grant ownership immediately and still time out waiting for the guest to confirm. A grant can sit behind hundreds of scene messages queued during loading. The [receive pump](../integrations/packages/coop/ReceivePump.cs) drains them in order after the guest requests ownership. It checks the same 1 ms budget between calls. After one second or an empty queue, the usual three extra calls per frame apply again.
+
+The `restore` test holds the loading transition for three seconds while the game dispatches normally. The guest then requests a known, unlocked object during a transfer of 96 pieces and 220 removal rows. Both clients use the patch. The comparison covers `34612ef` and `545071b`. Each timing is the median of three trials from the request until the guest applies the grant.
+
+| Guest | Link | Before | With catch-up | Host timeouts before → after |
+| --- | --- | ---: | ---: | ---: |
+| 30 fps | Direct | 2,000 ms | 232 ms | 3 → 0 |
+| 30 fps | Typical | 2,067 ms | 235 ms | 3 → 0 |
+| 60 fps | Direct | 601 ms | 64 ms | 0 → 0 |
+| 60 fps | Typical | 651 ms | 217 ms | 0 → 0 |
+
+The typical link adds 80 ms client-to-server round trip with ±15 ms jitter and 0.5% packet loss. These simulated frame loops exercise real Photon clients and the game's reliable request path. They exclude rendering, prefab work and total world load time.
 
 ## What this build sends
 

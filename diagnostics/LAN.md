@@ -116,7 +116,7 @@ With the guest pause raised to 33 ms, a separate pair measured 6,500 ms and 191 
 
 The `--coop-patch` conversion preserves all 148 baseline managed DLLs. It adds one assembly and registers one callback before signing the app. The extra work waits for a second player, a local spawn and the end of the loading transition. The 1 ms check runs between dispatches and cannot interrupt a costly callback. Check frame times and both players' views in a disposable world before relying on it.
 
-The [210-piece replay](PHOTON.md#large-base-replay) compares guest frame rates. The [Photon investigation](PHOTON.md) also covers host send timing, ownership requests and the cost of processing removed objects. These measurements predate the patch's support ordering, split-owner handling, motion check and join pacing recovery.
+The [210-piece replay](PHOTON.md#large-base-replay) compares guest frame rates before support ordering and pacing recovery. The [interaction test](PHOTON.md#interactions-during-a-join) measures ownership requests behind queued scene messages with and without the new catch-up behavior.
 
 ### Related reports
 
