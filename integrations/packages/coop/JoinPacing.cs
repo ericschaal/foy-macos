@@ -54,27 +54,20 @@ namespace FoyCoop
             if (ping.Length != 2 || !(ping[0] is int sequence) || !(ping[1] is float sent) ||
                 !(Session(actor) is object session)) return;
             var flow = flows.GetOrCreateValue(session);
-            int retries = peer.Stats.UdpReliableCommandsResent;
+            var stats = peer.Stats;
+            int retries = stats.UdpReliableCommandsResent;
             if (flow.Answered && ReliableQueueDelayManager.TryGetLastRttMsForTarget(actor, out int ms))
             {
-                flow.Minimum = Math.Min(flow.Minimum, ms);
-                // The game backs off on a 50 ms spike, but its three-sample average can
-                // forget the spike before it observes an equally large improvement.
-                if (flow.Clear && retries == flow.Retries && peer.QueuedOutgoingCommands == 0 &&
-                    ms - flow.Minimum < 50)
+                bool clear = flow.Clear && retries == flow.Retries && peer.QueuedOutgoingCommands == 0;
+                if (flow.Recover(ms, clear, stats.UdpReliableCommandsInFlight))
                 {
-                    if (++flow.Healthy >= 2)
-                    {
-                        var manager = ReliableQueueDelayManager.Instance;
-                        int current = (int)Wait.GetValue(session);
-                        int reduced = Math.Max(manager.MinWait, current - manager.WaitStepPerUpdate);
-                        if (reduced < current) Wait.SetValue(session, reduced);
-                        flow.Healthy = 0;
-                    }
+                    var manager = ReliableQueueDelayManager.Instance;
+                    int current = (int)Wait.GetValue(session);
+                    int reduced = Math.Max(manager.MinWait, current - manager.WaitStepPerUpdate);
+                    if (reduced < current) Wait.SetValue(session, reduced);
                 }
-                else flow.Healthy = 0;
             }
-            else flow.Healthy = 0;
+            else flow.Samples = 0;
             flow.Sequence = sequence;
             flow.Sent = sent;
             flow.Retries = retries;
@@ -83,10 +76,36 @@ namespace FoyCoop
 
         sealed class Flow
         {
-            public int Minimum = int.MaxValue;
-            public int Sequence, Retries, Healthy;
+            const int MarginMs = 50;
+            int minimum = int.MaxValue;
+            int low, high, initialFlight;
+            public int Sequence, Retries, Samples;
             public float Sent;
             public bool Answered, Clear;
+
+            public bool Recover(int ms, bool clear, int inFlight)
+            {
+                minimum = Math.Min(minimum, ms);
+                if (!clear)
+                {
+                    Samples = 0;
+                    return false;
+                }
+                if (Samples == 0 || ms - low >= MarginMs || high - ms >= MarginMs)
+                {
+                    low = high = ms;
+                    initialFlight = inFlight;
+                    Samples = 0;
+                }
+                low = Math.Min(low, ms);
+                high = Math.Max(high, ms);
+                // Near the best RTT two replies suffice. At a new latency, require two
+                // full three-sample game windows without growing the unacknowledged queue.
+                int needed = high - minimum < MarginMs ? 2 : 6;
+                if (++Samples < needed) return false;
+                Samples = 0;
+                return inFlight <= initialFlight;
+            }
         }
     }
 }

@@ -72,8 +72,12 @@ only inspects bodies due for a position check.
 The [pacing check](JoinPacing.cs) uses the game's existing reliable ping
 and reply (164/165). After two matching replies within 50 ms of the
 session's best round trip, the host can reduce the game's wait by one step
-down to its configured minimum. Missing replies, reliable retransmissions,
-an outgoing queue or a busy receiver interrupt recovery. A guest with
+down to its configured minimum. At a higher round trip it waits for six
+consecutive replies spanning less than 50 ms, two full game sample windows.
+[Unacknowledged reliable commands](https://doc.photonengine.com/realtime/v5/reference/traffic-stats-cs)
+must not grow from the start to the end of the window. Missing replies,
+reliable retransmissions, an outgoing queue or a busy receiver interrupt
+recovery. A guest with
 sustained backlog can append one byte of queue depth to the reply. The
 pinned Windows handler reads only the first two fields. This hint can only
 veto a speedup. It never advances an ownership or inventory operation.

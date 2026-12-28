@@ -440,6 +440,14 @@ static class Pacing
             Require(RoundTrip(90) >= 3, "sped up while unacknowledged sends accumulated");
         }
         flight.SetValue(stats, 0);
+        var retries = typeof(TrafficStatsBase).GetProperty(nameof(stats.UdpReliableCommandsResent));
+        for (int i = 1; i <= 8; i++)
+        {
+            retries.SetValue(stats, i);
+            Require(RoundTrip(90) >= 3, "sped up during retransmissions");
+        }
+        for (int i = 0; i < 8; i++)
+            Require(RoundTrip(90, 8) >= 3, "stable delay hid receiver pressure");
 
         // Recorded join. The native three-sample baseline settles at 156 ms with a 5x wait.
         ReliableQueueDelayManager.BeginSession(Guest);
