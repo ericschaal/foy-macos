@@ -186,7 +186,7 @@ static class Pacing
         };
     }
 
-    public static int SendLive(RealtimeClient client, int count, Action tick)
+    public static int SendLive(Peer client, int count, Action tick)
     {
         Require(CoopGame.IsHost && client == PhotonNetworkManager.Instance.Client, "wrong host");
         AddRequester();
@@ -195,9 +195,13 @@ static class Pacing
         ReliableQueueDelayManager.BeginSession(Guest);
         int waits = Send(() =>
         {
-            // Resume each 10 ms pause after two 6.5 ms host frames.
-            tick();
-            tick();
+            if (client.Stream != null) client.Stream.Advance(tick);
+            else
+            {
+                // Resume each 10 ms pause after two 6.5 ms host frames.
+                tick();
+                tick();
+            }
             UpdateTime();
         });
         if (ReliableQueueDelayManager.TryGetLastRttMsForTarget(Guest, out int ms)) LastRttMs = ms;

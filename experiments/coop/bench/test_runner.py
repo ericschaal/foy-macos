@@ -32,6 +32,17 @@ class BenchTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(run.trials(**invalid))
 
+    def test_packed_variant_requires_two_live_peers_and_time_for_the_request(self):
+        for case in ("world", "items", "ownership", "inventory", "rejoin", "logic"):
+            with self.assertRaisesRegex(ValueError, "live scene"):
+                list(run.trials(case=[case], variant=["packed"]))
+        for case in ("joining", "restore"):
+            with self.assertRaisesRegex(ValueError, "640 pieces"):
+                list(run.trials(case=[case], variant=["packed"], pieces=350))
+        runs = list(run.trials(case=["adaptive"], variant=["both", "packed"], pieces=351))
+        self.assertEqual([r["variant"] for r in runs], ["both", "packed"])
+        self.assertTrue(all(run.patched(role, "packed") for role in ("host", "guest1")))
+
     def test_matrix_requires_one_complete_build(self):
         records = [dict(**r, peers=dict.fromkeys(range(r["players"])), patch="a", server="b")
                    for r in run.baseline()]

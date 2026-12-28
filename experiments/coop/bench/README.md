@@ -90,6 +90,38 @@ game invariant or relay error stops the suite. No trial is silently retried.
 `report.py` accepts a subset of runs by default. With `--baseline` it requires
 all 222 distinct trials. Both modes reject duplicate trials and mixed builds.
 
+## Packed building experiment
+
+Compare the same two patched clients in alternating order. Run only on
+the private test server. This variant changes the test players' protocol.
+Neither the converter nor the installed co-op patch sends these messages.
+
+```sh
+/usr/bin/python3 -B "$bench/run.py" --case adaptive --pieces 350 \
+    --variant both packed --profile direct typical --fps 60 --repeat 5 --seed 20
+/usr/bin/python3 -B "$bench/run.py" --case joining restore --pieces 721 \
+    --variant packed --profile direct typical --fps 30 60 --repeat 2
+```
+
+The [experiment](Snapshot.cs) drives the same scene coroutine and replaces
+its per-component delays with a budget of 100 reliable messages per second.
+Each carries one or two of the fixture's buildings. The guest applies the
+seven original updates in order and acknowledges every eight buildings.
+The host pauses at 48 outstanding buildings, a nonempty outgoing queue or
+48 reliable commands in flight. A fragmented building message fails the run.
+The normal deletion snapshot can still fragment.
+
+Compare `drainMs` (first create sent to final state received), `p95Ms`,
+`slowTicks` (simulated frames taking over 1 ms) and ownership timings.
+`messages` counts logical updates and `waits` counts coroutine yields.
+`extraBuildings` counts dispatches carrying scene data through the pump.
+`roomPeakBound` estimates application messages per second by adding each
+client's busiest second of event requests and their targeted deliveries.
+The test rejects 500 or more, following [Photon's room traffic guidance](https://doc.photonengine.com/realtime/v5/troubleshooting/faq).
+It does not measure Cloud counters or model other players' traffic.
+Use at least 640 pieces for a packed ownership test so the transfer is
+still active after the three-second spawn hold.
+
 ## Workloads
 
 | Case | What runs |

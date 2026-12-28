@@ -35,6 +35,7 @@ try
     bool transfer = args[4] == "ownership";
     bool inventory = args[4] == "inventory";
     bool probe = args[4] is "joining" or "restore";
+    bool snapshot = args[8] == "packed";
     bool adaptive = args[4] == "adaptive" || probe;
     Ownership.Joining joining = null;
     bool rejoin = args[4] == "rejoin";
@@ -43,6 +44,7 @@ try
     int timeout = int.Parse(args[7]);
     var replay = transfer || inventory ? null : new World(host, pieces, rows, adaptive);
     var client = new Peer { NickName = host && probe ? Ownership.Joining.HostName : args[0] };
+    if (snapshot) client.Stream = new Snapshot(client, pieces);
     var lobby = new TypedLobby("defaultLobby", LobbyType.Default);
     var clock = Stopwatch.StartNew();
     var receipts = new HashSet<int>();
@@ -119,6 +121,7 @@ try
                 return;
             }
             if (adaptive && e.Code is 164 or 165) return;
+            if (snapshot && client.Stream.Receive(e, replay, inPump)) return;
             if (e.Code == 57 && host) Require(receipts.Add(e.Sender), "duplicate receipt");
             if (!host && replay != null) replay.Receive(e, inPump);
         };
@@ -234,10 +237,13 @@ try
             Tick();
         }
         track = false;
+        client.Stream?.Check(host);
         joining?.Report();
         costs.Sort();
         Console.WriteLine("PEER " + JsonSerializer.Serialize(new {
-            patched, extra, peak, peakOut, ticks = costs.Count, p99TickMs = costs[(costs.Count * 99 - 1) / 100],
+            patched, extra, peak, peakOut, pending = client.Stream?.Peak, peakSends = client.Stream?.PeakSends,
+            slowTicks = costs.Count(t => t > 1),
+            ticks = costs.Count, p99TickMs = costs[(costs.Count * 99 - 1) / 100],
             worstTickMs = costs.Last(), sentBytes = stats.BytesOut - before.BytesOut,
             packets = stats.PackagesOut - before.PackagesOut, fragments = stats.UdpFragmentsOut - before.UdpFragmentsOut,
             resends = stats.UdpReliableCommandsResent - before.UdpReliableCommandsResent
@@ -262,11 +268,17 @@ catch (Exception error)
 
 sealed class Peer : RealtimeClient, ILobbyCallbacks
 {
+    public Snapshot Stream;
     public Action<byte> Observe;
     public override bool OpRaiseEvent(byte code, object data, RaiseEventArgs args, SendOptions options)
     {
         Observe?.Invoke(code);
+        if (Stream != null && Stream.Capture(ref code, ref data, args, options)) return true;
+        var stats = Stream != null && code == 1 ? RealtimePeer.Stats : null;
+        int fragments = stats?.UdpFragmentsOut ?? 0;
         if (!base.OpRaiseEvent(code, data, args, options)) throw new Exception("enqueue failed " + code);
+        if (stats != null && stats.UdpFragmentsOut != fragments) throw new Exception("fragmented snapshot");
+        Stream?.Sent();
         return true;
     }
 

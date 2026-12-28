@@ -44,7 +44,7 @@ def parse(log, tag):
 def patched(role, variant):
     if variant in SPLIT_PEERS:
         return role == SPLIT_PEERS[variant]
-    return variant in ("both", "host" if role == "host" else "guest")
+    return variant in ("both", "packed", "host" if role == "host" else "guest")
 
 
 def join_times(logs, sent, arrivals):
@@ -78,6 +78,12 @@ def summarize(logs, case, variant, pieces, stats):
         if not counts["attempted"] or counts["attempted"] != counts["delivered"] + counts["dropped"]:
             raise ValueError("Relay bypassed or packets unaccounted for")
     peers = {role: parse(log, "PEER") for role, log in logs.items()}
+    if variant == "packed":
+        # A targeted event costs one request and one delivery. Sum each peer's worst second.
+        peak = 2 * sum(p["peakSends"] for p in peers.values())
+        if peak >= 500:
+            raise ValueError(f"Packed room sent up to {peak} application messages/s")
+        peers["host"]["roomPeakBound"] = peak
     for role, peer in peers.items():
         if any(line.startswith("[FoyCoop]") and "disabled after" in line for line in logs[role].splitlines()):
             raise ValueError(f"{role}: co-op patch disabled during run")
@@ -215,7 +221,7 @@ def play(work, env, client, case, variant, profile, fps, pieces, rows, players, 
     relay = Relay(profile, seed)
 
     def start(role):
-        args = [role, patched(role, variant), players, fps, case, pieces, rows, timeout]
+        args = [role, patched(role, variant), players, fps, case, pieces, rows, timeout, variant]
         with (work / f"{role}.log").open("w") as log:
             clients[role] = sp.Popen(client + list(map(str, args)), stdin=sp.PIPE, stdout=log, **settings)
 
@@ -296,6 +302,11 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
     if set(case) & {"ownership", "inventory", *ADAPTIVE, "rejoin"} and players != 2:
         raise ValueError("Use --case world, items or demolition for three or four clients")
     cases = [name for name in case if name != "logic"]
+    if "packed" in (variant or ()):
+        if not cases or set(cases).difference(ADAPTIVE):
+            raise ValueError("The packed experiment requires a live scene sender")
+        if joining and pieces < 640:
+            raise ValueError("Use at least 640 pieces to test an ownership request during a packed join")
     if set(variant or ()).intersection(SPLIT_PEERS) and cases != ["split"]:
         raise ValueError("Use sender and receiver variants with --case split only")
     for name, link, rate, run in itertools.product(cases, profile, fps, range(repeat)):
@@ -334,7 +345,7 @@ def main():
     parser.add_argument("--baseline", action="store_true", help="run the full reference matrix")
     parser.add_argument("--case", nargs="+", choices=["logic", "world", *ADAPTIVE, "ownership",
                                                        "inventory", "rejoin", *PHYSICS])
-    parser.add_argument("--variant", nargs="+", choices=["stock", "host", "guest", "both", *SPLIT_PEERS])
+    parser.add_argument("--variant", nargs="+", choices=["stock", "host", "guest", "both", "packed", *SPLIT_PEERS])
     parser.add_argument("--profile", nargs="+", choices=PROFILES)
     parser.add_argument("--fps", nargs="+", type=int, choices=[30, 60, 120])
     parser.add_argument("--players", type=int, choices=[2, 3, 4])
