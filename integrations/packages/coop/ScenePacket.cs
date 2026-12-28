@@ -25,12 +25,20 @@ namespace FoyCoop
         public object[] Pack(int ticket, int sequence) =>
             new object[] { ticket, sequence, codes.ToArray(), rows.ToArray() };
 
-        public void Clear()
+        // A separate inventory or machine sync can split a create from its building status.
+        // Only the last creation on this ticket can start an update in the next packet.
+        void Remember(byte code, int id)
+        {
+            previous = code is CreateObjectEvent or InitSceneObjectEvent ? code : (byte)0;
+            currentId = previous == 0 ? 0 : id;
+        }
+
+        public void Clear(bool sent)
         {
             codes.Clear();
             rows.Clear();
-            creates = bytes = currentId = 0;
-            previous = 0;
+            creates = bytes = 0;
+            Remember(sent ? previous : (byte)0, currentId);
         }
 
         static bool Finite(float n) => !float.IsInfinity(n) && !float.IsNaN(n);
@@ -104,8 +112,8 @@ namespace FoyCoop
                 kinds.Length is 0 or > MaxEvents || !(packet[3] is object[] data) || data.Length != kinds.Length)
                 return false;
 
-            int id = 0, count = 0;
-            byte last = 0;
+            int id = currentId, count = 0;
+            byte last = previous;
             for (int i = 0; i < kinds.Length; i++)
             {
                 byte code = kinds[i];
@@ -121,7 +129,9 @@ namespace FoyCoop
                 last = code;
             }
             // Only measure a bounded set of known values. No untrusted nested decoding.
-            return wire.Serialize(packet).Length < Capacity;
+            if (wire.Serialize(packet).Length >= Capacity) return false;
+            Remember(last, id);
+            return true;
         }
     }
 }

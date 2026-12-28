@@ -12,7 +12,7 @@ namespace FoyCoop
     // player's own spawn. A stock guest ignores the suffix and still sends event 11.
     sealed class SceneStream
     {
-        const int Version = 0x464F5901;
+        const int Version = 0x464F5902;
         public const byte Control = 195, Batch = 196;
         const int Window = 16;
         const double Budget = .001;
@@ -25,6 +25,7 @@ namespace FoyCoop
             public double Progress;
             public SceneQueue Queue;
             public readonly RaiseEventArgs Target;
+            public readonly ScenePacket Packet = new();
             public int Actor => Peer.ActorNumber;
 
             public Transfer(Player peer, int ticket)
@@ -39,7 +40,6 @@ namespace FoyCoop
         readonly Room room;
         readonly List<Transfer> guests = new();
         readonly Queue<double> traffic = new();
-        readonly ScenePacket packet = new();
         Transfer sending, host;
         int cursor;
         bool requested;
@@ -64,7 +64,7 @@ namespace FoyCoop
             if (sending != null)
             {
                 if (actor == sending.Actor && data is object[] fields && sending.Sent - sending.Confirmed < Window &&
-                    packet.Add(code, fields, client.LocalPlayer.ActorNumber)) return true;
+                    sending.Packet.Add(code, fields, client.LocalPlayer.ActorNumber)) return true;
                 // A live grant, a child or an unsupported component must never overtake a buffered create.
                 Flush();
                 traffic.Enqueue(Time.realtimeSinceStartupAsDouble);
@@ -128,7 +128,7 @@ namespace FoyCoop
             {
                 if (requested && host != null && actor == host.Actor && actor == PhotonNetworkHelper.HostActorId &&
                     Current(host.Peer) && e.CustomData is object[] envelope &&
-                    packet.Valid(envelope, actor, host.Ticket, host.Confirmed + 1))
+                    host.Packet.Valid(envelope, actor, host.Ticket, host.Confirmed + 1))
                     Apply(host, (byte[])envelope[2], (object[])envelope[3]);
                 return;
             }
@@ -172,12 +172,12 @@ namespace FoyCoop
 
         void Flush()
         {
-            if (packet.Count == 0) return;
             var flow = sending;
-            var data = packet.Pack(flow.Ticket, flow.Sent + 1);
-            packet.Clear();
-            if (!Current(flow.Peer)) return;
-            if (client.OpRaiseEvent(Batch, data, flow.Target, SendOptions.SendReliable))
+            if (flow.Packet.Count == 0 || !Current(flow.Peer)) return;
+            var data = flow.Packet.Pack(flow.Ticket, flow.Sent + 1);
+            bool accepted = client.OpRaiseEvent(Batch, data, flow.Target, SendOptions.SendReliable);
+            flow.Packet.Clear(accepted);
+            if (accepted)
             {
                 flow.Sent++;
                 double now = Time.realtimeSinceStartupAsDouble;
@@ -240,7 +240,7 @@ namespace FoyCoop
                 for (int i = 0; i < 64; i++)
                 {
                     more = flow.Queue.Step();
-                    if (!more || packet.Full || flow.Sent != sent || traffic.Count >= 100 ||
+                    if (!more || flow.Packet.Full || flow.Sent != sent || traffic.Count >= 100 ||
                         Time.realtimeSinceStartupAsDouble - start >= Budget) break;
                 }
             }

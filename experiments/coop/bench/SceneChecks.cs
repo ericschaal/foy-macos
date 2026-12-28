@@ -115,6 +115,9 @@ static class SceneChecks
         Check(received.Count == 0 && client.Sent.Count == 1, "invalid packet applied or acknowledged");
         Deliver(init, valid);
         Deliver(init, valid);
+        Deliver(new byte[] { 22 }, new object[] { Init(83, 0) }, step: 2);
+        Deliver(new byte[] { 22, 23 }, new object[] { Init(82, 0), Init(82, 0) }, step: 2);
+        Check(received.Count == 1, "invalid continuation changed the preceding create");
         Deliver(new byte[] { 2, 22 }, new object[] { Init(83), Init(83, 0) }, step: 2);
         Check(received.SequenceEqual(new byte[] { 2, 2, 22 }) && client.Sent.Count == 2 &&
             ((int[])client.Sent.Last().Data)[2] == 2, "wrong application order or receipt");
@@ -130,11 +133,14 @@ static class SceneChecks
         Check(received.Count == 3, "packet from prior spawn");
         Deliver(init, valid, ticket: tag[1] + 2);
         Check(received.Count == 4, "replacement scene request lost");
+        Deliver(new byte[] { 22 }, new object[] { Init(82, 0) }, step: 2, ticket: tag[1] + 2);
+        Deliver(new byte[] { 22 }, new object[] { Init(82, 0) }, step: 3, ticket: tag[1] + 2);
+        Check(received.Count == 5, "lost or repeated status across a component boundary");
         Deliver(new byte[] { 2, 22, 23, 24, 26, 28, 31 }, new object[] {
-            Init(82), Init(82, 0), new object[] { 82, 0, 0 }, new object[] { 82, .5f },
-            new object[] { 82, true, true, false, false, true }, new object[] { 82 }, empty },
-            step: 2, ticket: tag[1] + 2);
-        Check(received.Skip(4).SequenceEqual(new byte[] { 2, 22, 31 }), "empty building state was not delivered");
+            Init(84), Init(84, 0), new object[] { 84, 0, 0 }, new object[] { 84, .5f },
+            new object[] { 84, true, true, false, false, true }, new object[] { 84 },
+            new object[] { 84, new object[] { 0 } } }, step: 3, ticket: tag[1] + 2);
+        Check(received.Skip(5).SequenceEqual(new byte[] { 2, 22, 31 }), "empty building state was not delivered");
         client.CurrentRoom.Players.Remove(Host);
         tick();
         FixtureClient.Unbind();
@@ -186,6 +192,33 @@ static class SceneChecks
             "immediate, priority, child or building order");
         Check(ids.Count == 82 && ids.Distinct().Count() == ids.Count && !ids.Contains(129) &&
             ids.IndexOf(180) < ids.IndexOf(130), "failed to rerank or a deleted object reappeared");
+        FixtureClient.Unbind();
+    }
+
+    sealed class NonemptyContainer : SyncComponent
+    {
+        protected override byte[] SyncEvents() => new[] { ResourceContainerChanged };
+        public override bool ReceiveEvent(EventData evt, object[] data) => throw new NotSupportedException();
+        public override void SendInitSync(int actor) =>
+            Send(ResourceContainerChanged, new object[] { 81, new object[] { 1, "wood", Array.Empty<object>() } }, actor);
+    }
+
+    static void CheckComponentOrder()
+    {
+        var (client, tick) = Room(Host);
+        var building = Pacing.Place(81, 0);
+        building.AddReceiver(ResourceContainerChanged, new NonemptyContainer());
+        building.gameObject.AddComponent<Model.Entities.BuildingComponent>();
+        Building.Attach(building.gameObject);
+        var ticket = Offer(client, Guest);
+        Command(client, Guest, ticket);
+        client.Sent.Clear();
+        for (int i = 0; i < 10; i++) tick();
+        var sent = client.Sent.Where(m => m.Code != JoinSyncPingRequestEvent).ToArray();
+        Check(sent.Select(m => m.Code).SequenceEqual(new byte[] { Batch, ResourceContainerChanged, Batch, Control }) &&
+            ((byte[])((object[])sent[0].Data)[2]).SequenceEqual(new byte[] { 1 }) &&
+            ((byte[])((object[])sent[2].Data)[2]).SequenceEqual(new byte[] { 22, 23, 24, 26, 28, 31 }),
+            "component split changed order or disabled batching");
         FixtureClient.Unbind();
     }
 
@@ -288,6 +321,7 @@ static class SceneChecks
             .Invoke(null, null);
         CheckSelection();
         CheckSessions();
+        CheckComponentOrder();
         Receive(SendToTwo());
         Console.WriteLine("Scene negotiation, payload rejection, concurrent windows and timeout recovery passed.");
     }
