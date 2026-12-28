@@ -84,7 +84,13 @@ static class Ownership
             && !item.IsOwnerWithTransferCheck(out bool owner) && owner, "exclusive pending grant");
 
         guest = new FixtureClient(local: 2, count: 3);
-        item = Item(1);
+        // A grant can arrive before the guest requests its scene. The guest has
+        // no receiver for that object yet, so it cannot confirm the transfer.
+        var adjacent = Item(1, Id + 2);
+        Deliver(6, 1, grant.Data);
+        Require(guest.Sent.Count == 0 && !adjacent.IsOwner, "confirmed a grant before creation");
+        item = Item(1, Id, NetworkObjectManager.Instance);
+        Require(!item.IsOwner && guest.Sent.Count == 0, "creation replayed an earlier grant");
         Deliver(6, 1, grant.Data);
         var notice = guest.Sent.Single();
         Require(item.IsOwner && !item.IsOwnerWithTransferCheck(out _) && notice.Code == 7
