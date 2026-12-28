@@ -61,7 +61,7 @@ static class SceneChecks
     {
         var (client, tick) = Room(Guest);
         var received = new List<byte>();
-        client.EventReceived += e => { if (e.Code is 1 or 2 or 22 or 7) received.Add(e.Code); };
+        client.EventReceived += e => { if (e.Code is 1 or 2 or 22 or 31 or 7) received.Add(e.Code); };
         void Announce(int sender, int[] offer)
         {
             var spawn = Spawn(Guest).Append((object)offer).ToArray();
@@ -101,6 +101,11 @@ static class SceneChecks
         Deliver(new byte[] { 2, 22 }, new object[] { Init(82), Init(83) });
         Deliver(new byte[] { 2, 22 }, new object[] { Init(82), Init(82, -99) });
         Deliver(new byte[] { 2, 22 }, new object[] { Init(82), new object[] { 82, 0, 0 } });
+        var empty = new object[] { 82, new object[] { 0 } };
+        Deliver(new byte[] { 2, 31 }, new object[] { Init(82), new object[] { 82, new object[] { 1 } } });
+        Deliver(new byte[] { 2, 31 }, new object[] { Init(82), new object[] { 82, new object[] { 0, "extra" } } });
+        Deliver(new byte[] { 2, 31 }, new object[] { Init(83), empty });
+        Deliver(new byte[] { 2, 31, 31 }, new object[] { Init(82), empty, empty });
         Deliver(new byte[] { 1 }, new object[] {
             new object[] { 82, Host, "wood", new Vector3 { x = float.NaN }, Quaternion.identity } });
         Deliver(new byte[] { 2, 2 }, new object[] { Init(82), Init(82) });
@@ -125,6 +130,11 @@ static class SceneChecks
         Check(received.Count == 3, "packet from prior spawn");
         Deliver(init, valid, ticket: tag[1] + 2);
         Check(received.Count == 4, "replacement scene request lost");
+        Deliver(new byte[] { 2, 22, 23, 24, 26, 28, 31 }, new object[] {
+            Init(82), Init(82, 0), new object[] { 82, 0, 0 }, new object[] { 82, .5f },
+            new object[] { 82, true, true, false, false, true }, new object[] { 82 }, empty },
+            step: 2, ticket: tag[1] + 2);
+        Check(received.Skip(4).SequenceEqual(new byte[] { 2, 22, 31 }), "empty building state was not delivered");
         client.CurrentRoom.Players.Remove(Host);
         tick();
         FixtureClient.Unbind();

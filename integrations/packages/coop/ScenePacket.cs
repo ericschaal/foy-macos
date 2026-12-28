@@ -70,6 +70,9 @@ namespace FoyCoop
                 BuildingFlagsChanged when last == BuildingProgressChanged && data.Length >= 6 &&
                     data[1] is bool && data[2] is bool && data[3] is bool && data[4] is bool && data[5] is bool => 6,
                 BuildingStructuralUpdate when last == BuildingFlagsChanged => 1,
+                BuildingResourceContainerChanged when last == BuildingStructuralUpdate &&
+                    data.Length == 2 && data[1] is object[] empty && empty.Length == 1 &&
+                    empty[0] is int count && count == 0 => 2,
                 _ => 0
             };
         }
@@ -117,7 +120,7 @@ namespace FoyCoop
                 }
                 last = code;
             }
-            // Only measure a flat, bounded set of known values. No untrusted nested decoding.
+            // Only measure a bounded set of known values. No untrusted nested decoding.
             return wire.Serialize(packet).Length < Capacity;
         }
     }

@@ -32,7 +32,7 @@ namespace Bench
         const int Host = 1;
         const BindingFlags Hidden = BindingFlags.Static | BindingFlags.NonPublic;
         static readonly byte[] States = { BuildingStatusChanged, BuildingPlacementStatusChanged,
-            BuildingProgressChanged, BuildingFlagsChanged, BuildingStructuralUpdate };
+            BuildingProgressChanged, BuildingFlagsChanged, BuildingStructuralUpdate, BuildingResourceContainerChanged };
 
         [Serializable]
         sealed class Result
@@ -273,6 +273,9 @@ namespace Bench
                     states.TryGetValue(id, out int index);
                     Check(objects.Contains(id) && index < States.Length && States[index] == e.Code,
                         "missing or out-of-order building state");
+                    if (e.Code == BuildingResourceContainerChanged)
+                        Check(data.Length == 2 && data[1] is object[] empty && empty.Length == 1 &&
+                            empty[0] is int count && count == 0, "wrong initial resources");
                     states[id] = index + 1;
                     if (index + 1 == States.Length) result.online++;
                 }

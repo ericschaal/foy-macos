@@ -140,6 +140,7 @@ namespace Bench
             building.BuildingStatus = result.host ? BuildingStatus.Online : BuildingStatus.Construction;
             support.GetComponent<Entity>().enabled = false;
             support.gameObject.AddComponent<BuildingSyncer>();
+            if (scene != null) support.gameObject.AddComponent<BuildingResourceContainerSyncer>();
             var shape = new GameObject("HOUSE_T1_FLOOR").AddComponent<BoxCollider>();
             shape.transform.SetParent(support.transform, false);
             shape.gameObject.layer = 30;
