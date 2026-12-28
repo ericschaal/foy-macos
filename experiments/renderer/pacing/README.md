@@ -61,3 +61,24 @@ timestamps and recovered markers describe the presented buffers. Physical
 scanout remains unmeasured. Frame times include readback overhead.
 This lab cannot reproduce player or camera simulation. Validate gameplay fixes
 on the same route through a saved construction.
+
+## Checking a private co-op walk
+
+On the bundled Unity 2022.3.7f1 player, run once with
+`UNITY_DISPLAYLINK_BLIT=1` in the launch environment and again with the
+variable **unset**. An explicit value bypasses the entry's drawable limit.
+Verify that VSync, resolution, quality and MetalFX stay the same.
+See [Metal presentation](../../../runtime/native/README.md#metal-presentation).
+
+Use an [isolated private host](../../../diagnostics/README.md#private-mac-host).
+Walk through the same construction while a guest walks past the host.
+Check movement received in both directions. A connected player count alone
+cannot establish that both players moved. Repeat in clear weather and heavy
+rain after the transition finishes. Check active rain particles and wetness
+throughout each wet run. Keep blocked paths and first-launch stalls separate
+from the matched walks.
+
+The local test used a headless guest replaying a recorded walk over the
+[co-op bench](../../coop/bench/)'s loopback link. The host tracked the remote
+motor and the guest decoded host motion with the game's movement decoder.
+The offline lab above does not connect to a room or load a save.
