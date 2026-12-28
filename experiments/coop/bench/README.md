@@ -50,6 +50,9 @@ python3 -B "$bench/run.py" --case items --players 4 --variant host both
 # An existing guest sends a plank before the host sends its floor.
 python3 -B "$bench/run.py" --case split --players 3 --variant stock host sender receiver guest both
 
+# Delay that floor for over 30 seconds with a continuous scene transfer.
+python3 -B "$bench/run.py" --case split --players 3 --variant both --pieces 990 --fps 30
+
 # Three matched comparisons with adaptive pacing, including host-only.
 /usr/bin/python3 -B "$bench/run.py" --case adaptive --pieces 210 --rows 220 \
     --profile direct typical --variant stock host guest both --repeat 3

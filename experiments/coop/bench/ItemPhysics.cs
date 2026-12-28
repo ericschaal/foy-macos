@@ -153,7 +153,7 @@ namespace Bench
             support.gameObject.SetActive(true);
         }
 
-        void Scene()
+        void Scene(int pieces)
         {
             // Bind the live SDK client without starting the production Steam/Photon connection loop.
             var service = new GameObject("fixture client");
@@ -184,7 +184,7 @@ namespace Bench
                 floor.enabled = true;
                 Item(Floor).GetComponent<BuildingComponent>().BuildingStatus = BuildingStatus.Online;
                 Plank(Late, new Vector3(4.7f, .067f, 0), NewOwner);
-                if (split && result.host) Fill(90);
+                if (split && result.host) Fill(pieces);
                 return;
             }
             if (!result.host) return;
@@ -239,6 +239,7 @@ namespace Bench
             {
                 var data = (object[])e.CustomData;
                 int id = (int)data[0];
+                if (split && id >= 3000) Place(id, (Vector3)data[3], (int)data[1]);
                 if (id == Early || id == Late || id == Top || id == Bottom)
                 {
                     Check((int)data[1] == (split ? NewOwner : 1), "wrong initial owner");
@@ -370,7 +371,7 @@ namespace Bench
             while (client.CurrentRoom.PlayerCount != players) yield return null;
             int actor = client.LocalPlayer.ActorNumber;
             Check(args[first + 1] == (actor == 1 ? "host" : $"guest{actor - 1}"), "unexpected actors");
-            Scene();
+            Scene(int.Parse(args[first + 6]));
             yield return new WaitForSeconds(1.5f);
             if (result.host && result.patched)
             {

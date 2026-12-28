@@ -280,7 +280,7 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
            fps=(60,), players=2, pieces=None, rows=220, repeat=1, seed=7):
     joining = bool(set(case).intersection(JOINS))
     if pieces is None:
-        pieces = 210 if joining else 36
+        pieces = 210 if joining else 90 if "split" in case else 36
     if not (0 <= pieces <= 1000 and 0 <= rows <= 2048 and 1 <= repeat <= 100):
         raise ValueError("Choose 0–1000 pieces, 0–2048 rows and 1–100 repeats")
     if "adaptive" in case and pieces == 0:
@@ -291,6 +291,8 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
         raise ValueError("The rejoin check needs a removal snapshot")
     if "split" in case and players != 3:
         raise ValueError("Use --players 3 for split ownership")
+    if "split" in case and pieces < 30:
+        raise ValueError("Use at least 30 pieces to keep the floor out of the first batch")
     if set(case) & {"ownership", "inventory", *ADAPTIVE, "rejoin"} and players != 2:
         raise ValueError("Use --case world, items or demolition for three or four clients")
     cases = [name for name in case if name != "logic"]
@@ -298,6 +300,8 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
         raise ValueError("Use sender and receiver variants with --case split only")
     for name, link, rate, run in itertools.product(cases, profile, fps, range(repeat)):
         size = (pieces, rows) if name in ("world", *ADAPTIVE, "rejoin") else (0, 0)
+        if name == "split":
+            size = (pieces, 0)
         placements = variant or (("stock", "host", "both") if name == "items" else ("stock", "guest"))
         for placement in (placements if run % 2 == 0 else reversed(placements)):
             yield dict(case=name, variant=placement, profile=link, fps=rate, pieces=size[0],

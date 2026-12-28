@@ -106,6 +106,11 @@ class BenchTests(unittest.TestCase):
     def test_split_requires_late_floor_transfer_and_real_release(self):
         with self.assertRaisesRegex(ValueError, "players 3"):
             list(run.trials(case=["split"]))
+        with self.assertRaisesRegex(ValueError, "30 pieces"):
+            list(run.trials(case=["split"], players=3, pieces=29))
+        for requested, expected in ((None, 90), (990, 990)):
+            trial = next(run.trials(case=["split"], players=3, pieces=requested))
+            self.assertEqual((trial["pieces"], trial["rows"]), (expected, 0))
         for variant, target in (("sender", "guest1"), ("receiver", "guest2")):
             with self.assertRaisesRegex(ValueError, "split"):
                 list(run.trials(case=["items"], variant=[variant], players=3))
