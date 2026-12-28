@@ -48,6 +48,15 @@ sealed class Motion
         e.Parameters.Add(e.CustomDataKey, Sample(7));
         if (motion.Receive(e) != 7 || motion.sync.ReceiveEvent(e, new object[] { Id }))
             throw new InvalidOperationException("movement decoder");
+        var data = (object[])e.CustomData;
+        // Turning players send Euler angles in degrees. Check the game's decoded pose.
+        data[2] = new Vector3 { x = 90, y = 180, z = 90 };
+        motion.Receive(e);
+        var rotation = (Quaternion)typeof(PhysicsMotorSyncer)
+            .GetField("desiredRot", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(motion.sync);
+        if (!(MathF.Abs(rotation.x - .5f) < 1e-5f && MathF.Abs(rotation.y - .5f) < 1e-5f
+            && MathF.Abs(rotation.z + .5f) < 1e-5f && MathF.Abs(rotation.w - .5f) < 1e-5f))
+            throw new InvalidOperationException("movement rotation");
         FixtureClient.Unbind();
 
         var smooth = typeof(RemoteRigidbodyShifterForceTorque)

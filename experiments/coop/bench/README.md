@@ -100,8 +100,9 @@ Event 153 uses FoY's sorted deletion snapshot and object handler. The wire
 cases use registered IDs. Offline checks also include unregistered, missing
 and already removed IDs with unrelated controls. Straight-line movement
 uses event 5 at 5 Hz. Position identifies a sample without adding a field.
-The game decodes the position, velocity, input and speed. A separate check
-exercises exponential smoothing. Missing unreliable samples are measured.
+The game decodes the position, rotation, velocity, input and speed. The
+offline check includes a three-axis turn and exponential smoothing.
+Missing unreliable samples are measured.
 
 The `joining` comparison uses FoY's reliable request option both times so
 that a dropped first click cannot explain the difference. It checks events

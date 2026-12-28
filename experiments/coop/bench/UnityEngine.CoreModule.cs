@@ -146,10 +146,14 @@ namespace UnityEngine
     {
         public float x, y, z, w;
         public static Quaternion identity => new Quaternion { w = 1 };
-        // shortcut: the straight-line sample has no turns. Add rotation tests before extending it.
         public static Quaternion Euler(Vector3 v) => Euler(v.x, v.y, v.z);
-        public static Quaternion Euler(float x, float y, float z) =>
-            x == 0 && y == 0 && z == 0 ? identity : throw new NotSupportedException("nonzero motion rotation");
+        public static Quaternion Euler(float x, float y, float z)
+        {
+            // Unity applies Z, X, Y, matching roll, pitch, yaw in System.Numerics.
+            const float radians = MathF.PI / 180;
+            var q = System.Numerics.Quaternion.CreateFromYawPitchRoll(y * radians, x * radians, z * radians);
+            return new Quaternion { x = q.X, y = q.Y, z = q.Z, w = q.W };
+        }
     }
 
     public static class Mathf
