@@ -22,17 +22,17 @@ namespace FoyDiagnostics
                 var type = typeof(UnityEngine.Rendering.PostProcessing.RuntimeUtilities);
                 const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
                 object Read(string name) => type.GetField(name, flags)?.GetValue(null);
-                if (!(Read("s_Prewarm") is bool enabled)) return;
+                if (!(Read("s_WarmCalls") is int calls)) return;
                 int rows = (Read("s_WarmRows") as Array)?.Length ?? 0;
                 bool full = Read("s_WarmFull") is bool once && once;
                 bool automatic = Read("s_WarmAutomatic") is bool first && first;
                 var indices = new HashSet<int>();
                 if (Read("s_WarmIds") is HashSet<long> ids)
                     foreach (long id in ids) indices.Add((int)(id >> 32));
-                Emit("shader_warmup", $"\"stage\":\"{stage}\",\"enabled\":{Bool(enabled || full)},\"rows\":{rows}," +
+                Emit("shader_warmup", $"\"stage\":\"{stage}\",\"enabled\":{Bool(rows > 0)},\"rows\":{rows}," +
                     $"\"prepare\":{Bool(full)},\"automatic\":{Bool(automatic)},\"submitted_rows\":{indices.Count}," +
-                    $"\"startup\":{Read("s_WarmStartup")},\"calls\":{Read("s_WarmCalls")}," +
-                    $"\"variants\":{Read("s_WarmVariants") ?? Read("s_WarmCalls")}," +
+                    $"\"startup\":{Read("s_WarmStartup")},\"calls\":{calls}," +
+                    $"\"variants\":{Read("s_WarmVariants") ?? calls}," +
                     $"\"failed\":{Read("s_WarmFailed")},\"limited\":{Read("s_WarmLimited")}," +
                     $"\"total_ms\":{Number((double)Read("s_WarmTime") * 1000)}," +
                     $"\"longest_ms\":{Number((double)Read("s_WarmMax") * 1000)}");
