@@ -88,6 +88,19 @@ calling `PlayerMain`. Explicit game arguments, including batch mode and
 multiplayer launch arguments, bypass the panel. The separate progress
 helper inside the bundle stays responsive while Unity prepares shaders.
 
+## Metal presentation
+
+The entry sets `UNITY_DISPLAYLINK_BLIT=0` before `PlayerMain` unless the
+caller already set it. On the bundled Unity 2022.3.7f1 player this selects
+direct rendering to the drawable. The display-link copy can present an older
+image even when Unity submitted consecutive frames. The game still owns
+VSync, resolution and the frame rate limit.
+
+This is an undocumented engine setting. On any player upgrade, repeat the
+[frame order check](../../experiments/renderer/pacing/) with and without
+window sampling and verify pacing on a visible gameplay walk. A change in
+average frame rate alone cannot demonstrate correct presentation.
+
 ## First launch preparation
 
 The converter builds a small [native player entry point](PlayerEntry.mm)

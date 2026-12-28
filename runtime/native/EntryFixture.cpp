@@ -1,11 +1,16 @@
 // Stand-in for Unity. Compare the incoming pointers with the process's
 // original argument vector, including argv[0] and the terminating null.
 #include <crt_externs.h>
+#include <cstdlib>
 #include <cstring>
 
 extern "C" void UnityPortSteamInitializationFailed();
 
 int PlayerMain(int argc, const char *argv[]) {
+    if (const char *expected = std::getenv("FIXTURE_EXPECT_BLIT")) {
+        const char *actual = std::getenv("UNITY_DISPLAYLINK_BLIT");
+        if (!actual || std::strcmp(actual, expected)) return 5;
+    }
     const char *const *original = *_NSGetArgv();
     const int offset = *_NSGetArgc() > 1 && !std::strcmp(original[1], "--unity-port-play") ? 1 : 0;
     const int count = *_NSGetArgc() - offset;

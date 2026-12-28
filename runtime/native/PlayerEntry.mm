@@ -9,6 +9,7 @@
 #endif
 #include <atomic>
 #include <climits>
+#include <cstdlib>
 #include <fcntl.h>
 #include <memory>
 #include <new>
@@ -107,6 +108,8 @@ static int RunPlayer(int argc, const char *argv[]) {
             }
         }
     }
+    // Unity 2022's display-link blit can present a stale frame when the renderer falls behind.
+    setenv("UNITY_DISPLAYLINK_BLIT", "0", 0);
     bool prewarm = LoadOptions();
     struct StopMonitor { ~StopMonitor() { UnityPortStopHangReports(); } } stop;
     if (!prewarm || argc < 1 || argc > INT_MAX - 2 || HasJobLimit(argc, argv))

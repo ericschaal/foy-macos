@@ -237,6 +237,8 @@ pub(super) fn entry(root: &Path, work: &Path, embedded: bool) -> Result<()> {
             Command::new(&binary)
                 .current_dir(&cwd)
                 .arg0("caller-supplied argv0")
+                .env_remove("UNITY_DISPLAYLINK_BLIT")
+                .env("FIXTURE_EXPECT_BLIT", "0")
                 .args(embedded.then_some(super::PLAY_ARGUMENT))
                 .args(args),
         )?;
@@ -249,6 +251,17 @@ pub(super) fn entry(root: &Path, work: &Path, embedded: bool) -> Result<()> {
         Ok(())
     };
     arguments(ORIGINAL, &[])?;
+    let explicit = launch(
+        Command::new(&binary)
+            .current_dir(&cwd)
+            .env("UNITY_DISPLAYLINK_BLIT", "1")
+            .env("FIXTURE_EXPECT_BLIT", "1")
+            .args(embedded.then_some(super::PLAY_ARGUMENT)),
+    )?;
+    ensure!(
+        explicit.status.code() == Some(ORIGINAL),
+        "lost presentation override"
+    );
     symlink(&decoy, &sidecar)?;
     arguments(ORIGINAL, &[])?;
     fs::remove_file(&sidecar)?;
