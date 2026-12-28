@@ -209,6 +209,9 @@ namespace FoyCoop
 
         void Advance(Transfer flow, double start)
         {
+            // This getter also services the game's ping exchange, including the samples
+            // needed if we have to hand the outstanding scene back to the native sender.
+            ReliableQueueDelayManager.GetWaitMultiplierForTarget(flow.Actor);
             int sent = flow.Sent;
             sending = flow;
             bool more = true;

@@ -118,6 +118,55 @@ static class SceneChecks
         FixtureClient.Unbind();
     }
 
+    static void CheckSelection()
+    {
+        var (client, tick) = Room(Host);
+        var objects = NetworkObjectManager.Instance.NetworkObjects;
+        var parent = Pacing.Place(99999, 900);
+        parent.isParent = true;
+        var scene = parent.gameObject.AddComponent<NetworkSceneId>();
+        typeof(NetworkSceneId).GetField("id", BindingFlags.Instance | BindingFlags.NonPublic)
+            .SetValue(scene, parent.NetworkId);
+        var child = Pacing.Place(93, 1);
+        child.isChild = true;
+        parent.gameObject.Children.Add(child.gameObject);
+        for (int id = 100; id <= 180; ++id) Pacing.Place(id, id - 99);
+        objects[101].gameObject.AddComponent<Model.Entities.BuildingComponent>();
+        objects[100].gameObject.AddComponent<Rigidbody>();
+        var offer = Offer(client, Guest);
+        client.Sent.Clear();
+        Command(client, Guest, offer);
+        NetworkSceneManager.CheckIfNeedToSendAndSync(140);
+        var ids = new List<int>();
+        bool moved = false;
+        for (int frame = 0; frame < 60; frame++)
+        {
+            tick();
+            foreach (var m in client.Sent)
+            {
+                if (m.Code == Batch)
+                {
+                    var packet = (object[])m.Data;
+                    foreach (object[] row in (object[])packet[3]) ids.Add((int)row[0]);
+                }
+                else if (m.Code == CreateObjectEvent) ids.Add((int)((object[])m.Data)[0]);
+                else if (m.Code == 101) ids.Add((int)((object[])m.Data)[2]);
+                else Check(m.Code is Control or 153, "unexpected unbatched event");
+            }
+            if (client.Sent.Any(m => m.Code == Control)) break;
+            client.Sent.Clear();
+            if (ids.Count < 8 || moved) continue;
+            objects.Remove(129);
+            objects[Guest].transform.position = new Vector3 { x = 81 };
+            moved = true;
+        }
+        Check(moved && ids.Take(5).SequenceEqual(new[] { 140, 99999, 93, 101, 102 }),
+            "immediate, priority, child or building order");
+        Check(ids.Count == 82 && ids.Distinct().Count() == ids.Count && !ids.Contains(129) &&
+            ids.IndexOf(180) < ids.IndexOf(130), "failed to rerank or a deleted object reappeared");
+        FixtureClient.Unbind();
+    }
+
     static int[] SendToTwo()
     {
         var (client, tick) = Room(Host);
@@ -169,6 +218,7 @@ static class SceneChecks
         typeof(RealtimeClient).Assembly.GetType("Photon.Realtime.CustomTypesUnity", true)
             .GetMethod("Register", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
             .Invoke(null, null);
+        CheckSelection();
         Receive(SendToTwo());
         Console.WriteLine("Scene negotiation, payload rejection, concurrent windows and timeout recovery passed.");
     }
