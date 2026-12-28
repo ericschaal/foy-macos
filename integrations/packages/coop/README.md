@@ -57,7 +57,8 @@ and actor IDs to the targeted create or scene initialization (1/2).
 The [receiver](PendingSupports.cs) checks the source, object and ownership
 before letting the stationary body sleep while the support is missing.
 It releases the item on support arrival, removal by its owner, movement,
-departure or room change. A missing support times out after 30 seconds.
+departure or room change. A missing support times out after 30 seconds
+without another confirmed scene object from the expected support owner.
 This never sets a position, changes gravity or grants ownership.
 It cannot recover an item that already fell. The original handlers in
 build `27436499` ignore these optional fields.

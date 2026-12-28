@@ -12,6 +12,7 @@ namespace FoyCoop
     // Photon orders a single sender's stream. Another actor may still be sending the floor.
     sealed class PendingSupports : IOnEventCallback
     {
+        const double IdleTimeout = 30;
         readonly Room room;
         readonly List<Pending> waiting = new();
         bool closed;
@@ -20,7 +21,7 @@ namespace FoyCoop
         {
             public SyncedObject Item;
             public Rigidbody Body;
-            public int Support, Actor;
+            public int Support, Actor, LastCreated;
             public Vector3 Position;
             public double Expires;
         }
@@ -51,21 +52,31 @@ namespace FoyCoop
                 }
                 if (e.Code != NetworkEventIds.CreateObjectEvent && e.Code != NetworkEventIds.InitSceneObjectEvent) return;
                 int count = e.Code == NetworkEventIds.CreateObjectEvent ? 5 : 2;
-                if (!(e.CustomData is object[] data) || data.Length < count + 1 || data.Length > count + 2 ||
+                if (!(e.CustomData is object[] data) || data.Length < count || data.Length > count + 2 ||
                     !(data[0] is int id) || id <= 0 || !(data[1] is int owner) || owner != e.Sender ||
-                    (data.Length == count + 2 && !(data[count] is CGUID)) ||
-                    !(data[data.Length - 1] is int[] support) || support.Length != 2 ||
-                    support[0] <= 0 || support[0] == id || support[1] == owner ||
-                    !Active(owner) || !Active(support[1])) return;
+                    (data.Length == count + 2 && !(data[count] is CGUID))) return;
+                var support = data.Length > count ? data[data.Length - 1] as int[] : null;
+                if (waiting.Count == 0 && support == null) return;
                 var world = NetworkObjectManager.Instance;
                 if (world == null || !world.NetworkObjects.TryGetValue(id, out var item) ||
-                    !SceneSender.Loose(item) || item.OwnerId != owner || item.IsOwner || Ready(world, support[0])) return;
+                    item == null || item.OwnerId != owner || item.IsOwner || !Active(owner)) return;
+                // Large scenes take longer than the timeout. Count progress only from the expected sender.
+                double now = Time.realtimeSinceStartupAsDouble;
+                foreach (var p in waiting)
+                {
+                    if (p.Actor != owner || p.LastCreated == id || now >= p.Expires) continue;
+                    p.LastCreated = id;
+                    p.Expires = now + IdleTimeout;
+                }
+                if (support == null || support.Length != 2 || support[0] <= 0 || support[0] == id ||
+                    support[1] == owner || !Active(support[1]) || !SceneSender.Loose(item) ||
+                    Ready(world, support[0])) return;
                 var body = item.GetComponent<Rigidbody>();
                 if (!Idle(body)) return;
                 foreach (var p in waiting)
                     if (p.Item == item) return;
                 waiting.Add(new Pending { Item = item, Body = body, Support = support[0], Actor = support[1],
-                    Position = body.position, Expires = Time.realtimeSinceStartupAsDouble + 30 });
+                    Position = body.position, Expires = now + IdleTimeout });
                 body.Sleep();
             }
             catch (Exception ex)
