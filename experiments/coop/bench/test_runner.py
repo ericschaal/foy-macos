@@ -102,6 +102,19 @@ class BenchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "250 ms"):
             run.check_items(peers, "stock")
 
+    def test_demolition_depends_on_owner_motion_and_final_delivery(self):
+        body = dict(owner=2, gap=.23, earlyY=.065, lateY=-2.965, sleptInAir=False, landingReceived=True)
+        peers = dict(host=body.copy(), guest1=body.copy())
+        run.check_demolition(peers, "guest")
+        for role, key, wrong in (("guest1", "gap", .5), ("guest1", "sleptInAir", True),
+                                 ("host", "landingReceived", False), ("host", "lateY", -.26)):
+            with self.assertRaises(ValueError):
+                run.check_demolition({**peers, role: {**body, key: wrong}}, "both")
+        with self.assertRaisesRegex(ValueError, "Unpatched"):
+            run.check_demolition(peers, "stock")
+        peers["guest1"].update(sleptInAir=True, lateY=-.26)
+        run.check_demolition(peers, "host")
+
     def test_join_handoff(self):
         host = [dict(Request=t+10, Grant=t+12, Confirm=t+90, Resumed=0) for t in (100, 800)]
         guest = [dict(Ask=t, Apply=t+60, Usable=t+170, Queue=11) for t in (100, 800)]

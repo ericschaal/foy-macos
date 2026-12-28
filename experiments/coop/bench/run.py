@@ -16,6 +16,8 @@ import fixture
 from fixture import HERE
 from network import PROFILES, Relay
 
+PHYSICS = ("items", "demolition")
+
 
 def stop(process):
     if process.poll() is None:
@@ -75,10 +77,12 @@ def summarize(logs, case, variant, pieces, stats):
         if any(line.startswith("[FoyCoop]") and "disabled after" in line for line in logs[role].splitlines()):
             raise ValueError(f"{role}: co-op patch disabled during run")
         enabled = patched(role, variant)
-        if enabled != peer["patched"] or (case != "items" and not enabled and peer["extra"]):
+        if enabled != peer["patched"] or (case not in PHYSICS and not enabled and peer["extra"]):
             raise ValueError("Unexpected patch activity")
     if case == "items":
         check_items(peers, variant)
+    elif case == "demolition":
+        check_demolition(peers, variant)
     elif case in ("ownership", "inventory"):
         for role, log in logs.items():
             peers[role].update(parse(log, case.upper()))
@@ -154,6 +158,23 @@ def check_items(peers, variant):
             raise ValueError(f"{role}: the floor needs to arrive at least 250 ms late in the control")
 
 
+def check_demolition(peers, variant):
+    fixed = patched("guest1", variant)
+    owner = peers["guest1"]
+    if not .19 <= owner["gap"] <= .25:
+        raise ValueError("Missed the vulnerable position check")
+    for role, result in peers.items():
+        if result["owner"] != 2 or not abs(result["earlyY"] - .065) < .02:
+            raise ValueError(f"{role}: wrong initial support or owner")
+        if fixed:
+            if not abs(result["lateY"] + 2.965) < .04 or (role == "guest1" and result["sleptInAir"]):
+                raise ValueError(f"{role}: plank did not land cleanly at {result['lateY']}")
+            if role != "guest1" and not result["landingReceived"]:
+                raise ValueError(f"{role}: missing authoritative landing")
+    if not fixed and not (owner["sleptInAir"] and -.5 < owner["lateY"] < .025):
+        raise ValueError("Unpatched owner did not reproduce mid-fall sleep")
+
+
 def play(work, env, client, case, variant, profile, fps, pieces, rows, players, seed):
     timeout = 40 + math.ceil(pieces * 7 / fps) + (pieces // 2 if case in ("adaptive", "joining") else 0)
     leave = work / "leave"
@@ -220,7 +241,7 @@ def play(work, env, client, case, variant, profile, fps, pieces, rows, players, 
         return summarize(logs(), case, variant, pieces, relay.stats())
     except Exception:
         for role, text in logs().items():
-            if case == "items":
+            if case in PHYSICS:
                 text = text.partition("UnloadTime:")[2] or text
                 text = text.partition("Memory Statistics:")[0]
             print(role, text[-1500:], file=sys.stderr)
@@ -244,7 +265,7 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
     if "rejoin" in case and rows == 0:
         raise ValueError("The rejoin check needs a removal snapshot")
     if set(case) & {"ownership", "inventory", "adaptive", "joining", "rejoin"} and players != 2:
-        raise ValueError("Use --case world or items for three or four clients")
+        raise ValueError("Use --case world, items or demolition for three or four clients")
     cases = [name for name in case if name != "logic"]
     for name, link, rate, run in itertools.product(cases, profile, fps, range(repeat)):
         size = (pieces, rows) if name in ("world", "adaptive", "joining", "rejoin") else (0, 0)
@@ -279,7 +300,7 @@ def main():
     parser.add_argument("--server-sha256", default=fixture.SERVER_SHA)
     parser.add_argument("--baseline", action="store_true", help="run the full reference matrix")
     parser.add_argument("--case", nargs="+", choices=["logic", "world", "adaptive", "joining", "ownership",
-                                                       "inventory", "rejoin", "items"])
+                                                       "inventory", "rejoin", *PHYSICS])
     parser.add_argument("--variant", nargs="+", choices=["stock", "host", "guest", "both"])
     parser.add_argument("--profile", nargs="+", choices=PROFILES)
     parser.add_argument("--fps", nargs="+", type=int, choices=[30, 60, 120])
@@ -316,12 +337,12 @@ def main():
         server.write_bytes(fixture.checked(args.server, args.server_sha256))
         server.chmod(0o700)
         shutil.copyfile(HERE / "config.yml", work / "config.yml")
-        if "items" in (args.case or ()):
+        if any(case in PHYSICS for case in args.case or ()):
             from items import physics_client
             unity = physics_client(args.player, work)
         for params in schedule:
             print("Running", *params.values(), file=sys.stderr, flush=True)
-            result = play(work, env, unity if params["case"] == "items" else client, **params)
+            result = play(work, env, unity if params["case"] in PHYSICS else client, **params)
             print(json.dumps({**params, **result, "patch": args.patch_sha256, "server": args.server_sha256}),
                   flush=True)
             if params["case"] == "joining":

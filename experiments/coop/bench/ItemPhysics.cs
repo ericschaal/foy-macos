@@ -24,7 +24,7 @@ namespace Bench
         [Serializable]
         sealed class Result
         {
-            public bool host, patched, floorFirst = true;
+            public bool host, patched, floorFirst = true, sleptInAir, landingReceived;
             public int owner;
             public long resends;
             public float earlyY, lateY, gap, minY = 1, topY, bottomY, dropSeconds;
@@ -36,7 +36,7 @@ namespace Bench
         PhotonEventManager events;
         BoxCollider floor, otherFloor;
         readonly HashSet<int> requested = new(), settled = new();
-        bool unrelated, removing, dropConfirmed;
+        bool unrelated, removing, dropConfirmed, demolition;
         float lastPlank, firstFloor;
         string work;
 
@@ -106,9 +106,9 @@ namespace Bench
         }
 
         // RES_WOOD_PLANK, lying flat. No item database, view, or save lifecycle.
-        void Plank(int id, Vector3 position)
+        void Plank(int id, Vector3 position, int owner = 1)
         {
-            var item = Place(id, position);
+            var item = Place(id, position, owner);
             var go = item.gameObject;
             go.SetActive(false);
             go.AddComponent<InventoryItemComponent>();
@@ -176,6 +176,13 @@ namespace Bench
             var terrain = new GameObject("terrain").AddComponent<BoxCollider>();
             terrain.center = new Vector3(6, -3.1f, 0);
             terrain.size = new Vector3(15, .2f, 15);
+            if (demolition)
+            {
+                Building(Floor, new Vector3(6, 0, 0));
+                floor.enabled = true;
+                Plank(Late, new Vector3(4.7f, .067f, 0), NewOwner);
+                return;
+            }
             if (!result.host) return;
 
             Building(Floor, new Vector3(6, 0, 0));
@@ -194,6 +201,12 @@ namespace Bench
 
         void Receive(EventData e)
         {
+            if (demolition && e.Sender == NewOwner)
+            {
+                if (e.Code == Phase) { removing = true; return; }
+                if (e.Code == NetworkEventIds.SyncTransformFixed && e.CustomData is object[] data &&
+                    (int)data[0] == Late && ((Vector3)data[1]).y < -2.9f) result.landingReceived = true;
+            }
             if (removing && e.Sender == NewOwner && e.Code == NetworkEventIds.SyncTransformFixed &&
                 (int)((object[])e.CustomData)[0] == Early) dropConfirmed = true;
             if (result.host)
@@ -247,6 +260,40 @@ namespace Bench
                 events.OnEvent(e);
         }
 
+        IEnumerator Demolish()
+        {
+            var item = Item(Late);
+            var body = item.GetComponent<Rigidbody>();
+            result.owner = item.OwnerId;
+            result.earlyY = body.position.y;
+            if (item.IsOwner)
+            {
+                // Remove support just before a normal check, after the three-second rest period.
+                var sync = item.GetComponent<PositionSyncer>();
+                float Read(string name) => (float)typeof(PositionSyncer)
+                    .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(sync);
+                do
+                {
+                    yield return null;
+                    result.gap = Read("nextTimeCheckMin") - Time.time;
+                } while (Read("ownerStillSince") < 0 || Time.time - Read("ownerStillSince") < 3.2f ||
+                    result.gap < .19f || result.gap > .25f);
+                Check(body.IsSleeping(), "plank never settled on the floor");
+                removing = true;
+                events.RaiseEventToSpawned(Phase, 1, SendOptions.SendReliable, ReceiverGroup.Others);
+            }
+            while (!removing) yield return null;
+            floor.enabled = false;
+            float start = Time.time;
+            while (Time.time - start < 5f)
+            {
+                yield return null;
+                result.lateY = body.position.y;
+                if (result.lateY < .025f && result.lateY > -2.90f && body.IsSleeping())
+                    result.sleptInAir = true;
+            }
+        }
+
         IEnumerator Test()
         {
             var args = Environment.GetCommandLineArgs();
@@ -256,6 +303,7 @@ namespace Bench
             result.patched = bool.Parse(args[first + 2]);
             int players = int.Parse(args[first + 3]);
             Application.targetFrameRate = int.Parse(args[first + 4]);
+            demolition = args[first + 5] == "demolition";
             if (result.patched) ReceivePump.Boot();
 
             CustomTypesProject.Register();
@@ -286,6 +334,17 @@ namespace Bench
             }
             Debug.Log("ARMED");
             Check(Console.ReadLine() == "START", "start signal");
+            var trial = demolition ? Demolish() : Join(actor, players);
+            while (trial.MoveNext()) yield return trial.Current;
+            result.resends = client.RealtimePeer.Stats.UdpReliableCommandsResent;
+            Debug.Log("PEER " + JsonUtility.ToJson(result));
+            Debug.Log("DONE");
+            while (!File.Exists(Path.Combine(work, "leave"))) yield return null;
+            client.Disconnect();
+        }
+
+        IEnumerator Join(int actor, int players)
+        {
             if (result.host)
             {
                 foreach (int id in new[] { Early, Late, Bottom, Top })
@@ -348,11 +407,6 @@ namespace Bench
                     throw new Exception($"drop failed at {early.position}, {late.position}, confirmed={dropConfirmed}");
             }
             result.dropSeconds = Time.time - start;
-            result.resends = client.RealtimePeer.Stats.UdpReliableCommandsResent;
-            Debug.Log("PEER " + JsonUtility.ToJson(result));
-            Debug.Log("DONE");
-            while (!File.Exists(Path.Combine(work, "leave"))) yield return null;
-            client.Disconnect();
         }
     }
 }
