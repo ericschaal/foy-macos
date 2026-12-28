@@ -2,7 +2,9 @@
 
 27 December 2026 · Steam build **27436499** · **Coop_1854** · [Realtime 5.1.5, UDP, GpBinaryV18](LAN.md#what-has-to-work)
 
-**Try the receive patch on the guest first.** In the [initial loopback test](LAN.md#which-mac-needs-the-patch), extra guest dispatches cut building-message delay from 2,422 to 90 ms (median 95th percentile across three runs). Patching only the host gave 2,427 ms. The simulated host granted every request.
+**For building latency, try the patch on the guest first.** In the [initial loopback test](LAN.md#which-mac-needs-the-patch), extra guest dispatches cut building-message delay from 2,422 to 90 ms (median 95th percentile across three runs). Patching only the host gave 2,427 ms. The simulated host granted every request.
+
+**For falling materials, patch the sender.** The [scene sender](../integrations/packages/coop/) can bring forward a pending floor or lower item before sending the one above it. The measurements below predate that change.
 
 The full Git checkout includes a one-Mac testbench in `experiments/coop/bench/`. It exercises the game's adaptive sender, ownership checks, inventory corrections and movement decoder over impaired loopback links. See `BASELINE.md` there for the results with synthetic scenes and the existing receive patch. The earlier fixed-rate measurements below isolate guest throughput.
 

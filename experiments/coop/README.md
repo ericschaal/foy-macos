@@ -1,9 +1,9 @@
-# FoY co-op receive patch for Apple silicon
+# FoY co-op patch for Apple silicon
 
-For the Mac port of Steam build `27436499` (`Coop_1854`). Try it on the **guest**
-first if the guest sees the house appear slowly. You can patch either or both
-Macs. Each copy only speeds up its own incoming queue. Play through the
-usual Steam and Photon region menus.
+For the Mac port of Steam build `27436499` (`Coop_1854`). Patch the **host**
+to send the floor before materials resting on it when a guest joins. Patch
+the **guest** to process incoming messages faster. You can patch either or
+both Macs. Play through the usual Steam and Photon region menus.
 
 ## Build into the regular Mac app
 
@@ -11,7 +11,7 @@ With the Windows installation under `game/`, close the game and run
 `./foy convert`. If all inputs are cached, add `--offline`. The app in
 `out/` includes the patch. Launch it normally. The verifier reports
 `crossplay.coop_patch` as true.
-Use `./foy convert --no-coop-patch` for the original network dispatch rate.
+Use `./foy convert --no-coop-patch` for the original send order and dispatch rate.
 
 ## Install from FoyCoop.zip
 
@@ -40,8 +40,15 @@ original app as usual. You can then remove the separate `coop.…` folder.
 
 ## What to check
 
+On a disposable world, leave a loose plank and a small stack on a raised
+floor near a large construction. Join from the same spot twice and compare
+both views. Check that the planks stay up through ownership changes and
+still move if picked up or if the floor is removed. Ordering applies when
+one sender owns the support and item. Existing misplaced items stay where
+they are.
+
 Look for `[FoyCoop] Enabled` in
-`~/Library/Logs/Odinsoft/Survival Fountain of Youth/Player.log`. The patch
+`~/Library/Logs/Odinsoft/Survival Fountain of Youth/Player.log`. The receive pump
 waits for at least two players in the room, the local player to spawn and
 the loading transition to finish. A host alone uses the game's original
 dispatch rate. The patch checks again after each extra dispatch in
@@ -55,7 +62,7 @@ peak reported queue depth, frames reaching the budget and longest extra
 pass in milliseconds. These lines contain no player or room identifiers.
 Photon's queue count omits unsequenced messages.
 
-Leave the host on the original app in the same private session. Have the
+To measure loading speed, keep the same host in a private session. Have the
 guest join from the same spot with each app, keeping the region and frame
 cap fixed. Record the time from the first to last visible piece, check
 for hitches and compare a chest and a wall on both screens. Save just
@@ -63,7 +70,7 @@ the `[FoyCoop]` lines before relaunching. The full log can contain private
 room details. The host still sends the house in stages. Ownership rules,
 movement interpolation and saves are unchanged.
 
-## Export the guest ZIP
+## Export the co-op ZIP
 
 From the port root after the patched conversion, run
 `/bin/zsh -f experiments/coop/build.zsh`. Optional arguments are the output

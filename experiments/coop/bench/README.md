@@ -39,6 +39,10 @@ make test-coop-smoke
 # Two headless Unity players. Use Python 3.10+ with UnityPy (tested with 1.25.4).
 python3 -B "$bench/run.py" --case items --profile direct typical
 
+# Check both mixed pairs, both stock and both patched at three frame rates.
+python3 -B "$bench/run.py" --case items --variant host both stock guest \
+    --profile direct typical poor stress --fps 30 60 120
+
 # Three matched comparisons with adaptive pacing, including host-only.
 /usr/bin/python3 -B "$bench/run.py" --case adaptive --pieces 210 --rows 220 \
     --profile direct typical --variant stock host guest both --repeat 3
@@ -59,8 +63,8 @@ reference Mac. It prints grant times during and after loading, queue
 depth, host timeout and overlap. Use it for quick iterations. The full
 222-trial baseline is a separate, longer run.
 
-Live trials load the built DLL. Editing `ReceivePump.cs` alone only changes
-the source checks. To test a trusted candidate build, pass both
+Live trials load the built DLL. After changing `ReceivePump.cs` or
+`SceneSender.cs`, rebuild the patch. To test a trusted candidate, pass both
 `--patch PATH` and `--patch-sha256 HEX` via `COOP_BENCH_ARGS` or directly
 to the runner. Keep the same server and workloads. Compare the CSV
 against the [reference](baseline.csv). Investigate correctness failures
@@ -82,23 +86,33 @@ all 222 distinct trials. Both modes reject duplicate trials and mixed builds.
 | `world` | Two to four players. Records the same game-generated messages and waits at minimum pacing, then replays them at fixed times. Use this to separate receiver throughput from host feedback. |
 | `ownership` | The host denies a locked request. The guest checks cooldown suppression, requests the unlocked object and returns it. After 1,250 ms without a grant the fixture simulates a deliberate second click using the reliable option. |
 | `inventory` | Move a single item from a shared chest to the guest's bag, back to the chest and into the host's bag. Verify both peers, reliable echoes and the full correction after an excessive withdrawal. |
-| `items` | Compare an unpatched control, a patched host and two patched peers. Transfer one plank before the floor is active and another after. Check actual rigid body heights on both sides. |
+| `items` | Two headless Unity players. Transfer one plank while a join is in progress and one after a second floor arrives. Check the stack, both transfers, a deliberate drop and removal of a support. |
 | `rejoin` | Receive a deletion snapshot, disconnect the guest, wait for the host to observe departure, reconnect with a new actor number, reconstruct the scene and receive a fresh snapshot and fixed building stream. |
 
 With no scenario options the runner compares stock and guest-only in
 `adaptive`, `ownership` and `inventory` on direct loopback. `--variant guest`
-patches all guests. `--variant both` patches everyone. The test only calls
-the compiled pump after join and simulated spawn. Every loaded patched
-guest must process building events through it.
+patches all guests. `--variant both` patches everyone. The console tests
+call the compiled pump after join and simulated spawn. Every loaded patched
+guest in the large building streams must process building events through it.
 
 The [items check](ItemPhysics.cs) uses a trusted local conversion (`--player`)
 for its Unity runtime and physics settings. It builds a separate app with an
 empty scene, no original startup callbacks and two independent processes.
-The host runs the game's scene sender with 30 nearer objects ahead of the
-support. The guest instantiates test colliders instead of game prefabs. The
-test rejects a gap under 250 ms, a missing ownership change or disagreement
-between either player's final heights and the expected surface. The stock
-control must reproduce the fall to the lower surface three metres below.
+The host runs the game's scene sender with 30 nearer objects ahead of two
+supports. The guest creates test colliders and enables each floor when
+the game's building syncer receives its online status. The fixture keeps
+the production login loop inactive. Both sides dispatch once per frame to
+isolate send order from extra receive calls.
+
+With a stock sender, the first floor must arrive at least 250 ms after
+the last plank. Both transferred planks must reach the lower surface three
+metres below on both machines. With a patched sender, each floor must be
+active before its items arrive, including the bottom plank before the top
+one. The check rejects even a temporary fall. An unrelated building with
+an overlapping trigger must stay in the normal queue. Finally, the test
+moves one plank off the floor and disables the other floor. Both items
+must reach the ground again on both sides. This uses synthetic objects
+and does not test the original prefab loader or a Steam session.
 
 The default world has 36 pieces and 220 deletion rows. Select 0–1,000 pieces
 and 0–2,048 rows. Selecting `joining` sets the default to 210 pieces and

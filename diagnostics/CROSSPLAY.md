@@ -48,7 +48,7 @@ checks compare the signed contents with independent release inputs.
 * With `--no-coop-patch`, both startup manifests must match the Windows bytes.
   With the default [co-op patch](../integrations/packages/coop/) the verifier rebuilds
   the two expected lists from the checked Windows inputs, appends the single
-  receive callback and checks the exact result. The one additional DLL must
+  co-op startup callback and checks the exact result. The one additional DLL must
   match the title profile pin. The report sets `crossplay.coop_patch` to true.
 * The [Steamworks.NET build](../integrations/packages/steam/README.md) pins the wrapper and
   original universal Steam library. During conversion the builder compares the native imports

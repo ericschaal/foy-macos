@@ -101,7 +101,7 @@ A separate check called the game's `ReliableQueueDelayManager.UpdateAdaptiveMetr
 
 ### Which Mac needs the patch?
 
-**Start with the guest.** The [Mac receive patch](../integrations/packages/coop/) only helps the computer running it work through its incoming messages. It uses the existing Photon service and the game's own dispatch routine. The original host still sets the pace for sending the house.
+**For slow loading, start with the guest.** The measurements below cover extra dispatches on the receiving Mac. For items falling through a floor on join, install the [co-op patch](../integrations/packages/coop/) on the **sender**, usually the host. It sends pending supports ahead of the items resting on them.
 
 I repeated the two-client test with the compiled add-on. The test supplied a Unity lifecycle stub, registered a synthetic spawn with the game and invoked the add-on after the normal receive and send calls. Each cell below is the median of three runs with a 16 ms pause per tick. The first column of measurements uses the 95th percentile of the 216 simulated building messages in each run.
 

@@ -56,8 +56,9 @@ immediately. Subsequent game launches reached Unity in about a second.
 * `./foy play` starts the game directly, with your saved settings.
   Omit `--launcher` on a new conversion to skip the panel in Finder too.
 * `./foy convert` uses the Rust shader backend and includes the experimental
-  [co-op receive patch](integrations/packages/coop/) by default. The patch
-  helps the guest process incoming updates while buildings load.
+  [co-op patch](integrations/packages/coop/) by default. The sender queues
+  the supports under resting items first, and the guest can process incoming
+  updates faster while buildings load.
   Use `--shader-backend cpp` or `--no-coop-patch` to override either choice
   for one build.
 * With the input under `game/`, simply run `./foy convert`. Alternatively set
