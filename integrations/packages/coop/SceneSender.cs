@@ -14,6 +14,7 @@ namespace FoyCoop
         readonly RealtimeClient client;
         readonly PhotonEventManager events;
         readonly PendingSupports pending;
+        SceneStream stream;
         JoinPacing pacing = new();
         bool disabled;
         public double CatchUpUntil { get; private set; }
@@ -28,6 +29,8 @@ namespace FoyCoop
             client.EventReceived += Observe;
             pending = new PendingSupports(CurrentRoom);
             client.AddCallbackTarget(pending);
+            if (Environment.GetEnvironmentVariable("FOY_FAST_JOIN") != "0")
+                stream = new SceneStream(client);
         }
 
         public static SceneSender Bind(SceneSender current, RealtimeClient client)
@@ -40,9 +43,12 @@ namespace FoyCoop
                     current.CurrentRoom == client.CurrentRoom)
                 {
                     current.pending.Update();
+                    try { current.stream?.Tick(); }
+                    catch (Exception e) { current.DisableStream(e); }
                     return current;
                 }
                 current.client.EventReceived -= current.Observe;
+                current.stream?.Close();
                 current.client.RemoveCallbackTarget(current.pending);
                 current.pending.Clear();
                 if (current.events != null && current.events.isActiveAndEnabled &&
@@ -66,9 +72,26 @@ namespace FoyCoop
             Debug.LogWarning("[FoyCoop] Pacing recovery disabled after " + e.GetType().Name);
         }
 
+        void DisableStream(Exception ex)
+        {
+            var old = stream;
+            stream = null;
+            Debug.LogWarning("[FoyCoop] Fast join disabled after " + ex.GetType().Name);
+            old?.Close();
+        }
+
         void Observe(EventData e)
         {
-            if (e.Code != NetworkEventIds.JoinSyncPingResponseEvent || client.CurrentRoom != CurrentRoom) return;
+            if (client.CurrentRoom != CurrentRoom) return;
+            if (e.Code != NetworkEventIds.JoinSyncPingResponseEvent)
+            {
+                if (e.Code is NetworkEventIds.SpawnPlayerFromEvent or 195 or 196)
+                {
+                    try { stream?.Receive(e); }
+                    catch (Exception ex) { DisableStream(ex); }
+                }
+                return;
+            }
             try { pacing?.Reply(e.Sender, e.CustomData); }
             catch (Exception ex) { DisablePacing(ex); }
         }
@@ -94,6 +117,11 @@ namespace FoyCoop
                     disabled = true;
                     Debug.LogWarning("[FoyCoop] Support ordering disabled after " + e.GetType().Name);
                 }
+            }
+            if (stream != null && client.CurrentRoom == CurrentRoom)
+            {
+                try { if (stream.Send(code, ref data, args, options)) return true; }
+                catch (Exception e) { DisableStream(e); }
             }
             bool sent = client.OpRaiseEvent(code, data, args, options);
             // Match the game's one-second request cooldown. Forwarded asks are for another player.
