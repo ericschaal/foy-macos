@@ -103,6 +103,9 @@ static class SceneChecks
         Deliver(new byte[] { 2, 22 }, new object[] { Init(82), new object[] { 82, 0, 0 } });
         Deliver(new byte[] { 1 }, new object[] {
             new object[] { 82, Host, "wood", new Vector3 { x = float.NaN }, Quaternion.identity } });
+        Deliver(new byte[] { 2, 2 }, new object[] { Init(82), Init(82) });
+        Deliver(Enumerable.Repeat((byte)1, 10).ToArray(), Enumerable.Range(910, 10).Select(i =>
+            (object)new object[] { i, Host, new string('w', 150), Vector3.zero, Quaternion.identity }).ToArray());
         Deliver(Enumerable.Repeat((byte)2, 13).ToArray(), Enumerable.Range(100, 13).Select(i => (object)Init(i)).ToArray());
         Check(received.Count == 0 && client.Sent.Count == 1, "invalid packet applied or acknowledged");
         Deliver(init, valid);
@@ -113,6 +116,15 @@ static class SceneChecks
         Command(client, Host, tag, -1);
         Deliver(init, valid, step: 3);
         Check(received.Count == 3, "packet after end");
+        Announce(Host, tag);
+        Ask(Control);
+        Announce(Host, new[] { tag[0], tag[1] + 2 });
+        Ask(Control);
+        Check(((int[])client.Sent.Single().Data)[1] == tag[1] + 2, "stale scene offer survived respawn");
+        Deliver(init, valid);
+        Check(received.Count == 3, "packet from prior spawn");
+        Deliver(init, valid, ticket: tag[1] + 2);
+        Check(received.Count == 4, "replacement scene request lost");
         client.CurrentRoom.Players.Remove(Host);
         tick();
         FixtureClient.Unbind();

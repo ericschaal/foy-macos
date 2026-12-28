@@ -85,7 +85,7 @@ namespace FoyCoop
             if (client.CurrentRoom != CurrentRoom) return;
             if (e.Code != NetworkEventIds.JoinSyncPingResponseEvent)
             {
-                if (e.Code is NetworkEventIds.SpawnPlayerFromEvent or 195 or 196)
+                if (e.Code is NetworkEventIds.SpawnPlayerFromEvent or SceneStream.Control or SceneStream.Batch)
                 {
                     try { stream?.Receive(e); }
                     catch (Exception ex) { DisableStream(ex); }

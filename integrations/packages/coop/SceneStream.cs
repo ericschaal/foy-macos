@@ -13,7 +13,7 @@ namespace FoyCoop
     sealed class SceneStream
     {
         const int Version = 0x464F5901;
-        const byte Control = 195, Batch = 196;
+        public const byte Control = 195, Batch = 196;
         const int Window = 16;
         const double Budget = .001;
         static int nextTicket;
@@ -98,19 +98,22 @@ namespace FoyCoop
             int actor = e.Sender;
             if (actor <= 0 || !room.Players.TryGetValue(actor, out var peer) || peer.IsLocal || peer.IsInactive) return;
             if (e.Code == SpawnPlayerFromEvent && actor == PhotonNetworkHelper.HostActorId &&
-                e.CustomData is object[] fields && fields.Length == 7 &&
-                fields[0] is int id && fields[1] is int owner && id == client.LocalPlayer.ActorNumber && owner == id &&
-                fields[6] is int[] offer && offer.Length == 2 && offer[0] == Version && offer[1] > 0 && !requested)
+                e.CustomData is object[] fields && fields.Length >= 6 &&
+                fields[0] is int id && fields[1] is int owner && id == client.LocalPlayer.ActorNumber && owner == id)
             {
-                host = new Transfer(peer, offer[1]);
+                if (fields.Length != 7 || !(fields[6] is int[] offer) || offer.Length != 2 ||
+                    offer[0] != Version || offer[1] <= 0) host = null;
+                else if (host?.Ticket == offer[1] && Current(host.Peer)) return;
+                else host = new Transfer(peer, offer[1]);
+                requested = false;
                 return;
             }
             if (e.Code == Batch)
             {
                 if (requested && host != null && actor == host.Actor && actor == PhotonNetworkHelper.HostActorId &&
-                    Current(host.Peer) && e.CustomData is object[] packet &&
-                    ScenePacket.Valid(packet, actor, host.Ticket, host.Confirmed + 1))
-                    Apply(host, (byte[])packet[2], (object[])packet[3]);
+                    Current(host.Peer) && e.CustomData is object[] envelope &&
+                    packet.Valid(envelope, actor, host.Ticket, host.Confirmed + 1))
+                    Apply(host, (byte[])envelope[2], (object[])envelope[3]);
                 return;
             }
             if (e.Code != Control || !(e.CustomData is int[] message) || message.Length != 3 ||

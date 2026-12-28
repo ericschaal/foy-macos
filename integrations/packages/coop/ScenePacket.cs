@@ -94,7 +94,7 @@ namespace FoyCoop
             return true;
         }
 
-        public static bool Valid(object[] packet, int host, int ticket, int sequence)
+        public bool Valid(object[] packet, int host, int ticket, int sequence)
         {
             if (packet.Length != 4 || !(packet[0] is int key) || key != ticket ||
                 !(packet[1] is int index) || index != sequence || !(packet[2] is byte[] kinds) ||
@@ -108,11 +108,17 @@ namespace FoyCoop
                 byte code = kinds[i];
                 if (!(data[i] is object[] row) || row.Length == 0 ||
                     Width(code, row, host, id, last) != row.Length) return false;
-                if (code is CreateObjectEvent or InitSceneObjectEvent && ++count > MaxCreates) return false;
                 id = (int)row[0];
+                if (code is CreateObjectEvent or InitSceneObjectEvent)
+                {
+                    if (++count > MaxCreates) return false;
+                    for (int j = 0; j < i; j++)
+                        if ((int)((object[])data[j])[0] == id) return false;
+                }
                 last = code;
             }
-            return true;
+            // Only measure a flat, bounded set of known values. No untrusted nested decoding.
+            return wire.Serialize(packet).Length < Capacity;
         }
     }
 }
