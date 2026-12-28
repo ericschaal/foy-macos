@@ -6,10 +6,11 @@
   sending the plank and the joining player.
 * **A plank hangs in the air after demolition.** Patch the player who owns
   the plank. Either player can acquire ownership, so patch both if possible.
-* **A house takes a long time to appear.** Patch the guest to process more
-  incoming messages per frame. Patch the host to recover from short stalls.
+* **A house takes a long time to appear.** Patch both the host and guest
+  for fast join. A guest alone can still process more messages per frame.
+  A host alone can recover from short stalls.
 
-Steam, Photon regions, room codes and the original event IDs stay the same.
+Steam, Photon regions and room codes stay the same.
 
 Quit the game. With the Windows build under `game/`, run these commands
 from the converter root.
@@ -31,6 +32,53 @@ The [builder](../../src/coop.rs) adds `FoyCoop.dll` and its startup
 registration before signing. It checks the DLL against the
 [title profile](../../../titles/foy/profile.toml). The original gameplay
 and Photon DLLs stay unchanged.
+
+## Fast join
+
+The host and each guest negotiate separately. A stock guest or a different
+version still asks for the scene with event 11. The default patch also
+adds optional fields to existing game messages. Use `--no-coop-patch`
+when you need the exact original format.
+
+To keep the physics and pacing fixes but disable fast join, quit the game
+and launch from the repository root with this setting. It lasts one launch.
+
+```sh
+/usr/bin/open --env FOY_FAST_JOIN=0 "out/Survival Fountain of Youth.app"
+```
+
+The [host](SceneStream.cs) appends a version and a fresh ticket to the
+joining player's targeted spawn (4). A matching guest uses reliable
+event 195 to request the host's objects. Other owners still send their
+own objects normally. A normal request retires the offer. Leaving the room
+or replacing the peer invalidates its ticket.
+
+The [queue](SceneQueue.cs) uses the game's own create and initialization
+methods. It shares the pending and sent IDs used by immediate ownership
+and support sends. It scores objects incrementally, visits the priority
+scene IDs first and ranks each nearest group of 30 by the game's tiers.
+It recomputes distance after the guest moves 30 metres.
+
+Each [packet](ScenePacket.cs) uses reliable event 196 on channel zero
+and holds at most 12 creations or 36 events in **less than 960 serialized
+payload bytes**. The guest validates the entire packet before dispatch
+through the normal Photon callbacks. The allowed messages are object
+creation (1/2), initial building state (22/23/24/26/28) and an empty
+building resource snapshot (31). Other messages, including populated
+inventories, flush earlier work and follow the ordinary path in order.
+
+The guest returns credit every two applied packets using 195. The host
+rotates between guests, limits each to 16 unconfirmed packets and checks
+a shared 1 ms budget between steps. Individual callbacks can exceed it.
+Bulk work pauses at 100 sends over the last second, more than three
+queued outgoing commands or 48 unacknowledged reliable commands. This
+leaves room for gameplay but cannot cap unrelated room traffic. After
+ten seconds without a due receipt, the game resumes the unsent objects
+at its original pace. The host marks the end of batching with 195.
+
+The [Unity test](../../../experiments/coop/bench/README.md#mixed-scene-in-unity)
+times the scene request through object creation and initial state. Disk
+loading, rendering and time to player control need separate measurements.
 
 ## How the patch works
 

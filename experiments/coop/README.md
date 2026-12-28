@@ -5,6 +5,7 @@ to send supports first and recover from short stalls. Patch the **guest**
 to process incoming messages faster. Patch the player who owns a loose item
 to keep it falling after demolition. If someone else owns the floor, the
 item sender and joining guest both need the patch to handle a late floor.
+Use the same patch on the host and joining guest for faster scene transfer.
 Play through the usual Steam and Photon region menus.
 
 ## Build into the regular Mac app
@@ -14,7 +15,13 @@ With the Windows installation under `game/`, close the game and run
 `out/` includes the patch. Launch it normally. The verifier reports
 `crossplay.coop_patch` as true.
 Use `./foy convert --no-coop-patch` to omit the entire patch, including
-optional fields on scene messages and pacing replies.
+optional fields on scene messages and pacing replies. To turn off only
+fast join for one launch, quit the game and run this from the converter
+root. Either player can opt out.
+
+```sh
+/usr/bin/open --env FOY_FAST_JOIN=0 "out/Survival Fountain of Youth.app"
+```
 
 ## Install from FoyCoop.zip
 
@@ -70,8 +77,8 @@ pass in milliseconds. These lines contain no player or room identifiers.
 Photon's queue count omits unsequenced messages.
 
 To measure loading speed, keep the same host in a private session. Have the
-guest join from the same spot with each app, keeping the region and frame
-cap fixed. Record the time from the first to last visible piece, check
+guest join from the same spot with fast join on and off, keeping the
+region and frame cap fixed. Record the time from the first to last visible piece, check
 for hitches and compare a chest and a wall on both screens. Save just
 the `[FoyCoop]` lines before relaunching. The full log can contain private
 room details. The host still sends the house in stages. Ownership rules,

@@ -2,7 +2,7 @@
 
 27 December 2026 · Steam build **27436499** · **Coop_1854** · [Realtime 5.1.5, UDP, GpBinaryV18](LAN.md#what-has-to-work)
 
-**For building latency, try the patch on the guest first.** In the [initial loopback test](LAN.md#which-mac-needs-the-patch), extra guest dispatches cut building-message delay from 2,422 to 90 ms (median 95th percentile across three runs). Patching only the host gave 2,427 ms. The simulated host granted every request.
+**For faster scene transfer, update both peers.** [Fast join](../integrations/packages/coop/README.md#fast-join) requires matching versions. A patched guest can still help a stock host. In the [initial loopback test](LAN.md#which-mac-needs-the-patch), extra guest dispatches cut building-message delay from 2,422 to 90 ms (median 95th percentile across three runs). Patching only the host gave 2,427 ms. The simulated host granted every request.
 
 **For falling materials, patch the sender.** The [scene sender](../integrations/packages/coop/) can send a pending support before the item resting on it. If two players own those objects, the item sender and the joining player need the patch. A separate owner-side check keeps falling items awake after demolition.
 
@@ -41,7 +41,11 @@ The [`stalled` workload](../experiments/coop/bench/README.md#workloads) also sus
 
 ## Can initial scene transfer run ten times faster?
 
-Yes in the [two-client benchmark](../experiments/coop/bench/README.md#packed-building-experiment). **The converter does not install this experiment.** Both clients use the same co-op patch. The experimental sender replaces waits between components with short batches of up to three buildings. It stops at 48 buildings awaiting application by the guest. The receiver checks the original seven updates per building in order.
+For the installed path, run [the mixed Unity scene](../experiments/coop/bench/README.md#mixed-scene-in-unity). Its guest verifies six updates on each building, including the resource container. It uses the actual patch and records per-guest packet digests. The measurements below describe the earlier prototypes.
+
+### Building-only prototype
+
+The [two-client benchmark](../experiments/coop/bench/README.md#packed-building-experiment) uses a separate test-only sender. Both clients use the same co-op patch. The experimental sender replaces waits between components with short batches of up to three buildings. It stops at 48 buildings awaiting application by the guest. The receiver checks the original seven updates per building in order.
 
 Five pairs on each link used seeds 20–24, a 60 fps guest, 350 synthetic buildings and 220 removals. Each pair alternated which variant ran first. Times cover the first create sent through the final state received. Startup, rendering and prefab loading are outside this measurement.
 
@@ -52,9 +56,9 @@ Five pairs on each link used seeds 20–24, a 60 fps guest, 350 synthetic buildi
 
 On direct loopback, the ordinary sender took 1,959–5,309 waits with zero retransmissions. Application ping variation can trigger additional waits even locally. The best direct result overstates the gain on a steady link. Guest work can also arrive in bursts. The median worst tick on the typical link rose from 5.61 to 6.26 ms.
 
-### Mixed objects in two Unity players
+### Earlier mixed-object prototype
 
-The [mixed-scene test](../experiments/coop/bench/README.md#mixed-scene-in-unity) times the guest's request through creation of 350 objects, all five initial updates for each of 197 buildings, and two ownership transfers. Each trial also checks that the stack stays up and the planks fall after demolition. These are headless players with simplified colliders. Both variants use the game's adaptive pings and the patch's receive pump. The ordinary guest must dispatch multiple events in a frame. Limiting it to one made the ordinary sender look much slower.
+This earlier test timed the guest's request through creation of 350 objects, all five initial updates for each of 197 buildings, and two ownership transfers. Each trial also checks that the stack stays up and the planks fall after demolition. These are headless players with simplified colliders. Both variants use the game's adaptive pings and the patch's receive pump. The ordinary guest must dispatch multiple events in a frame. Limiting it to one made the ordinary sender look much slower.
 
 The experimental sender sizes each batch by bytes, checks its work budget between coroutine steps and stops at 16 unconfirmed batches. A guest acknowledges every second batch after applying it. These receipts measure something [Photon transport acknowledgements](https://doc.photonengine.com/realtime/v5/reference/low-level-transport) cannot tell the sender on their own.
 
@@ -69,7 +73,7 @@ At 60 fps the test alternated which variant ran first. Seeds started at 40. Time
 
 Across the first two links and 24 further batched runs at 30, 60 and 120 fps, the largest serialized batch was 872 bytes. No batch fragmented. The highest estimate was 194 application messages in a second for these two players, counting requests and deliveries against [Photon's room guidance](https://doc.photonengine.com/realtime/v5/troubleshooting/faq). The first batch took up to 7.39 ms on the host and 6.24 ms on the guest. Later batches stayed below 0.83 ms in this fixture.
 
-The experiment excludes disk loading, actual prefab creation and rendering. Before using a new message format in a playable build, negotiate support per peer, validate the sender and payload before dispatch, and test reconnects and simultaneous joins. Budget the whole room and measure the time until a guest can move and interact.
+These results exclude disk loading, actual prefab creation and rendering. Measure time to control and interaction separately in a private game.
 
 ## What this build sends
 

@@ -92,6 +92,9 @@ all 222 distinct trials. Both modes reject duplicate trials and mixed builds.
 
 ## Packed building experiment
 
+Only the console workloads use this prototype. To test fast join from the
+installed patch, run [the mixed Unity scene](#mixed-scene-in-unity).
+
 Compare the same two patched clients in alternating order. Run only on
 the private test server. This variant changes the test players' protocol.
 Neither the converter nor the installed co-op patch sends these messages.
@@ -138,35 +141,44 @@ python3 -B "$bench/run.py" --case scene --variant both packed \
     --profile poor stress --fps 60 --repeat 3 --seed 40
 python3 -B "$bench/run.py" --case scene --variant packed \
     --profile direct typical poor stress --fps 30 60 120 --repeat 2 --seed 10
+python3 -B "$bench/run.py" --case scene --variant packed \
+    --players 4 --profile direct typical poor stress --fps 60
+python3 -B "$bench/run.py" --case scene --variant packed \
+    --pieces 5053 --profile direct typical --fps 60
 ```
 
-The [Unity experiment](SceneTransfer.cs) starts the timer when the
-guest asks for the scene. The guest must register 350 objects, apply
-five ordered updates on each of 197 buildings, verify all are online
-and complete both ownership transfers. `drainMs` ends there. The
+The [Unity fixture](SceneTransfer.cs) starts the timer when the
+guest asks for the scene. The guest must register all objects (350 by
+default), apply six ordered updates including the empty resource container
+on each of 197 buildings, and verify all are online. `drainMs` ends there.
+The benchmark also checks ownership transfers and physics. The
 stack, drop and floor removal checks from `items` run afterward.
 The host builds the fixture before registering the players as spawned
 so initial broadcasts cannot substitute for the requested scene.
 
-`both` uses the ordinary game coroutine. `packed` advances the same
-coroutine, checking a 1 ms budget between steps. It fills one batch
-per frame by byte size. A batch can carry up to 12 simple creations or
+`both` uses the ordinary game coroutine. `packed` uses the installed
+[fast join path](../../../integrations/packages/coop/README.md#fast-join).
+The host sends a targeted spawn and the guest must request the scene
+using the offered ticket. A batch can carry up to 12 simple creations or
 36 events. It must stay below 960 serialized bytes and uses targeted,
 ordered delivery. The host stops at 16 unconfirmed batches,
 48 reliable commands in flight or more than three queued outgoing
 commands. The guest acknowledges every second batch after application.
-The test checks the final marker, the digest of the ordered event
-bytes, the room traffic estimate and zero fragmentation. Compare
-`worstStepMs` and `worstAfterFirstMs` on both players to separate
-the first batch from later work. `prepMs` covers the sender's queue
-setup. Individual game callbacks can take longer than the budget.
+The test checks the final marker, each guest's digest of the ordered
+packet bytes, the room traffic estimate and zero outgoing fragmentation.
+Compare `worstStepMs` and `worstAfterFirstMs` on the guest to separate
+the first batch from later work. The host tracks `p99HostMs` and
+`maxHostMs` across late frame callbacks, including the receive pump.
+Individual callbacks can take longer than the budget. Three and four
+player tests require `packed`. Use `--pieces` up to 10,000 with
+`packed` alone to exercise large queues with more simple bodies.
 
 Both variants run the real receive pump and the game's adaptive
 pings. The test requires a pacing reply and checks that the ordinary
 guest dispatched multiple incoming events in a frame during transfer.
 The loader reports a completed transition. The test uses simplified
 colliders and excludes login, disk loading, production prefabs and
-graphics. Only the test players understand these batch messages.
+graphics.
 
 ## Workloads
 
@@ -181,7 +193,7 @@ graphics. Only the test players understand these batch messages.
 | `ownership` | The host denies a locked request. The guest checks cooldown suppression, requests the unlocked object and returns it. After 1,250 ms without a grant the fixture simulates a deliberate second click using the reliable option. |
 | `inventory` | Move a single item from a shared chest to the guest's bag, back to the chest and into the host's bag. Verify both peers, reliable echoes and the full correction after an excessive withdrawal. |
 | `items` | Two to four headless Unity players. Transfer one plank while a join is in progress and one after a second floor arrives. Check the stack, both transfers, a deliberate drop and removal of a support. |
-| `scene` | Two patched Unity players. Compare the ordinary and experimental send schedules for 197 buildings, four planks and 149 other bodies. |
+| `scene` | Compare native and negotiated transfers with two patched Unity players. Up to three guests can join together on the fast path. The default mix has 197 buildings, four planks and 149 other bodies. |
 | `demolition` | Remove a floor 190–250 ms before the next owner position check. The unpatched owner must sleep in midair. With a patched owner, all peers must see the plank on the ground and receive the reliable final update. |
 | `split` | Player 2 sends a resting plank to player 3 and hands over ownership while the host is still sending the scene. Require the floor to arrive over 250 ms late, all players to agree on the height, and the plank to fall after demolition. |
 | `rejoin` | Receive a deletion snapshot, disconnect the guest, wait for the host to observe departure, reconnect with a new actor number, reconstruct the scene and receive a fresh snapshot and fixed building stream. |

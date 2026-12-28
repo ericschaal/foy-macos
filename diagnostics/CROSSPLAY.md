@@ -50,6 +50,8 @@ checks compare the signed contents with independent release inputs.
   the two expected lists from the checked Windows inputs, appends the single
   co-op startup callback and checks the exact result. The one additional DLL must
   match the title profile pin. The report sets `crossplay.coop_patch` to true.
+  This verifies installation. Each guest negotiates [fast join](../integrations/packages/coop/README.md#fast-join)
+  separately at runtime. Only a matching host and guest use events 195 and 196.
 * The [Steamworks.NET build](../integrations/packages/steam/README.md) pins the wrapper and
   original universal Steam library. During conversion the builder compares the native imports
   and tests callback packing. The verifier checks the reviewed wrapper. It hashes the ARM64

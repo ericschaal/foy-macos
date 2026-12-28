@@ -58,7 +58,9 @@ immediately. Subsequent game launches reached Unity in about a second.
 * `./foy convert` uses the Rust shader backend and includes the experimental
   [co-op patch](integrations/packages/coop/) by default. It protects resting
   items during joins, keeps falling objects moving after demolition and
-  helps scene transfers recover from brief stalls.
+  sends scene objects in batches between matching hosts and guests.
+  See [fast join](integrations/packages/coop/README.md#fast-join) for
+  the per-launch opt-out and mixed-version behavior.
   Use `--shader-backend cpp` or `--no-coop-patch` to override either choice
   for one build.
 * With the input under `game/`, simply run `./foy convert`. Alternatively set
