@@ -9,6 +9,7 @@ namespace FoyCoop
     class RestCheck : MonoBehaviour {}
     class SceneSender
     {
+        public void Drained(double now) {}
         public static FakeClient Bound;
         public static SceneSender Bind(SceneSender sender, FakeClient client)
         {

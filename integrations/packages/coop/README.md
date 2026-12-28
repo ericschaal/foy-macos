@@ -5,9 +5,9 @@
 * **A plank hangs in the air after demolition.** Patch the player who owns
   the plank. Either player can acquire ownership, so patch both if possible.
 * **A house takes a long time to appear.** Patch the guest to process more
-  incoming messages per frame.
+  incoming messages per frame. Patch the host to recover from short stalls.
 
-Steam, Photon regions, room codes and the network message formats stay the same.
+Steam, Photon regions, room codes and the original event IDs stay the same.
 
 Quit the game. With the Windows build under `game/`, run these commands
 from the converter root.
@@ -58,7 +58,17 @@ the old rest timer expires. The game still sends movement and the final
 reliable position. The check uses the pinned game's registered syncers and
 only inspects bodies due for a position check.
 
-After loading ends, the [receive pump](ReceivePump.cs) runs in `LateUpdate`
+The [pacing check](JoinPacing.cs) uses the game's existing reliable ping
+and reply (164/165). After two matching replies within 50 ms of the
+session's best round trip, the host can reduce the game's wait by one step
+down to its configured minimum. Missing replies, reliable retransmissions,
+an outgoing queue or a busy receiver interrupt recovery. A guest with
+sustained backlog can append one byte of queue depth to the reply. The
+pinned Windows handler reads only the first two fields. This hint can only
+veto a speedup. It never advances an ownership or inventory operation.
+
+Following [Photon's queue guidance](https://doc.photonengine.com/realtime/v5/reference/performance-tips),
+the [receive pump](ReceivePump.cs) runs in `LateUpdate` after loading ends
 when the local player has spawned and the room has at least two players.
 It processes up to three additional commands. The 1 ms check between calls
 cannot interrupt a long callback. The game still sends objects in stages.

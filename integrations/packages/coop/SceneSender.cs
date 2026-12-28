@@ -13,6 +13,7 @@ namespace FoyCoop
     {
         readonly RealtimeClient client;
         readonly PhotonEventManager events;
+        JoinPacing pacing = new();
         bool disabled;
 
         SceneSender(RealtimeClient client, PhotonEventManager events)
@@ -22,6 +23,7 @@ namespace FoyCoop
             CurrentRoom = client.CurrentRoom;
             State = client.State;
             events.Initialize(this);
+            client.EventReceived += Observe;
         }
 
         public static SceneSender Bind(SceneSender current, RealtimeClient client)
@@ -32,6 +34,7 @@ namespace FoyCoop
             {
                 if (active && current.events == events && current.client == client &&
                     current.CurrentRoom == client.CurrentRoom) return current;
+                current.client.EventReceived -= current.Observe;
                 if (current.events != null && current.events.isActiveAndEnabled &&
                     (client == null || current.client == client))
                     current.events.Initialize(current.client);
@@ -41,10 +44,32 @@ namespace FoyCoop
             return active ? new SceneSender(client, events) : null;
         }
 
+        public void Drained(double now) => pacing?.Drained(now);
+
+        void DisablePacing(Exception e)
+        {
+            pacing = null;
+            Debug.LogWarning("[FoyCoop] Pacing recovery disabled after " + e.GetType().Name);
+        }
+
+        void Observe(EventData e)
+        {
+            if (e.Code != NetworkEventIds.JoinSyncPingResponseEvent || client.CurrentRoom != CurrentRoom) return;
+            try { pacing?.Reply(e.Sender, e.CustomData); }
+            catch (Exception ex) { DisablePacing(ex); }
+        }
+
         public override bool OpRaiseEvent(byte code, object data, RaiseEventArgs args, SendOptions options)
         {
             // The game can leave the room before the next LateUpdate removes this sender.
             if (!client.InRoom) return false;
+            if (pacing != null && (code == NetworkEventIds.JoinSyncPingRequestEvent ||
+                code == NetworkEventIds.JoinSyncPingResponseEvent) && client.CurrentRoom == CurrentRoom &&
+                args.TargetActors?.Length == 1 && data is object[] probe)
+            {
+                try { data = pacing.Send(code, args.TargetActors[0], probe, client.RealtimePeer); }
+                catch (Exception ex) { DisablePacing(ex); }
+            }
             if (!disabled && (code == NetworkEventIds.CreateObjectEvent || code == NetworkEventIds.InitSceneObjectEvent) &&
                 args.TargetActors?.Length == 1 && args.Receivers == ReceiverGroup.All &&
                 client.CurrentRoom == CurrentRoom && data is object[] fields && fields.Length > 0 && fields[0] is int id)

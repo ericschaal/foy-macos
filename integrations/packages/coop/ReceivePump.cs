@@ -68,6 +68,7 @@ namespace FoyCoop
                         manager.Client != client || client.CurrentRoom != room) break;
                 }
                 double elapsed = Time.realtimeSinceStartupAsDouble - start;
+                if (client.RealtimePeer.QueuedIncomingCommands == 0) sender?.Drained(start + elapsed);
                 longest = Math.Max(longest, elapsed);
                 if (elapsed >= Budget) budgetHits++;
                 if (start >= nextReport) Report();

@@ -29,7 +29,7 @@ refs=()
 for name in System System.Core netstandard UnityEngine.CoreModule UnityEngine.PhysicsModule Photon.Realtime PhotonClient Assembly-CSharp; do
     refs+=("-r:$managed/$name.dll")
 done
-sources=("$src"/{ReceivePump,SceneSender,RestCheck}.cs)
+sources=("$src"/{ReceivePump,SceneSender,RestCheck,JoinPacing}.cs)
 "$csc[@]" -target:library "-out:$kit/FoyCoop.dll" "$refs[@]" "$sources[@]"
 cmp "$kit/FoyCoop.dll" "$managed/FoyCoop.dll"
 cp "$here"/{install.zsh,README.md} "$sources[@]" "$kit/"

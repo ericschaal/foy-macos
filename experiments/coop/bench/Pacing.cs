@@ -302,7 +302,7 @@ static class Pacing
 
         var stale = Echo();
         Echo(); // The first echo is already past its timeout when this next ping goes out.
-        FixtureClient.Deliver(165, Guest, stale);
+        FixtureClient.Deliver(165, Guest, stale, client);
         Require(!ReliableQueueDelayManager.TryGetLastRttMsForTarget(Guest, out _), "accepted stale echo");
         for (int i = 0; i < 3; i++)
             Require(RoundTrip(15) == 1, "minimum pacing at stable RTT");
@@ -316,9 +316,16 @@ static class Pacing
         Require(RoundTrip(90) == 3, "moderate spike");
         for (int i = 0; i < 5; i++)
             Require(RoundTrip(15, 48) == 3, "sped up while the receiver was busy");
+        Require(RoundTrip(15) == 3, "sped up while processing busy sample");
+        var lost = Echo();
+        Echo();
+        FixtureClient.Deliver(165, Guest, lost, client);
+        Require(RoundTrip(15) == 3, "sped up on a stale response");
         Require(RoundTrip(15) == 3, "sped up from only one sample");
-        for (int i = 0; i < 4; i++) RoundTrip(15);
         Require(RoundTrip(15) == (patched ? 1 : 3), "stuck delay after the queue drained");
+        NetworkObjectManager.Instance.NetworkObjects.Remove(10000);
+        Piece(10001, 4, 1);
+        Require(Send() == (patched ? 5 : 15), "recovery did not reach the scene sender");
         Require(RoundTrip(90) == (patched ? 3 : 5), "second spike");
         for (int i = 0; i < 5; i++)
             Require(RoundTrip(90) >= 3, "sped up during sustained latency");
