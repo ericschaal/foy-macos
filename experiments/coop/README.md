@@ -48,8 +48,9 @@ floor near a large construction. Join from the same spot twice and compare
 both views. Check that the planks stay up through ownership changes and
 still move if picked up or if the floor is removed. With three players,
 have one guest place the plank on a host-owned floor before the other
-joins. The joining client can keep the plank asleep for up to 30 seconds
-while waiting for the floor. Existing misplaced items stay where they are.
+joins. The joining client waits for the floor while its owner continues
+sending scene objects. After 30 seconds without progress from that player,
+the plank wakes up. Existing misplaced items stay where they are.
 
 Look for `[FoyCoop] Enabled` in
 `~/Library/Logs/Odinsoft/Survival Fountain of Youth/Player.log`. The receive pump
