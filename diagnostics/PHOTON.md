@@ -52,7 +52,24 @@ Five pairs on each link used seeds 20–24, a 60 fps guest, 350 synthetic buildi
 
 On direct loopback, the ordinary sender took 1,959–5,309 waits with zero retransmissions. Application ping variation can trigger additional waits even locally. The best direct result overstates the gain on a steady link. Guest work can also arrive in bursts. The median worst tick on the typical link rose from 5.61 to 6.26 ms.
 
-The fixture knows the building schema. A playable version also needs mixed objects, bounded main-thread work, disconnect recovery and a protocol both peers agree to use. Keep the receiver's application receipts separate from [Photon transport acknowledgements](https://doc.photonengine.com/realtime/v5/reference/low-level-transport). They tell the host how far the guest has actually applied the scene.
+### Mixed objects in two Unity players
+
+The [mixed-scene test](../experiments/coop/bench/README.md#mixed-scene-in-unity) times the guest's request through creation of 350 objects, all five initial updates for each of 197 buildings, and two ownership transfers. Each trial also checks that the stack stays up and the planks fall after demolition. These are headless players with simplified colliders. Both variants use the game's adaptive pings and the patch's receive pump. The ordinary guest must dispatch multiple events in a frame. Limiting it to one made the ordinary sender look much slower.
+
+The experimental sender sizes each batch by bytes, checks its work budget between coroutine steps and stops at 16 unconfirmed batches. A guest acknowledges every second batch after applying it. These receipts measure something [Photon transport acknowledgements](https://doc.photonengine.com/realtime/v5/reference/low-level-transport) cannot tell the sender on their own.
+
+At 60 fps the test alternated which variant ran first. Seeds started at 40. Times are medians, with separate ratios for the individual pairs. The links simulate client-to-server RTT, jitter and independent datagram loss.
+
+| Link | Pairs | Ordinary | Batched | Ratio of medians | Paired speedups |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct | 5 | 12.295 s | 0.931 s | 13.2× | 13.1–13.4× |
+| 80 ± 15 ms, 0.5% loss | 5 | 12.420 s | 1.198 s | 10.4× | 9.2–16.5× |
+| 150 ± 30 ms, 2% loss | 3 | 14.142 s | 2.203 s | 6.4× | 5.9–7.8× |
+| 250 ± 50 ms, 5% loss | 3 | 14.507 s | 4.470 s | 3.2× | 2.6–4.9× |
+
+Across the first two links and 24 further batched runs at 30, 60 and 120 fps, the largest serialized batch was 872 bytes. No batch fragmented. The highest estimate was 194 application messages in a second for these two players, counting requests and deliveries against [Photon's room guidance](https://doc.photonengine.com/realtime/v5/troubleshooting/faq). The first batch took up to 7.39 ms on the host and 6.24 ms on the guest. Later batches stayed below 0.83 ms in this fixture.
+
+The experiment excludes disk loading, actual prefab creation and rendering. Before using a new message format in a playable build, negotiate support per peer, validate the sender and payload before dispatch, and test reconnects and simultaneous joins. Budget the whole room and measure the time until a guest can move and interact.
 
 ## What this build sends
 

@@ -134,6 +134,8 @@ UnityPy as for `items`. The two variants alternate which runs first.
 ```sh
 python3 -B "$bench/run.py" --case scene --variant both packed \
     --profile direct typical --fps 60 --repeat 5 --seed 40
+python3 -B "$bench/run.py" --case scene --variant both packed \
+    --profile poor stress --fps 60 --repeat 3 --seed 40
 python3 -B "$bench/run.py" --case scene --variant packed \
     --profile direct typical poor stress --fps 30 60 120 --repeat 2 --seed 10
 ```
