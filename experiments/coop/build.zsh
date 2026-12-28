@@ -29,9 +29,10 @@ refs=()
 for name in System System.Core netstandard UnityEngine.CoreModule UnityEngine.PhysicsModule Photon.Realtime PhotonClient Assembly-CSharp; do
     refs+=("-r:$managed/$name.dll")
 done
-"$csc[@]" -target:library "-out:$kit/FoyCoop.dll" "$refs[@]" "$src"/{ReceivePump,SceneSender}.cs
+sources=("$src"/{ReceivePump,SceneSender,RestCheck}.cs)
+"$csc[@]" -target:library "-out:$kit/FoyCoop.dll" "$refs[@]" "$sources[@]"
 cmp "$kit/FoyCoop.dll" "$managed/FoyCoop.dll"
-cp "$here"/{install.zsh,README.md} "$src"/{ReceivePump,SceneSender}.cs "$kit/"
+cp "$here"/{install.zsh,README.md} "$sources[@]" "$kit/"
 (cd "$stock" && shasum -a 256 ScriptingAssemblies.json RuntimeInitializeOnLoads.json \
     Managed/{Assembly-CSharp,Assembly-CSharp-firstpass,Photon.Realtime,PhotonClient,Photon.Chat,Newtonsoft.Json}.dll) > "$kit/stock.sha256"
 (cd "$kit" && shasum -a 256 FoyCoop.dll > patch.sha256)

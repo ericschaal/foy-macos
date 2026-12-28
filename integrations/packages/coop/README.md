@@ -2,6 +2,8 @@
 
 * **Materials fall through a floor when a guest joins.** Patch the sender,
   usually the host. A patched host can send supports first to a stock guest.
+* **A plank hangs in the air after demolition.** Patch the player who owns
+  the plank. Either player can acquire ownership, so patch both if possible.
 * **A house takes a long time to appear.** Patch the guest to process more
   incoming messages per frame.
 
@@ -19,7 +21,7 @@ from the converter root.
 The regular app in `out/` uses the existing saves. Back up the entire
 `saves_coop/` folder, including `players/`, before testing a real world.
 The verification report shows `crossplay.coop_patch` as true by default.
-Use `./foy convert --no-coop-patch` to omit both changes. The report then
+Use `./foy convert --no-coop-patch` to omit all co-op changes. The report then
 shows `false`, the app has no `FoyCoop.dll` and both startup files match
 the Windows installation.
 
@@ -48,6 +50,13 @@ from different owners or recover an item that already fell. If a remote
 player has no registered avatar yet, it leaves the queue alone because the
 game's immediate send can otherwise discard that player's pending object.
 The patch never sets positions, toggles gravity or freezes items.
+
+The [owner's rest check](RestCheck.cs) runs before the game's position
+check. When a loose item's linear kinetic energy per unit mass exceeds its
+[Unity sleep threshold](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Rigidbody-sleepThreshold.html),
+the old rest timer expires. The game still sends movement and the final
+reliable position. The check uses the pinned game's registered syncers and
+only inspects bodies due for a position check.
 
 After loading ends, the [receive pump](ReceivePump.cs) runs in `LateUpdate`
 when the local player has spawned and the room has at least two players.

@@ -30,7 +30,7 @@ postprocessing = "3.0.1"
 [coop]
 resource = "build_name"
 version = "Coop_1854"
-receive_patch_sha256 = "9d0be8cb551ed606a8c23a6b9556f9a95e2e574fab6dcc856d06e6c57e996276"
+receive_patch_sha256 = "10a0a2993020900e41881b176367f40bd0f6b03fac4f28dcf216490a33dd2026"
 assemblies = [
     "Assembly-CSharp.dll", "Assembly-CSharp-firstpass.dll",
     "Photon.Realtime.dll", "PhotonClient.dll", "Photon.Chat.dll", "Newtonsoft.Json.dll",

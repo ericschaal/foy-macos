@@ -21,6 +21,7 @@ namespace FoyCoop
             installed = true;
             var root = new GameObject("FoY co-op receive pump");
             DontDestroyOnLoad(root);
+            root.AddComponent<RestCheck>();
             root.AddComponent<ReceivePump>();
             Debug.Log("[FoyCoop] Enabled. Up to 3 extra dispatches per frame, 1 ms soft limit.");
         }

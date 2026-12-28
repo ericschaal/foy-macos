@@ -6,6 +6,7 @@ using UnityEngine;
 
 namespace FoyCoop
 {
+    class RestCheck : MonoBehaviour {}
     class SceneSender
     {
         public static FakeClient Bound;

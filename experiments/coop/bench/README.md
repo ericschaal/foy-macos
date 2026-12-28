@@ -38,6 +38,7 @@ make test-coop-smoke
 
 # Two headless Unity players. Use Python 3.10+ with UnityPy (tested with 1.25.4).
 python3 -B "$bench/run.py" --case items --profile direct typical
+python3 -B "$bench/run.py" --case demolition --variant stock host guest both --fps 30 60 120
 
 # Check both mixed pairs, both stock and both patched at three frame rates.
 python3 -B "$bench/run.py" --case items --variant host both stock guest \
@@ -66,8 +67,8 @@ reference Mac. It prints grant times during and after loading, queue
 depth, host timeout and overlap. Use it for quick iterations. The full
 222-trial baseline is a separate, longer run.
 
-Live trials load the built DLL. After changing `ReceivePump.cs` or
-`SceneSender.cs`, rebuild the patch. To test a trusted candidate, pass both
+Live trials load the built DLL. Rebuild the patch after changing its
+sources. To test a trusted candidate, pass both
 `--patch PATH` and `--patch-sha256 HEX` via `COOP_BENCH_ARGS` or directly
 to the runner. Keep the same server and workloads. Compare the CSV
 against the [reference](baseline.csv). Investigate correctness failures
@@ -90,6 +91,7 @@ all 222 distinct trials. Both modes reject duplicate trials and mixed builds.
 | `ownership` | The host denies a locked request. The guest checks cooldown suppression, requests the unlocked object and returns it. After 1,250 ms without a grant the fixture simulates a deliberate second click using the reliable option. |
 | `inventory` | Move a single item from a shared chest to the guest's bag, back to the chest and into the host's bag. Verify both peers, reliable echoes and the full correction after an excessive withdrawal. |
 | `items` | Two to four headless Unity players. Transfer one plank while a join is in progress and one after a second floor arrives. Check the stack, both transfers, a deliberate drop and removal of a support. |
+| `demolition` | Remove a floor 190–250 ms before the next owner position check. The unpatched owner must sleep in midair. With a patched owner, all peers must see the plank on the ground and receive the reliable final update. |
 | `rejoin` | Receive a deletion snapshot, disconnect the guest, wait for the host to observe departure, reconnect with a new actor number, reconstruct the scene and receive a fresh snapshot and fixed building stream. |
 
 With no scenario options the runner compares stock and guest-only in

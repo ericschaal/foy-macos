@@ -72,7 +72,7 @@ namespace FoyCoop
             SendUnderneath(item);
         }
 
-        static bool Loose(SyncedObject item) => item != null && !item.isChild &&
+        internal static bool Loose(SyncedObject item) => item != null && !item.isChild &&
             (item.OwnerHolder == null || item.OwnerHolder == item) && item.GetComponent<InventoryItemComponent>() != null;
 
         static bool Resting(Rigidbody body) =>
