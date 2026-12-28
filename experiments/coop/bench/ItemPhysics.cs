@@ -14,26 +14,27 @@ namespace Bench
 {
     public sealed class ItemPhysics : MonoBehaviour
     {
-        const int Early = 1401, Late = 1402, Floor = 1888, Unrelated = 1889;
+        const int Early = 1401, Late = 1402, Bottom = 1403, Top = 1404;
+        const int Floor = 1888, OtherFloor = 1889, Unrelated = 1890;
         const byte Phase = 197;
         const string RoomName = "item-physics";
 
         [Serializable]
         sealed class Result
         {
-            public bool host, patched, floorFirst;
+            public bool host, patched, floorFirst = true;
             public int owner;
             public long resends;
-            public float earlyY, lateY, gap, minY = 1;
+            public float earlyY, lateY, gap, minY = 1, topY, bottomY;
         }
 
         readonly Result result = new Result();
         readonly RealtimeClient client = new RealtimeClient();
         NetworkObjectManager world;
         PhotonEventManager events;
-        BoxCollider floor;
+        BoxCollider floor, otherFloor;
         bool requested, settled, unrelated, removing;
-        float lastPlank, floorTime;
+        float lastPlank, firstFloor;
         string work;
 
         public static void Boot()
@@ -45,7 +46,9 @@ namespace Bench
 
         static void Check(bool ok, string step)
         {
-            if (!ok) throw new Exception(step);
+            if (ok) return;
+            Application.Quit(1); // Photon callbacks run outside the test coroutine.
+            throw new Exception(step);
         }
 
         void Update()
@@ -59,6 +62,8 @@ namespace Bench
             if (world == null || removing) return;
             Record(Early);
             Record(Late);
+            Record(Top);
+            Record(Bottom);
         }
 
         void Record(int id)
@@ -134,6 +139,13 @@ namespace Bench
             shape.size = new Vector3(4, .325943f, 4);
             shape.enabled = result.host;
             if (id == Floor) floor = shape;
+            if (id == OtherFloor) otherFloor = shape;
+            if (id == Unrelated)
+            {
+                var trigger = shape.gameObject.AddComponent<BoxCollider>();
+                trigger.isTrigger = true;
+                trigger.center = new Vector3(-6.75f, 0, 0);
+            }
             support.gameObject.SetActive(true);
         }
 
@@ -164,9 +176,14 @@ namespace Bench
             if (!result.host) return;
 
             Building(Floor, new Vector3(6, 0, 0));
+            Building(OtherFloor, new Vector3(6, 0, 4.5f));
             Building(Unrelated, new Vector3(11, 0, 0));
-            Plank(Early, new Vector3(4.7f, .067f, 0));
-            Plank(Late, new Vector3(4.25f, .067f, 0));
+            // The grant has to flush a different floor from the regular scene stream.
+            Plank(Early, new Vector3(4.7f, .067f, 4.5f));
+            Plank(Late, new Vector3(4.7f, .067f, 0));
+            // The upper plank is closer to the guest than the lower one.
+            Plank(Bottom, new Vector3(4.25f, .067f, 0));
+            Plank(Top, new Vector3(4.22f, .14f, 0));
             // The sender ranks buildings only within its nearest 30 candidates.
             for (int i = 0; i < 30; i++)
                 Place(3000 + i, new Vector3(5 + i * .025f, 0, 0)).gameObject.AddComponent<Rigidbody>().useGravity = false;
@@ -185,33 +202,38 @@ namespace Bench
             {
                 var data = (object[])e.CustomData;
                 int id = (int)data[0];
-                if (id == Early || id == Late)
+                if (id == Early || id == Late || id == Top || id == Bottom)
                 {
                     Check((int)data[1] == 1, "wrong initial owner");
+                    var support = id == Early ? otherFloor : floor;
+                    result.floorFirst &= support != null && support.enabled &&
+                        (id != Top || world.NetworkObjects.ContainsKey(Bottom));
+                    Check(!world.NetworkObjects.ContainsKey(id), "duplicate plank");
                     Plank(id, (Vector3)data[3]);
                     lastPlank = Time.time;
                 }
-                if (id == Floor)
+                if (id == Floor || id == OtherFloor)
                 {
-                    Check(floor == null, "duplicate floor");
+                    Check(!world.NetworkObjects.ContainsKey(id), "duplicate floor");
                     Building(id, (Vector3)data[3]);
                 }
                 if (id == Unrelated)
                 {
-                    Check(floor != null && floor.enabled && lastPlank != 0, "unrelated floor promoted");
+                    Check(floor != null && floor.enabled && otherFloor != null && otherFloor.enabled &&
+                          lastPlank != 0, "unrelated floor promoted");
                     unrelated = true;
                 }
                 return;
             }
-            if (e.Code == NetworkEventIds.BuildingStatusChanged && floor != null &&
-                (int)((object[])e.CustomData)[0] == Floor)
+            if (e.Code == NetworkEventIds.BuildingStatusChanged)
             {
+                int id = (int)((object[])e.CustomData)[0];
+                if (!world.NetworkObjects.ContainsKey(id)) return;
                 events.OnEvent(e);
-                Check(Item(Floor).GetComponent<BuildingComponent>().BuildingStatus == BuildingStatus.Online,
+                Check(Item(id).GetComponent<BuildingComponent>().BuildingStatus == BuildingStatus.Online,
                     "missing building status");
-                result.floorFirst = lastPlank == 0;
-                floorTime = Time.time;
-                floor.enabled = true;
+                if (firstFloor == 0) firstFloor = Time.time;
+                (id == Floor ? floor : otherFloor).enabled = true;
                 return;
             }
             if (e.Code == NetworkEventIds.SyncTransform ||
@@ -247,12 +269,20 @@ namespace Bench
             Check(client.LocalPlayer.ActorNumber == (result.host ? 1 : 2), "unexpected actors");
             Scene();
             yield return new WaitForSeconds(1.5f);
+            if (result.host && result.patched)
+            {
+                // Rebinding must leave exactly one live game receiver.
+                var pump = FindObjectOfType<ReceivePump>();
+                pump.enabled = false;
+                pump.enabled = true;
+                yield return null;
+            }
             Debug.Log("ARMED");
             Check(Console.ReadLine() == "START", "start signal");
             if (result.host)
             {
-                Check(Item(Early).GetComponent<Rigidbody>().IsSleeping() &&
-                      Item(Late).GetComponent<Rigidbody>().IsSleeping(), "planks must start settled");
+                foreach (int id in new[] { Early, Late, Bottom, Top })
+                    Check(Item(id).GetComponent<Rigidbody>().IsSleeping(), "planks must start settled");
                 while (!requested) yield return null;
                 Item(Early).TransferOwnership(2);
                 while (!settled) yield return null;
@@ -261,7 +291,7 @@ namespace Bench
             {
                 events.RaiseEventToActor(NetworkEventIds.AskForObjectsOnScene, 2, 1, SendOptions.SendReliable);
                 while (!unrelated) yield return null;
-                result.gap = floorTime - lastPlank;
+                result.gap = firstFloor - lastPlank;
                 Check(Item(Early).IsOwner && !Item(Late).IsOwner, "missed early handoff");
                 Item(Late).AskOwnership(true);
                 while (!Item(Late).IsOwner) yield return null;
@@ -274,6 +304,8 @@ namespace Bench
             Check(Item(Late).OwnerId == result.owner, "split authority");
             result.earlyY = Item(Early).GetComponent<Rigidbody>().position.y;
             result.lateY = Item(Late).GetComponent<Rigidbody>().position.y;
+            result.topY = Item(Top).GetComponent<Rigidbody>().position.y;
+            result.bottomY = Item(Bottom).GetComponent<Rigidbody>().position.y;
             // Removing a floor and dropping a carried item must still move both replicas.
             if (result.host)
             {

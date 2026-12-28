@@ -141,9 +141,14 @@ def check_items(peers, variant):
         for item in ("earlyY", "lateY", "minY"):
             if not abs(result[item] - expected) < 0.04:
                 raise ValueError(f"{role}: {item} plank at {result[item]}, expected {expected}")
+        if fixed or result["host"]:
+            if not (abs(result["bottomY"] - .065) < .02 and abs(result["topY"] - .135) < .02):
+                raise ValueError(f"{role}: lost or inverted the plank stack")
     guest = peers["guest1"]
-    if guest["floorFirst"] != fixed or (not fixed and not guest["gap"] >= 0.25):
-        raise ValueError("Expected the floor first with a patched sender, at least 250 ms late in the control")
+    if guest["floorFirst"] != fixed:
+        raise ValueError("Only a patched sender should deliver every support first")
+    if not fixed and not guest["gap"] >= 0.25:
+        raise ValueError("The floor needs to arrive at least 250 ms late in the control")
 
 
 def play(work, env, client, case, variant, profile, fps, pieces, rows, players, seed):

@@ -81,10 +81,12 @@ class BenchTests(unittest.TestCase):
 
     def test_item_physics_checks_arrival_order_and_temporary_falls_on_both_peers(self):
         self.assertEqual([r["variant"] for r in run.trials(["items"])], ["stock", "host", "both"])
-        peers = {role: dict(host=role == "host", owner=2, earlyY=.065, lateY=.065, minY=.065, floorFirst=True)
+        peers = {role: dict(host=role == "host", owner=2, earlyY=.065, lateY=.065, minY=.065,
+                            topY=.135, bottomY=.065, floorFirst=True)
                  for role in ("guest1", "host")}
         run.check_items(peers, "host")
         for role, key, wrong in (("guest1", "floorFirst", False), ("host", "owner", 1), ("guest1", "minY", -.003),
+                                 ("guest1", "topY", .065), ("host", "bottomY", .135),
                                  ("guest1", "lateY", -2.965), ("host", "earlyY", -2.965)):
             good = peers[role][key]
             peers[role][key] = wrong

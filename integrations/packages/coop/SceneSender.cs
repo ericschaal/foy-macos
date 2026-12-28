@@ -59,8 +59,8 @@ namespace FoyCoop
         void SendSupport(int id)
         {
             var world = NetworkObjectManager.Instance;
-            if (world == null || !world.NetworkObjects.TryGetValue(id, out var item) || item == null ||
-                item.isChild || item.OwnerHolder != null || item.GetComponent<InventoryItemComponent>() == null) return;
+            if (world == null || !world.NetworkObjects.TryGetValue(id, out var item) || !Loose(item)) return;
+
             // The game's flush removes a pending object from every queue before looking up its requester.
             foreach (int actor in CurrentRoom.Players.Keys)
                 if (actor != client.LocalPlayer.ActorNumber &&
@@ -69,10 +69,31 @@ namespace FoyCoop
             SendUnderneath(item);
         }
 
+        static bool Loose(SyncedObject item) => item != null && !item.isChild &&
+            (item.OwnerHolder == null || item.OwnerHolder == item) && item.GetComponent<InventoryItemComponent>() != null;
+
+        static bool Resting(Rigidbody body) =>
+            body != null && !body.isKinematic && body.useGravity && body.IsSleeping();
+
+        static SyncedObject Support(Collider other, float below)
+        {
+            var lower = other.attachedRigidbody;
+            if (lower != null && !lower.isKinematic)
+            {
+                // A flush sends through this same path. Strictly descending centres prevent cycles in piles.
+                if (!Resting(lower) || lower.worldCenterOfMass.y >= below) return null;
+                var item = lower.GetComponent<SyncedObject>();
+                return Loose(item) ? item : null;
+            }
+            var building = other.GetComponentInParent<BuildingComponent>();
+            return building != null && building.BuildingStatus == BuildingStatus.Online
+                ? building.GetComponent<SyncedObject>() : null;
+        }
+
         static void SendUnderneath(SyncedObject item)
         {
             var body = item.GetComponent<Rigidbody>();
-            if (body == null || body.isKinematic || !body.useGravity || !body.IsSleeping()) return;
+            if (!Resting(body)) return;
 
             foreach (var collider in item.GetComponentsInChildren<Collider>())
             {
@@ -82,14 +103,12 @@ namespace FoyCoop
                 var extents = bounds.extents;
                 center.y = bounds.min.y;
                 extents.y = collider.contactOffset + Physics.defaultContactOffset;
+                float below = Mathf.Min(center.y, body.worldCenterOfMass.y);
                 foreach (var other in Physics.OverlapBox(center, extents, Quaternion.identity,
                     Physics.AllLayers, QueryTriggerInteraction.Ignore))
                 {
-                    if (other.attachedRigidbody == body) continue;
-                    var building = other.GetComponentInParent<BuildingComponent>();
-                    if (building == null || building.BuildingStatus != BuildingStatus.Online) continue;
-                    var support = building.GetComponent<SyncedObject>();
-                    if (support != null && !support.isChild && support.IsOwner && support != item)
+                    var support = Support(other, below);
+                    if (support != null && !support.isChild && support.IsOwner)
                         NetworkSceneManager.CheckIfNeedToSendAndSync(support.NetworkId);
                 }
             }
