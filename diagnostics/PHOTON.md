@@ -37,6 +37,23 @@ The `restore` test holds the loading transition for three seconds while the game
 
 The typical link adds 80 ms client-to-server round trip with ±15 ms jitter and 0.5% packet loss. These simulated frame loops exercise real Photon clients and the game's reliable request path. They exclude rendering, prefab work and total world load time.
 
+The [`stalled` workload](../experiments/coop/bench/README.md#workloads) also suspends guest dispatch after the first piece until the spawn hold ends. In four trials at 30 and 60 fps on direct and typical links, 287–294 commands were waiting. With 96 buildings, the unpatched guest received its grant after 5.58–11.40 s. With both peers patched the grant took 166–334 ms and all four host timeouts disappeared. Timeouts remain possible. In 24 additional `restore` trials with 2% or 5% datagram loss, one grant took 2.97 s. Both peers eventually agreed on the owner.
+
+## Can initial scene transfer run ten times faster?
+
+Yes in the [two-client benchmark](../experiments/coop/bench/README.md#packed-building-experiment). **The converter does not install this experiment.** Both clients use the same co-op patch. The experimental sender replaces waits between components with short batches of up to three buildings. It stops at 48 buildings awaiting application by the guest. The receiver checks the original seven updates per building in order.
+
+Five pairs on each link used seeds 20–24, a 60 fps guest, 350 synthetic buildings and 220 removals. Each pair alternated which variant ran first. Times cover the first create sent through the final state received. Startup, rendering and prefab loading are outside this measurement.
+
+| Link | Ordinary schedule, median | Packed, median | Paired speedups | Median p95 event delay |
+| --- | ---: | ---: | ---: | ---: |
+| Direct | 49.31 s | 1.77 s | 14.3–38.8× | 150 → 32 ms |
+| Typical | 26.29 s | 2.03 s | 11.8–13.7× | 184 → 166 ms |
+
+On direct loopback, the ordinary sender took 1,959–5,309 waits with zero retransmissions. Application ping variation can trigger additional waits even locally. The best direct result overstates the gain on a steady link. Guest work can also arrive in bursts. The median worst tick on the typical link rose from 5.61 to 6.26 ms.
+
+The fixture knows the building schema. A playable version also needs mixed objects, bounded main-thread work, disconnect recovery and a protocol both peers agree to use. Keep the receiver's application receipts separate from [Photon transport acknowledgements](https://doc.photonengine.com/realtime/v5/reference/low-level-transport). They tell the host how far the guest has actually applied the scene.
+
 ## What this build sends
 
 In the shipped `OwnerSyncer.AskOwnershipViaEvent`, request **8** defaults to unreliable, unsequenced delivery. Looking at an object and deliberately interacting can share this method's one-second cooldown. `InteractionManager.CanAddInteraction` and `BuildingBehaviour.ValidateOwnershipForChange` use the default. The hook and winch already request reliable delivery. Transfer **6** is reliable. FoY counts send attempts without checking the `OpRaiseEvent` result.
