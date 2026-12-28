@@ -36,9 +36,10 @@ class BenchTests(unittest.TestCase):
         for case in ("world", "items", "ownership", "inventory", "rejoin", "logic"):
             with self.assertRaisesRegex(ValueError, "live scene"):
                 list(run.trials(case=[case], variant=["packed"]))
-        for case in ("joining", "restore"):
+        for case in ("joining", "restore", "stalled"):
             with self.assertRaisesRegex(ValueError, "640 pieces"):
                 list(run.trials(case=[case], variant=["packed"], pieces=350))
+            self.assertEqual(next(run.trials(case=[case]))["pieces"], 210)
         runs = list(run.trials(case=["adaptive"], variant=["both", "packed"], pieces=351))
         self.assertEqual([r["variant"] for r in runs], ["both", "packed"])
         self.assertTrue(all(run.patched(role, "packed") for role in ("host", "guest1")))

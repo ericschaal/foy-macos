@@ -226,6 +226,7 @@ static class Ownership
         }
 
         public bool Done => attempts.All(a => host ? a.Confirm > 0 : a.Usable > 0);
+        public bool WaitingForSpawn => !host && attempts[0].Ask == 0;
 
         public void Frame(World world)
         {

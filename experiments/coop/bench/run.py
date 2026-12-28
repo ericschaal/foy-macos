@@ -18,7 +18,7 @@ from network import PROFILES, Relay
 
 PHYSICS = ("items", "demolition", "split")
 SPLIT_PEERS = {"sender": "guest1", "receiver": "guest2"}
-JOINS = ("joining", "restore")
+JOINS = ("joining", "restore", "stalled")
 ADAPTIVE = ("adaptive", *JOINS)
 
 
@@ -124,7 +124,7 @@ def summarize(logs, case, variant, pieces, stats):
             peer = peers[role]
             if case in JOINS:
                 peer.update(join_times(logs, sent, arrivals))
-                if case == "restore" and peer["early"]["queue"] <= 3:
+                if case in ("restore", "stalled") and peer["early"]["queue"] <= 3:
                     raise ValueError("Restore finished without a backlog")
             samples = guest["movements"]
             times = guest["motionTimes"]

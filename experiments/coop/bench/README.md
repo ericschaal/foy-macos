@@ -101,6 +101,8 @@ Neither the converter nor the installed co-op patch sends these messages.
     --variant both packed --profile direct typical --fps 60 --repeat 5 --seed 20
 /usr/bin/python3 -B "$bench/run.py" --case joining restore --pieces 721 \
     --variant packed --profile direct typical --fps 30 60 --repeat 2
+/usr/bin/python3 -B "$bench/run.py" --case stalled --pieces 721 \
+    --variant packed --profile direct typical poor stress --fps 30 60 --repeat 2
 ```
 
 The [experiment](Snapshot.cs) drives the same scene coroutine and replaces
@@ -120,7 +122,9 @@ client's busiest second of event requests and their targeted deliveries.
 The test rejects 500 or more, following [Photon's room traffic guidance](https://doc.photonengine.com/realtime/v5/troubleshooting/faq).
 It does not measure Cloud counters or model other players' traffic.
 Use at least 640 pieces for a packed ownership test so the transfer is
-still active after the three-second spawn hold.
+still active after the three-second spawn hold. A slow link can leave too
+few waiting events to test catch-up with `restore`. Use `stalled` to force
+a backlog. Both cases require more than three queued commands.
 
 ## Workloads
 
@@ -130,6 +134,7 @@ still active after the three-second spawn hold.
 | `adaptive` | Two players. FoY's `SendObjectsOnScene` coroutine, `ReliableQueueDelayManager` and ping events 164/165 run live. The receiver checks the ordered stream and applies building and resource state. |
 | `joining` | During the adaptive stream, request an already registered, unlocked object after the game's three-second guest spawn hold. Ask for an identical second object after the last update and drain. Require both grants, confirmations and final ownership. |
 | `restore` | Run the same handoffs while the guest's loading transition blocks extra dispatches up to the first request. Check that the normal three extra calls cannot clear the initial backlog in one frame. |
+| `stalled` | After the first building arrives, suspend guest dispatch until the spawn hold ends. Keep the Photon connection active. Test whether the sender bounds outstanding work and the guest can catch up before the ownership timeout. |
 | `world` | Two to four players. Records the same game-generated messages and waits at minimum pacing, then replays them at fixed times. Use this to separate receiver throughput from host feedback. |
 | `ownership` | The host denies a locked request. The guest checks cooldown suppression, requests the unlocked object and returns it. After 1,250 ms without a grant the fixture simulates a deliberate second click using the reliable option. |
 | `inventory` | Move a single item from a shared chest to the guest's bag, back to the chest and into the host's bag. Verify both peers, reliable echoes and the full correction after an excessive withdrawal. |
@@ -171,7 +176,7 @@ synthetic objects and does not test the original prefab loader or a Steam
 session.
 
 The default world has 36 pieces and 220 deletion rows. Select 0–1,000 pieces
-and 0–2,048 rows. Selecting `joining` or `restore` sets the default to 210 pieces and
+and 0–2,048 rows. Selecting `joining`, `restore` or `stalled` defaults to 210 pieces and
 requires at least 64 to keep the stream active for the first request.
 Use `--case world --pieces 0 --rows 0` for motion alone.
 Each piece emits create event 1 followed by 22, 23, 24, 26, 28 and 31.

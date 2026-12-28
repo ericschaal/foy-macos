@@ -34,7 +34,8 @@ try
     int players = int.Parse(args[2]), fps = int.Parse(args[3]);
     bool transfer = args[4] == "ownership";
     bool inventory = args[4] == "inventory";
-    bool probe = args[4] is "joining" or "restore";
+    bool stalled = args[4] == "stalled";
+    bool probe = stalled || args[4] is "joining" or "restore";
     bool snapshot = args[8] == "packed";
     bool adaptive = args[4] == "adaptive" || probe;
     Ownership.Joining joining = null;
@@ -69,7 +70,9 @@ try
         var peer = client.RealtimePeer;
         if (track) joining?.Frame(replay);
         if (track) peak = Math.Max(peak, peer.QueuedIncomingCommands);
-        client.DispatchIncomingCommands();
+        // Let the first building arrive, then hold gameplay callbacks while Photon still sends ACKs.
+        if (!(track && stalled && joining.WaitingForSpawn && replay.Creating))
+            client.DispatchIncomingCommands();
         client.SendOutgoingCommands();
         if (receive != null)
         {
@@ -212,7 +215,7 @@ try
         }
         var stats = client.RealtimePeer.Stats;
         var before = stats.ToSnapshot();
-        if (probe) joining = new Ownership.Joining(client, args[4] == "restore");
+        if (probe) joining = new Ownership.Joining(client, stalled || args[4] == "restore");
         track = true;
         if (transfer) Ownership.Wire(client, Tick);
         else if (inventory) Inventory.Wire(client, Tick);
