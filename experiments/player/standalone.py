@@ -84,7 +84,7 @@ def scene(source, dest, name, prepare_assets):
     (dest / "app.info").write_text(f"FOY-test\n{name}")
 
 
-def scripts(source, dest, script, namespace, refs):
+def scripts(source, dest, script, namespace, refs, *additional):
     managed = dest / "Managed"
     name = script.stem
     sdk = subprocess.check_output(["dotnet", "--version"], text=True).strip()
@@ -93,7 +93,7 @@ def scripts(source, dest, script, namespace, refs):
     subprocess.run(["dotnet", Path(home) / sdk / "Roslyn/bincore/csc.dll", "-nologo", "-noconfig",
                     "-nostdlib+", "-target:library", "-optimize+", "-deterministic+",
                     f"-out:{managed / name}.dll", *(f"-r:{managed / ref}.dll" for ref in refs),
-                    script], check=True)
+                    script, *additional], check=True)
     metadata = json.loads((source / "ScriptingAssemblies.json").read_bytes())
     entries = [(n, t) for n, t in zip(metadata["names"], metadata["types"], strict=True)
                if (managed / n).is_file()] + [(name + ".dll", 16)]

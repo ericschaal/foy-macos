@@ -18,7 +18,7 @@ namespace Bench
         const int Early = 1401, Late = 1402, Bottom = 1403, Top = 1404;
         const int Floor = 1888, OtherFloor = 1889, Unrelated = 1890;
         const int NewOwner = 2;
-        const byte Phase = 197;
+        const byte Phase = 198;
         const string RoomName = "item-physics";
 
         [Serializable]
@@ -31,7 +31,8 @@ namespace Bench
         }
 
         readonly Result result = new Result();
-        readonly RealtimeClient client = new RealtimeClient();
+        RealtimeClient client;
+        SceneTransfer scene;
         NetworkObjectManager world;
         PhotonEventManager events;
         BoxCollider floor, otherFloor;
@@ -47,7 +48,7 @@ namespace Bench
             root.AddComponent<ItemPhysics>();
         }
 
-        static void Check(bool ok, string step)
+        internal static void Check(bool ok, string step)
         {
             if (ok) return;
             Application.Quit(1); // Photon callbacks run outside the test coroutine.
@@ -57,6 +58,7 @@ namespace Bench
         void Update()
         {
             client.DispatchIncomingCommands();
+            scene?.Advance();
             client.SendOutgoingCommands();
         }
 
@@ -153,6 +155,11 @@ namespace Bench
             support.gameObject.SetActive(true);
         }
 
+        void SpawnPlayers()
+        {
+            foreach (int id in client.CurrentRoom.Players.Keys) SpawnedPlayersRegistry.AddSpawnedPlayer(id);
+        }
+
         void Scene(int pieces)
         {
             // Bind the live SDK client without starting the production Steam/Photon connection loop.
@@ -162,7 +169,7 @@ namespace Bench
             typeof(PhotonNetworkManager).GetProperty("Instance").SetValue(null, manager);
             typeof(PhotonNetworkManager).GetProperty("Client").SetValue(manager, client);
             CoopGame.SetCoopGameState(result.host ? CoopGame.CoopGameStateType.hostRoom : CoopGame.CoopGameStateType.joinRoom);
-            foreach (int id in client.CurrentRoom.Players.Keys) SpawnedPlayersRegistry.AddSpawnedPlayer(id);
+            if (scene == null) SpawnPlayers();
             events = gameObject.AddComponent<PhotonEventManager>();
             events.Initialize(client);
             // Only guests need a prefab substitute. Keep the host on the game's normal callback path.
@@ -199,6 +206,16 @@ namespace Bench
             Plank(Bottom, new Vector3(4.25f, .067f, 0));
             Plank(Top, new Vector3(4.22f, .14f, 0));
             Fill(30);
+            if (scene != null)
+                for (int id = 3030; id < 3000 + pieces - 7; id++)
+                    Scenery(id, new Vector3(30 + 5 * (id % 20), 0, 30 + 5 * ((id - 3030) / 20)));
+        }
+
+        void Scenery(int id, Vector3 position)
+        {
+            // 194 distant buildings plus the three near the planks.
+            if (id >= 3030 && id < 3030 + 194) Building(id, position);
+            else Place(id, position).gameObject.AddComponent<Rigidbody>().useGravity = false;
         }
 
         void Fill(int count)
@@ -210,6 +227,7 @@ namespace Bench
 
         void Receive(EventData e)
         {
+            if (scene != null && scene.Receive(e, Receive)) return;
             if (split && e.Sender == 3)
             {
                 if (e.Code == Phase) { removing = true; return; }
@@ -230,7 +248,8 @@ namespace Bench
                 (int)((object[])e.CustomData)[0] == Early) dropConfirmed = true;
             if (result.host)
             {
-                if (e.Code == NetworkEventIds.AskForObjectsOnScene) Check(requested.Add(e.Sender), "duplicate request");
+                if (e.Code == (scene?.Request ?? NetworkEventIds.AskForObjectsOnScene))
+                    Check(requested.Add(e.Sender), "duplicate request");
                 if (e.Code == Phase) Check(settled.Add(e.Sender), "duplicate receipt");
                 return;
             }
@@ -240,6 +259,11 @@ namespace Bench
                 var data = (object[])e.CustomData;
                 int id = (int)data[0];
                 if (split && id >= 3000) Place(id, (Vector3)data[3], (int)data[1]);
+                if (scene != null && id >= 3000)
+                {
+                    Check(id < 3000 + 350 - 7, "unexpected scenery");
+                    Scenery(id, (Vector3)data[3]);
+                }
                 if (id == Early || id == Late || id == Top || id == Bottom)
                 {
                     Check((int)data[1] == (split ? NewOwner : 1), "wrong initial owner");
@@ -259,6 +283,7 @@ namespace Bench
                 {
                     Check(floor != null && floor.enabled && otherFloor != null && otherFloor.enabled &&
                           lastPlank != 0, "unrelated floor promoted");
+                    if (scene != null) Building(id, (Vector3)data[3]);
                     unrelated = true;
                 }
                 return;
@@ -271,10 +296,10 @@ namespace Bench
                 Check(Item(id).GetComponent<BuildingComponent>().BuildingStatus == BuildingStatus.Online,
                     "missing building status");
                 if (firstFloor == 0) firstFloor = Time.time;
-                (id == Floor ? floor : otherFloor).enabled = true;
+                Item(id).GetComponentInChildren<BoxCollider>().enabled = true;
                 return;
             }
-            if (e.Code == NetworkEventIds.SyncTransform ||
+            if (scene != null || e.Code == NetworkEventIds.SyncTransform ||
                 e.Code == NetworkEventIds.SyncTransformFixed || e.Code == NetworkEventIds.MakeReceiverOwnerEvent ||
                 e.Code == NetworkEventIds.OwnershipSetEvent || e.Code == NetworkEventIds.AskToBeOwner)
                 events.OnEvent(e);
@@ -353,6 +378,12 @@ namespace Bench
             Application.targetFrameRate = int.Parse(args[first + 4]);
             demolition = args[first + 5] == "demolition";
             split = args[first + 5] == "split";
+            if (args[first + 5] == "scene")
+            {
+                Check(players == 2 && result.patched, "expected two patched players");
+                scene = new SceneTransfer(args[first + 9] == "packed");
+            }
+            client = scene ?? new RealtimeClient();
             if (result.patched) ReceivePump.Boot();
 
             CustomTypesProject.Register();
@@ -381,11 +412,14 @@ namespace Bench
                 pump.enabled = true;
                 yield return null;
             }
+            // Keep the host's first BuildingSyncer.Update broadcasts out of the measured join.
+            if (scene != null) SpawnPlayers();
             Debug.Log("ARMED");
             Check(Console.ReadLine() == "START", "start signal");
             var trial = demolition ? Demolish() : split ? SplitOwners(actor) : Join(actor, players);
             while (trial.MoveNext()) yield return trial.Current;
             result.resends = client.RealtimePeer.Stats.UdpReliableCommandsResent;
+            scene?.Report();
             Debug.Log("PEER " + JsonUtility.ToJson(result));
             Debug.Log("DONE");
             while (!File.Exists(Path.Combine(work, "leave"))) yield return null;
@@ -404,7 +438,8 @@ namespace Bench
             }
             else
             {
-                events.RaiseEventToActor(NetworkEventIds.AskForObjectsOnScene, actor, 1, SendOptions.SendReliable);
+                scene?.StartTimer();
+                events.RaiseEventToActor(scene?.Request ?? NetworkEventIds.AskForObjectsOnScene, actor, 1, SendOptions.SendReliable);
                 while (!unrelated) yield return null;
                 result.gap = firstFloor - lastPlank;
                 if (actor == NewOwner)
@@ -413,6 +448,7 @@ namespace Bench
                     Item(Late).AskOwnership(true);
                 }
                 while (Item(Early).OwnerId != NewOwner || Item(Late).OwnerId != NewOwner) yield return null;
+                while (scene != null && !scene.Ready()) yield return null;
                 yield return new WaitForSeconds(2.5f);
                 events.RaiseEventToActor(Phase, actor, 1, SendOptions.SendReliable);
             }

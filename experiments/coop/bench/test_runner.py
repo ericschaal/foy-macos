@@ -50,6 +50,28 @@ class BenchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "500 application messages"):
             run.summarize(logs, "adaptive", "packed", 350, stats)
 
+    def test_unity_scene_compares_the_same_two_patched_players(self):
+        pair = list(run.trials(case=["scene"], repeat=2))
+        self.assertEqual([r["variant"] for r in pair], ["both", "packed", "packed", "both"])
+        self.assertTrue(all((r["pieces"], r["rows"]) == (350, 0) for r in pair))
+        for invalid in [dict(players=3), dict(pieces=30), dict(variant=["stock"])]:
+            with self.assertRaises(ValueError):
+                list(run.trials(case=["scene"], **invalid))
+
+    def test_scene_tracks_assembly_and_exact_receipts(self):
+        host = dict(batches=88, digest="same", maxBytes=602, pending=16)
+        guest = dict(batches=88, digest="same", created=350, online=197, drainMs=2100)
+        run.check_scene(host, guest, "packed", 350)
+        run.check_scene(dict(batches=0), {**guest, "batches": 0}, "both", 350)
+        with self.assertRaisesRegex(ValueError, "Control"):
+            run.check_scene(host, guest, "both", 350)
+        for key, value in (("batches", 87), ("digest", "other"), ("created", 349), ("online", 196), ("drainMs", 0)):
+            with self.assertRaises(ValueError):
+                run.check_scene(host, {**guest, key: value}, "packed", 350)
+        for key, value in (("maxBytes", 1000), ("pending", 17)):
+            with self.assertRaises(ValueError):
+                run.check_scene({**host, key: value}, guest, "packed", 350)
+
     def test_matrix_requires_one_complete_build(self):
         records = [dict(**r, peers=dict.fromkeys(range(r["players"])), patch="a", server="b")
                    for r in run.baseline()]

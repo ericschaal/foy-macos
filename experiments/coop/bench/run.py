@@ -16,10 +16,11 @@ import fixture
 from fixture import HERE
 from network import PROFILES, Relay
 
-PHYSICS = ("items", "demolition", "split")
+PHYSICS = ("items", "demolition", "split", "scene")
 SPLIT_PEERS = {"sender": "guest1", "receiver": "guest2"}
 JOINS = ("joining", "restore", "stalled")
 ADAPTIVE = ("adaptive", *JOINS)
+DEFAULT_VARIANTS = {"items": ("stock", "host", "both"), "scene": ("both", "packed")}
 
 
 def stop(process):
@@ -78,6 +79,10 @@ def summarize(logs, case, variant, pieces, stats):
         if not counts["attempted"] or counts["attempted"] != counts["delivered"] + counts["dropped"]:
             raise ValueError("Relay bypassed or packets unaccounted for")
     peers = {role: parse(log, "PEER") for role, log in logs.items()}
+    if case == "scene":
+        for role, peer in peers.items():
+            peer.update(parse(logs[role], "SCENE"))
+        check_scene(peers["host"], peers["guest1"], variant, pieces)
     if variant == "packed":
         # A targeted event costs one request and one delivery. Sum each peer's worst second.
         peak = 2 * sum(p["peakSends"] for p in peers.values())
@@ -90,7 +95,7 @@ def summarize(logs, case, variant, pieces, stats):
         enabled = patched(role, variant)
         if enabled != peer["patched"] or (case not in PHYSICS and not enabled and peer["extra"]):
             raise ValueError("Unexpected patch activity")
-    if case == "items":
+    if case in ("items", "scene"):
         check_items(peers, variant)
     elif case == "demolition":
         check_demolition(peers, variant)
@@ -149,6 +154,18 @@ def summarize(logs, case, variant, pieces, stats):
             peer.update(createSpanMs=arrivals[-7] - arrivals[0], p95Ms=delays[math.ceil(0.95 * len(delays)) - 1],
                         maxMs=delays[-1], drainMs=arrivals[-1] - sent[0])
     return {"peers": peers, "relay": stats}
+
+
+def check_scene(host, guest, variant, pieces):
+    if guest["created"] != pieces or guest["online"] != 197 or not guest["drainMs"] > 0:
+        raise ValueError("Guest did not finish the mixed scene")
+    if variant == "packed":
+        if not (0 < host["batches"] == guest["batches"] and host["digest"] and host["digest"] == guest["digest"]):
+            raise ValueError("Scene packets lost, duplicated or changed")
+        if not (0 < host["maxBytes"] < 960 and 0 < host["pending"] <= 16):
+            raise ValueError("Scene packet or send window too large")
+    elif host["batches"] or guest["batches"]:
+        raise ValueError("Control used packed messages")
 
 
 def check_items(peers, variant):
@@ -286,7 +303,11 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
            fps=(60,), players=2, pieces=None, rows=220, repeat=1, seed=7):
     joining = bool(set(case).intersection(JOINS))
     if pieces is None:
-        pieces = 210 if joining else 90 if "split" in case else 36
+        pieces = 210 if joining else 36
+        if "split" in case:
+            pieces = 90
+        if "scene" in case:
+            pieces = 350
     if not (0 <= pieces <= 1000 and 0 <= rows <= 2048 and 1 <= repeat <= 100):
         raise ValueError("Choose 0–1000 pieces, 0–2048 rows and 1–100 repeats")
     if "adaptive" in case and pieces == 0:
@@ -299,11 +320,13 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
         raise ValueError("Use --players 3 for split ownership")
     if "split" in case and pieces < 30:
         raise ValueError("Use at least 30 pieces to keep the floor out of the first batch")
-    if set(case) & {"ownership", "inventory", *ADAPTIVE, "rejoin"} and players != 2:
+    if "scene" in case and (pieces != 350 or set(variant or ()).difference(DEFAULT_VARIANTS["scene"])):
+        raise ValueError("The mixed scene uses 350 objects and the both or packed variants")
+    if set(case) & {"ownership", "inventory", *ADAPTIVE, "rejoin", "scene"} and players != 2:
         raise ValueError("Use --case world, items or demolition for three or four clients")
     cases = [name for name in case if name != "logic"]
     if "packed" in (variant or ()):
-        if not cases or set(cases).difference(ADAPTIVE):
+        if not cases or set(cases).difference((*ADAPTIVE, "scene")):
             raise ValueError("The packed experiment requires a live scene sender")
         if joining and pieces < 640:
             raise ValueError("Use at least 640 pieces to test an ownership request during a packed join")
@@ -311,9 +334,9 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
         raise ValueError("Use sender and receiver variants with --case split only")
     for name, link, rate, run in itertools.product(cases, profile, fps, range(repeat)):
         size = (pieces, rows) if name in ("world", *ADAPTIVE, "rejoin") else (0, 0)
-        if name == "split":
+        if name in ("split", "scene"):
             size = (pieces, 0)
-        placements = variant or (("stock", "host", "both") if name == "items" else ("stock", "guest"))
+        placements = variant or DEFAULT_VARIANTS.get(name, ("stock", "guest"))
         for placement in (placements if run % 2 == 0 else reversed(placements)):
             yield dict(case=name, variant=placement, profile=link, fps=rate, pieces=size[0],
                        rows=size[1], players=players, seed=seed + run)
