@@ -56,6 +56,8 @@ class BenchTests(unittest.TestCase):
         self.assertTrue(all((r["pieces"], r["rows"]) == (350, 0) for r in pair))
         large, = run.trials(case=["scene"], pieces=5053, variant=["packed"])
         self.assertEqual(large["pieces"], 5053)
+        multi, = run.trials(case=["scene"], players=3, variant=["packed"])
+        self.assertEqual(multi["players"], 3)
         for invalid in [dict(players=3), dict(pieces=30), dict(variant=["stock"]), dict(pieces=5053),
                         dict(pieces=10001, variant=["packed"])]:
             with self.assertRaises(ValueError):

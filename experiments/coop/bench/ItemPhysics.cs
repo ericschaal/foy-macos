@@ -383,7 +383,7 @@ namespace Bench
             split = args[first + 5] == "split";
             if (args[first + 5] == "scene")
             {
-                Check(players == 2 && result.patched, "expected two patched players");
+                Check(result.patched, "expected a patched player");
                 scene = new SceneTransfer(args[first + 9] == "packed", int.Parse(args[first + 6]));
             }
             client = scene ?? new RealtimeClient();

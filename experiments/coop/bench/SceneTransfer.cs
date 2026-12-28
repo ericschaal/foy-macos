@@ -29,7 +29,7 @@ namespace Bench
     sealed class SceneTransfer : RealtimeClient
     {
         const byte Control = 195, Batch = 196;
-        const int Host = 1, Guest = 2;
+        const int Host = 1;
         const BindingFlags Hidden = BindingFlags.Static | BindingFlags.NonPublic;
         static readonly byte[] States = { BuildingStatusChanged, BuildingPlacementStatusChanged,
             BuildingProgressChanged, BuildingFlagsChanged, BuildingStructuralUpdate };
@@ -39,6 +39,7 @@ namespace Bench
         {
             public int batches, peakSends, pending, maxBytes, created, online, pongs, peakDispatch;
             public string digest;
+            public Link[] links;
             public double drainMs, worstStepMs, worstAfterFirstMs;
             public double p99HostMs, maxHostMs;
             public int slowHostPasses;
@@ -51,15 +52,24 @@ namespace Bench
             }
         }
 
+        [Serializable]
+        sealed class Link
+        {
+            public int actor, batches, confirmed;
+            public bool finished;
+            public string digest;
+            [NonSerialized] public readonly MemoryStream proof = new();
+        }
+
+        readonly Dictionary<int, Link> links = new();
         readonly Result result = new();
         readonly Protocol serializer = new Protocol18();
-        readonly MemoryStream proof = new();
         readonly Queue<double> sends = new();
         readonly HashSet<int> objects = new();
         readonly Dictionary<int, int> states = new();
         readonly bool packed;
-        bool finished;
-        int confirmed, frame, dispatched;
+        bool Finished => links.Count > 0 && links.Values.All(l => l.finished);
+        int frame, dispatched;
         double start;
 
         readonly List<double> passes = new();
@@ -70,7 +80,7 @@ namespace Bench
         // Bracket LateUpdate on the host. Include the receive pump and any other late callbacks.
         public void BeginPass()
         {
-            if (start > 0 && !finished && LocalPlayer.ActorNumber == Host)
+            if (start > 0 && LocalPlayer.ActorNumber == Host && !Finished)
                 beforePass = Time.realtimeSinceStartupAsDouble;
         }
 
@@ -88,8 +98,9 @@ namespace Bench
         public void Spawn(PhotonEventManager events)
         {
             // The host sends the new player their spawn first, then announces existing players.
-            events.RaiseEventToActor(SpawnPlayerFromEvent,
-                new object[] { Guest, Guest, Vector3.zero, Quaternion.identity, 0, -1 }, Guest, SendOptions.SendReliable);
+            foreach (int id in links.Keys)
+                events.RaiseEventToActor(SpawnPlayerFromEvent,
+                    new object[] { id, id, Vector3.zero, Quaternion.identity, 0, -1 }, id, SendOptions.SendReliable);
         }
 
         public PhotonNetworkManager Activate(GameObject player, GameObject inactive, bool host)
@@ -97,7 +108,12 @@ namespace Bench
             // A loaded game has finished its transition. Keep the loader's menu and save callbacks inactive.
             typeof(LoadManager).GetField("_instance", Hidden).SetValue(null, inactive.AddComponent<LoadManager>());
             player.AddComponent<ReliableQueueDelayManager>().VerboseLogs = false;
-            if (host) ReliableQueueDelayManager.BeginSession(Guest);
+            foreach (int id in CurrentRoom.Players.Keys)
+            {
+                if (id == Host || (!host && id != LocalPlayer.ActorNumber)) continue;
+                links.Add(id, new Link { actor = id });
+                if (host) ReliableQueueDelayManager.BeginSession(id);
+            }
             EventReceived += e =>
             {
                 if (e.Code == JoinSyncPingResponseEvent) result.pongs++;
@@ -124,7 +140,7 @@ namespace Bench
 
         public bool Ready()
         {
-            if (objects.Count != Pieces || result.online != 197 || packed && !finished) return false;
+            if (objects.Count != Pieces || result.online != 197 || packed && !Finished) return false;
             var world = NetworkObjectManager.Instance.NetworkObjects;
             Check(objects.All(world.ContainsKey) && states.Count == result.online &&
                 states.Keys.All(id => world[id].GetComponent<BuildingComponent>().BuildingStatus == BuildingStatus.Online),
@@ -146,20 +162,27 @@ namespace Bench
             if (packed)
             {
                 Check(RealtimePeer.Stats.UdpFragmentsOut == 0, "fragmented scene traffic");
-                Check(finished && result.batches > 0 && (LocalPlayer.ActorNumber != Host ||
-                    confirmed == result.batches / 2 * 2), "missing batch receipts");
+                Check(Finished, "missing final marker");
                 using var sha = System.Security.Cryptography.SHA256.Create();
-                result.digest = Convert.ToBase64String(sha.ComputeHash(proof.ToArray()));
+                result.links = links.Values.ToArray();
+                foreach (var link in result.links)
+                {
+                    Check(link.batches > 0 && (LocalPlayer.ActorNumber != Host ||
+                        link.confirmed == link.batches / 2 * 2), "missing batch receipts");
+                    link.digest = Convert.ToBase64String(sha.ComputeHash(link.proof.ToArray()));
+                }
+                if (links.Count == 1) result.digest = result.links[0].digest;
             }
             Debug.Log("SCENE " + JsonUtility.ToJson(result));
         }
 
-        void Record(object payload)
+        void Record(object payload, Link link)
         {
-            Check(packed && !finished && payload is object[] data && data.Length == 4 &&
-                data[1] is int seq && seq == result.batches + 1, "unexpected scene packet");
+            Check(packed && !link.finished && payload is object[] data && data.Length == 4 &&
+                data[1] is int seq && seq == link.batches + 1, "unexpected scene packet");
             byte[] bytes = serializer.Serialize(payload);
-            proof.Write(bytes, 0, bytes.Length);
+            link.proof.Write(bytes, 0, bytes.Length);
+            link.batches++;
             result.maxBytes = Math.Max(result.maxBytes, bytes.Length);
             result.batches++;
         }
@@ -169,18 +192,19 @@ namespace Bench
             if (code == Batch || code == Control)
             {
                 bool host = LocalPlayer.ActorNumber == Host;
-                Check(packed && args.TargetActors?.Length == 1 && args.TargetActors[0] == (host ? Guest : Host) &&
+                Check(packed && args.TargetActors?.Length == 1 && (host ? links.ContainsKey(args.TargetActors[0]) : args.TargetActors[0] == Host) &&
                     options.Reliability && options.Channel == 0, "unexpected scene target");
                 if (code == Batch)
                 {
                     Check(host, "guest sent scene");
-                    Record(data);
-                    result.pending = Math.Max(result.pending, result.batches - confirmed);
+                    var link = links[args.TargetActors[0]];
+                    Record(data, link);
+                    result.pending = Math.Max(result.pending, link.batches - link.confirmed);
                 }
                 else if (host)
                 {
                     Check(data is int[] end && end.Length == 3 && end[2] == -1, "bad end marker");
-                    finished = true;
+                    links[args.TargetActors[0]].finished = true;
                 }
             }
             double now = Time.realtimeSinceStartupAsDouble;
@@ -210,13 +234,13 @@ namespace Bench
             }
             if (e.Code == Control)
             {
-                Check(packed && e.Sender == (host ? Guest : Host) && e.CustomData is int[] values &&
+                Check(packed && (host ? links.ContainsKey(e.Sender) : e.Sender == Host) && e.CustomData is int[] values &&
                     values.Length == 3, "bad scene control");
                 int step = ((int[])e.CustomData)[2];
                 if (!host)
                 {
-                    Check(step == -1 && !finished, "unexpected boundary");
-                    finished = true;
+                    Check(step == -1 && !Finished, "unexpected boundary");
+                    links[LocalPlayer.ActorNumber].finished = true;
                 }
                 else if (step == 0)
                 {
@@ -225,15 +249,16 @@ namespace Bench
                 }
                 else
                 {
-                    Check(step == confirmed + 2 && step <= result.batches, "invalid scene receipt");
-                    confirmed = step;
+                    var link = links[e.Sender];
+                    Check(step == link.confirmed + 2 && step <= link.batches, "invalid scene receipt");
+                    link.confirmed = step;
                 }
                 return true;
             }
             if (e.Code == Batch)
             {
                 Check(!host && start > 0 && e.Sender == Host, "unexpected scene packet");
-                Record(e.CustomData);
+                Record(e.CustomData, links[LocalPlayer.ActorNumber]);
                 return true;
             }
             if (!host && (e.Code == CreateObjectEvent || Array.IndexOf(States, e.Code) >= 0))

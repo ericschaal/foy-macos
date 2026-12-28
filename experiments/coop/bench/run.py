@@ -82,7 +82,15 @@ def summarize(logs, case, variant, pieces, stats):
     if case == "scene":
         for role, peer in peers.items():
             peer.update(parse(logs[role], "SCENE"))
-        check_scene(peers["host"], peers["guest1"], variant, pieces)
+        sender = peers["host"]
+        if variant == "packed":
+            links = {f"guest{r['actor'] - 1}": r for r in sender["links"]}
+            if set(links) != set(peers) - {"host"} or sum(r["batches"] for r in links.values()) != sender["batches"]:
+                raise ValueError("Missing or repeated scene stream")
+            for role, link in links.items():
+                check_scene({**sender, **link}, peers[role], variant, pieces)
+        else:
+            check_scene(sender, peers["guest1"], variant, pieces)
     if variant == "packed":
         # A targeted event costs one request and one delivery. Sum each peer's worst second.
         peak = 2 * sum(p["peakSends"] for p in peers.values())
@@ -328,7 +336,9 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
         raise ValueError("Use at least 30 pieces to keep the floor out of the first batch")
     if "scene" in case and (pieces < 350 or set(variant or ()).difference(DEFAULT_VARIANTS["scene"])):
         raise ValueError("The mixed scene needs at least 350 objects and the both or packed variants")
-    if set(case) & {"ownership", "inventory", *ADAPTIVE, "rejoin", "scene"} and players != 2:
+    if "scene" in case and players > 2 and set(variant or ()) != {"packed"}:
+        raise ValueError("Use the packed variant for concurrent scene requests")
+    if set(case) & {"ownership", "inventory", *ADAPTIVE, "rejoin"} and players != 2:
         raise ValueError("Use --case world, items or demolition for three or four clients")
     cases = [name for name in case if name != "logic"]
     if "packed" in (variant or ()):
