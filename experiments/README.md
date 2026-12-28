@@ -14,6 +14,7 @@ before changing the patch.
 | --- | --- |
 | [Player](player/) | C# observers for private co-op, save and reload, shadow transitions, controls and timing |
 | [Renderer](renderer/) | C# island viewer components and the native HDR readback experiment |
+| [Frame pacing](renderer/pacing/) | Offline construction walk with Unity and macOS window frame-order checks |
 | [Launcher](launcher/) | A small Mono host and C# workload used to validate managed hang reports |
 | [Research](research/) | Initial [Windows inventory](research/build-inventory.json), [porting study](research/PORTING.md), [framework survey](research/FRAMEWORKS.md), [shader comparisons](research/SHADERS.md), [GPU measurements](research/GPU-PROFILE.md) and [upstream review](research/METALPORT-UPSTREAM.md) |
 
