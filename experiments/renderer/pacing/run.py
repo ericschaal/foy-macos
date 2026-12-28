@@ -63,6 +63,7 @@ def main():
     result["window_sampled"] = "window" in result
     print(json.dumps(result, indent=2))
     if (result.get("input_mismatches") or result["output_mismatches"]
+            or result.get("presentation", {}).get("content_mismatches")
             or any(result.get(stage, {}).get("reversals") for stage in ("window", "presentation"))):
         raise SystemExit(1)
 

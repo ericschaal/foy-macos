@@ -29,6 +29,15 @@ class FrameOrder(unittest.TestCase):
         self.assertEqual(report["examples"], [[2, 3, 2, 5]])
         self.assertEqual(report["p99_ms"], 16.67)
 
+    def test_presented_stale_frame_is_detected_even_without_a_reversal(self):
+        events = drawables([1, 2, 2, 4, 5, 6])
+        report = presentation_metrics(events, 6)
+        self.assertEqual(report["reversals"], 0)
+        self.assertEqual(report["content_mismatches"], 1)
+        events[2]["time"] = 0
+        report = presentation_metrics(events, 6)
+        self.assertEqual((report["skipped"], report["content_mismatches"]), (1, 0))
+
     def test_presentation_order_is_independent_of_capture_and_callbacks(self):
         events = drawables([1, 2, 3, 4, 5, 6])
         self.assertEqual(window_metrics(samples([1, 2, 3, 2, 5, 6]), 6)["reversals"], 1)

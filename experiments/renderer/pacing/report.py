@@ -67,6 +67,7 @@ def presentation_metrics(events, count):
     shown = sorted((f for f in walk if f["time"]), key=lambda f: f["time"])
     gaps = intervals(shown)
     result = marker_metrics(shown, count)
+    result["content_mismatches"] = sum(frame["id"] != i for i, frame in enumerate(walk, 1) if frame["time"])
     result["skipped"] = count - len(shown)
     result["p99_ms"] = round(sorted(gaps)[math.ceil(.99 * len(gaps)) - 1], 2)
     return result

@@ -43,6 +43,9 @@ Use `--render-only` to skip both presentation probes. All modes need a graphical
   available again, before Unity can overwrite it. Reading at callback time can
   pick up a newer frame. The report joins markers to the previous drawable on
   the same surface, then sorts by presentation time. Zero means skipped.
+  `content_mismatches` counts presented drawables with the wrong marker
+  for their position in the sequence. A stale copy can repeat the last frame
+  without going backwards. A skipped drawable contributes no visible image.
   If a surface is discarded or its marker cannot be recovered, discard the run.
 - A reversal means that a later sample contains an earlier frame ID. For
   example, 232, 233, 232, 235 is a reversal. Equal frames and forward gaps
