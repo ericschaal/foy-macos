@@ -133,9 +133,9 @@ UnityPy as for `items`. The two variants alternate which runs first.
 
 ```sh
 python3 -B "$bench/run.py" --case scene --variant both packed \
-    --profile direct typical --fps 60 --repeat 3 --seed 20
+    --profile direct typical --fps 60 --repeat 5 --seed 40
 python3 -B "$bench/run.py" --case scene --variant packed \
-    --profile direct typical poor stress --fps 30 60 120 --repeat 2
+    --profile direct typical poor stress --fps 30 60 120 --repeat 2 --seed 10
 ```
 
 The [Unity experiment](SceneTransfer.cs) starts the timer when the
@@ -147,15 +147,17 @@ The host builds the fixture before registering the players as spawned
 so initial broadcasts cannot substitute for the requested scene.
 
 `both` uses the ordinary game coroutine. `packed` advances the same
-coroutine up to four creations per frame, checking a 1 ms budget
-between steps. Each batch stays below 960 serialized bytes and uses
-targeted, ordered delivery. The host stops at 16 unconfirmed batches,
+coroutine, checking a 1 ms budget between steps. It fills one batch
+per frame by byte size. A batch can carry up to 12 simple creations or
+36 events. It must stay below 960 serialized bytes and uses targeted,
+ordered delivery. The host stops at 16 unconfirmed batches,
 48 reliable commands in flight or more than three queued outgoing
 commands. The guest acknowledges every second batch after application.
 The test checks the final marker, the digest of the ordered event
 bytes, the room traffic estimate and zero fragmentation. Compare
-`worstStepMs` on both players. Individual game callbacks can take
-longer than the budget.
+`worstStepMs` and `worstAfterFirstMs` on both players to separate
+the first batch from later work. `prepMs` covers the sender's queue
+setup. Individual game callbacks can take longer than the budget.
 
 Both variants run the real receive pump and the game's adaptive
 pings. The test requires a pacing reply and checks that the ordinary

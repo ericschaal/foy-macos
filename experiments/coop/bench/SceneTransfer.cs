@@ -29,6 +29,7 @@ namespace Bench
     {
         const byte Receipt = 195, Batch = 196, Boundary = 197;
         const int Host = 1, Guest = 2, Window = 16;
+        const int PacketBytes = 960, MaxEvents = 36;
         static readonly byte[] States = { BuildingStatusChanged, BuildingPlacementStatusChanged,
             BuildingProgressChanged, BuildingFlagsChanged, BuildingStructuralUpdate };
 
@@ -37,7 +38,14 @@ namespace Bench
         {
             public int batches, peakSends, pending, maxBytes, created, online, pongs, peakDispatch;
             public string digest;
-            public double drainMs, worstStepMs;
+            public double drainMs, prepMs, worstStepMs, worstAfterFirstMs;
+
+            public void Step(double before)
+            {
+                double ms = 1000 * (Time.realtimeSinceStartupAsDouble - before);
+                worstStepMs = Math.Max(worstStepMs, ms);
+                if (batches > 1) worstAfterFirstMs = Math.Max(worstAfterFirstMs, ms);
+            }
         }
 
         readonly Result result = new();
@@ -50,7 +58,7 @@ namespace Bench
         readonly bool packed;
         IEnumerator stream, phase;
         bool capturing, finished;
-        int creates, confirmed, frame, dispatched;
+        int creates, size, confirmed, frame, dispatched;
         double start;
 
         public SceneTransfer(bool packed) => this.packed = packed;
@@ -118,6 +126,7 @@ namespace Bench
 
         void Begin()
         {
+            double before = Time.realtimeSinceStartupAsDouble;
             var owned = NetworkObjectManager.Instance.NetworkObjects.Values.Where(o => o.OwnerId == Host).ToList();
             var priority = Scene.GetMethod("ExtractPriorityObjects", Hidden).Invoke(null, new object[] { owned });
             Table("objectsForPlayerToSend").Add(Guest, owned);
@@ -125,6 +134,7 @@ namespace Bench
             stream = (IEnumerator)Scene.GetMethod("SendPriorityThenSortedObjectsCoroutine", Hidden)
                 .Invoke(null, new object[] { Guest, priority });
             NetworkSceneManager.SendDeletedSceneIdsSnapshot(Guest);
+            result.prepMs = 1000 * (Time.realtimeSinceStartupAsDouble - before);
         }
 
         static bool SceneEvent(byte code) => code == CreateObjectEvent || Array.IndexOf(States, code) >= 0;
@@ -139,6 +149,7 @@ namespace Bench
                 var bytes = serializer.Serialize(new object[] { code, data });
                 proof.Write(bytes, 0, bytes.Length);
                 batch.Add(bytes);
+                size += bytes.Length + 3; // Type and up to two length bytes for each nested array.
                 if (code == CreateObjectEvent) creates++;
                 return true;
             }
@@ -169,14 +180,16 @@ namespace Bench
             if (stream == null || result.batches - confirmed >= Window || RealtimePeer.QueuedOutgoingCommands > 3 ||
                 RealtimePeer.Stats.UdpReliableCommandsInFlight >= 48) return;
             double before = Time.realtimeSinceStartupAsDouble;
-            creates = 0;
+            size = creates = 0;
             capturing = true;
             try
             {
                 for (int i = 0; i < 64; i++)
                 {
                     if (!Step()) { stream = null; break; }
-                    if (creates >= 4 || Time.realtimeSinceStartupAsDouble - before >= .001) break;
+                    // Leave room for a building create and all five states from one indivisible step.
+                    if (creates >= 12 || size >= PacketBytes - 192 || batch.Count >= MaxEvents - 6 ||
+                        Time.realtimeSinceStartupAsDouble - before >= .001) break;
                 }
             }
             finally { capturing = false; }
@@ -184,7 +197,7 @@ namespace Bench
             {
                 var payload = new object[] { ++result.batches, batch.ToArray() };
                 result.maxBytes = Math.Max(result.maxBytes, serializer.Serialize(payload).Length);
-                Check(result.maxBytes < 960, "oversize scene packet");
+                Check(result.maxBytes < PacketBytes && batch.Count <= MaxEvents, "oversize scene packet");
                 Send(Batch, payload, Guest);
                 result.pending = Math.Max(result.pending, result.batches - confirmed);
                 batch.Clear();
@@ -196,7 +209,7 @@ namespace Bench
                 Send(Boundary, result.batches, Guest);
                 finished = true;
             }
-            result.worstStepMs = Math.Max(result.worstStepMs, 1000 * (Time.realtimeSinceStartupAsDouble - before));
+            result.Step(before);
         }
 
         void Apply(object payload, Action<EventData> deliver)
@@ -205,10 +218,10 @@ namespace Bench
             Check(payload is object[] data && data is [int seq, object[]] && seq == result.batches + 1,
                 "unexpected scene sequence");
             var packets = (object[])((object[])payload)[1];
-            Check(packets.Length is > 0 and <= 24, "bad scene batch");
+            Check(packets.Length is > 0 and <= MaxEvents, "bad scene batch");
             foreach (byte[] bytes in packets)
             {
-                Check(bytes.Length is > 0 and < 960, "bad scene event size");
+                Check(bytes.Length is > 0 and < PacketBytes, "bad scene event size");
                 var item = (object[])serializer.Deserialize(bytes);
                 Check(item is [byte code, object[]] && SceneEvent(code), "unexpected inner event");
                 var next = new EventData { Code = (byte)item[0] };
@@ -218,7 +231,7 @@ namespace Bench
                 proof.Write(bytes, 0, bytes.Length);
             }
             if (++result.batches % 2 == 0) Send(Receipt, result.batches, Host);
-            result.worstStepMs = Math.Max(result.worstStepMs, 1000 * (Time.realtimeSinceStartupAsDouble - before));
+            result.Step(before);
         }
 
         public bool Receive(EventData e, Action<EventData> deliver)
