@@ -102,6 +102,21 @@ class BenchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "250 ms"):
             run.check_items(peers, "stock")
 
+    def test_split_requires_late_floor_transfer_and_real_release(self):
+        with self.assertRaisesRegex(ValueError, "players 3"):
+            list(run.trials(case=["split"]))
+        plank = dict(owner=3, earlyY=.065, lateY=-2.965, minY=.065, floorFirst=False, gap=.7)
+        peers = {role: plank.copy() for role in ("host", "guest1", "guest2")}
+        run.check_split(peers, "both")
+        for role, key, wrong in (("guest2", "floorFirst", True), ("guest2", "minY", -.2),
+                                 ("guest1", "lateY", .065), ("host", "owner", 2),
+                                 ("guest2", "gap", .1), ("guest1", "earlyY", -2.965)):
+            with self.assertRaises(ValueError):
+                run.check_split({**peers, role: {**plank, key: wrong}}, "guest")
+        for peer in peers.values():
+            peer["earlyY"] = -2.965
+        run.check_split(peers, "host")
+
     def test_demolition_depends_on_owner_motion_and_final_delivery(self):
         body = dict(owner=2, gap=.23, earlyY=.065, lateY=-2.965, sleptInAir=False, landingReceived=True)
         peers = dict(host=body.copy(), guest1=body.copy())

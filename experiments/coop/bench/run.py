@@ -16,7 +16,7 @@ import fixture
 from fixture import HERE
 from network import PROFILES, Relay
 
-PHYSICS = ("items", "demolition")
+PHYSICS = ("items", "demolition", "split")
 
 
 def stop(process):
@@ -83,6 +83,8 @@ def summarize(logs, case, variant, pieces, stats):
         check_items(peers, variant)
     elif case == "demolition":
         check_demolition(peers, variant)
+    elif case == "split":
+        check_split(peers, variant)
     elif case in ("ownership", "inventory"):
         for role, log in logs.items():
             peers[role].update(parse(log, case.upper()))
@@ -156,6 +158,21 @@ def check_items(peers, variant):
             raise ValueError(f"{role}: only a patched sender should deliver every support first")
         if not fixed and not result["gap"] >= 0.25:
             raise ValueError(f"{role}: the floor needs to arrive at least 250 ms late in the control")
+
+
+def check_split(peers, variant):
+    receiver = peers["guest2"]
+    if receiver["floorFirst"] or not receiver["gap"] > .25:
+        raise ValueError("Did not exercise two independent senders")
+    fixed = patched("guest1", variant) and patched("guest2", variant)
+    before = .065 if fixed else -2.965
+    for role, result in peers.items():
+        if result["owner"] != 3 or not abs(result["earlyY"] - before) < .04:
+            raise ValueError(f"{role}: wrong authority or plank height {result['earlyY']}")
+        if not abs(result["lateY"] + 2.965) < .04:
+            raise ValueError(f"{role}: failed to release plank on removal")
+    if fixed and not abs(receiver["minY"] - before) < .04:
+        raise ValueError("Joining owner dipped below the missing floor")
 
 
 def check_demolition(peers, variant):
@@ -264,6 +281,8 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
         raise ValueError("Use at least 64 pieces to keep the stream active through the spawn hold")
     if "rejoin" in case and rows == 0:
         raise ValueError("The rejoin check needs a removal snapshot")
+    if "split" in case and players != 3:
+        raise ValueError("Use --players 3 for split ownership")
     if set(case) & {"ownership", "inventory", "adaptive", "joining", "rejoin"} and players != 2:
         raise ValueError("Use --case world, items or demolition for three or four clients")
     cases = [name for name in case if name != "logic"]

@@ -36,7 +36,7 @@ namespace Bench
         PhotonEventManager events;
         BoxCollider floor, otherFloor;
         readonly HashSet<int> requested = new(), settled = new();
-        bool unrelated, removing, dropConfirmed, demolition;
+        bool unrelated, removing, dropConfirmed, demolition, split;
         float lastPlank, firstFloor;
         string work;
 
@@ -176,11 +176,14 @@ namespace Bench
             var terrain = new GameObject("terrain").AddComponent<BoxCollider>();
             terrain.center = new Vector3(6, -3.1f, 0);
             terrain.size = new Vector3(15, .2f, 15);
-            if (demolition)
+            if (demolition || split)
             {
+                if (split && client.LocalPlayer.ActorNumber == 3) return;
                 Building(Floor, new Vector3(6, 0, 0));
                 floor.enabled = true;
+                Item(Floor).GetComponent<BuildingComponent>().BuildingStatus = BuildingStatus.Online;
                 Plank(Late, new Vector3(4.7f, .067f, 0), NewOwner);
+                if (split && result.host) Fill(90);
                 return;
             }
             if (!result.host) return;
@@ -194,13 +197,28 @@ namespace Bench
             // The upper plank is closer to the guest than the lower one.
             Plank(Bottom, new Vector3(4.25f, .067f, 0));
             Plank(Top, new Vector3(4.22f, .14f, 0));
+            Fill(30);
+        }
+
+        void Fill(int count)
+        {
             // The sender ranks buildings only within its nearest 30 candidates.
-            for (int i = 0; i < 30; i++)
-                Place(3000 + i, new Vector3(5 + i * .025f, 0, 0)).gameObject.AddComponent<Rigidbody>().useGravity = false;
+            for (int i = 0; i < count; i++)
+                Place(3000 + i, new Vector3(5 + i * .75f / count, 0, 0)).gameObject.AddComponent<Rigidbody>().useGravity = false;
         }
 
         void Receive(EventData e)
         {
+            if (split && e.Sender == 3)
+            {
+                if (e.Code == Phase) { removing = true; return; }
+                if (!result.host && e.Code == NetworkEventIds.AskForObjectsOnScene)
+                {
+                    events.OnEvent(e);
+                    Check(requested.Add(3), "duplicate request to plank owner");
+                    return;
+                }
+            }
             if (demolition && e.Sender == NewOwner)
             {
                 if (e.Code == Phase) { removing = true; return; }
@@ -222,12 +240,12 @@ namespace Bench
                 int id = (int)data[0];
                 if (id == Early || id == Late || id == Top || id == Bottom)
                 {
-                    Check((int)data[1] == 1, "wrong initial owner");
+                    Check((int)data[1] == (split ? NewOwner : 1), "wrong initial owner");
                     var support = id == Early ? otherFloor : floor;
                     result.floorFirst &= support != null && support.enabled &&
                         (id != Top || world.NetworkObjects.ContainsKey(Bottom));
                     Check(!world.NetworkObjects.ContainsKey(id), "duplicate plank");
-                    Plank(id, (Vector3)data[3]);
+                    Plank(id, (Vector3)data[3], (int)data[1]);
                     lastPlank = Time.time;
                 }
                 if (id == Floor || id == OtherFloor)
@@ -294,6 +312,34 @@ namespace Bench
             }
         }
 
+        IEnumerator SplitOwners(int actor)
+        {
+            if (actor == 3)
+            {
+                events.RaiseEventToActors(NetworkEventIds.AskForObjectsOnScene, actor,
+                    new[] { 1, NewOwner }, SendOptions.SendReliable);
+                while (firstFloor == 0 || lastPlank == 0 || !Item(Late).IsOwner) yield return null;
+                result.gap = firstFloor - lastPlank;
+                yield return new WaitForSeconds(3);
+                removing = true;
+                events.RaiseEventToSpawned(Phase, actor, SendOptions.SendReliable, ReceiverGroup.Others);
+            }
+            else if (actor == NewOwner)
+            {
+                Check(Item(Late).GetComponent<Rigidbody>().IsSleeping(), "plank must start settled");
+                while (!requested.Contains(3)) yield return null;
+                Item(Late).TransferOwnership(3);
+            }
+            while (!removing) yield return null;
+            var body = Item(Late).GetComponent<Rigidbody>();
+            result.owner = Item(Late).OwnerId;
+            result.earlyY = body.position.y;
+            if (actor == 3) Item(Late).GetComponent<PositionSyncer>().SyncHardIfNeeded();
+            floor.enabled = false;
+            yield return new WaitForSeconds(4);
+            result.lateY = body.position.y;
+        }
+
         IEnumerator Test()
         {
             var args = Environment.GetCommandLineArgs();
@@ -304,6 +350,7 @@ namespace Bench
             int players = int.Parse(args[first + 3]);
             Application.targetFrameRate = int.Parse(args[first + 4]);
             demolition = args[first + 5] == "demolition";
+            split = args[first + 5] == "split";
             if (result.patched) ReceivePump.Boot();
 
             CustomTypesProject.Register();
@@ -334,7 +381,7 @@ namespace Bench
             }
             Debug.Log("ARMED");
             Check(Console.ReadLine() == "START", "start signal");
-            var trial = demolition ? Demolish() : Join(actor, players);
+            var trial = demolition ? Demolish() : split ? SplitOwners(actor) : Join(actor, players);
             while (trial.MoveNext()) yield return trial.Current;
             result.resends = client.RealtimePeer.Stats.UdpReliableCommandsResent;
             Debug.Log("PEER " + JsonUtility.ToJson(result));
