@@ -157,10 +157,12 @@ bytes, the room traffic estimate and zero fragmentation. Compare
 `worstStepMs` on both players. Individual game callbacks can take
 longer than the budget.
 
-The test uses the game's scene and building components with simplified
-colliders. It excludes login, disk loading, production prefabs, graphics
-and the full game's adaptive ping loop. Only the test players understand
-these batch messages.
+Both variants run the real receive pump and the game's adaptive
+pings. The test requires a pacing reply and checks that the ordinary
+guest dispatched multiple incoming events in a frame during transfer.
+The loader reports a completed transition. The test uses simplified
+colliders and excludes login, disk loading, production prefabs and
+graphics. Only the test players understand these batch messages.
 
 ## Workloads
 

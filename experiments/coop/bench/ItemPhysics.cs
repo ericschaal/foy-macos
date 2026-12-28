@@ -165,7 +165,8 @@ namespace Bench
             // Bind the live SDK client without starting the production Steam/Photon connection loop.
             var service = new GameObject("fixture client");
             service.SetActive(false);
-            var manager = service.AddComponent<PhotonNetworkManager>();
+            var manager = scene == null ? service.AddComponent<PhotonNetworkManager>() :
+                scene.Activate(gameObject, service, result.host);
             typeof(PhotonNetworkManager).GetProperty("Instance").SetValue(null, manager);
             typeof(PhotonNetworkManager).GetProperty("Client").SetValue(manager, client);
             CoopGame.SetCoopGameState(result.host ? CoopGame.CoopGameStateType.hostRoom : CoopGame.CoopGameStateType.joinRoom);

@@ -159,6 +159,8 @@ def summarize(logs, case, variant, pieces, stats):
 def check_scene(host, guest, variant, pieces):
     if guest["created"] != pieces or guest["online"] != 197 or not guest["drainMs"] > 0:
         raise ValueError("Guest did not finish the mixed scene")
+    if not host["pongs"]:
+        raise ValueError("Missing game pacing replies during scene transfer")
     if variant == "packed":
         if not (0 < host["batches"] == guest["batches"] and host["digest"] and host["digest"] == guest["digest"]):
             raise ValueError("Scene packets lost, duplicated or changed")
@@ -166,6 +168,8 @@ def check_scene(host, guest, variant, pieces):
             raise ValueError("Scene packet or send window too large")
     elif host["batches"] or guest["batches"]:
         raise ValueError("Control used packed messages")
+    elif guest["peakDispatch"] <= 1:
+        raise ValueError("Control never exercised extra dispatch")
 
 
 def check_items(peers, variant):
@@ -223,7 +227,8 @@ def check_demolition(peers, variant):
 
 
 def play(work, env, client, case, variant, profile, fps, pieces, rows, players, seed):
-    timeout = 40 + math.ceil(pieces * 7 / fps) + (pieces // 2 if case in ADAPTIVE else 0)
+    adaptive = case in ADAPTIVE or case == "scene"
+    timeout = 40 + math.ceil(pieces * 7 / fps) + (pieces // 2 if adaptive else 0)
     leave = work / "leave"
     leave.unlink(missing_ok=True)
     for port in (27000, 27001, 27002, 27003):

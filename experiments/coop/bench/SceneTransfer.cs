@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using Common.Islander;
 using Model.Entities;
 using PhoGa;
 using Photon.Client;
@@ -15,6 +16,15 @@ using static PhoGa.NetworkEventIds;
 
 namespace Bench
 {
+    // Let the real pump see an active manager. The fixture owns the connection and frame loop.
+    sealed class LocalManager : PhotonNetworkManager
+    {
+        void Awake() { }
+        void Start() { }
+        void Update() { }
+        void OnDisable() { }
+    }
+
     sealed class SceneTransfer : RealtimeClient
     {
         const byte Receipt = 195, Batch = 196, Boundary = 197;
@@ -25,7 +35,7 @@ namespace Bench
         [Serializable]
         sealed class Result
         {
-            public int batches, peakSends, pending, maxBytes, created, online;
+            public int batches, peakSends, pending, maxBytes, created, online, pongs, peakDispatch;
             public string digest;
             public double drainMs, worstStepMs;
         }
@@ -40,14 +50,37 @@ namespace Bench
         readonly bool packed;
         IEnumerator stream, phase;
         bool capturing, finished;
-        int creates, confirmed;
+        int creates, confirmed, frame, dispatched;
         double start;
 
         public SceneTransfer(bool packed) => this.packed = packed;
         public byte Request => packed ? Boundary : AskForObjectsOnScene;
 
+        public PhotonNetworkManager Activate(GameObject player, GameObject inactive, bool host)
+        {
+            // A loaded game has finished its transition. Keep the loader's menu and save callbacks inactive.
+            typeof(LoadManager).GetField("_instance", Hidden).SetValue(null, inactive.AddComponent<LoadManager>());
+            player.AddComponent<ReliableQueueDelayManager>().VerboseLogs = false;
+            if (host) ReliableQueueDelayManager.BeginSession(Guest);
+            EventReceived += e =>
+            {
+                if (e.Code == JoinSyncPingResponseEvent) result.pongs++;
+                if (start == 0 || result.drainMs > 0) return;
+                if (frame != Time.frameCount)
+                {
+                    frame = Time.frameCount;
+                    dispatched = 0;
+                }
+                result.peakDispatch = Math.Max(result.peakDispatch, ++dispatched);
+            };
+            return player.AddComponent<LocalManager>();
+        }
+
         public void StartTimer()
         {
+            var manager = PhotonNetworkManager.Instance;
+            Check(manager.Client == this && manager.isActiveAndEnabled && !LoadManager.Instance.IsTransitionInProgress,
+                "receive pump unavailable");
             Check(RealtimePeer.QueuedIncomingCommands == 0 && objects.Count == 0 && states.Count == 0,
                 "setup traffic before request");
             start = Time.realtimeSinceStartupAsDouble;
@@ -98,7 +131,7 @@ namespace Bench
 
         public override bool OpRaiseEvent(byte code, object data, RaiseEventArgs args, SendOptions options)
         {
-            if (capturing)
+            if (capturing && code != JoinSyncPingRequestEvent)
             {
                 Check(SceneEvent(code) && args.TargetActors is [Guest] && options.Reliability &&
                     options.Channel == 0 && !options.Encrypt, "unexpected event inside scene coroutine");

@@ -59,10 +59,15 @@ class BenchTests(unittest.TestCase):
                 list(run.trials(case=["scene"], **invalid))
 
     def test_scene_tracks_assembly_and_exact_receipts(self):
-        host = dict(batches=88, digest="same", maxBytes=602, pending=16)
-        guest = dict(batches=88, digest="same", created=350, online=197, drainMs=2100)
+        host = dict(batches=88, digest="same", maxBytes=602, pending=16, pongs=1)
+        guest = dict(batches=88, digest="same", created=350, online=197, drainMs=2100, peakDispatch=4)
         run.check_scene(host, guest, "packed", 350)
-        run.check_scene(dict(batches=0), {**guest, "batches": 0}, "both", 350)
+        control = {**host, "batches": 0}
+        run.check_scene(control, {**guest, "batches": 0}, "both", 350)
+        with self.assertRaisesRegex(ValueError, "pacing"):
+            run.check_scene({**host, "pongs": 0}, guest, "packed", 350)
+        with self.assertRaisesRegex(ValueError, "dispatch"):
+            run.check_scene(control, {**guest, "batches": 0, "peakDispatch": 1}, "both", 350)
         with self.assertRaisesRegex(ValueError, "Control"):
             run.check_scene(host, guest, "both", 350)
         for key, value in (("batches", 87), ("digest", "other"), ("created", 349), ("online", 196), ("drainMs", 0)):
