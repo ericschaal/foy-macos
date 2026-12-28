@@ -54,7 +54,10 @@ class BenchTests(unittest.TestCase):
         pair = list(run.trials(case=["scene"], repeat=2))
         self.assertEqual([r["variant"] for r in pair], ["both", "packed", "packed", "both"])
         self.assertTrue(all((r["pieces"], r["rows"]) == (350, 0) for r in pair))
-        for invalid in [dict(players=3), dict(pieces=30), dict(variant=["stock"])]:
+        large, = run.trials(case=["scene"], pieces=5053, variant=["packed"])
+        self.assertEqual(large["pieces"], 5053)
+        for invalid in [dict(players=3), dict(pieces=30), dict(variant=["stock"]), dict(pieces=5053),
+                        dict(pieces=10001, variant=["packed"])]:
             with self.assertRaises(ValueError):
                 list(run.trials(case=["scene"], **invalid))
 

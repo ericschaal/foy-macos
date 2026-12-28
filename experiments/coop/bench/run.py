@@ -313,8 +313,9 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
             pieces = 90
         if "scene" in case:
             pieces = 350
-    if not (0 <= pieces <= 1000 and 0 <= rows <= 2048 and 1 <= repeat <= 100):
-        raise ValueError("Choose 0–1000 pieces, 0–2048 rows and 1–100 repeats")
+    limit = 10000 if set(case) == {"scene"} and variant and set(variant) == {"packed"} else 1000
+    if not (0 <= pieces <= limit and 0 <= rows <= 2048 and 1 <= repeat <= 100):
+        raise ValueError(f"Choose 0–{limit} pieces, 0–2048 rows and 1–100 repeats")
     if "adaptive" in case and pieces == 0:
         raise ValueError("Use --case world for an empty scene")
     if joining and pieces < 64:
@@ -325,8 +326,8 @@ def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), var
         raise ValueError("Use --players 3 for split ownership")
     if "split" in case and pieces < 30:
         raise ValueError("Use at least 30 pieces to keep the floor out of the first batch")
-    if "scene" in case and (pieces != 350 or set(variant or ()).difference(DEFAULT_VARIANTS["scene"])):
-        raise ValueError("The mixed scene uses 350 objects and the both or packed variants")
+    if "scene" in case and (pieces < 350 or set(variant or ()).difference(DEFAULT_VARIANTS["scene"])):
+        raise ValueError("The mixed scene needs at least 350 objects and the both or packed variants")
     if set(case) & {"ownership", "inventory", *ADAPTIVE, "rejoin", "scene"} and players != 2:
         raise ValueError("Use --case world, items or demolition for three or four clients")
     cases = [name for name in case if name != "logic"]

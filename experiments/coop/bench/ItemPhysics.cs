@@ -13,6 +13,7 @@ using UnityEngine;
 
 namespace Bench
 {
+    [DefaultExecutionOrder(1000)]
     public sealed class ItemPhysics : MonoBehaviour
     {
         const int Early = 1401, Late = 1402, Bottom = 1403, Top = 1404;
@@ -60,6 +61,8 @@ namespace Bench
             client.DispatchIncomingCommands();
             client.SendOutgoingCommands();
         }
+
+        void LateUpdate() => scene?.EndPass();
 
         void FixedUpdate()
         {
@@ -261,7 +264,7 @@ namespace Bench
                 if (split && id >= 3000) Place(id, (Vector3)data[3], (int)data[1]);
                 if (scene != null && id >= 3000)
                 {
-                    Check(id < 3000 + 350 - 7, "unexpected scenery");
+                    Check(id < 3000 + scene.Pieces - 7, "unexpected scenery");
                     Scenery(id, (Vector3)data[3]);
                 }
                 if (id == Early || id == Late || id == Top || id == Bottom)
@@ -381,7 +384,7 @@ namespace Bench
             if (args[first + 5] == "scene")
             {
                 Check(players == 2 && result.patched, "expected two patched players");
-                scene = new SceneTransfer(args[first + 9] == "packed");
+                scene = new SceneTransfer(args[first + 9] == "packed", int.Parse(args[first + 6]));
             }
             client = scene ?? new RealtimeClient();
             if (result.patched) ReceivePump.Boot();

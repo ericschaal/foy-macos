@@ -16,11 +16,13 @@ using static PhoGa.NetworkEventIds;
 namespace Bench
 {
     // Let the real pump see an active manager. The fixture owns the connection and frame loop.
+    [DefaultExecutionOrder(-1000)]
     sealed class LocalManager : PhotonNetworkManager
     {
         void Awake() { }
         void Start() { }
         void Update() { }
+        void LateUpdate() => (Client as SceneTransfer)?.BeginPass();
         void OnDisable() { }
     }
 
@@ -38,6 +40,8 @@ namespace Bench
             public int batches, peakSends, pending, maxBytes, created, online, pongs, peakDispatch;
             public string digest;
             public double drainMs, worstStepMs, worstAfterFirstMs;
+            public double p99HostMs, maxHostMs;
+            public int slowHostPasses;
 
             public void Step(double before)
             {
@@ -58,7 +62,26 @@ namespace Bench
         int confirmed, frame, dispatched;
         double start;
 
-        public SceneTransfer(bool packed) => this.packed = packed;
+        readonly List<double> passes = new();
+        double beforePass;
+        public readonly int Pieces;
+        public SceneTransfer(bool packed, int pieces) => (this.packed, Pieces) = (packed, pieces);
+
+        // Bracket LateUpdate on the host. Include the receive pump and any other late callbacks.
+        public void BeginPass()
+        {
+            if (start > 0 && !finished && LocalPlayer.ActorNumber == Host)
+                beforePass = Time.realtimeSinceStartupAsDouble;
+        }
+
+        public void EndPass()
+        {
+            if (beforePass == 0) return;
+            double ms = 1000 * (Time.realtimeSinceStartupAsDouble - beforePass);
+            beforePass = 0;
+            passes.Add(ms);
+            if (ms > 1) result.slowHostPasses++;
+        }
         public byte Request => packed ? Control : AskForObjectsOnScene;
         public bool CanRequest { get; private set; }
 
@@ -101,7 +124,7 @@ namespace Bench
 
         public bool Ready()
         {
-            if (objects.Count != 350 || result.online != 197 || packed && !finished) return false;
+            if (objects.Count != Pieces || result.online != 197 || packed && !finished) return false;
             var world = NetworkObjectManager.Instance.NetworkObjects;
             Check(objects.All(world.ContainsKey) && states.Count == result.online &&
                 states.Keys.All(id => world[id].GetComponent<BuildingComponent>().BuildingStatus == BuildingStatus.Online),
@@ -113,6 +136,13 @@ namespace Bench
 
         public void Report()
         {
+            if (LocalPlayer.ActorNumber == Host && packed)
+            {
+                Check(passes.Count > 0, "missing host timing");
+                passes.Sort();
+                result.p99HostMs = passes[(int)(.99 * passes.Count)];
+                result.maxHostMs = passes[passes.Count - 1];
+            }
             if (packed)
             {
                 Check(RealtimePeer.Stats.UdpFragmentsOut == 0, "fragmented scene traffic");
@@ -188,7 +218,11 @@ namespace Bench
                     Check(step == -1 && !finished, "unexpected boundary");
                     finished = true;
                 }
-                else if (step == 0) return false;
+                else if (step == 0)
+                {
+                    start = Time.realtimeSinceStartupAsDouble;
+                    return false;
+                }
                 else
                 {
                     Check(step == confirmed + 2 && step <= result.batches, "invalid scene receipt");
