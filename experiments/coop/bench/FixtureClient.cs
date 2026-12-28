@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
 using PhoGa;
 using Photon.Client;
 using Photon.Realtime;
@@ -57,6 +58,14 @@ sealed class FixtureClient : RealtimeClient
         e.Parameters.Add(e.SenderKey, sender);
         e.Parameters.Add(e.CustomDataKey, payload);
         PhotonEventManager.Instance.OnEvent(e);
+    }
+
+    public static (FoyCoop.ReceivePump, Action) StartPump()
+    {
+        FoyCoop.ReceivePump.Boot();
+        var pump = UnityEngine.GameObject.Pump.GetComponent<FoyCoop.ReceivePump>();
+        return (pump, typeof(FoyCoop.ReceivePump).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance)
+            .CreateDelegate<Action>(pump));
     }
 
     public override bool OpRaiseEvent(byte code, object data, RaiseEventArgs args, SendOptions options)

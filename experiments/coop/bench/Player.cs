@@ -164,10 +164,7 @@ try
             typeof(Common.Islander.LoadManager).GetField("_instance", BindingFlags.Static | BindingFlags.NonPublic)
                 .SetValue(null, loader);
             Require(Common.Islander.LoadManager.Instance == loader && !loader.IsTransitionInProgress, "loader");
-            FoyCoop.ReceivePump.Boot();
-            pump = UnityEngine.GameObject.Pump.GetComponent<FoyCoop.ReceivePump>();
-            receive = typeof(FoyCoop.ReceivePump).GetMethod("LateUpdate", BindingFlags.NonPublic | BindingFlags.Instance)
-                .CreateDelegate<Action>(pump);
+            (pump, receive) = FixtureClient.StartPump();
         }
 
         // The parent enables faults only once the game server has all participants.

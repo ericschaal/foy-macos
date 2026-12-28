@@ -32,7 +32,8 @@ namespace FoyCoop
             {
                 if (active && current.events == events && current.client == client &&
                     current.CurrentRoom == client.CurrentRoom) return current;
-                if (current.events != null && current.events.isActiveAndEnabled)
+                if (current.events != null && current.events.isActiveAndEnabled &&
+                    (client == null || current.client == client))
                     current.events.Initialize(current.client);
                 else
                     current.client.RemoveCallbackTarget(current.events);
@@ -42,9 +43,11 @@ namespace FoyCoop
 
         public override bool OpRaiseEvent(byte code, object data, RaiseEventArgs args, SendOptions options)
         {
-            if (!disabled && (code == NetworkEventIds.CreateObjectEvent || code == NetworkEventIds.InitSceneObjectEvent)
-                && args.TargetActors?.Length == 1 && data is object[] fields && fields.Length > 0 && fields[0] is int id
-                && client.InRoom && client.CurrentRoom == CurrentRoom)
+            // The game can leave the room before the next LateUpdate removes this sender.
+            if (!client.InRoom) return false;
+            if (!disabled && (code == NetworkEventIds.CreateObjectEvent || code == NetworkEventIds.InitSceneObjectEvent) &&
+                args.TargetActors?.Length == 1 && args.Receivers == ReceiverGroup.All &&
+                client.CurrentRoom == CurrentRoom && data is object[] fields && fields.Length > 0 && fields[0] is int id)
             {
                 try { SendSupport(id); }
                 catch (Exception e)
@@ -81,7 +84,7 @@ namespace FoyCoop
             if (lower != null && !lower.isKinematic)
             {
                 // A flush sends through this same path. Strictly descending centres prevent cycles in piles.
-                if (!Resting(lower) || lower.worldCenterOfMass.y >= below) return null;
+                if (!Resting(lower) || !(lower.worldCenterOfMass.y < below)) return null;
                 var item = lower.GetComponent<SyncedObject>();
                 return Loose(item) ? item : null;
             }

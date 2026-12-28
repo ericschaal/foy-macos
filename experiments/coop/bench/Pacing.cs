@@ -208,6 +208,10 @@ static class Pacing
     static void CheckOrder()
     {
         var client = Start();
+        PhotonNetworkManager.Instance.enabled = false;
+        var (pump, tick) = FixtureClient.StartPump();
+        tick();
+        Require(pump.enabled, "co-op patch failed to initialize");
         Place(101, 1).gameObject.AddComponent<Rigidbody>().isKinematic = false;
         Place(102, 2);
         Piece(103, 4, 3);
@@ -225,6 +229,12 @@ static class Pacing
             (int)((object[])client.Sent[1].Data)[2] == child.NetworkId, "priority scene parent and child");
         var order = client.Sent.Where(e => e.Code == 1).Select(e => (int)((object[])e.Data)[0]);
         Require(order.SequenceEqual(new[] { 103, 102, 101 }), "building, ordinary, moving body priority");
+        client.Sent.Clear();
+        // A disconnect can occur between LateUpdate and the next send.
+        client.State = ClientState.Disconnected;
+        PhotonEventManager.Instance.RaiseEventToActor(55, 1, Guest, SendOptions.SendReliable);
+        Require(client.Sent.Count == 0, "queued an event after disconnect");
+        tick();
         FixtureClient.Unbind();
     }
 
