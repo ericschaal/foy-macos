@@ -8,6 +8,7 @@ namespace FoyCoop
     public sealed class ReceivePump : MonoBehaviour
     {
         const int MaxExtra = 3;
+        const int MaxCatchUp = 31;
         const double Budget = 0.001;
         static bool installed;
         SceneSender sender;
@@ -21,8 +22,9 @@ namespace FoyCoop
             installed = true;
             var root = new GameObject("FoY co-op receive pump");
             DontDestroyOnLoad(root);
+            root.AddComponent<RestCheck>();
             root.AddComponent<ReceivePump>();
-            Debug.Log("[FoyCoop] Enabled. Up to 3 extra dispatches per frame, 1 ms soft limit.");
+            Debug.Log("[FoyCoop] Enabled. Up to 3 extra dispatches, 31 during ownership catch-up, 1 ms soft limit.");
         }
 
         // The game can mark the local player spawned while it is still restoring the scene.
@@ -57,8 +59,12 @@ namespace FoyCoop
                 double start = Time.realtimeSinceStartupAsDouble;
                 if (nextReport == 0) nextReport = start + 5;
                 // Photon's counter excludes unsequenced messages. Zero doesn't mean empty.
-                peakQueued = Math.Max(peakQueued, client.RealtimePeer.QueuedIncomingCommands);
-                for (int i = 0; i < MaxExtra; i++)
+                int queued = client.RealtimePeer.QueuedIncomingCommands;
+                peakQueued = Math.Max(peakQueued, queued);
+                // A grant can depend on earlier creates. Drain in order within the same time budget.
+                int limit = queued > MaxExtra && sender != null && start < sender.CatchUpUntil
+                    ? Math.Min(MaxCatchUp, queued) : MaxExtra;
+                for (int i = 0; i < limit; i++)
                 {
                     if (Time.realtimeSinceStartupAsDouble - start >= Budget) break;
                     if (!client.DispatchIncomingCommands()) break;
@@ -67,6 +73,8 @@ namespace FoyCoop
                         manager.Client != client || client.CurrentRoom != room) break;
                 }
                 double elapsed = Time.realtimeSinceStartupAsDouble - start;
+                if (manager != null && manager.Client == client && client.InRoom && client.CurrentRoom == room &&
+                    client.RealtimePeer.QueuedIncomingCommands == 0) sender?.Drained(start + elapsed);
                 longest = Math.Max(longest, elapsed);
                 if (elapsed >= Budget) budgetHits++;
                 if (start >= nextReport) Report();

@@ -17,7 +17,7 @@ sealed class FixtureClient : RealtimeClient
         CurrentRoom = new Room("fixture", new RoomOptions(), isOffline: true);
         ChangeLocalID(local);
         for (int id = 1; id <= count; id++)
-            if (id != local) CurrentRoom.AddPlayer(CreatePlayer("peer", id, false, null));
+            if (id != local) AddPeer(id);
         CurrentRoom.CustomProperties["haid"] = 1;
         typeof(Room).GetProperty("MasterClientId").SetValue(CurrentRoom, 1);
         State = ClientState.Joined;
@@ -26,6 +26,8 @@ sealed class FixtureClient : RealtimeClient
         typeof(PhotonNetworkManager).GetProperty("Client").SetValue(manager, this);
         Bind(this);
     }
+
+    public void AddPeer(int id) => CurrentRoom.AddPlayer(CreatePlayer("peer", id, false, null));
 
     public static void Bind(RealtimeClient client)
     {
@@ -52,12 +54,13 @@ sealed class FixtureClient : RealtimeClient
         UnityEngine.Time.time = 0;
     }
 
-    public static void Deliver(byte code, int sender, object payload)
+    public static void Deliver(byte code, int sender, object payload, RealtimeClient client = null)
     {
         var e = new EventData { Code = code };
         e.Parameters.Add(e.SenderKey, sender);
         e.Parameters.Add(e.CustomDataKey, payload);
-        PhotonEventManager.Instance.OnEvent(e);
+        if (client == null) PhotonEventManager.Instance.OnEvent(e);
+        else client.OnEvent(e);
     }
 
     public static (FoyCoop.ReceivePump, Action) StartPump()

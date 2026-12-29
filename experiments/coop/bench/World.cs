@@ -10,7 +10,7 @@ using UnityEngine;
 
 sealed class World
 {
-    static readonly byte[] Order = { 1, 22, 23, 24, 26, 28, 31 };
+    internal static readonly byte[] Order = { 1, 22, 23, 24, 26, 28, 31 };
     readonly int count;
     readonly bool adaptive;
     int totalWaits;

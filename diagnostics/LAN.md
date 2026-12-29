@@ -101,7 +101,7 @@ A separate check called the game's `ReliableQueueDelayManager.UpdateAdaptiveMetr
 
 ### Which Mac needs the patch?
 
-**For slow loading, start with the guest.** The measurements below cover extra dispatches on the receiving Mac. For items falling through a floor on join, install the [co-op patch](../integrations/packages/coop/) on the **sender**, usually the host. It sends pending supports ahead of the items resting on them.
+**For faster scene transfer, update both peers.** The measurements below predate [fast join](../integrations/packages/coop/README.md#fast-join) and cover extra dispatches on the receiving Mac. For items falling through a floor on join, install the [co-op patch](../integrations/packages/coop/) on the **sender**, usually the host. It sends pending supports ahead of the items resting on them.
 
 I repeated the two-client test with the compiled add-on. The test supplied a Unity lifecycle stub, registered a synthetic spawn with the game and invoked the add-on after the normal receive and send calls. Each cell below is the median of three runs with a 16 ms pause per tick. The first column of measurements uses the 95th percentile of the 216 simulated building messages in each run.
 
@@ -114,9 +114,9 @@ I repeated the two-client test with the compiled add-on. The test supplied a Uni
 
 With the guest pause raised to 33 ms, a separate pair measured 6,500 ms and 191 ms building delay, respectively, with neither client patched and only the guest patched. All 14 runs delivered all expected messages. A slower or faster reply here measures delay only. The test host granted every request. It cannot establish that the patch resolves actual ownership locks, movement corrections or item loss.
 
-The `--coop-patch` conversion preserves all 148 baseline managed DLLs. It adds one assembly and registers one callback before signing the app. The extra work waits for a second player, a local spawn and the end of the loading transition. The 1 ms check runs between dispatches and cannot interrupt a costly callback. Check frame times and both players' views in a disposable world before relying on it.
+The `--coop-patch` conversion preserves all 148 baseline managed DLLs. It adds one assembly and registers one callback before signing the app. Extra dispatch waits for a second player, a local spawn and the end of the loading transition. Negotiation and scene sends can begin earlier. The 1 ms check runs between dispatches and cannot interrupt a costly callback. Check frame times and both players' views in a disposable world before relying on it.
 
-The [210-piece replay](PHOTON.md#large-base-replay) compares guest frame rates. The [Photon investigation](PHOTON.md) also covers host send timing, ownership requests and the cost of processing removed objects. The guest patch leaves those paths unchanged.
+The [210-piece replay](PHOTON.md#large-base-replay) compares guest frame rates before support ordering and pacing recovery. The [interaction test](PHOTON.md#interactions-during-a-join) measures ownership requests behind queued scene messages with and without the new catch-up behavior.
 
 ### Related reports
 

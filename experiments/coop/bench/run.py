@@ -16,6 +16,12 @@ import fixture
 from fixture import HERE
 from network import PROFILES, Relay
 
+PHYSICS = ("items", "demolition", "split", "scene")
+SPLIT_PEERS = {"sender": "guest1", "receiver": "guest2"}
+JOINS = ("joining", "restore", "stalled")
+ADAPTIVE = ("adaptive", *JOINS)
+DEFAULT_VARIANTS = {"items": ("stock", "host", "both"), "scene": ("both", "packed")}
+
 
 def stop(process):
     if process.poll() is None:
@@ -37,7 +43,9 @@ def parse(log, tag):
 
 
 def patched(role, variant):
-    return variant in ("both", "host" if role == "host" else "guest")
+    if variant in SPLIT_PEERS:
+        return role == SPLIT_PEERS[variant]
+    return variant in ("both", "packed", "host" if role == "host" else "guest")
 
 
 def join_times(logs, sent, arrivals):
@@ -71,14 +79,36 @@ def summarize(logs, case, variant, pieces, stats):
         if not counts["attempted"] or counts["attempted"] != counts["delivered"] + counts["dropped"]:
             raise ValueError("Relay bypassed or packets unaccounted for")
     peers = {role: parse(log, "PEER") for role, log in logs.items()}
+    if case == "scene":
+        for role, peer in peers.items():
+            peer.update(parse(logs[role], "SCENE"))
+        sender = peers["host"]
+        if variant == "packed":
+            links = {f"guest{r['actor'] - 1}": r for r in sender["links"]}
+            if set(links) != set(peers) - {"host"} or sum(r["batches"] for r in links.values()) != sender["batches"]:
+                raise ValueError("Missing or repeated scene stream")
+            for role, link in links.items():
+                check_scene({**sender, **link}, peers[role], variant, pieces)
+        else:
+            check_scene(sender, peers["guest1"], variant, pieces)
+    if variant == "packed":
+        # A targeted event costs one request and one delivery. Sum each peer's worst second.
+        peak = 2 * sum(p["peakSends"] for p in peers.values())
+        if peak >= 500:
+            raise ValueError(f"Packed room sent up to {peak} application messages/s")
+        peers["host"]["roomPeakBound"] = peak
     for role, peer in peers.items():
         if any(line.startswith("[FoyCoop]") and "disabled after" in line for line in logs[role].splitlines()):
             raise ValueError(f"{role}: co-op patch disabled during run")
         enabled = patched(role, variant)
-        if enabled != peer["patched"] or (case != "items" and not enabled and peer["extra"]):
+        if enabled != peer["patched"] or (case not in PHYSICS and not enabled and peer["extra"]):
             raise ValueError("Unexpected patch activity")
-    if case == "items":
+    if case in ("items", "scene"):
         check_items(peers, variant)
+    elif case == "demolition":
+        check_demolition(peers, variant)
+    elif case == "split":
+        check_split(peers, variant)
     elif case in ("ownership", "inventory"):
         for role, log in logs.items():
             peers[role].update(parse(log, case.upper()))
@@ -91,7 +121,7 @@ def summarize(logs, case, variant, pieces, stats):
         sent = host["stamps"]
         if len(sent) != 7 * pieces or len(host["motionTimes"]) != host["motionSent"]:
             raise ValueError("Host count mismatch")
-        if case in ("adaptive", "joining") and pieces >= 210 and not host["pongs"]:
+        if case in ADAPTIVE and pieces >= 210 and not host["pongs"]:
             raise ValueError("No game pacing replies during adaptive join")
         peers["host"]["waits"] = host["waits"]
         peers["host"]["motionSent"] = host["motionSent"]
@@ -105,8 +135,10 @@ def summarize(logs, case, variant, pieces, stats):
             if len(sent) != len(arrivals) or host["motionSent"] != guest["motionSent"]:
                 raise ValueError("Peer counts disagree")
             peer = peers[role]
-            if case == "joining":
+            if case in JOINS:
                 peer.update(join_times(logs, sent, arrivals))
+                if case in ("restore", "stalled") and peer["early"]["queue"] <= 3:
+                    raise ValueError("Restore finished without a backlog")
             samples = guest["movements"]
             times = guest["motionTimes"]
             if guest["extraBuildings"] > peer["extra"] or (peer["patched"] and pieces >= 36 and not guest["extraBuildings"]):
@@ -132,6 +164,22 @@ def summarize(logs, case, variant, pieces, stats):
     return {"peers": peers, "relay": stats}
 
 
+def check_scene(host, guest, variant, pieces):
+    if guest["created"] != pieces or guest["online"] != 197 or not guest["drainMs"] > 0:
+        raise ValueError("Guest did not finish the mixed scene")
+    if not host["pongs"]:
+        raise ValueError("Missing game pacing replies during scene transfer")
+    if variant == "packed":
+        if not (0 < host["batches"] == guest["batches"] and host["digest"] and host["digest"] == guest["digest"]):
+            raise ValueError("Scene packets lost, duplicated or changed")
+        if not (0 < host["maxBytes"] < 960 and 0 < host["pending"] <= 16):
+            raise ValueError("Scene packet or send window too large")
+    elif host["batches"] or guest["batches"]:
+        raise ValueError("Control used packed messages")
+    elif guest["peakDispatch"] <= 1:
+        raise ValueError("Control never exercised extra dispatch")
+
+
 def check_items(peers, variant):
     fixed = patched("host", variant)
     expected = 0.065 if fixed else -2.965
@@ -154,8 +202,41 @@ def check_items(peers, variant):
             raise ValueError(f"{role}: the floor needs to arrive at least 250 ms late in the control")
 
 
+def check_split(peers, variant):
+    receiver = peers["guest2"]
+    if receiver["floorFirst"] or not receiver["gap"] > .25:
+        raise ValueError("Did not exercise two independent senders")
+    fixed = patched("guest1", variant) and patched("guest2", variant)
+    before = .065 if fixed else -2.965
+    for role, result in peers.items():
+        if result["owner"] != 3 or not abs(result["earlyY"] - before) < .04:
+            raise ValueError(f"{role}: wrong authority or plank height {result['earlyY']}")
+        if not abs(result["lateY"] + 2.965) < .04:
+            raise ValueError(f"{role}: failed to release plank on removal")
+        if fixed and not abs(result["minY"] - before) < .04:
+            raise ValueError(f"{role}: plank dipped below the missing floor")
+
+
+def check_demolition(peers, variant):
+    fixed = patched("guest1", variant)
+    owner = peers["guest1"]
+    if not .19 <= owner["gap"] <= .25:
+        raise ValueError("Missed the vulnerable position check")
+    for role, result in peers.items():
+        if result["owner"] != 2 or not abs(result["earlyY"] - .065) < .02:
+            raise ValueError(f"{role}: wrong initial support or owner")
+        if fixed:
+            if not abs(result["lateY"] + 2.965) < .04 or (role == "guest1" and result["sleptInAir"]):
+                raise ValueError(f"{role}: plank did not land cleanly at {result['lateY']}")
+            if role != "guest1" and not result["landingReceived"]:
+                raise ValueError(f"{role}: missing authoritative landing")
+    if not fixed and not (owner["sleptInAir"] and -.5 < owner["lateY"] < .025):
+        raise ValueError("Unpatched owner did not reproduce mid-fall sleep")
+
+
 def play(work, env, client, case, variant, profile, fps, pieces, rows, players, seed):
-    timeout = 40 + math.ceil(pieces * 7 / fps) + (pieces // 2 if case in ("adaptive", "joining") else 0)
+    adaptive = case in ADAPTIVE or case == "scene"
+    timeout = 40 + math.ceil(pieces * 7 / fps) + (pieces // 2 if adaptive else 0)
     leave = work / "leave"
     leave.unlink(missing_ok=True)
     for port in (27000, 27001, 27002, 27003):
@@ -170,7 +251,7 @@ def play(work, env, client, case, variant, profile, fps, pieces, rows, players, 
     relay = Relay(profile, seed)
 
     def start(role):
-        args = [role, patched(role, variant), players, fps, case, pieces, rows, timeout]
+        args = [role, patched(role, variant), players, fps, case, pieces, rows, timeout, variant]
         with (work / f"{role}.log").open("w") as log:
             clients[role] = sp.Popen(client + list(map(str, args)), stdin=sp.PIPE, stdout=log, **settings)
 
@@ -220,7 +301,7 @@ def play(work, env, client, case, variant, profile, fps, pieces, rows, players, 
         return summarize(logs(), case, variant, pieces, relay.stats())
     except Exception:
         for role, text in logs().items():
-            if case == "items":
+            if case in PHYSICS:
                 text = text.partition("UnloadTime:")[2] or text
                 text = text.partition("Memory Statistics:")[0]
             print(role, text[-1500:], file=sys.stderr)
@@ -233,22 +314,45 @@ def play(work, env, client, case, variant, profile, fps, pieces, rows, players, 
 
 def trials(case=("adaptive", "ownership", "inventory"), profile=("direct",), variant=None,
            fps=(60,), players=2, pieces=None, rows=220, repeat=1, seed=7):
+    joining = bool(set(case).intersection(JOINS))
     if pieces is None:
-        pieces = 210 if "joining" in case else 36
-    if not (0 <= pieces <= 1000 and 0 <= rows <= 2048 and 1 <= repeat <= 100):
-        raise ValueError("Choose 0–1000 pieces, 0–2048 rows and 1–100 repeats")
+        pieces = 210 if joining else 36
+        if "split" in case:
+            pieces = 90
+        if "scene" in case:
+            pieces = 350
+    limit = 10000 if set(case) == {"scene"} and variant and set(variant) == {"packed"} else 1000
+    if not (0 <= pieces <= limit and 0 <= rows <= 2048 and 1 <= repeat <= 100):
+        raise ValueError(f"Choose 0–{limit} pieces, 0–2048 rows and 1–100 repeats")
     if "adaptive" in case and pieces == 0:
         raise ValueError("Use --case world for an empty scene")
-    if "joining" in case and pieces < 64:
+    if joining and pieces < 64:
         raise ValueError("Use at least 64 pieces to keep the stream active through the spawn hold")
     if "rejoin" in case and rows == 0:
         raise ValueError("The rejoin check needs a removal snapshot")
-    if set(case) & {"ownership", "inventory", "adaptive", "joining", "rejoin"} and players != 2:
-        raise ValueError("Use --case world or items for three or four clients")
+    if "split" in case and players != 3:
+        raise ValueError("Use --players 3 for split ownership")
+    if "split" in case and pieces < 30:
+        raise ValueError("Use at least 30 pieces to keep the floor out of the first batch")
+    if "scene" in case and (pieces < 350 or set(variant or ()).difference(DEFAULT_VARIANTS["scene"])):
+        raise ValueError("The mixed scene needs at least 350 objects and the both or packed variants")
+    if "scene" in case and players > 2 and set(variant or ()) != {"packed"}:
+        raise ValueError("Use the packed variant for concurrent scene requests")
+    if set(case) & {"ownership", "inventory", *ADAPTIVE, "rejoin"} and players != 2:
+        raise ValueError("Use --case world, items or demolition for three or four clients")
     cases = [name for name in case if name != "logic"]
+    if "packed" in (variant or ()):
+        if not cases or set(cases).difference((*ADAPTIVE, "scene")):
+            raise ValueError("The packed experiment requires a live scene sender")
+        if joining and pieces < 640:
+            raise ValueError("Use at least 640 pieces to test an ownership request during a packed join")
+    if set(variant or ()).intersection(SPLIT_PEERS) and cases != ["split"]:
+        raise ValueError("Use sender and receiver variants with --case split only")
     for name, link, rate, run in itertools.product(cases, profile, fps, range(repeat)):
-        size = (pieces, rows) if name in ("world", "adaptive", "joining", "rejoin") else (0, 0)
-        placements = variant or (("stock", "host", "both") if name == "items" else ("stock", "guest"))
+        size = (pieces, rows) if name in ("world", *ADAPTIVE, "rejoin") else (0, 0)
+        if name in ("split", "scene"):
+            size = (pieces, 0)
+        placements = variant or DEFAULT_VARIANTS.get(name, ("stock", "guest"))
         for placement in (placements if run % 2 == 0 else reversed(placements)):
             yield dict(case=name, variant=placement, profile=link, fps=rate, pieces=size[0],
                        rows=size[1], players=players, seed=seed + run)
@@ -272,15 +376,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--managed", type=Path, default=fixture.MANAGED)
     parser.add_argument("--player", type=Path, default=fixture.ROOT / "out" / (fixture.TITLE + ".app"),
-                        help="Converted Unity app for the items physics check")
+                        help="Converted Unity app for the physics checks")
     parser.add_argument("--patch", type=Path, default=fixture.PATCH)
     parser.add_argument("--patch-sha256", default=fixture.PATCH_SHA)
     parser.add_argument("--server", type=Path, default=fixture.SERVER)
     parser.add_argument("--server-sha256", default=fixture.SERVER_SHA)
     parser.add_argument("--baseline", action="store_true", help="run the full reference matrix")
-    parser.add_argument("--case", nargs="+", choices=["logic", "world", "adaptive", "joining", "ownership",
-                                                       "inventory", "rejoin", "items"])
-    parser.add_argument("--variant", nargs="+", choices=["stock", "host", "guest", "both"])
+    parser.add_argument("--case", nargs="+", choices=["logic", "world", *ADAPTIVE, "ownership",
+                                                       "inventory", "rejoin", *PHYSICS])
+    parser.add_argument("--variant", nargs="+", choices=["stock", "host", "guest", "both", "packed", *SPLIT_PEERS])
     parser.add_argument("--profile", nargs="+", choices=PROFILES)
     parser.add_argument("--fps", nargs="+", type=int, choices=[30, 60, 120])
     parser.add_argument("--players", type=int, choices=[2, 3, 4])
@@ -316,15 +420,15 @@ def main():
         server.write_bytes(fixture.checked(args.server, args.server_sha256))
         server.chmod(0o700)
         shutil.copyfile(HERE / "config.yml", work / "config.yml")
-        if "items" in (args.case or ()):
+        if any(case in PHYSICS for case in args.case or ()):
             from items import physics_client
             unity = physics_client(args.player, work)
         for params in schedule:
             print("Running", *params.values(), file=sys.stderr, flush=True)
-            result = play(work, env, unity if params["case"] == "items" else client, **params)
+            result = play(work, env, unity if params["case"] in PHYSICS else client, **params)
             print(json.dumps({**params, **result, "patch": args.patch_sha256, "server": args.server_sha256}),
                   flush=True)
-            if params["case"] == "joining":
+            if params["case"] in JOINS:
                 guest = result["peers"]["guest1"]
                 early, late = guest["early"], guest["late"]
                 print(f"Grant during join {early['grantMs']} ms, after load {late['grantMs']} ms. "

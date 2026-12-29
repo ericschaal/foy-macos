@@ -2,9 +2,9 @@
 
 27 December 2026 · Steam build **27436499** · **Coop_1854** · [Realtime 5.1.5, UDP, GpBinaryV18](LAN.md#what-has-to-work)
 
-**For building latency, try the patch on the guest first.** In the [initial loopback test](LAN.md#which-mac-needs-the-patch), extra guest dispatches cut building-message delay from 2,422 to 90 ms (median 95th percentile across three runs). Patching only the host gave 2,427 ms. The simulated host granted every request.
+**For faster scene transfer, update both peers.** [Fast join](../integrations/packages/coop/README.md#fast-join) requires matching versions. A patched guest can still help a stock host. In the [initial loopback test](LAN.md#which-mac-needs-the-patch), extra guest dispatches cut building-message delay from 2,422 to 90 ms (median 95th percentile across three runs). Patching only the host gave 2,427 ms. The simulated host granted every request.
 
-**For falling materials, patch the sender.** The [scene sender](../integrations/packages/coop/) can bring forward a pending floor or lower item before sending the one above it. The measurements below predate that change.
+**For falling materials, patch the sender.** The [scene sender](../integrations/packages/coop/) can send a pending support before the item resting on it. If two players own those objects, the item sender and the joining player need the patch. A separate owner-side check keeps falling items awake after demolition.
 
 The full Git checkout includes a one-Mac testbench in `experiments/coop/bench/`. It exercises the game's adaptive sender, ownership checks, inventory corrections and movement decoder over impaired loopback links. See `BASELINE.md` there for the results with synthetic scenes and the existing receive patch. The earlier fixed-rate measurements below isolate guest throughput.
 
@@ -21,6 +21,59 @@ Two local Photon clients exchanged a 220-row removal snapshot and 210 simulated 
 | 120 fps | 15.18 s | 15.27 s | 14 → 12 |
 
 Each 60 fps result is the median of three runs. The other settings ran once each. All ten runs delivered all 1,470 building messages. At 60 fps, the 95th percentile of building-message delay fell from 10,236 to 111 ms. At 120 fps the original guest already kept up with the host. A two-player game is still needed to measure visible loading and the cost of the callbacks on frame time.
+
+## Interactions during a join
+
+The host can grant ownership immediately and still time out waiting for the guest to confirm. A grant can sit behind hundreds of scene messages queued during loading. The [receive pump](../integrations/packages/coop/ReceivePump.cs) drains them in order after the guest requests ownership. It checks the same 1 ms budget between calls. After one second or an empty queue, the usual three extra calls per frame apply again.
+
+The `restore` test holds the loading transition for three seconds while the game dispatches normally. The guest then requests a known, unlocked object during a transfer of 96 pieces and 220 removal rows. Both clients use the patch. The comparison covers `34612ef` and `545071b`. Each timing is the median of three trials from the request until the guest applies the grant.
+
+| Guest | Link | Before | With catch-up | Host timeouts before → after |
+| --- | --- | ---: | ---: | ---: |
+| 30 fps | Direct | 2,000 ms | 232 ms | 3 → 0 |
+| 30 fps | Typical | 2,067 ms | 235 ms | 3 → 0 |
+| 60 fps | Direct | 601 ms | 64 ms | 0 → 0 |
+| 60 fps | Typical | 651 ms | 217 ms | 0 → 0 |
+
+The typical link adds 80 ms client-to-server round trip with ±15 ms jitter and 0.5% packet loss. These simulated frame loops exercise real Photon clients and the game's reliable request path. They exclude rendering, prefab work and total world load time.
+
+The [`stalled` workload](../experiments/coop/bench/README.md#workloads) also suspends guest dispatch after the first piece until the spawn hold ends. In four trials at 30 and 60 fps on direct and typical links, 287–294 commands were waiting. With 96 buildings, the unpatched guest received its grant after 5.58–11.40 s. With both peers patched the grant took 166–334 ms and all four host timeouts disappeared. Timeouts remain possible. In 24 additional `restore` trials with 2% or 5% datagram loss, one grant took 2.97 s. Both peers eventually agreed on the owner.
+
+## Can initial scene transfer run ten times faster?
+
+For the installed path, run [the mixed Unity scene](../experiments/coop/bench/README.md#mixed-scene-in-unity). Its guest verifies six updates on each building, including the resource container. It uses the actual patch and records per-guest packet digests. The measurements below describe the earlier prototypes.
+
+### Building-only prototype
+
+The [two-client benchmark](../experiments/coop/bench/README.md#packed-building-experiment) uses a separate test-only sender. Both clients use the same co-op patch. The experimental sender replaces waits between components with short batches of up to three buildings. It stops at 48 buildings awaiting application by the guest. The receiver checks the original seven updates per building in order.
+
+Five pairs on each link used seeds 20–24, a 60 fps guest, 350 synthetic buildings and 220 removals. Each pair alternated which variant ran first. Times cover the first create sent through the final state received. Startup, rendering and prefab loading are outside this measurement.
+
+| Link | Ordinary schedule, median | Packed, median | Paired speedups | Median p95 event delay |
+| --- | ---: | ---: | ---: | ---: |
+| Direct | 49.31 s | 1.77 s | 14.3–38.8× | 150 → 32 ms |
+| Typical | 26.29 s | 2.03 s | 11.8–13.7× | 184 → 166 ms |
+
+On direct loopback, the ordinary sender took 1,959–5,309 waits with zero retransmissions. Application ping variation can trigger additional waits even locally. The best direct result overstates the gain on a steady link. Guest work can also arrive in bursts. The median worst tick on the typical link rose from 5.61 to 6.26 ms.
+
+### Earlier mixed-object prototype
+
+This earlier test timed the guest's request through creation of 350 objects, all five initial updates for each of 197 buildings, and two ownership transfers. Each trial also checks that the stack stays up and the planks fall after demolition. These are headless players with simplified colliders. Both variants use the game's adaptive pings and the patch's receive pump. The ordinary guest must dispatch multiple events in a frame. Limiting it to one made the ordinary sender look much slower.
+
+The experimental sender sizes each batch by bytes, checks its work budget between coroutine steps and stops at 16 unconfirmed batches. A guest acknowledges every second batch after applying it. These receipts measure something [Photon transport acknowledgements](https://doc.photonengine.com/realtime/v5/reference/low-level-transport) cannot tell the sender on their own.
+
+At 60 fps the test alternated which variant ran first. Seeds started at 40. Times are medians, with separate ratios for the individual pairs. The links simulate client-to-server RTT, jitter and independent datagram loss.
+
+| Link | Pairs | Ordinary | Batched | Ratio of medians | Paired speedups |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct | 5 | 12.295 s | 0.931 s | 13.2× | 13.1–13.4× |
+| 80 ± 15 ms, 0.5% loss | 5 | 12.420 s | 1.198 s | 10.4× | 9.2–16.5× |
+| 150 ± 30 ms, 2% loss | 3 | 14.142 s | 2.203 s | 6.4× | 5.9–7.8× |
+| 250 ± 50 ms, 5% loss | 3 | 14.507 s | 4.470 s | 3.2× | 2.6–4.9× |
+
+Across the first two links and 24 further batched runs at 30, 60 and 120 fps, the largest serialized batch was 872 bytes. No batch fragmented. The highest estimate was 194 application messages in a second for these two players, counting requests and deliveries against [Photon's room guidance](https://doc.photonengine.com/realtime/v5/troubleshooting/faq). The first batch took up to 7.39 ms on the host and 6.24 ms on the guest. Later batches stayed below 0.83 ms in this fixture.
+
+These results exclude disk loading, actual prefab creation and rendering. Measure time to control and interaction separately in a private game.
 
 ## What this build sends
 
@@ -57,7 +110,7 @@ I used an earlier build of the receive patch on both synthetic clients. The host
 | The same events queued after it | 108 ms | 89 ms |
 | 650 extra bytes per event to force separate packets | 1,984 ms | 55 ms |
 
-The last row deliberately overloaded the sender. The peak remaining queue dropped from 115 to four commands. Neither case recorded resends or fragmentation. Check whether a real join leaves outgoing data queued across frames before adding more calls. The distributed patch only changes receive processing.
+The last row deliberately overloaded the sender. The peak remaining queue dropped from 115 to four commands. Neither case recorded resends or fragmentation. Check whether a real join leaves outgoing data queued across frames before adding more calls. The [pacing check](../integrations/packages/coop/JoinPacing.cs) uses the existing join probes to recover after a short stall. It adds no send calls.
 
 ### Removed objects on join
 

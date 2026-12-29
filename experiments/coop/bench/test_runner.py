@@ -27,9 +27,60 @@ class BenchTests(unittest.TestCase):
                          [("stock", 7), ("guest", 7), ("guest", 8), ("stock", 8)])
         self.assertTrue(all(r["pieces"] == r["rows"] == 0 for r in runs))
         for invalid in [dict(players=4), dict(rows=-1), dict(pieces=0), dict(repeat=101), dict(case=["joining"], pieces=50),
+                        dict(case=["restore"], pieces=50), dict(case=["restore"], players=3),
                         dict(case=["rejoin"], rows=0)]:
             with self.assertRaises(ValueError):
                 list(run.trials(**invalid))
+
+    def test_packed_variant_requires_two_live_peers_and_time_for_the_request(self):
+        for case in ("world", "items", "ownership", "inventory", "rejoin", "logic"):
+            with self.assertRaisesRegex(ValueError, "live scene"):
+                list(run.trials(case=[case], variant=["packed"]))
+        for case in ("joining", "restore", "stalled"):
+            with self.assertRaisesRegex(ValueError, "640 pieces"):
+                list(run.trials(case=[case], variant=["packed"], pieces=350))
+            self.assertEqual(next(run.trials(case=[case]))["pieces"], 210)
+        runs = list(run.trials(case=["adaptive"], variant=["both", "packed"], pieces=351))
+        self.assertEqual([r["variant"] for r in runs], ["both", "packed"])
+        self.assertTrue(all(run.patched(role, "packed") for role in ("host", "guest1")))
+
+    def test_packed_room_rate_counts_requests_and_deliveries(self):
+        stats = {d: dict(attempted=1, delivered=1, dropped=0) for d in ("up", "down")}
+        logs = dict(host='PEER {"peakSends":200}', guest1='PEER {"peakSends":50}')
+        with self.assertRaisesRegex(ValueError, "500 application messages"):
+            run.summarize(logs, "adaptive", "packed", 350, stats)
+
+    def test_unity_scene_compares_the_same_two_patched_players(self):
+        pair = list(run.trials(case=["scene"], repeat=2))
+        self.assertEqual([r["variant"] for r in pair], ["both", "packed", "packed", "both"])
+        self.assertTrue(all((r["pieces"], r["rows"]) == (350, 0) for r in pair))
+        large, = run.trials(case=["scene"], pieces=5053, variant=["packed"])
+        self.assertEqual(large["pieces"], 5053)
+        multi, = run.trials(case=["scene"], players=3, variant=["packed"])
+        self.assertEqual(multi["players"], 3)
+        for invalid in [dict(players=3), dict(pieces=30), dict(variant=["stock"]), dict(pieces=5053),
+                        dict(pieces=10001, variant=["packed"])]:
+            with self.assertRaises(ValueError):
+                list(run.trials(case=["scene"], **invalid))
+
+    def test_scene_tracks_assembly_and_exact_receipts(self):
+        host = dict(batches=88, digest="same", maxBytes=602, pending=16, pongs=1)
+        guest = dict(batches=88, digest="same", created=350, online=197, drainMs=2100, peakDispatch=4)
+        run.check_scene(host, guest, "packed", 350)
+        control = {**host, "batches": 0}
+        run.check_scene(control, {**guest, "batches": 0}, "both", 350)
+        with self.assertRaisesRegex(ValueError, "pacing"):
+            run.check_scene({**host, "pongs": 0}, guest, "packed", 350)
+        with self.assertRaisesRegex(ValueError, "dispatch"):
+            run.check_scene(control, {**guest, "batches": 0, "peakDispatch": 1}, "both", 350)
+        with self.assertRaisesRegex(ValueError, "Control"):
+            run.check_scene(host, guest, "both", 350)
+        for key, value in (("batches", 87), ("digest", "other"), ("created", 349), ("online", 196), ("drainMs", 0)):
+            with self.assertRaises(ValueError):
+                run.check_scene(host, {**guest, key: value}, "packed", 350)
+        for key, value in (("maxBytes", 1000), ("pending", 17)):
+            with self.assertRaises(ValueError):
+                run.check_scene({**host, key: value}, guest, "packed", 350)
 
     def test_matrix_requires_one_complete_build(self):
         records = [dict(**r, peers=dict.fromkeys(range(r["players"])), patch="a", server="b")
@@ -101,6 +152,44 @@ class BenchTests(unittest.TestCase):
         peers["guest1"]["gap"] = .1
         with self.assertRaisesRegex(ValueError, "250 ms"):
             run.check_items(peers, "stock")
+
+    def test_split_requires_late_floor_transfer_and_real_release(self):
+        with self.assertRaisesRegex(ValueError, "players 3"):
+            list(run.trials(case=["split"]))
+        with self.assertRaisesRegex(ValueError, "30 pieces"):
+            list(run.trials(case=["split"], players=3, pieces=29))
+        for requested, expected in ((None, 90), (990, 990)):
+            trial = next(run.trials(case=["split"], players=3, pieces=requested))
+            self.assertEqual((trial["pieces"], trial["rows"]), (expected, 0))
+        for variant, target in (("sender", "guest1"), ("receiver", "guest2")):
+            with self.assertRaisesRegex(ValueError, "split"):
+                list(run.trials(case=["items"], variant=[variant], players=3))
+            roles = ("host", "guest1", "guest2")
+            self.assertEqual([r for r in roles if run.patched(r, variant)], [target])
+        plank = dict(owner=3, earlyY=.065, lateY=-2.965, minY=.065, floorFirst=False, gap=.7)
+        peers = {role: plank.copy() for role in ("host", "guest1", "guest2")}
+        run.check_split(peers, "both")
+        for role, key, wrong in (("guest2", "floorFirst", True), ("guest2", "minY", -.2),
+                                 ("guest1", "lateY", .065), ("host", "owner", 2), ("guest1", "minY", -.1),
+                                 ("guest2", "gap", .1), ("guest1", "earlyY", -2.965)):
+            with self.assertRaises(ValueError):
+                run.check_split({**peers, role: {**plank, key: wrong}}, "guest")
+        for peer in peers.values():
+            peer["earlyY"] = -2.965
+        run.check_split(peers, "host")
+
+    def test_demolition_depends_on_owner_motion_and_final_delivery(self):
+        body = dict(owner=2, gap=.23, earlyY=.065, lateY=-2.965, sleptInAir=False, landingReceived=True)
+        peers = dict(host=body.copy(), guest1=body.copy())
+        run.check_demolition(peers, "guest")
+        for role, key, wrong in (("guest1", "gap", .5), ("guest1", "sleptInAir", True),
+                                 ("host", "landingReceived", False), ("host", "lateY", -.26)):
+            with self.assertRaises(ValueError):
+                run.check_demolition({**peers, role: {**body, key: wrong}}, "both")
+        with self.assertRaisesRegex(ValueError, "Unpatched"):
+            run.check_demolition(peers, "stock")
+        peers["guest1"].update(sleptInAir=True, lateY=-.26)
+        run.check_demolition(peers, "host")
 
     def test_join_handoff(self):
         host = [dict(Request=t+10, Grant=t+12, Confirm=t+90, Resumed=0) for t in (100, 800)]

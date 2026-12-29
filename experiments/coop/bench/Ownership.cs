@@ -84,7 +84,13 @@ static class Ownership
             && !item.IsOwnerWithTransferCheck(out bool owner) && owner, "exclusive pending grant");
 
         guest = new FixtureClient(local: 2, count: 3);
-        item = Item(1);
+        // A grant can arrive before the guest requests its scene. The guest has
+        // no receiver for that object yet, so it cannot confirm the transfer.
+        var adjacent = Item(1, Id + 2);
+        Deliver(6, 1, grant.Data);
+        Require(guest.Sent.Count == 0 && !adjacent.IsOwner, "confirmed a grant before creation");
+        item = Item(1, Id, NetworkObjectManager.Instance);
+        Require(!item.IsOwner && guest.Sent.Count == 0, "creation replayed an earlier grant");
         Deliver(6, 1, grant.Data);
         var notice = guest.Sent.Single();
         Require(item.IsOwner && !item.IsOwnerWithTransferCheck(out _) && notice.Code == 7
@@ -204,13 +210,29 @@ static class Ownership
             public int Queue { get; set; }
         }
 
-        public Joining(RealtimeClient client)
+        readonly Common.Islander.LoadManager loader;
+
+        public Joining(RealtimeClient client, bool restoring)
         {
             this.client = client;
             host = client.LocalPlayer.IsMasterClient;
+            if (restoring && !host)
+            {
+                loader = Common.Islander.LoadManager.Instance;
+                Transition(true);
+            }
+        }
+
+        void Transition(bool active)
+        {
+            if (loader == null) return;
+            typeof(Common.Islander.LoadManager).GetField("_isTransitionInProgress",
+                BindingFlags.NonPublic | BindingFlags.Instance).SetValue(loader, active);
+            Require(loader.IsTransitionInProgress == active, "loader phase");
         }
 
         public bool Done => attempts.All(a => host ? a.Confirm > 0 : a.Usable > 0);
+        public bool WaitingForSpawn => !host && attempts[0].Ask == 0;
 
         public void Frame(World world)
         {
@@ -233,6 +255,7 @@ static class Ownership
             if (attempts[0].Ask == 0 && Environment.TickCount64 - start >= NetworkConstants.GuestSpawnHoldSeconds * 1000)
             {
                 Require(!world.Complete && world.Creating, "no active join at first request");
+                Transition(false);
                 Ask(0);
             }
             for (int i = 0; i < attempts.Length; i++)

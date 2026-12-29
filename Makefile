@@ -59,6 +59,9 @@ source:
 		integrations/Cargo.toml integrations/packages/steam/CheckLayout.cs \
 		integrations/packages/input/xbox-paths.patch integrations/packages/text/ActiveQuadIndices.cs \
 		integrations/src/coop.rs integrations/packages/coop/ReceivePump.cs integrations/packages/coop/SceneSender.cs \
+		integrations/packages/coop/RestCheck.cs integrations/packages/coop/JoinPacing.cs \
+		integrations/packages/coop/PendingSupports.cs integrations/packages/coop/ScenePacket.cs \
+		integrations/packages/coop/SceneQueue.cs integrations/packages/coop/SceneStream.cs \
 		integrations/packages/postprocessing/Warmup.cs integrations/packages/postprocessing/Spatial.cs \
 		integrations/packages/postprocessing/SelectionTargets.cs integrations/packages/postprocessing/SelectionTargetsTests.cs \
 		integrations/packages/postprocessing/MetalFX.m integrations/packages/postprocessing/MetalFXTests.m \

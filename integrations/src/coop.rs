@@ -73,7 +73,13 @@ pub fn build(root: &Path, runtime: &Path, data: &Path, sha256: &str) -> Result<(
     let src = root.join("integrations/packages/coop");
     run(command
         .arg(src.join("ReceivePump.cs"))
-        .arg(src.join("SceneSender.cs")))?;
+        .arg(src.join("SceneSender.cs"))
+        .arg(src.join("RestCheck.cs"))
+        .arg(src.join("JoinPacing.cs"))
+        .arg(src.join("PendingSupports.cs"))
+        .arg(src.join("ScenePacket.cs"))
+        .arg(src.join("SceneQueue.cs"))
+        .arg(src.join("SceneStream.cs")))?;
     verify(&dll, sha256)?;
     for (name, bytes) in files {
         fs::write(data.join(name), bytes)?;

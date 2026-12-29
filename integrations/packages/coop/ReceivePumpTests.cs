@@ -6,13 +6,17 @@ using UnityEngine;
 
 namespace FoyCoop
 {
+    class RestCheck : MonoBehaviour {}
     class SceneSender
     {
+        public void Drained(double now) {}
+        public static double RequestUntil;
+        public double CatchUpUntil => RequestUntil;
         public static FakeClient Bound;
         public static SceneSender Bind(SceneSender sender, FakeClient client)
         {
             Bound = client;
-            return sender;
+            return sender ?? new SceneSender();
         }
     }
 }
@@ -149,6 +153,17 @@ class ReceivePumpTests
         manager.Client = client;
         Tick("disabled manager", () => manager.isActiveAndEnabled = false, 1);
         manager.isActiveAndEnabled = true;
+        client.QueuedIncomingCommands = 250;
+        Tick("backlog without an interaction", () => {}, 3);
+        SceneSender.RequestUntil = Time.realtimeSinceStartupAsDouble + 1;
+        Tick("bounded interaction catch-up", () => {}, 31);
+        Tick("catch-up keeps the time budget", () => Time.realtimeSinceStartupAsDouble += .002, 1);
+        Tick("catch-up stops during scene change", () => loader.IsTransitionInProgress = true, 1);
+        loader.IsTransitionInProgress = false;
+        client.QueuedIncomingCommands = 5;
+        Tick("catch-up limited by backlog", () => {}, 5);
+        Time.realtimeSinceStartupAsDouble += 1;
+        Tick("catch-up expires", () => {}, 3);
         Tick("callback failure", () => throw new Exception("sensitive"), 1);
         Check(!pump.enabled && !Debug.Last.Contains("sensitive"), "disable only the pump on error");
         Console.WriteLine("FoY receive pump checks passed");

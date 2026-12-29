@@ -1,9 +1,12 @@
 # FoY co-op patch for Apple silicon
 
 For the Mac port of Steam build `27436499` (`Coop_1854`). Patch the **host**
-to send the floor before materials resting on it when a guest joins. Patch
-the **guest** to process incoming messages faster. You can patch either or
-both Macs. Play through the usual Steam and Photon region menus.
+to send supports first and recover from short stalls. Patch the **guest**
+to process incoming messages faster. Patch the player who owns a loose item
+to keep it falling after demolition. If someone else owns the floor, the
+item sender and joining guest both need the patch to handle a late floor.
+Use the same patch on the host and joining guest for faster scene transfer.
+Play through the usual Steam and Photon region menus.
 
 ## Build into the regular Mac app
 
@@ -11,7 +14,14 @@ With the Windows installation under `game/`, close the game and run
 `./foy convert`. If all inputs are cached, add `--offline`. The app in
 `out/` includes the patch. Launch it normally. The verifier reports
 `crossplay.coop_patch` as true.
-Use `./foy convert --no-coop-patch` for the original send order and dispatch rate.
+Use `./foy convert --no-coop-patch` to omit the entire patch, including
+optional fields on scene messages and pacing replies. To turn off only
+fast join for one launch, quit the game and run this from the converter
+root. Either player can opt out.
+
+```sh
+/usr/bin/open --env FOY_FAST_JOIN=0 "out/Survival Fountain of Youth.app"
+```
 
 ## Install from FoyCoop.zip
 
@@ -43,18 +53,22 @@ original app as usual. You can then remove the separate `coop.…` folder.
 On a disposable world, leave a loose plank and a small stack on a raised
 floor near a large construction. Join from the same spot twice and compare
 both views. Check that the planks stay up through ownership changes and
-still move if picked up or if the floor is removed. Ordering applies when
-one sender owns the support and item. Existing misplaced items stay where
-they are.
+still move if picked up or if the floor is removed. With three players,
+have one guest place the plank on a host-owned floor before the other
+joins. The joining client waits for the floor while its owner continues
+sending scene objects. After 30 seconds without progress from that player,
+the plank wakes up. Existing misplaced items stay where they are.
 
 Look for `[FoyCoop] Enabled` in
 `~/Library/Logs/Odinsoft/Survival Fountain of Youth/Player.log`. The receive pump
 waits for at least two players in the room, the local player to spawn and
 the loading transition to finish. A host alone uses the game's original
 dispatch rate. The patch checks again after each extra dispatch in
-`LateUpdate`. It stops on an empty dispatch, scene, room or client change,
-or after three more commands.
-It checks a 1 ms budget between calls. A single callback can take longer.
+`LateUpdate`. It stops on an empty dispatch, scene, room or client change.
+It normally dispatches up to three extra commands. A local ownership
+request raises that limit to 31 while the queue drains, for up to one
+second. Both paths check a 1 ms budget between calls. A single callback
+can take longer.
 An exception disables extra dispatch for that launch.
 
 Active five-second windows and scene or room exit can log the extra command count,
@@ -63,8 +77,8 @@ pass in milliseconds. These lines contain no player or room identifiers.
 Photon's queue count omits unsequenced messages.
 
 To measure loading speed, keep the same host in a private session. Have the
-guest join from the same spot with each app, keeping the region and frame
-cap fixed. Record the time from the first to last visible piece, check
+guest join from the same spot with fast join on and off, keeping the
+region and frame cap fixed. Record the time from the first to last visible piece, check
 for hitches and compare a chest and a wall on both screens. Save just
 the `[FoyCoop]` lines before relaunching. The full log can contain private
 room details. The host still sends the house in stages. Ownership rules,

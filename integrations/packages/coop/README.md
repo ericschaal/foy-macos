@@ -2,10 +2,15 @@
 
 * **Materials fall through a floor when a guest joins.** Patch the sender,
   usually the host. A patched host can send supports first to a stock guest.
-* **A house takes a long time to appear.** Patch the guest to process more
-  incoming messages per frame.
+  If different players own the plank and the floor, patch the player
+  sending the plank and the joining player.
+* **A plank hangs in the air after demolition.** Patch the player who owns
+  the plank. Either player can acquire ownership, so patch both if possible.
+* **A house takes a long time to appear.** Patch both the host and guest
+  for fast join. A guest alone can still process more messages per frame.
+  A host alone can recover from short stalls.
 
-Steam, Photon regions, room codes and the network message formats stay the same.
+Steam, Photon regions and room codes stay the same.
 
 Quit the game. With the Windows build under `game/`, run these commands
 from the converter root.
@@ -19,7 +24,7 @@ from the converter root.
 The regular app in `out/` uses the existing saves. Back up the entire
 `saves_coop/` folder, including `players/`, before testing a real world.
 The verification report shows `crossplay.coop_patch` as true by default.
-Use `./foy convert --no-coop-patch` to omit both changes. The report then
+Use `./foy convert --no-coop-patch` to omit all co-op changes. The report then
 shows `false`, the app has no `FoyCoop.dll` and both startup files match
 the Windows installation.
 
@@ -27,6 +32,53 @@ The [builder](../../src/coop.rs) adds `FoyCoop.dll` and its startup
 registration before signing. It checks the DLL against the
 [title profile](../../../titles/foy/profile.toml). The original gameplay
 and Photon DLLs stay unchanged.
+
+## Fast join
+
+The host and each guest negotiate separately. A stock guest or a different
+version still asks for the scene with event 11. The default patch also
+adds optional fields to existing game messages. Use `--no-coop-patch`
+when you need the exact original format.
+
+To keep the physics and pacing fixes but disable fast join, quit the game
+and launch from the repository root with this setting. It lasts one launch.
+
+```sh
+/usr/bin/open --env FOY_FAST_JOIN=0 "out/Survival Fountain of Youth.app"
+```
+
+The [host](SceneStream.cs) appends a version and a fresh ticket to the
+joining player's targeted spawn (4). A matching guest uses reliable
+event 195 to request the host's objects. Other owners still send their
+own objects normally. A normal request retires the offer. Leaving the room
+or replacing the peer invalidates its ticket.
+
+The [queue](SceneQueue.cs) uses the game's own create and initialization
+methods. It shares the pending and sent IDs used by immediate ownership
+and support sends. It scores objects incrementally, visits the priority
+scene IDs first and ranks each nearest group of 30 by the game's tiers.
+It recomputes distance after the guest moves 30 metres.
+
+Each [packet](ScenePacket.cs) uses reliable event 196 on channel zero
+and holds at most 12 creations or 36 events in **less than 960 serialized
+payload bytes**. The guest validates the entire packet before dispatch
+through the normal Photon callbacks. The allowed messages are object
+creation (1/2), initial building state (22/23/24/26/28) and an empty
+building resource snapshot (31). Other messages, including populated
+inventories, flush earlier work and follow the ordinary path in order.
+
+The guest returns credit every two applied packets using 195. The host
+rotates between guests, limits each to 16 unconfirmed packets and checks
+a shared 1 ms budget between steps. Individual callbacks can exceed it.
+Bulk work pauses at 100 sends over the last second, more than three
+queued outgoing commands or 48 unacknowledged reliable commands. This
+leaves room for gameplay but cannot cap unrelated room traffic. After
+ten seconds without a due receipt, the game resumes the unsent objects
+at its original pace. The host marks the end of batching with 195.
+
+The [Unity test](../../../experiments/coop/bench/README.md#mixed-scene-in-unity)
+times the scene request through object creation and initial state. Disk
+loading, rendering and time to player control need separate measurements.
 
 ## How the patch works
 
@@ -43,17 +95,52 @@ the game's own `CheckIfNeedToSendAndSync` to send pending supports, including
 their initial state, before forwarding the item. The same check applies to
 lower items in a pile. Each step must have a lower centre of mass.
 
-This orders objects in the same sender's queue. It cannot order packets
-from different owners or recover an item that already fell. If a remote
-player has no registered avatar yet, it leaves the queue alone because the
-game's immediate send can otherwise discard that player's pending object.
-The patch never sets positions, toggles gravity or freezes items.
+This only orders one sender's queue. If a remote player has no registered
+avatar yet, the sender leaves the queue alone because the game's immediate
+send can otherwise discard that player's pending object.
 
-After loading ends, the [receive pump](ReceivePump.cs) runs in `LateUpdate`
+[Photon orders reliable messages per sender and channel](https://doc.photonengine.com/realtime/v5/reference/low-level-transport).
+When another player owns the support, the item owner appends the support
+and actor IDs to the targeted create or scene initialization (1/2).
+The [receiver](PendingSupports.cs) checks the source, object and ownership
+before letting the stationary body sleep while the support is missing.
+It releases the item on support arrival, removal by its owner, movement,
+departure or room change. A missing support times out after 30 seconds
+without another confirmed scene object from the expected support owner.
+This never sets a position, changes gravity or grants ownership.
+It cannot recover an item that already fell. The original handlers in
+build `27436499` ignore these optional fields.
+
+The [owner's rest check](RestCheck.cs) runs before the game's position
+check. When a loose item's linear kinetic energy per unit mass exceeds its
+[Unity sleep threshold](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/Rigidbody-sleepThreshold.html),
+the old rest timer expires. The game still sends movement and the final
+reliable position. The check uses the pinned game's registered syncers and
+only inspects bodies due for a position check.
+
+The [pacing check](JoinPacing.cs) uses the game's existing reliable ping
+and reply (164/165). After two matching replies within 50 ms of the
+session's best round trip, the host can reduce the game's wait by one step
+down to its configured minimum. At a higher round trip it waits for six
+consecutive replies spanning less than 50 ms, two full game sample windows.
+[Unacknowledged reliable commands](https://doc.photonengine.com/realtime/v5/reference/traffic-stats-cs)
+must not grow from the start to the end of the window. Missing replies,
+reliable retransmissions, an outgoing queue or a busy receiver interrupt
+recovery. A guest with
+sustained backlog can append one byte of queue depth to the reply. The
+pinned Windows handler reads only the first two fields. This hint can only
+veto a speedup. It never advances an ownership or inventory operation.
+
+Following [Photon's queue guidance](https://doc.photonengine.com/realtime/v5/reference/performance-tips),
+the [receive pump](ReceivePump.cs) runs in `LateUpdate` after loading ends
 when the local player has spawned and the room has at least two players.
-It processes up to three additional commands. The 1 ms check between calls
-cannot interrupt a long callback. The game still sends objects in stages.
-Ownership, movement and saving are unchanged.
+It normally processes up to three additional commands. After a successful
+local ownership request, a backlogged guest can dispatch up to 31 extra
+commands in order. Catch-up ends when the queue drains or after one second,
+matching the game's request cooldown. The same 1 ms check between calls
+applies throughout and cannot interrupt a long callback. The game still
+sends objects in stages. This adds no requests or retries.
+Ownership rules, movement interpolation and saving are unchanged.
 
 Look for `[FoyCoop] Enabled` in
 `~/Library/Logs/Odinsoft/Survival Fountain of Youth/Player.log`. Compare

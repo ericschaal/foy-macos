@@ -37,7 +37,7 @@ def physics_client(player, work):
         shutil.copyfile(work / (lib + ".dll"), managed / (lib + ".dll"))
     refs = ("mscorlib", "netstandard", "System", "System.Core", "UnityEngine.CoreModule", "UnityEngine",
             "UnityEngine.PhysicsModule", "UnityEngine.JSONSerializeModule", *fixture.LIBRARIES, "FoyCoop")
-    standalone.scripts(source, dest, fixture.HERE / (name + ".cs"), "Bench", refs)
+    standalone.scripts(source, dest, fixture.HERE / (name + ".cs"), "Bench", refs, fixture.HERE / "SceneTransfer.cs")
     standalone.sign(app)
     return fixture.client_command(work) + [app / "Contents/MacOS" / name, "-batchmode", "-nographics",
                                            "-silent-crashes", "-logFile", "-", "-bench", work]

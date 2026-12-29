@@ -33,7 +33,7 @@ static class Pacing
         }
     }
 
-    static SyncedObject Place(int id, float x)
+    internal static SyncedObject Place(int id, float x)
     {
         var go = new GameObject("fixture");
         var piece = go.AddComponent<SyncedObject>();
@@ -45,7 +45,7 @@ static class Pacing
         return piece;
     }
 
-    static void Piece(int id, int components, float x)
+    internal static void Piece(int id, int components, float x)
     {
         var piece = Place(id, x);
         piece.gameObject.AddComponent<BuildingComponent>();
@@ -186,7 +186,7 @@ static class Pacing
         };
     }
 
-    public static int SendLive(RealtimeClient client, int count, Action tick)
+    public static int SendLive(Peer client, int count, Action tick)
     {
         Require(CoopGame.IsHost && client == PhotonNetworkManager.Instance.Client, "wrong host");
         AddRequester();
@@ -195,9 +195,13 @@ static class Pacing
         ReliableQueueDelayManager.BeginSession(Guest);
         int waits = Send(() =>
         {
-            // Resume each 10 ms pause after two 6.5 ms host frames.
-            tick();
-            tick();
+            if (client.Stream != null) client.Stream.Advance(tick);
+            else
+            {
+                // Resume each 10 ms pause after two 6.5 ms host frames.
+                tick();
+                tick();
+            }
             UpdateTime();
         });
         if (ReliableQueueDelayManager.TryGetLastRttMsForTarget(Guest, out int ms)) LastRttMs = ms;
@@ -263,9 +267,134 @@ static class Pacing
         FixtureClient.Unbind();
     }
 
-    static void CheckAdaptive()
+    static void CheckPendingSupports()
+    {
+        var client = new FixtureClient(local: 3, count: 3);
+        AddRequester();
+        PhotonNetworkManager.Instance.enabled = false;
+        // Stand in for the prefab loader. Exercise the real Photon callback list after creation.
+        client.RemoveCallbackTarget(PhotonEventManager.Instance);
+        var (pump, tick) = FixtureClient.StartPump();
+        tick();
+        var item = Place(1402, 1);
+        item.OwnerId = 2;
+        item.gameObject.AddComponent<InventoryItemComponent>();
+        var body = item.gameObject.AddComponent<Rigidbody>();
+        void Create(int floor = 1888, int owner = 2, int sender = 2)
+        {
+            FixtureClient.Deliver(1, sender, new object[] { 1402, owner, "fixture", Vector3.zero,
+                Quaternion.identity, new int[] { floor, 1 } }, client);
+            tick();
+            Require(pump.enabled, "receiver disabled");
+        }
+
+        Create(sender: 1);
+        Create(owner: 1, sender: 1);
+        Create(1402);
+        Create(-1);
+        FixtureClient.Deliver(2, 2, new object[] { 1402, 2, new CGUID() }, client);
+        FixtureClient.Deliver(2, 2, new object[] { 1402, 2, new int[] { 1888 } }, client);
+        FixtureClient.Deliver(2, 2, new object[] { 1402, 2, "invalid", new int[] { 1888, 1 } }, client);
+        tick();
+        Require(!body.IsSleeping(), "invalid dependency accepted");
+        FixtureClient.Deliver(2, 2, new object[] { 1402, 2, new CGUID(), new int[] { 1888, 1 } }, client);
+        tick();
+        Require(body.IsSleeping(), "scene initialization lost an optional GUID or dependency");
+        FixtureClient.Deliver(3, 1, 1888, client);
+        tick();
+        Require(!body.IsSleeping(), "scene object did not release on removal");
+        body.velocity = Vector3.one;
+        Create();
+        Require(!body.IsSleeping(), "moving plank put to sleep");
+        body.velocity = Vector3.zero;
+        Create();
+        Require(body.IsSleeping(), "unresolved support");
+        FixtureClient.Deliver(22, 1, new object[] { 1888, BuildingStatus.Online }, client);
+        tick();
+        Require(body.IsSleeping(), "a status without the floor counted as support");
+        FixtureClient.Deliver(3, 2, 1888, client);
+        tick();
+        Require(body.IsSleeping(), "unrelated actor cancelled support");
+        FixtureClient.Deliver(3, 1, 1888, client);
+        tick();
+        Require(!body.IsSleeping(), "removed support still blocking");
+
+        Create();
+        Time.ClockOffset = 29;
+        Create();
+        FixtureClient.Deliver(2, 1, new object[] { 3000, 1 }, client);
+        FixtureClient.Deliver(2, 1, new object[] { 1402, 1 }, client);
+        Time.ClockOffset = 31;
+        tick();
+        Time.ClockOffset = 0;
+        Require(!body.IsSleeping(), "unrelated or unconfirmed traffic kept a plank asleep");
+        Create();
+        Time.ClockOffset = 29;
+        Place(3000, 5);
+        FixtureClient.Deliver(2, 1, new object[] { 3000, 1 }, client);
+        Time.ClockOffset = 31;
+        tick();
+        Require(body.IsSleeping(), "timed out while the floor owner was still sending the scene");
+        Time.ClockOffset = 57;
+        FixtureClient.Deliver(2, 1, new object[] { 3000, 1 }, client);
+        Time.ClockOffset = 61;
+        tick();
+        Time.ClockOffset = 0;
+        Require(!body.IsSleeping(), "duplicate init renewed the floor timeout");
+        Create();
+        body.position = Vector3.one;
+        tick();
+        Require(!body.IsSleeping(), "held through movement");
+        Create();
+        var floor = Place(1888, 2).gameObject.AddComponent<BuildingComponent>();
+        floor.BuildingStatus = BuildingStatus.Unknown;
+        tick();
+        Require(body.IsSleeping(), "missing building status counted as ready");
+        floor.BuildingStatus = BuildingStatus.Construction;
+        tick();
+        Require(body.IsSleeping(), "placeholder floor still uses ghost colliders");
+        floor.BuildingStatus = BuildingStatus.Online;
+        tick();
+        Require(!body.IsSleeping(), "completed floor did not release plank");
+        Create();
+        Require(!body.IsSleeping(), "already supported item suspended");
+        floor.BuildingStatus = BuildingStatus.Construction;
+        Create();
+        FixtureClient.Deliver(22, 2, new object[] { 1888, BuildingStatus.Construction }, client);
+        tick();
+        Require(body.IsSleeping(), "accepted a floor status from the wrong actor");
+        FixtureClient.Deliver(22, 1, new object[] { 1888, (int)BuildingStatus.Construction }, client);
+        tick();
+        Require(!body.IsSleeping(), "authoritative unfinished floor left the plank suspended");
+        Create(1889);
+        var host = client.CurrentRoom.Players[1];
+        client.CurrentRoom.Players.Remove(1);
+        tick();
+        Require(!body.IsSleeping(), "departed floor owner still blocking");
+        client.CurrentRoom.Players[1] = host;
+        Create(1889);
+        NetworkObjectManager.Instance.NetworkObjects.Remove(1402);
+        tick();
+        Require(!body.IsSleeping(), "removed plank still tracked");
+        NetworkObjectManager.Instance.NetworkObjects.Add(1402, item);
+        Create(1889);
+        Require(body.IsSleeping(), "missing floor after rejoin");
+        client.State = ClientState.Disconnected;
+        tick();
+        Require(!body.IsSleeping(), "lost room left an item asleep");
+        FixtureClient.Unbind();
+    }
+
+    static void CheckAdaptive(bool patched)
     {
         var client = Start();
+        if (patched)
+        {
+            PhotonNetworkManager.Instance.enabled = false;
+            var (pump, tick) = FixtureClient.StartPump();
+            tick();
+            Require(pump.enabled, "pacing patch did not bind");
+        }
         Adaptive.SetValue(null, new ReliableQueueDelayManager { VerboseLogs = false });
         ReliableQueueDelayManager.BeginSession(Guest);
 
@@ -282,11 +411,12 @@ static class Pacing
             return reply.Data;
         }
 
-        int RoundTrip(int ms)
+        int RoundTrip(int ms, byte? depth = null)
         {
-            var reply = Echo();
+            var reply = (object[])Echo();
+            if (depth.HasValue) reply = new object[] { reply[0], reply[1], depth.Value };
             Time.time += ms / 1000f;
-            FixtureClient.Deliver(165, Guest, reply);
+            FixtureClient.Deliver(165, Guest, reply, client);
             Require(ReliableQueueDelayManager.TryGetLastRttMsForTarget(Guest, out int measured) &&
                 measured == ms, "unexpected accepted RTT");
             return ReliableQueueDelayManager.GetWaitMultiplierForTarget(Guest);
@@ -294,7 +424,7 @@ static class Pacing
 
         var stale = Echo();
         Echo(); // The first echo is already past its timeout when this next ping goes out.
-        FixtureClient.Deliver(165, Guest, stale);
+        FixtureClient.Deliver(165, Guest, stale, client);
         Require(!ReliableQueueDelayManager.TryGetLastRttMsForTarget(Guest, out _), "accepted stale echo");
         for (int i = 0; i < 3; i++)
             Require(RoundTrip(15) == 1, "minimum pacing at stable RTT");
@@ -302,9 +432,71 @@ static class Pacing
         Piece(10000, 4, 1);
         Require(Send() == 15, "multiplier did not affect actual send");
         Require(RoundTrip(15) == 1, "recovery after spike");
+        ReliableQueueDelayManager.BeginSession(Guest);
+        for (int i = 0; i < 3; i++)
+            Require(RoundTrip(15) == 1, "initial pacing");
+        Require(RoundTrip(90) == 3, "moderate spike");
+        for (int i = 0; i < 5; i++)
+            Require(RoundTrip(15, 48) == 3, "sped up while the receiver was busy");
+        Require(RoundTrip(15) == 3, "sped up while processing busy sample");
+        var lost = Echo();
+        Echo();
+        FixtureClient.Deliver(165, Guest, lost, client);
+        Require(RoundTrip(15) == 3, "sped up on a stale response");
+        Require(RoundTrip(15) == 3, "sped up from only one sample");
+        Require(RoundTrip(15) == (patched ? 1 : 3), "stuck delay after the queue drained");
+        NetworkObjectManager.Instance.NetworkObjects.Remove(10000);
+        Piece(10001, 4, 1);
+        Require(Send() == (patched ? 5 : 15), "recovery did not reach the scene sender");
+        Require(RoundTrip(90) == (patched ? 3 : 5), "second spike");
+        for (int i = 0; i < 5; i++)
+            Require(RoundTrip(90) >= 3, "sped up during sustained latency");
+        var stats = client.RealtimePeer.Stats;
+        var flight = typeof(TrafficStatsBase).GetProperty(nameof(stats.UdpReliableCommandsInFlight));
+        for (int i = 1; i <= 12; i++)
+        {
+            flight.SetValue(stats, i);
+            Require(RoundTrip(90) >= 3, "sped up while unacknowledged sends accumulated");
+        }
+        flight.SetValue(stats, 0);
+        var retries = typeof(TrafficStatsBase).GetProperty(nameof(stats.UdpReliableCommandsResent));
+        for (int i = 1; i <= 8; i++)
+        {
+            retries.SetValue(stats, i);
+            Require(RoundTrip(90) >= 3, "sped up during retransmissions");
+        }
+        for (int i = 0; i < 8; i++)
+            Require(RoundTrip(90, 8) >= 3, "stable delay hid receiver pressure");
+
+        // Recorded join. The native three-sample baseline settles at 156 ms with a 5x wait.
+        ReliableQueueDelayManager.BeginSession(Guest);
+        foreach (int ms in new[] { 72, 52, 86, 51, 122 })
+            RoundTrip(ms);
+        Require(RoundTrip(157) == 5, "recorded backoff");
+        foreach (int ms in new[] { 156, 154, 156, 157, 156, 156, 156, 139, 156, 157, 156, 155, 156, 156 })
+            RoundTrip(ms);
+        Require(RoundTrip(156) == (patched ? 1 : 5), "stuck above a stable new round trip");
+        Require(RoundTrip(381) == (patched ? 3 : 7), "new spike after recovery");
+        ReliableQueueDelayManager.BeginSession(Guest);
+        Require(RoundTrip(15) == 1, "new join inherited old delays");
         ReliableQueueDelayManager.EndSession(Guest);
         Adaptive.SetValue(null, null);
         FixtureClient.Unbind();
+    }
+
+    static void CheckPackedTail()
+    {
+        var stream = new Snapshot(null, 5);
+        var target = new RaiseEventArgs { TargetActors = new[] { Guest } };
+        var lengths = new List<int>();
+        Waits(5, (code, data) =>
+        {
+            object payload = data;
+            if (!stream.Capture(ref code, ref payload, target, SendOptions.SendReliable))
+                lengths.Add(((object[])payload).Length);
+        });
+        stream.Check(true);
+        Require(lengths.SequenceEqual(new[] { 3 * Events.Length, 2 * Events.Length }), "partial final batch");
     }
 
     public static void Check()
@@ -314,9 +506,12 @@ static class Pacing
         Require(waits.Sum() == 1175 && waits.Take(196).Sum() == 1054 &&
             histogram.SequenceEqual(new[] { 146, 32, 14, 9, 7, 2 }), "baseline wait distribution");
         Removals(220);
+        CheckPackedTail();
         CheckOrder();
         CheckInterruptedJoin();
-        CheckAdaptive();
+        CheckAdaptive(false);
+        CheckAdaptive(true);
+        CheckPendingSupports();
         Console.WriteLine("pacing pieces=210 waits=1175 removals=220 waitMultiplier=1,3,1");
     }
 }

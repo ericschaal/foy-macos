@@ -18,7 +18,7 @@ try
     {
         switch (args[1])
         {
-            case "pacing": Pacing.Check(); break;
+            case "pacing": Pacing.Check(); SceneChecks.Run(); break;
             case "building": Building.Check(); break;
             case "motion": Motion.Check(); break;
             case "ownership": Ownership.Check(); break;
@@ -34,14 +34,18 @@ try
     int players = int.Parse(args[2]), fps = int.Parse(args[3]);
     bool transfer = args[4] == "ownership";
     bool inventory = args[4] == "inventory";
-    bool adaptive = args[4] is "adaptive" or "joining";
+    bool stalled = args[4] == "stalled";
+    bool probe = stalled || args[4] is "joining" or "restore";
+    bool snapshot = args[8] == "packed";
+    bool adaptive = args[4] == "adaptive" || probe;
     Ownership.Joining joining = null;
     bool rejoin = args[4] == "rejoin";
     int newActor = 0;
     int pieces = int.Parse(args[5]), rows = int.Parse(args[6]);
     int timeout = int.Parse(args[7]);
     var replay = transfer || inventory ? null : new World(host, pieces, rows, adaptive);
-    var client = new Peer { NickName = host && args[4] == "joining" ? Ownership.Joining.HostName : args[0] };
+    var client = new Peer { NickName = host && probe ? Ownership.Joining.HostName : args[0] };
+    if (snapshot) client.Stream = new Snapshot(client, pieces);
     var lobby = new TypedLobby("defaultLobby", LobbyType.Default);
     var clock = Stopwatch.StartNew();
     var receipts = new HashSet<int>();
@@ -66,7 +70,9 @@ try
         var peer = client.RealtimePeer;
         if (track) joining?.Frame(replay);
         if (track) peak = Math.Max(peak, peer.QueuedIncomingCommands);
-        client.DispatchIncomingCommands();
+        // Let the first building arrive, then hold gameplay callbacks while Photon still sends ACKs.
+        if (!(track && stalled && joining.WaitingForSpawn && replay.Creating))
+            client.DispatchIncomingCommands();
         client.SendOutgoingCommands();
         if (receive != null)
         {
@@ -118,6 +124,7 @@ try
                 return;
             }
             if (adaptive && e.Code is 164 or 165) return;
+            if (snapshot && client.Stream.Receive(e, replay, inPump)) return;
             if (e.Code == 57 && host) Require(receipts.Add(e.Sender), "duplicate receipt");
             if (!host && replay != null) replay.Receive(e, inPump);
         };
@@ -208,7 +215,7 @@ try
         }
         var stats = client.RealtimePeer.Stats;
         var before = stats.ToSnapshot();
-        if (args[4] == "joining") joining = new Ownership.Joining(client);
+        if (probe) joining = new Ownership.Joining(client, stalled || args[4] == "restore");
         track = true;
         if (transfer) Ownership.Wire(client, Tick);
         else if (inventory) Inventory.Wire(client, Tick);
@@ -233,10 +240,13 @@ try
             Tick();
         }
         track = false;
+        client.Stream?.Check(host);
         joining?.Report();
         costs.Sort();
         Console.WriteLine("PEER " + JsonSerializer.Serialize(new {
-            patched, extra, peak, peakOut, ticks = costs.Count, p99TickMs = costs[(costs.Count * 99 - 1) / 100],
+            patched, extra, peak, peakOut, pending = client.Stream?.Peak, peakSends = client.Stream?.PeakSends,
+            slowTicks = costs.Count(t => t > 1),
+            ticks = costs.Count, p99TickMs = costs[(costs.Count * 99 - 1) / 100],
             worstTickMs = costs.Last(), sentBytes = stats.BytesOut - before.BytesOut,
             packets = stats.PackagesOut - before.PackagesOut, fragments = stats.UdpFragmentsOut - before.UdpFragmentsOut,
             resends = stats.UdpReliableCommandsResent - before.UdpReliableCommandsResent
@@ -261,11 +271,17 @@ catch (Exception error)
 
 sealed class Peer : RealtimeClient, ILobbyCallbacks
 {
+    public Snapshot Stream;
     public Action<byte> Observe;
     public override bool OpRaiseEvent(byte code, object data, RaiseEventArgs args, SendOptions options)
     {
         Observe?.Invoke(code);
+        if (Stream != null && Stream.Capture(ref code, ref data, args, options)) return true;
+        var stats = Stream != null && code == 1 ? RealtimePeer.Stats : null;
+        int fragments = stats?.UdpFragmentsOut ?? 0;
         if (!base.OpRaiseEvent(code, data, args, options)) throw new Exception("enqueue failed " + code);
+        if (stats != null && stats.UdpFragmentsOut != fragments) throw new Exception("fragmented snapshot");
+        Stream?.Sent();
         return true;
     }
 

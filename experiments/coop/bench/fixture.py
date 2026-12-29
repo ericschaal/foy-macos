@@ -11,7 +11,7 @@ ROOT = HERE.parents[2]
 TITLE = "Survival Fountain of Youth"
 MANAGED = ROOT / "game" / (TITLE + "_Data/Managed")
 PATCH = ROOT / "out" / (TITLE + ".app/Contents/Resources/Data/Managed/FoyCoop.dll")
-PATCH_SHA = "9d0be8cb551ed606a8c23a6b9556f9a95e2e574fab6dcc856d06e6c57e996276"
+PATCH_SHA = "ccb7753114127fe62c1f2cd69a43b6234a63a7b68a5d30a2165151a6eed7ef55"
 SERVER = ROOT / ".build/foy-lan-check-20261227/local/luxon_server"
 SERVER_SHA = "95d66db9e053bc957193e2a4c9f08503c75638a878ec802f9e7d65ad0c184d04"
 LIBRARIES = ("Global", "Assembly-CSharp", "Assembly-CSharp-firstpass", "Photon.Realtime", "PhotonClient")
@@ -63,7 +63,8 @@ def prepare(work, managed, patch, digest):
     build(physics, [HERE / "UnityEngine.PhysicsModule.cs"], [core])
     unity = [core, physics]
     build("UnityEngine.dll", [HERE / "UnityEngine.cs"], unity)
-    sources = ["Player", "FixtureClient", "Pacing", "Building", "Motion", "Inventory", "Ownership", "Removals", "World"]
+    sources = ["Player", "FixtureClient", "Pacing", "SceneChecks", "Building", "Motion", "Inventory",
+               "Ownership", "Removals", "World", "Snapshot"]
     build("Player.dll", [HERE / (name + ".cs") for name in sources], libs + unity + ["UnityEngine.dll"], "exe")
     coop = ROOT / "integrations/packages/coop"
     build("Checks.dll", [coop / "ReceivePump.cs", coop / "ReceivePumpTests.cs"], kind="exe")

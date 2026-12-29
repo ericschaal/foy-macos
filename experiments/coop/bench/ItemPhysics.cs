@@ -13,30 +13,32 @@ using UnityEngine;
 
 namespace Bench
 {
+    [DefaultExecutionOrder(1000)]
     public sealed class ItemPhysics : MonoBehaviour
     {
         const int Early = 1401, Late = 1402, Bottom = 1403, Top = 1404;
         const int Floor = 1888, OtherFloor = 1889, Unrelated = 1890;
         const int NewOwner = 2;
-        const byte Phase = 197;
+        const byte Phase = 198;
         const string RoomName = "item-physics";
 
         [Serializable]
         sealed class Result
         {
-            public bool host, patched, floorFirst = true;
+            public bool host, patched, floorFirst = true, sleptInAir, landingReceived;
             public int owner;
             public long resends;
             public float earlyY, lateY, gap, minY = 1, topY, bottomY, dropSeconds;
         }
 
         readonly Result result = new Result();
-        readonly RealtimeClient client = new RealtimeClient();
+        RealtimeClient client;
+        SceneTransfer scene;
         NetworkObjectManager world;
         PhotonEventManager events;
         BoxCollider floor, otherFloor;
         readonly HashSet<int> requested = new(), settled = new();
-        bool unrelated, removing, dropConfirmed;
+        bool unrelated, removing, dropConfirmed, demolition, split;
         float lastPlank, firstFloor;
         string work;
 
@@ -47,7 +49,7 @@ namespace Bench
             root.AddComponent<ItemPhysics>();
         }
 
-        static void Check(bool ok, string step)
+        internal static void Check(bool ok, string step)
         {
             if (ok) return;
             Application.Quit(1); // Photon callbacks run outside the test coroutine.
@@ -59,6 +61,8 @@ namespace Bench
             client.DispatchIncomingCommands();
             client.SendOutgoingCommands();
         }
+
+        void LateUpdate() => scene?.EndPass();
 
         void FixedUpdate()
         {
@@ -106,9 +110,9 @@ namespace Bench
         }
 
         // RES_WOOD_PLANK, lying flat. No item database, view, or save lifecycle.
-        void Plank(int id, Vector3 position)
+        void Plank(int id, Vector3 position, int owner = 1)
         {
-            var item = Place(id, position);
+            var item = Place(id, position, owner);
             var go = item.gameObject;
             go.SetActive(false);
             go.AddComponent<InventoryItemComponent>();
@@ -132,9 +136,11 @@ namespace Bench
             var support = Place(id, position);
             support.gameObject.SetActive(false);
             var building = support.gameObject.AddComponent<BuildingComponent>();
-            building.BuildingStatus = result.host ? BuildingStatus.Online : BuildingStatus.Unknown;
+            // ReInitRuntime puts a new, incomplete building on the ghost layer until its online sync.
+            building.BuildingStatus = result.host ? BuildingStatus.Online : BuildingStatus.Construction;
             support.GetComponent<Entity>().enabled = false;
             support.gameObject.AddComponent<BuildingSyncer>();
+            if (scene != null) support.gameObject.AddComponent<BuildingResourceContainerSyncer>();
             var shape = new GameObject("HOUSE_T1_FLOOR").AddComponent<BoxCollider>();
             shape.transform.SetParent(support.transform, false);
             shape.gameObject.layer = 30;
@@ -152,16 +158,22 @@ namespace Bench
             support.gameObject.SetActive(true);
         }
 
-        void Scene()
+        void SpawnPlayers()
+        {
+            foreach (int id in client.CurrentRoom.Players.Keys) SpawnedPlayersRegistry.AddSpawnedPlayer(id);
+        }
+
+        void Scene(int pieces)
         {
             // Bind the live SDK client without starting the production Steam/Photon connection loop.
             var service = new GameObject("fixture client");
             service.SetActive(false);
-            var manager = service.AddComponent<PhotonNetworkManager>();
+            var manager = scene == null ? service.AddComponent<PhotonNetworkManager>() :
+                scene.Activate(gameObject, service, result.host);
             typeof(PhotonNetworkManager).GetProperty("Instance").SetValue(null, manager);
             typeof(PhotonNetworkManager).GetProperty("Client").SetValue(manager, client);
             CoopGame.SetCoopGameState(result.host ? CoopGame.CoopGameStateType.hostRoom : CoopGame.CoopGameStateType.joinRoom);
-            foreach (int id in client.CurrentRoom.Players.Keys) SpawnedPlayersRegistry.AddSpawnedPlayer(id);
+            if (scene == null) SpawnPlayers();
             events = gameObject.AddComponent<PhotonEventManager>();
             events.Initialize(client);
             // Only guests need a prefab substitute. Keep the host on the game's normal callback path.
@@ -176,6 +188,16 @@ namespace Bench
             var terrain = new GameObject("terrain").AddComponent<BoxCollider>();
             terrain.center = new Vector3(6, -3.1f, 0);
             terrain.size = new Vector3(15, .2f, 15);
+            if (demolition || split)
+            {
+                if (split && client.LocalPlayer.ActorNumber == 3) return;
+                Building(Floor, new Vector3(6, 0, 0));
+                floor.enabled = true;
+                Item(Floor).GetComponent<BuildingComponent>().BuildingStatus = BuildingStatus.Online;
+                Plank(Late, new Vector3(4.7f, .067f, 0), NewOwner);
+                if (split && result.host) Fill(pieces);
+                return;
+            }
             if (!result.host) return;
 
             Building(Floor, new Vector3(6, 0, 0));
@@ -187,18 +209,51 @@ namespace Bench
             // The upper plank is closer to the guest than the lower one.
             Plank(Bottom, new Vector3(4.25f, .067f, 0));
             Plank(Top, new Vector3(4.22f, .14f, 0));
+            Fill(30);
+            if (scene != null)
+                for (int id = 3030; id < 3000 + pieces - 7; id++)
+                    Scenery(id, new Vector3(30 + 5 * (id % 20), 0, 30 + 5 * ((id - 3030) / 20)));
+        }
+
+        void Scenery(int id, Vector3 position)
+        {
+            // 194 distant buildings plus the three near the planks.
+            if (id >= 3030 && id < 3030 + 194) Building(id, position);
+            else Place(id, position).gameObject.AddComponent<Rigidbody>().useGravity = false;
+        }
+
+        void Fill(int count)
+        {
             // The sender ranks buildings only within its nearest 30 candidates.
-            for (int i = 0; i < 30; i++)
-                Place(3000 + i, new Vector3(5 + i * .025f, 0, 0)).gameObject.AddComponent<Rigidbody>().useGravity = false;
+            for (int i = 0; i < count; i++)
+                Place(3000 + i, new Vector3(5 + i * .75f / count, 0, 0)).gameObject.AddComponent<Rigidbody>().useGravity = false;
         }
 
         void Receive(EventData e)
         {
+            if (scene != null && scene.Receive(e)) return;
+            if (split && e.Sender == 3)
+            {
+                if (e.Code == Phase) { removing = true; return; }
+                if (!result.host && e.Code == NetworkEventIds.AskForObjectsOnScene)
+                {
+                    events.OnEvent(e);
+                    Check(requested.Add(3), "duplicate request to plank owner");
+                    return;
+                }
+            }
+            if (demolition && e.Sender == NewOwner)
+            {
+                if (e.Code == Phase) { removing = true; return; }
+                if (e.Code == NetworkEventIds.SyncTransformFixed && e.CustomData is object[] data &&
+                    (int)data[0] == Late && ((Vector3)data[1]).y < -2.9f) result.landingReceived = true;
+            }
             if (removing && e.Sender == NewOwner && e.Code == NetworkEventIds.SyncTransformFixed &&
                 (int)((object[])e.CustomData)[0] == Early) dropConfirmed = true;
             if (result.host)
             {
-                if (e.Code == NetworkEventIds.AskForObjectsOnScene) Check(requested.Add(e.Sender), "duplicate request");
+                if (e.Code == (scene?.Request ?? NetworkEventIds.AskForObjectsOnScene))
+                    Check(requested.Add(e.Sender), "duplicate request");
                 if (e.Code == Phase) Check(settled.Add(e.Sender), "duplicate receipt");
                 return;
             }
@@ -207,14 +262,20 @@ namespace Bench
             {
                 var data = (object[])e.CustomData;
                 int id = (int)data[0];
+                if (split && id >= 3000) Place(id, (Vector3)data[3], (int)data[1]);
+                if (scene != null && id >= 3000)
+                {
+                    Check(id < 3000 + scene.Pieces - 7, "unexpected scenery");
+                    Scenery(id, (Vector3)data[3]);
+                }
                 if (id == Early || id == Late || id == Top || id == Bottom)
                 {
-                    Check((int)data[1] == 1, "wrong initial owner");
+                    Check((int)data[1] == (split ? NewOwner : 1), "wrong initial owner");
                     var support = id == Early ? otherFloor : floor;
                     result.floorFirst &= support != null && support.enabled &&
                         (id != Top || world.NetworkObjects.ContainsKey(Bottom));
                     Check(!world.NetworkObjects.ContainsKey(id), "duplicate plank");
-                    Plank(id, (Vector3)data[3]);
+                    Plank(id, (Vector3)data[3], (int)data[1]);
                     lastPlank = Time.time;
                 }
                 if (id == Floor || id == OtherFloor)
@@ -226,6 +287,7 @@ namespace Bench
                 {
                     Check(floor != null && floor.enabled && otherFloor != null && otherFloor.enabled &&
                           lastPlank != 0, "unrelated floor promoted");
+                    if (scene != null) Building(id, (Vector3)data[3]);
                     unrelated = true;
                 }
                 return;
@@ -238,13 +300,75 @@ namespace Bench
                 Check(Item(id).GetComponent<BuildingComponent>().BuildingStatus == BuildingStatus.Online,
                     "missing building status");
                 if (firstFloor == 0) firstFloor = Time.time;
-                (id == Floor ? floor : otherFloor).enabled = true;
+                Item(id).GetComponentInChildren<BoxCollider>().enabled = true;
                 return;
             }
-            if (e.Code == NetworkEventIds.SyncTransform ||
+            if (scene != null || e.Code == NetworkEventIds.SyncTransform ||
                 e.Code == NetworkEventIds.SyncTransformFixed || e.Code == NetworkEventIds.MakeReceiverOwnerEvent ||
                 e.Code == NetworkEventIds.OwnershipSetEvent || e.Code == NetworkEventIds.AskToBeOwner)
                 events.OnEvent(e);
+        }
+
+        IEnumerator Demolish()
+        {
+            var item = Item(Late);
+            var body = item.GetComponent<Rigidbody>();
+            result.owner = item.OwnerId;
+            result.earlyY = body.position.y;
+            if (item.IsOwner)
+            {
+                // Remove support just before a normal check, after the three-second rest period.
+                var sync = item.GetComponent<PositionSyncer>();
+                float Read(string name) => (float)typeof(PositionSyncer)
+                    .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(sync);
+                do
+                {
+                    yield return null;
+                    result.gap = Read("nextTimeCheckMin") - Time.time;
+                } while (Read("ownerStillSince") < 0 || Time.time - Read("ownerStillSince") < 3.2f ||
+                    result.gap < .19f || result.gap > .25f);
+                Check(body.IsSleeping(), "plank never settled on the floor");
+                removing = true;
+                events.RaiseEventToSpawned(Phase, 1, SendOptions.SendReliable, ReceiverGroup.Others);
+            }
+            while (!removing) yield return null;
+            floor.enabled = false;
+            float start = Time.time;
+            while (Time.time - start < 5f)
+            {
+                yield return null;
+                result.lateY = body.position.y;
+                if (result.lateY < .025f && result.lateY > -2.90f && body.IsSleeping())
+                    result.sleptInAir = true;
+            }
+        }
+
+        IEnumerator SplitOwners(int actor)
+        {
+            if (actor == 3)
+            {
+                events.RaiseEventToActors(NetworkEventIds.AskForObjectsOnScene, actor,
+                    new[] { 1, NewOwner }, SendOptions.SendReliable);
+                while (firstFloor == 0 || lastPlank == 0 || !Item(Late).IsOwner) yield return null;
+                result.gap = firstFloor - lastPlank;
+                yield return new WaitForSeconds(3);
+                removing = true;
+                events.RaiseEventToSpawned(Phase, actor, SendOptions.SendReliable, ReceiverGroup.Others);
+            }
+            else if (actor == NewOwner)
+            {
+                Check(Item(Late).GetComponent<Rigidbody>().IsSleeping(), "plank must start settled");
+                while (!requested.Contains(3)) yield return null;
+                Item(Late).TransferOwnership(3);
+            }
+            while (!removing) yield return null;
+            var body = Item(Late).GetComponent<Rigidbody>();
+            result.owner = Item(Late).OwnerId;
+            result.earlyY = body.position.y;
+            if (actor == 3) Item(Late).GetComponent<PositionSyncer>().SyncHardIfNeeded();
+            floor.enabled = false;
+            yield return new WaitForSeconds(4);
+            result.lateY = body.position.y;
         }
 
         IEnumerator Test()
@@ -256,6 +380,14 @@ namespace Bench
             result.patched = bool.Parse(args[first + 2]);
             int players = int.Parse(args[first + 3]);
             Application.targetFrameRate = int.Parse(args[first + 4]);
+            demolition = args[first + 5] == "demolition";
+            split = args[first + 5] == "split";
+            if (args[first + 5] == "scene")
+            {
+                Check(result.patched, "expected a patched player");
+                scene = new SceneTransfer(args[first + 9] == "packed", int.Parse(args[first + 6]));
+            }
+            client = scene ?? new RealtimeClient();
             if (result.patched) ReceivePump.Boot();
 
             CustomTypesProject.Register();
@@ -274,7 +406,7 @@ namespace Bench
             while (client.CurrentRoom.PlayerCount != players) yield return null;
             int actor = client.LocalPlayer.ActorNumber;
             Check(args[first + 1] == (actor == 1 ? "host" : $"guest{actor - 1}"), "unexpected actors");
-            Scene();
+            Scene(int.Parse(args[first + 6]));
             yield return new WaitForSeconds(1.5f);
             if (result.host && result.patched)
             {
@@ -284,27 +416,48 @@ namespace Bench
                 pump.enabled = true;
                 yield return null;
             }
+            // Keep the host's first BuildingSyncer.Update broadcasts out of the measured join.
+            if (scene != null) SpawnPlayers();
             Debug.Log("ARMED");
             Check(Console.ReadLine() == "START", "start signal");
+            var trial = demolition ? Demolish() : split ? SplitOwners(actor) : Join(actor, players);
+            while (trial.MoveNext()) yield return trial.Current;
+            result.resends = client.RealtimePeer.Stats.UdpReliableCommandsResent;
+            scene?.Report();
+            Debug.Log("PEER " + JsonUtility.ToJson(result));
+            Debug.Log("DONE");
+            while (!File.Exists(Path.Combine(work, "leave"))) yield return null;
+            client.Disconnect();
+        }
+
+        IEnumerator Join(int actor, int players)
+        {
             if (result.host)
             {
                 foreach (int id in new[] { Early, Late, Bottom, Top })
                     Check(Item(id).GetComponent<Rigidbody>().IsSleeping(), "planks must start settled");
+                if (scene != null && scene.Request != NetworkEventIds.AskForObjectsOnScene) scene.Spawn(events);
                 while (requested.Count != players - 1) yield return null;
                 Item(Early).TransferOwnership(NewOwner);
                 while (settled.Count != players - 1) yield return null;
             }
             else
             {
+                if (scene != null && scene.Request != NetworkEventIds.AskForObjectsOnScene)
+                    while (!scene.CanRequest) yield return null;
+                scene?.StartTimer();
                 events.RaiseEventToActor(NetworkEventIds.AskForObjectsOnScene, actor, 1, SendOptions.SendReliable);
                 while (!unrelated) yield return null;
                 result.gap = firstFloor - lastPlank;
                 if (actor == NewOwner)
                 {
                     Check(Item(Early).IsOwner && !Item(Late).IsOwner, "missed early handoff");
+                    scene?.BeginInteraction();
                     Item(Late).AskOwnership(true);
                 }
                 while (Item(Early).OwnerId != NewOwner || Item(Late).OwnerId != NewOwner) yield return null;
+                if (actor == NewOwner) scene?.EndInteraction();
+                while (scene != null && !scene.Ready()) yield return null;
                 yield return new WaitForSeconds(2.5f);
                 events.RaiseEventToActor(Phase, actor, 1, SendOptions.SendReliable);
             }
@@ -348,11 +501,6 @@ namespace Bench
                     throw new Exception($"drop failed at {early.position}, {late.position}, confirmed={dropConfirmed}");
             }
             result.dropSeconds = Time.time - start;
-            result.resends = client.RealtimePeer.Stats.UdpReliableCommandsResent;
-            Debug.Log("PEER " + JsonUtility.ToJson(result));
-            Debug.Log("DONE");
-            while (!File.Exists(Path.Combine(work, "leave"))) yield return null;
-            client.Disconnect();
         }
     }
 }
