@@ -8,6 +8,7 @@ using UnityEngine;
 namespace FoyCoop
 {
     class RestCheck : MonoBehaviour {}
+    class BedExit : MonoBehaviour {}
     class SceneSender
     {
         public void Drained(double now) {}

@@ -75,6 +75,7 @@ pub fn build(root: &Path, runtime: &Path, data: &Path, sha256: &str) -> Result<(
         .arg(src.join("ReceivePump.cs"))
         .arg(src.join("SceneSender.cs"))
         .arg(src.join("RestCheck.cs"))
+        .arg(src.join("BedExit.cs"))
         .arg(src.join("JoinPacing.cs"))
         .arg(src.join("PendingSupports.cs"))
         .arg(src.join("ScenePacket.cs"))

@@ -371,6 +371,62 @@ namespace Bench
             result.lateY = body.position.y;
         }
 
+        // Exercise the real bed release without starting the player camera, UI or save systems.
+        static IEnumerator BedExits()
+        {
+            const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            var body = new GameObject("sleeper");
+            body.SetActive(false);
+            var player = body.AddComponent<Game.PlayerController>();
+            var motor = body.AddComponent<PhysicsMotor>();
+            motor.myRigidbody = body.AddComponent<Rigidbody>();
+            motor.centerHeight = 2;
+            typeof(Game.PlayerController).GetField("_physicsMotor", hidden).SetValue(player, motor);
+            typeof(Game.PlayerController).GetProperty("Transform").SetValue(player, body.transform);
+            typeof(Game.PlayerController).GetProperty("Instance").SetValue(null, player);
+
+            var bed = new GameObject("bed").AddComponent<SleepingPlaceBehaviour>();
+            bed.enabled = false;
+            var view = new GameObject("view").AddComponent<RestViewPointSettings>();
+            view.transform.SetParent(bed.transform);
+            view.transform.SetPositionAndRotation(Vector3.up * .424f, Quaternion.Euler(0, 90, 0));
+            var pivot = new GameObject("pivot").transform;
+            pivot.SetParent(view.transform);
+            typeof(SleepingPlaceBehaviour).GetField("_playerRoot", hidden).SetValue(bed, pivot);
+            typeof(SleepingPlaceBehaviour).GetField("_restViewPoint", hidden).SetValue(bed, view.transform);
+            var roof = new GameObject("slope").AddComponent<BoxCollider>();
+            roof.gameObject.layer = 30;
+            roof.size = new Vector3(4, .5f, 5.657f);
+            roof.gameObject.SetActive(false);
+            var id = roof.gameObject.AddComponent<IdComponent>();
+            roof.GetComponent<Entity>().enabled = false;
+            roof.gameObject.SetActive(true);
+            var normal = view.ExitPosition;
+            foreach (var (roofId, height, blocked) in new[] {
+                ("HOUSE_T1_ROOF_45", 2.95f, true), ("HOUSE_T2_ROOF_45", 2.95f, true),
+                ("HOUSE_T1_ROOF_45", 6f, false), ("HOUSE_T1_ROOF", 2.95f, false) })
+            {
+                id.Value = roofId;
+                roof.transform.SetPositionAndRotation(Vector3.up * height, Quaternion.Euler(-45, 0, 0));
+                Physics.SyncTransforms();
+                var entry = Vector3.forward + (roofId == "HOUSE_T2_ROOF_45" ? Vector3.right : Vector3.zero);
+                body.transform.position = entry;
+                player.SetFollow(pivot);
+                typeof(SleepingPlaceBehaviour).GetField("_isResting", hidden).SetValue(bed, true);
+                typeof(SleepingPlaceBehaviour).GetProperty("Current").SetValue(null, bed);
+                body.transform.position = Vector3.down;
+                yield return null;
+                bed.FinishRest();
+                Check(player.Position == (blocked ? entry : normal), $"wrong bed exit under {roofId} at {height} m");
+                yield return null;
+                Check(view.ExitPosition == normal && !player.FollowPivot, "bed exit not restored");
+            }
+            typeof(Game.PlayerController).GetProperty("Instance").SetValue(null, null);
+            DestroyImmediate(roof.gameObject);
+            DestroyImmediate(bed.gameObject);
+            DestroyImmediate(body);
+        }
+
         IEnumerator Test()
         {
             var args = Environment.GetCommandLineArgs();
@@ -389,6 +445,11 @@ namespace Bench
             }
             client = scene ?? new RealtimeClient();
             if (result.patched) ReceivePump.Boot();
+            if (result.patched && args[first + 5] == "items")
+            {
+                var beds = BedExits();
+                while (beds.MoveNext()) yield return beds.Current;
+            }
 
             CustomTypesProject.Register();
             typeof(RealtimeClient).Assembly.GetType("Photon.Realtime.CustomTypesUnity", true)

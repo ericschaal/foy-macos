@@ -24,7 +24,7 @@ use crate::{
 
 #[derive(Args)]
 pub struct Conversion {
-    /// Include co-op item physics, docking and scene loading fixes (default for FoY).
+    /// Include co-op fixes for items, bed exits, docking and scene loading (default for FoY).
     #[arg(long, conflicts_with = "no_coop_patch")]
     coop_patch: bool,
     /// Omit FoyCoop.dll and keep the original co-op behavior and message formats.

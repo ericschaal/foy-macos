@@ -11,6 +11,8 @@
   A host alone can recover from short stalls.
 * **A boat jumps at the pier after fast travel.** Patch the player at the
   helm, normally the host. A stock guest understands the [docking update](#boat-docking).
+* **A player wakes up on the roof.** Update each sleeper's game. The host
+  and guest handle [bed exits](#bed-exits) locally.
 
 Steam, Photon regions and room codes stay the same.
 
@@ -34,6 +36,20 @@ The [builder](../../src/coop.rs) adds `FoyCoop.dll` and its startup
 registration before signing. It checks the DLL against the
 [title profile](../../../titles/foy/profile.toml). The original gameplay
 and Photon DLLs stay unchanged.
+
+## Bed exits
+
+The co-op sleep page releases the player from the bed before advancing
+time. On a stick bed, the normal exit puts the player's feet about 1.42 m
+above the floor. The movement controller looks down from another 2 m up.
+If that probe starts above the slope, it can pick the roof as the ground.
+
+[BedExit](BedExit.cs) checks for a solid normal or improved slope in that
+space when the player lies down. If blocked, it temporarily sets that bed's
+exit to the position the player started from. The game still releases the
+player, and the original offset is restored after rest. Flat roofs, clear
+exits and forced follow restoration keep their original behavior. This is
+independent of the [roof placement fix](../../../titles/foy/README.md#sloped-roofs).
 
 ## Boat docking
 
