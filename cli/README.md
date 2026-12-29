@@ -49,7 +49,7 @@ inventory_sha256 = ""
   It requires `receive_patch_sha256` in `[coop]`. Use `--coop-patch` or
   `--no-coop-patch` to override the profile for a single conversion.
   The opt-out omits the DLL and startup hook, restoring the original
-  item physics, scene loading and message formats.
+  item physics, docking, scene loading and message formats.
 * `foy_roof_valleys = true` adjusts the two sloped roof placement boxes
   for Fountain of Youth build `27436499`. It applies independently of
   the co-op patch.

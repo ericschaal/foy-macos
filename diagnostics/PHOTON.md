@@ -10,6 +10,37 @@ The full Git checkout includes a one-Mac testbench in `experiments/coop/bench/`.
 
 FoY also spaces out the creation of each piece. For a nearby standalone building, the host waits at least once for distance, then once per distinct initial sync component at the default minimum multiplier. Each wait yields a Unity coroutine for 10 ms and resumes on an eligible [later frame](https://docs.unity3d.com/2022.3/Documentation/ScriptReference/WaitForSeconds.html). A single component can send several events. Measure time from the first to last create separately from the delay on individual messages. A guest that keeps up can still watch the house appear in stages.
 
+## Boat docking
+
+Local fast travel calls `RaftMotorBehaviour.StartDocking`. The owner aligns both
+docking sockets, but the next ordinary event 41 only snaps the guest's position
+over long distances. The hull can hit the pier before it turns. Sending those
+four fields reliably produced the same collision. The [co-op patch](../integrations/packages/coop/README.md#boat-docking)
+calls `RaftSyncer.SyncHardPosition` on the warp frame, just as travel between
+regions does. The guest applies both position and heading before physics runs.
+
+An offline Unity replay used the original canoe, pier, buoyancy and docking
+coroutine, flat water and in-memory event delivery. Each run tested 16 initial
+headings spaced 22.5° apart for 16 simulated seconds.
+
+| Arrival | Headings that hit the pier before the fix | With the fix |
+| --- | ---: | ---: |
+| 90° pier, 60 fps | 15 of 16 | 0 of 16 |
+| 90° pier, 120 fps | 15 of 16 | 0 of 16 |
+| Return to 337.5° pier, 30 fps | 15 of 16 | 0 of 16 |
+
+With the earlier add-on, 14 headings hit on the first physics step after
+delivery. The opposite heading hit later. Removing the pier stopped the jump.
+In a separate test, handing ownership to the guest after arrival could send
+the bad pose back to the host. A transfer is not required for the guest to
+hit the pier.
+
+For a live check, seat the guest and fast travel between differently oriented
+piers in the same region. Check both screens as the host walks away and the
+guest leaves the seat. Repeat in reverse and check ordinary sailing. A stuck
+exit control needs its own guest-side evidence. Check the passenger's follow
+target (134) separately from boat movement (41) and ownership (6 and 7).
+
 ## Large base replay
 
 Two local Photon clients exchanged a 220-row removal snapshot and 210 simulated building pieces over loopback. The host sent seven reliable messages per piece, with 1,175 waits of 13 ms spread over the stream. The guest ran the compiled patch in a simulated Unity frame loop. The table measures the time between the first and last creation callbacks. It excludes rendering and the rest of the join.

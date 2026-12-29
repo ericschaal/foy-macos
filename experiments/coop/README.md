@@ -6,6 +6,7 @@ to process incoming messages faster. Patch the player who owns a loose item
 to keep it falling after demolition. If someone else owns the floor, the
 item sender and joining guest both need the patch to handle a late floor.
 Use the same patch on the host and joining guest for faster scene transfer.
+Patch the player at the helm to sync the boat's heading on arrival at a pier.
 Play through the usual Steam and Photon region menus.
 
 ## Build into the regular Mac app
@@ -49,6 +50,11 @@ world for the first session. To turn the patch off, quit and launch your
 original app as usual. You can then remove the separate `coop.…` folder.
 
 ## What to check
+
+With a guest seated, fast travel between two piers on the same island
+that face different directions. Check both screens as the host steps onto
+the pier and the guest leaves the seat. The boat should stay alongside
+the pier. Sail back and dock normally to check ordinary steering.
 
 On a disposable world, leave a loose plank and a small stack on a raised
 floor near a large construction. Join from the same spot twice and compare

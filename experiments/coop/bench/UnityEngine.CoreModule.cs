@@ -152,6 +152,11 @@ namespace UnityEngine
     {
         public float x, y, z, w;
         public static Quaternion identity => new Quaternion { w = 1 };
+        public static bool operator ==(Quaternion a, Quaternion b) =>
+            a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w > 1f - 1e-6f;
+        public static bool operator !=(Quaternion a, Quaternion b) => !(a == b);
+        public override bool Equals(object obj) => obj is Quaternion q && x == q.x && y == q.y && z == q.z && w == q.w;
+        public override int GetHashCode() => HashCode.Combine(x, y, z, w);
         public static Quaternion Euler(Vector3 v) => Euler(v.x, v.y, v.z);
         public static Quaternion Euler(float x, float y, float z)
         {

@@ -1,6 +1,7 @@
 // Compile with ReceivePump.cs in the port's Mono fixture, without starting Unity.
 using System;
 using FoyCoop;
+using Model.Entities;
 using PhoGa;
 using UnityEngine;
 
@@ -23,6 +24,14 @@ namespace FoyCoop
 
 namespace UnityEngine
 {
+    public class Vector3 {}
+    public class Quaternion {}
+    class Rigidbody
+    {
+        public Vector3 position;
+        public Quaternion rotation;
+    }
+
     public class MonoBehaviour
     {
         public bool enabled = true;
@@ -48,6 +57,22 @@ namespace UnityEngine
     }
 }
 
+namespace Model
+{
+    static class InteractionManager { public static bool InteractionEnabled = true; }
+}
+
+namespace Model.Entities
+{
+    class RaftMotorBehaviour
+    {
+        public static RaftMotorBehaviour Active;
+        public readonly Rigidbody Body = new Rigidbody();
+        public readonly RaftSyncer Sync = new RaftSyncer();
+        public T GetComponent<T>() where T : class => Sync as T;
+    }
+}
+
 namespace Common.Islander
 {
     class LoadManager
@@ -59,6 +84,12 @@ namespace Common.Islander
 
 namespace PhoGa
 {
+    class RaftSyncer
+    {
+        public int Snaps;
+        public void SyncHardPosition() => Snaps++;
+    }
+
     static class SpawnedPlayersRegistry
     {
         public static bool Spawned;
@@ -164,6 +195,37 @@ class ReceivePumpTests
         Tick("catch-up limited by backlog", () => {}, 5);
         Time.realtimeSinceStartupAsDouble += 1;
         Tick("catch-up expires", () => {}, 3);
+        client.QueuedIncomingCommands = 0;
+        var raft = RaftMotorBehaviour.Active = new RaftMotorBehaviour();
+        pump.Update();
+        raft.Body.position = new Vector3();
+        Tick("sailing", null, 1);
+        Model.InteractionManager.InteractionEnabled = false;
+        raft.Body.position = new Vector3();
+        pump.Update();
+        Tick("ordinary physics before Update", null, 1);
+        Check(raft.Sync.Snaps == 0, "ordinary motion must not snap");
+        pump.Update();
+        raft.Body.position = new Vector3();
+        raft.Body.rotation = new Quaternion();
+        Tick("dock warp", () => Check(raft.Sync.Snaps == 1, "sync before dispatch"), 3);
+        pump.Update();
+        Tick("stationary after docking", null, 1);
+        Check(raft.Sync.Snaps == 1, "only one sync for a warp");
+        pump.Update();
+        raft.Body.rotation = new Quaternion();
+        Tick("rotation-only docking", null, 1);
+        Check(raft.Sync.Snaps == 2, "sync dock heading without translation");
+        pump.Update();
+        raft.Body.position = new Vector3();
+        loader.IsTransitionInProgress = true;
+        Tick("region travel", null, 0);
+        loader.IsTransitionInProgress = false;
+        pump.Update();
+        RaftMotorBehaviour.Active = null;
+        raft.Body.position = new Vector3();
+        Tick("released helm", null, 1);
+        Check(raft.Sync.Snaps == 2, "ignore loads and released helms");
         Tick("callback failure", () => throw new Exception("sensitive"), 1);
         Check(!pump.enabled && !Debug.Last.Contains("sensitive"), "disable only the pump on error");
         Console.WriteLine("FoY receive pump checks passed");

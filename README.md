@@ -52,6 +52,7 @@ The following patches are on by default.
 | Area | Change |
 | --- | --- |
 | [Co-op](integrations/packages/coop/README.md) | Protects resting items during joins, keeps items falling after supports are removed and speeds up [scene loading](integrations/packages/coop/README.md#fast-join) between patched players. Use `./foy convert --no-coop-patch` for the original co-op behavior. |
+| [Boat docking](integrations/packages/coop/README.md#boat-docking) | The co-op patch sends the boat’s position and heading together when it snaps to a dock. This keeps the passenger’s copy from arriving sideways in the pier. |
 | [Sloped roofs](titles/foy/README.md#sloped-roofs) | Normal and improved slopes can meet at both peaks and valleys (`/\/\`). In co-op, have the player using the updated app place the roof. |
 | [Frame pacing](runtime/native/README.md#metal-presentation) | Unity renders directly to the display surface to avoid showing older frames and limits buffering to reduce delay. |
 | [Rendering](titles/foy/GRAPHICS.md#masked-volume-effects) | Preserves scene detail behind underwater fog and other masked effects. [TextMesh Pro](integrations/packages/text/README.md) skips unused glyphs that triggered Metal validation errors. |

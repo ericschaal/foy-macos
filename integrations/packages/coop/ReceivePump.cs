@@ -1,5 +1,6 @@
 using System;
 using Common.Islander;
+using Model.Entities;
 using PhoGa;
 using UnityEngine;
 
@@ -12,6 +13,9 @@ namespace FoyCoop
         const double Budget = 0.001;
         static bool installed;
         SceneSender sender;
+        RaftMotorBehaviour docking;
+        Vector3 position;
+        Quaternion rotation;
         int extra, peakQueued, budgetHits;
         double nextReport, longest;
 
@@ -40,6 +44,20 @@ namespace FoyCoop
 
         void OnDisable() => sender = SceneSender.Bind(sender, null);
 
+        // Docking blocks interactions, then warps between Update and LateUpdate.
+        // Sailing physics has already run, so it won't trigger an instant correction.
+        internal void Update()
+        {
+            docking = RaftMotorBehaviour.Active;
+            if (docking == null || Model.InteractionManager.InteractionEnabled)
+            {
+                docking = null;
+                return;
+            }
+            position = docking.Body.position;
+            rotation = docking.Body.rotation;
+        }
+
         // The game has already serviced its main client and sent outgoing commands in Update.
         internal void LateUpdate()
         {
@@ -53,6 +71,11 @@ namespace FoyCoop
                     if (nextReport != 0) Report();
                     return;
                 }
+
+                // A regular move can put the remote hull inside the pier at the old heading.
+                if (docking != null && docking == RaftMotorBehaviour.Active &&
+                    (docking.Body.position != position || docking.Body.rotation != rotation))
+                    docking.GetComponent<RaftSyncer>()?.SyncHardPosition();
 
                 var client = manager.Client;
                 var room = client.CurrentRoom;

@@ -9,6 +9,8 @@
 * **A house takes a long time to appear.** Patch both the host and guest
   for fast join. A guest alone can still process more messages per frame.
   A host alone can recover from short stalls.
+* **A boat jumps at the pier after fast travel.** Patch the player at the
+  helm, normally the host. A stock guest understands the [docking update](#boat-docking).
 
 Steam, Photon regions and room codes stay the same.
 
@@ -32,6 +34,22 @@ The [builder](../../src/coop.rs) adds `FoyCoop.dll` and its startup
 registration before signing. It checks the DLL against the
 [title profile](../../../titles/foy/profile.toml). The original gameplay
 and Photon DLLs stay unchanged.
+
+## Boat docking
+
+When two piers face different directions, a regular movement update can
+put the guest's hull across the destination pier before it turns. A seated
+passenger follows the hull. Local docking now uses the same reliable
+`RaftSyncer.SyncHardPosition()` call as travel between regions. The fifth
+field of event 41 tells the guest to apply both position and rotation
+immediately. Reliable delivery of the four-field update alone still lets
+the hull hit the pier.
+
+The [receive pump](ReceivePump.cs) checks the active helm while interactions
+are blocked. The docking coroutine moves the rigidbody between `Update` and
+`LateUpdate`, after sailing physics and before the next regular send.
+Only the owner can send the correction. Passengers still leave their own
+seats. See the [replay and live checks](../../../diagnostics/PHOTON.md#boat-docking).
 
 ## Fast join
 
