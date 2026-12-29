@@ -15,7 +15,7 @@ Experiments 2 and 5 require host changes. Experiment 10 needs an offline
 profile for the target. The others can keep the current bindings and
 dispatches. Compare each change alone against Rust at `220687f`. Require
 bitwise readback agreement before timing, including depth and padding.
-Use [paired GPU runs](src/gpu/timing.rs) with identical inputs and flags.
+Use [paired GPU runs](src/probe/timing.rs) with identical inputs and flags.
 Use [Apple's GPU profiler](https://developer.apple.com/videos/play/tech-talks/111431/)
 to check why a variant wins. Reject changes whose gains disappear in
 repeated runs or hide regressions on the controls.

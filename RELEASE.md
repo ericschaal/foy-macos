@@ -1,98 +1,54 @@
-# Local release checklist
+# Release checks
 
-This checklist covers the [Survival: Fountain of Youth profile](titles/foy/profile.toml)
-with an owned Windows installation. The playable output is for local use. Keep the game, downloaded
-packages, generated assets, signatures, test captures and private logs out of
-source control. Keep the original Windows folder available for verification.
-
-## Evidence and open checks
-
-On 17 December 2026 the profile-driven converter built and signed the
-FOY player offline on an Apple M5 Pro with 48 GB of unified memory. The
-installed app passed verification against the Windows input. The shader
-plan, 1,702 warmup rows, scenes and gameplay assemblies matched the prior
-build. The native entry, two rebuilt bridges and resource names changed. This check did not launch the game.
-
-A second synthetic Unity fixture went through conversion, signing and Metal
-verification using the stock entry without Steam or package replacements.
-It tests the packaging path. It provides no gameplay or multiplayer evidence.
-
-The Rust build on 16 December 2026 passed offline conversion from an
-exported source kit, starting with original vendor archives and zero shader
-cache hits. The signed player rendered with Steam and Metal and exited
-normally. The temporary home separated save files, but macOS still shared
-[display preferences](diagnostics/README.md#isolating-display-preferences)
-with the playable app. With the embedded launcher, the game window
-appeared in one second on a repeat launch and the full warmup marker
-completed at 43 seconds. A first signed preview took 65 seconds including
-the four-second preview. A repeated preview took four seconds. The broader
-gameplay measurements below are from the preceding prototype on 14–15
-December and need to be repeated on the Rust-built player.
-
-| Area | Evidence | Still to check |
-| --- | --- | --- |
-| Conversion | Build 27436499 passed the 228-file inventory. The signed player includes eight ARM64 binaries targeting macOS 11. MetalFX is weak-linked. | Repeat on an 8 GB M1. |
-| Compact memory | Two [720p Low host runs](diagnostics/README.md#compact-memory-measurements) with TAA and hang reports peaked at 6.85–6.86 GiB on the M5 Pro. | Measure pressure and swap during longer travel with a guest on an 8 GB M1. |
-| Metal | The Rust backend compiled 25,545 distinct programs and linked all 27,033 requested pipelines. 126 game and 36 Unity compute records compiled. Dispatch, Crest and FFT checks passed. | Three particle fragments have no exact vertex match. Exercise mesh instancing in live scenes. [Details](titles/foy/GRAPHICS.md#pipeline-linking) |
-| MetalFX Spatial | The [GPU fixture](integrations/packages/postprocessing/MetalFXTests.m) verified both texture encodings. The [M5 Pro camera test](diagnostics/README.md#selection-and-ambient-occlusion) passed selection, ambient occlusion, HUD and resize checks at 75% scale. | Check a selected object against water and the moving ground underfoot in gameplay. Repeat camera transitions on a physical M1. |
-| Shader warmup | The [first enabled host run](diagnostics/README.md#measuring-shader-warmup) submitted all 1,702 entries before multiplayer in 42.418 s. The repeat used 0.347 s. The progress helper was visible above the Unity player. The [five-launch sequence](diagnostics/VIEWER.md#measurements-with-the-complete-list) confirmed coverage across all islands. | Measure first-use frames on a new installation and a physical M1. Cache retention depends on the device. |
-| Underwater | All eight [camera views](diagnostics/README.md#underwater-camera) passed at Low 720p and Ultra 1080p with Metal validation. The seabed retained scene detail before fog. | Check swimming, waterline crossings, day and night on an M1 and compare with Windows. |
-| Visual checks | Both normal and low-memory viewer tours passed all 14 views. The clear-water controls passed. | The strict ocean test failed with one exposed pixel in 108 live frames and ten in 16 extreme displacement frames. No aligned line was measured. Keep the zero-gap test. [Method](diagnostics/VIEWER.md#ocean-coverage) |
-| Presets | [Paired private host runs](diagnostics/README.md#changing-presets-with-and-without-taa) matched the game’s saved choices and live graphics values across Low, High, Ultra, manual FXAA and Low again. Only the effective AA changed. | These runs used the game's settings API. Check the actual menu with mouse and controller. |
-| Launcher | The signed [AppKit test](runtime/native/README.md#developer-checks) exercises the Play button through a same-process restart into a substitute Unity entry point. The signed game was tested separately with the panel in preview mode and direct play with Steam. | Repeat Finder → Play on M1. On the development Mac, a second launch retained the fullscreen mode and resolution chosen in game. |
-| Multiplayer | The offline comparison checked 148 managed assemblies, six byte-identical gameplay and networking assemblies, 17 scenes and five scene streams. One private Mac host connected, saved and reloaded. | Two licensed players must join one another in both directions. No Windows peer was available. [Test matrix](diagnostics/CROSSPLAY.md) |
-| Exit from menu | One integrated-player run exited with status 0 and logged a null reference in `JoinWindow.OnDisable`. The two menu frames and offsets also occur in the December 14 prototype log. | Compare the game at shutdown on Windows. The trace predates this launcher. |
-| Stability | [Four traced hosts](diagnostics/ERRORS.md) exited normally with zero errors during control. The original game and Photon emitted the loading, saving and exit errors. | Strict diagnostics still fail. Compare frequency and timing on Windows. Investigate any recurrence during control. |
-| Host freezes | macOS confirmed two force-quits. The [opt-in recorder](runtime/native/README.md#local-hang-reports) identified a deliberate sleep in all 148 main-thread samples on recovery and all 74 after a forced exit. The offline `foy hangs` command checks local native and C# symbols. Two further [private walks](diagnostics/README.md#walking-a-private-host) completed on Low and Ultra. | Determine the cause on a live co-op host with another player. Existing logs lack samples of the actual hangs. Check the [reproduction plan](diagnostics/ERRORS.md#host-freezes). |
-| Controller | A Bluetooth DualSense operated both sticks in the private world using the game's PlayStation path. | Verify remapping through Steam Input and test a physical Xbox controller. |
+Distribute the converter source only. Keep the Windows installation, converted
+app, downloaded packages, saves, logs and captures private. Review the
+[source notices](titles/foy/SOURCES.md) before publishing.
 
 ## Repeatable checks
 
-On an Apple silicon Mac, point the CLI at a supported Windows folder and
-choose a new output directory for the first-install test.
+Run from the repository root on Apple silicon with a new output directory.
+Use the same directory for every command that operates on this build.
 
 ```sh
-export FOY_GAME_DIR="/path/to/Windows install"
-./foy doctor --full --json
-./foy test
-make test-ui
-make test-gpu
-./foy convert -o "ports/Release Test" --launcher --metalfx --memory compact
-./foy verify -o "ports/Release Test" --offline --gpu --json
+export FOY_GAME_DIR="/path/to/Survival Fountain of Youth"
+candidate="ports/Release Test"
+./foy doctor --full
+./foy convert --launcher -o "$candidate"
+./foy verify --offline --gpu --json -o "$candidate"
+./foy play --launcher -o "$candidate"
 ```
 
-1. Inspect `foy-checks.json`. Check `crossplay`, `binaries`, `hardware`
-   and `shaders`. Confirm `launcher_mode` is `embedded` and only one
-   app is present at the top level. Use `./foy play --launcher` and Finder
-   to open the panel. Use `./foy play` to skip it. Pass the same `-o` to
-   each CLI command. Run `verify --gpu` on the target Mac too. The build
-   machine’s device report only establishes results for that machine.
-   The offline co-op audit should report `network_tested: false`.
-2. With Steam closed on a test Mac, change a launcher option and click
-   **Play**. Confirm that the prompt preserves the selection without
-   writing to disk. Check a direct CLI launch too. Choose **Open Steam**,
-   sign in, then retry from the launcher and confirm the game reaches the menu.
-   Check [display isolation](diagnostics/README.md#isolating-display-preferences)
-   before testing any screen overrides. Change a launcher setting and reopen it.
-   Reconvert without new options. Confirm the previous preferences and
-   launcher remain. Use `--reset --memory game --no-launcher` on another
-   conversion to exercise the defaults. Run `rollback` with the same `-o`
-   and check that the previous choices return.
-3. In an isolated test profile, run the [private host checks](diagnostics/README.md)
-   and the [Windows join matrix](diagnostics/CROSSPLAY.md). Compare water
-   and foliage with the [prototype measurements](diagnostics/VIEWER.md).
-   Share only sanitized outcomes. Room codes, account identifiers, save
-   data and raw player logs are private.
-4. On an 8 GB M1, compare the game and compact memory budgets using the same
-   island, weather, camera path, resolution and frame cap. Record load time,
-   peak memory, swap growth and frame-time percentiles. Include a second
-   island, ocean travel and save/reload. Check the [M1 limits](cli/compatibility/README.md)
-   separately from measured gameplay.
-5. Check `git diff --check` and the staged file list. Rebuild from a source
-   archive with the Windows input outside the checkout. The first run may
-   fetch pinned dependencies. For an offline rebuild, preserve the local
-   dependency cache. Preserve the previous working app until the new one
-   passes manual checks.
+1. Check `foy-checks.json` for ARM64 binaries, shaders, hardware results and
+   the co-op audit. Expect `crossplay.coop_patch` to be true and
+   `crossplay.network_tested` to be false. Run GPU verification on each
+   target Mac.
+2. Open the app from Finder with Steam closed. Check the prompt, sign in
+   and retry. Save launcher settings and confirm direct play uses them.
+   Check [display preference isolation](diagnostics/README.md#isolating-display-preferences)
+   before changing resolution.
+3. Reconvert into the same folder and confirm the launcher and preferences
+   persist. Rebuild with `--reset --memory game --no-launcher`, then run
+   `./foy rollback -o "$candidate"` and check that the previous settings return.
+
+## Open gameplay checks
+
+Earlier M5 Pro tests include prototype builds. Repeat these checks on the
+release candidate with disposable saves.
+
+- **Co-op** — Run the [Mac and Windows join matrix](diagnostics/CROSSPLAY.md)
+  in both directions. Compare house loading and resting items with and without
+  the [co-op patch](integrations/packages/coop/README.md). Investigate
+  [host freezes and loading, save and exit errors](diagnostics/ERRORS.md).
+- **Memory** — On a physical 8 GB M1, compare `--memory game` and
+  `--memory compact` on the same route with a guest. Measure frame times,
+  memory pressure and swap during travel and reloading. See the
+  [M1 checks](cli/compatibility/README.md) and [previous measurements](diagnostics/README.md#compact-memory-measurements).
+- **Graphics** — Check [waterline crossings](diagnostics/README.md#underwater-camera),
+  [ocean gaps](diagnostics/VIEWER.md#ocean-coverage), particle instancing,
+  [selection outlines with MetalFX](diagnostics/README.md#selection-and-ambient-occlusion)
+  and [cold and repeat shader warmup](diagnostics/README.md#measuring-shader-warmup).
+- **Input** — Test the graphics menu with mouse and controller, a physical
+  Xbox controller and [Steam Input remapping](integrations/packages/input/README.md#steam-input-and-live-verification).
 
 ## Developer checks
 
@@ -138,14 +94,3 @@ version, scripting backend, shader and compute layouts, package identities,
 network version, scene inventory and Steam SDK. Reproduce the baseline
 package behavior from source, then verify every intentional difference.
 Review the [vendored sources](titles/foy/SOURCES.md) before updating them.
-
-## Optional work after validation
-
-* **Shadow transitions.** The original shader chooses a single cascade.
-  A blend would change the source rendering and may soften fine shadows.
-  Compare identical scenes and the extra texture samples on M1 before
-  considering an opt-in shader variant.
-* **Memory presets.** Keep compact selectable until hardware measurements
-  establish a suitable default for smaller Macs.
-* **Controller presets.** Verify Steam Input alongside native HID before
-  changing mappings. Preserve the direct DualSense path.

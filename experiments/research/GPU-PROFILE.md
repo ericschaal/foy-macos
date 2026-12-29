@@ -48,8 +48,8 @@ host and guest counts, preset and memory policy. Keep M1 measurements separate.
 
 ## Shared temporal color
 
-The [optional preview](../../integrations/packages/postprocessing/README.md#shared-temporal-color)
-uses the game shader with a single HDR output after proving both writes
+The prototype preview
+used the game shader with a single HDR output after proving both writes
 identical. The [native readback](../renderer/temporal_readback.m) compared
 the two targets byte for byte and timed pairs with validation disabled.
 A 3456 × 1928 RGBA16Float target contains

@@ -1,311 +1,101 @@
 # Survival: Fountain of Youth on Apple silicon
 
-`foy` converts a local Windows Steam installation into a native ARM64 macOS
-app. The [Rust compiler and packager](compiler/README.md) run the complete
-conversion without Python. The optional [settings panel](runtime/native/README.md)
-shares the game's executable. It can enable MetalFX Spatial,
-prepare shaders on first launch and save local hang reports.
+`foy` is an unofficial converter that builds a native macOS app from your
+Windows Steam copy of **Survival: Fountain of Youth**. It leaves the Windows
+installation untouched. The game runs on Apple silicon with Metal, without
+Wine or Rosetta.
 
-**Supported input** is Steam build `27436499`, Unity `2022.3.7f1`, Photon
-`Coop_1854`. The converter checks the original files and leaves them in place.
-This is a local release candidate. A physical M1 and two-way Windows co-op
-remain on the [release checklist](RELEASE.md).
+Only **Steam build `27436499`** is supported. You need to own the game and
+sign in to Steam on your Mac to play. Keep the converted app for personal
+use. No game files are included.
 
 ## Convert
 
-Use an Apple silicon Mac with a working Metal device, Xcode with the macOS 13 SDK or newer,
-stable Rust with Cargo, CMake, Git and an ARM64 .NET runtime. The converter
-runs Unity’s pinned Roslyn compiler through `dotnet`. Use `DEVELOPER_DIR` if more
-than one Xcode is installed. Close the game and launcher before upgrading.
+You’ll need an Apple silicon Mac with Metal, Xcode with the macOS 13 SDK or
+newer, stable Rust with Cargo, CMake, Git and an ARM64 .NET runtime.
+Allow room for a copy of the 24.4 GB game and about 4 GB of temporary Unity
+downloads. The first conversion needs internet access.
 
-Point the CLI at the **Windows installation folder**, the executable inside
-it or the matching `_Data` folder. The executable alone lacks the game data.
-Steam metadata and the rest of the Windows Steam library are unnecessary.
-
-```text
-Windows install/
-  Survival Fountain of Youth.exe
-  Survival Fountain of Youth_Data/
-```
+Copy the Windows installation to your Mac. Keep `Survival Fountain of Youth.exe`
+and `Survival Fountain of Youth_Data/` together. From the repository root,
+set the path to the folder containing both and run the following commands.
 
 ```sh
-./foy doctor "/path/to/Windows install"
-./foy convert "/path/to/Windows install/Survival Fountain of Youth.exe" --launcher
+export FOY_GAME_DIR="/path/to/Survival Fountain of Youth"
+./foy doctor --full
+./foy convert --launcher
 ./foy play --launcher
 ```
 
-The second command builds the game without starting it. Sign in to the Mac
-Steam client with an account that owns the game before using the third command.
-Use the local app. Steam's Play button tries the publisher's
-Windows launch configuration and reports “Invalid platform” on macOS.
+`doctor --full` checks your tools and hashes the game files.
+If a hash fails, check the build number and restore any modified files.
+Conversion builds the tools automatically and writes the app to `out/`.
 
-If **Open Steam to play** appears, choose **Open Steam**, sign in and wait
-for your Library. Click **Play** in the launcher or reopen the Mac game
-in Finder. If an earlier build closes during loading, check the
-[Steam startup notes](integrations/packages/steam/README.md#live-checks) before changing graphics settings.
-
-Allow time for the first launch after conversion. Two newly signed test
-builds took 45–55 seconds to reach Unity on an M5 Pro, before the optional
-shader progress window could appear. With the embedded launcher, the first
-panel preview took about a minute to appear. The next preview opened
-immediately. Subsequent game launches reached Unity in about a second.
-
-* The converter produces one `out/Survival Fountain of Youth.app`. With
-  `--launcher`, opening it in Finder shows settings first. Click **Play**
-  to start Unity. `./foy play --launcher` also shows the panel.
-* `./foy play` starts the game directly, with your saved settings.
-  Omit `--launcher` on a new conversion to skip the panel in Finder too.
-* `./foy convert` uses the Rust shader backend and includes the experimental
-  [co-op patch](integrations/packages/coop/) by default. The sender queues
-  the supports under resting items first, and the guest can process incoming
-  updates faster while buildings load.
-  Use `--shader-backend cpp` or `--no-coop-patch` to override either choice
-  for one build.
-* With the input under `game/`, simply run `./foy convert`. Alternatively set
-  `FOY_GAME_DIR`. An explicit path takes precedence.
-* Use `-o "/path/to/Mac Games"` to choose another output directory. Supply the
-  same `-o` to commands that operate on it. Relative paths start at your shell's
-  working directory. The default is `out/` beside the CLI.
-* On first use, the shell entry point builds the Rust CLI from the root `Cargo.lock`.
-  Conversion also builds the native shader tools. The converter fetches
-  pinned Unity archives, the player update, three Unity packages and
-  Steamworks.NET. Use `--cache DIR` or `FOY_CACHE` for these inputs and the
-  shader cache. The default is `.build/`. Cargo has its own registry cache.
-* Use `--offline` once Cargo and the vendor inputs are cached. `./foy runtime`
-  provisions just the player and compiler. Initial setup needs about 4 GB
-  for temporary Unity downloads. It keeps around 121 MiB of verified runtime
-  and compiler files for reuse. Installer archives you provide under
-  `<cache>/runtime/` stay in place. The CLI extracts selected files directly
-  without running the Unity installer or opening an editor project.
-* Windows data totals 24.4 GB. The player, temporary conversion and any
-  previous build need space too. APFS can share unchanged data between
-  copies on the same volume. Other filesystems may store every byte again.
-
-## Optional settings
-
-Use the game's graphics menu to pick a preset, anti-aliasing (Off, FXAA or
-SMAA), resolution and window mode. Changing AA or presets during play leaves
-MetalFX unchanged. The app keeps the game's original fullscreen and resolution
-defaults. You can resize the Mac window in windowed mode.
-
-The launcher has three independent checkboxes. **Play** saves your choices
-and starts the game. **Save** records them for the next launch.
-**Restore Defaults** turns all three off. The CLI uses the same
-`unity-port-fixes.json`.
-
-```sh
-./foy fixes
-./foy fixes --metalfx
-./foy fixes --no-metalfx
-./foy fixes --prewarm
-./foy fixes --no-prewarm
-./foy fixes --hang-reports
-./foy fixes --no-hang-reports
-./foy fixes --reset
-```
-
-| Option | Choices | Effect |
-| --- | --- | --- |
-| MetalFX Spatial | `--metalfx`, `--no-metalfx` | Upscale the gameplay camera at 75% render scale. Off by default. |
-| Shader warmup | `--prewarm`, `--no-prewarm` | Prepare all known entries with progress on first launch, then limit subsequent work. Off by default. |
-| Local hang reports | `--hang-reports`, `--no-hang-reports` | Sample the game's threads during sustained stalls. Off by default. |
-| `play --prepare-shaders` | One launch | Start the game and submit the full shader list. Allow several minutes the first time. |
-| `convert --memory` | `game` or `compact` | Build-time texture streaming and upload budgets. Reconvert to switch. |
-
-[**MetalFX Spatial**](integrations/packages/postprocessing/README.md#metalfx-spatial)
-renders the scene at 75% of the width and height **selected in the game**.
-At 1920 × 1080, the game renders 1440 × 810 with your chosen AA. MetalFX
-then upscales to 1920 × 1080. The HUD and main menu keep the selected resolution.
-Changing the window size or game resolution updates both sizes automatically.
-MetalFX requires macOS 13 or later and a supported GPU. Other Macs render at
-the selected resolution with the same AA.
-
-Reconvert an older player to use the checkbox. If you previously selected
-**SMAA + MetalFX Spatial**, MetalFX stays enabled. All other old AA choices
-leave MetalFX off. Your shader warmup, hang report and in-game settings
-carry over.
-
-### Preparing shaders
-
-Select **Warm up shaders** or run `./foy fixes --prewarm`. On the first
-enabled launch the player submits the [full catalog](titles/foy/GRAPHICS.md#optional-startup-and-scene-warmup)
-before entering multiplayer. A separate window shows the number submitted,
-percentage and elapsed time. Allow a few minutes on a new Mac. The panel
-stays out of the way if you switch to another application.
-
-The player remembers completion for this rendering build, macOS build and
-GPU model. On subsequent launches it starts batches for at most two seconds
-at startup and 250 ms per scene. A batch in progress can take longer. Metal
-manages its own disk cache. Weather, lights, effects, mesh layouts and render
-targets can still produce new pipelines during play.
-
-[Private host tests](diagnostics/README.md#measuring-shader-warmup) on an
-M5 Pro submitted all 1,702 entries from 17 scenes in 42.42 seconds, then
-repeated them in 0.35 seconds. These timings exclude the rest of loading.
-They do not predict the first launch on another Mac.
-
-* Use `./foy fixes --no-prewarm` to turn the option off.
-* With the game closed, `./foy play --prepare-shaders` forces a full pass
-  and opens the game without changing any saved option. This can refresh
-  the completion record if you suspect eviction from the Metal cache.
-* After two interrupted automatic passes the player uses the shorter
-  schedule. The manual command lets you try again.
-
-### Capturing a freeze
-
-Select **Save local hang reports** or run `./foy fixes --hang-reports`
-before launching. If the main queue stops responding, the player starts
-a local sample after about eight seconds. If practical, give it another
-few seconds before force-quitting. Use Finder's **Go to Folder** to open
-`~/Library/Logs/UnityPort-local.foy.prototype`. The [recorder](runtime/native/README.md#local-hang-reports)
-keeps up to six private reports containing game thread stacks, library paths,
-compiled method locations and recent CPU and memory measurements. It sends nothing. Check reports
-before sharing them. Turn it off with `./foy fixes --no-hang-reports`.
-
-```sh
-./foy hangs
-./foy hangs "/path/to/Hang-example.sample.txt" --json
-```
-
-`hangs` reads the most recent report or one you select. It shows main-thread
-and worker activity, CPU use before and during the pause and recent memory
-use. With matching local files it can identify Unity, Mono, gameplay and
-networking calls. Use `--json` for the longer call paths and lookup counts.
-Check `sample.complete` as well as the command exit code. A force-quit
-can leave a partial report with useful stacks. Both output modes omit
-raw addresses, thread labels and local paths.
-
-A report can capture a slow load. It can miss a frozen simulation while
-the main queue continues responding. It skips full shader preparation.
-For abrupt crashes, check macOS Diagnostic Reports separately. See the
-[co-op investigation](diagnostics/ERRORS.md#host-freezes).
-
-### Testing on an 8 GB Mac
-
-A starting point for testing is a smaller texture budget,
-a 720p window, Low or Medium and the game's 30 FPS limit. This profile still
-needs testing on a physical M1.
-
-```sh
-./foy convert "/path/to/Windows install" --launcher --memory compact --metalfx
-```
-
-The compact build sets a 1536 MiB texture streaming budget and a 64 MiB
-upload buffer. A fresh conversion uses the game's budgets. The compact
-player still [peaked at 6.85–6.86 GiB](diagnostics/README.md#compact-memory-measurements)
-on a 48 GB M5 Pro at 720p Low. Allow room for macOS and Steam.
-
-The ARM64 executable targets macOS 11. Playing online also requires
-a macOS release supported by your Steam client.
-
-## Verify, update and recover
-
-```sh
-./foy test --offline
-./foy verify "/path/to/Windows install" --offline --gpu --json
-```
-
-`doctor` checks tools, input names and sizes. Add `--full` to hash the input.
-`convert` and `verify` hash all
-228 supported source files. Every conversion runs the compiler, links the
-matched render pipelines, signs a private candidate locally and checks
-ARM64 compatibility, Metal kernels and [co-op data](diagnostics/CROSSPLAY.md).
-`verify` checks the installed bundle against the Windows and runtime inventories
-and the signed shader receipt. It needs no translation cache. Add `--gpu` to
-compile the installed shaders, link pipelines and exercise the compute kernels.
-`test` runs the Rust and native fixtures
-without game files, Steam or a GPU. It requires rustfmt and Clippy.
-
-Each command supports `--json`. Progress goes to stderr. Exit codes are 0
-for success, 1 for a failed check or operation and 2 for invalid arguments.
-Use `./foy COMMAND --help` for flags.
-
-Keep the app, `steam_appid.txt`, `manifest.json`, `foy-checks.json`
-and `unity-port-fixes.json` together in a writable folder. The converter signs
-the app locally with an ad-hoc signature. No game files, converted apps or user data belong in Git.
-
-* Rerun `convert` to update. The previous launcher choice, memory budget,
-  MetalFX setting, shader warmup and hang reporting choices carry forward.
-  Use `--no-launcher` to omit the panel and `--reset` to restore runtime
-  defaults. Updating requires a complete current installation with a
-  verification receipt. For an older format, choose a fresh output directory.
-* The installer preserves the previous build in a hidden `.unity-port-backup-*`
-  folder. `./foy rollback` swaps the last conversion and its settings back.
-  If publication was interrupted, run `./foy recover` before retrying.
-  Neither command restores or rewrites game saves.
-* If the launcher reports an invalid `unity-port-fixes.json`, quit it and move
-  that file aside. Reopen the launcher and **Save** a new choice to
-  restore it before using the CLI.
-* Mac saves and preferences use the `local.foy.prototype` identity.
-  In Finder, choose **Go → Go to Folder** and paste
-  `~/Library/Application Support/local.foy.prototype/`.
-  Back up `saves/` for solo play and all of `saves_coop/` for multiplayer,
-  including `saves_coop/players/`. Conversion and rollback leave them alone.
-
-## Online play and controllers
-
-Use Multiplayer in the game. Match the Photon region and `Coop_1854` version
-on both machines. A private Mac host reached the Island of Hope, saved and
-reloaded. A second licensed Windows client is needed to test joining in
-both directions. The diagnostic host still logs [loading, save and exit
-errors](diagnostics/ERRORS.md). Two co-op host freezes on an M5 required
-force-quitting. Their cause remains open. See the [private co-op checklist](diagnostics/CROSSPLAY.md).
-
-A Bluetooth DualSense moved the character and camera on the private host.
-The game used its PlayStation input path. Steam Input remapping and physical
-Xbox controllers still need [live tests](integrations/packages/input/README.md#steam-input-and-live-verification).
+Click **Play** in the launcher. Allow a minute for the first launch.
+After that, open `out/Survival Fountain of Youth.app` in Finder for settings
+or run `./foy play` to skip the launcher. Steam’s own **Play** button
+targets Windows and can report “Invalid platform” on macOS.
 
 ## How it works
 
-The ARM64 Unity player runs the original gameplay and networking assemblies
-through Mono. The converter translates Direct3D shader bytecode into Metal
-source ahead of time. The compiler preserves existing scene color where a
-[masked volume effect](titles/foy/GRAPHICS.md#masked-volume-effects) would leave
-pixels unwritten. The [underwater checks](diagnostics/README.md#underwater-camera)
-cover both sides of the waterline. The compiler and pipeline link checks run locally.
-Unity still creates GPU pipelines at runtime and Metal manages its own cache.
-Mono compiles managed game code for ARM64 at runtime. The game process
-uses no Windows player, Wine or Rosetta.
+The [converter](titles/foy/README.md) pairs your game data with the ARM64
+Unity 2022.3.7f1 player. Mono runs the original gameplay and networking
+assemblies. The [shader compiler](titles/foy/GRAPHICS.md) translates
+Direct3D bytecode to Metal, and the converter rebuilds platform-specific
+packages, tests the shaders on your GPU and signs the app locally.
 
-| Area | Source and evidence |
+## What changes in the Mac build
+
+The following patches are on by default.
+
+| Area | Change |
 | --- | --- |
-| CLI and installation | [Commands](cli/src/main.rs), [conversion](cli/src/convert.rs), [title profile](titles/foy/profile.toml), [publication](cli/src/publish/), [release checks](RELEASE.md) |
-| Platform support | [Unity packager](compiler/crates/packager/), [CPU mesh access and M1 checks](cli/compatibility/README.md), [Steamworks.NET](integrations/packages/steam/README.md) |
-| Rendering | [HLSLcc and Metal translation](titles/foy/GRAPHICS.md), [TextMesh Pro](integrations/packages/text/README.md), [post-processing](integrations/packages/postprocessing/README.md) |
-| Input and diagnostics | [Input System](integrations/packages/input/README.md), [co-op audit](diagnostics/CROSSPLAY.md), [hang reports](diagnostics/ERRORS.md#host-freezes) |
-| Testing | [Developer checks](RELEASE.md#developer-checks), [rendering measurements](diagnostics/VIEWER.md), [private host checks](diagnostics/README.md) |
+| [Co-op](integrations/packages/coop/README.md) | The sender queues floors and other supports before resting items to reduce drops through missing floors when someone joins. Guests process more messages per frame so buildings can appear sooner. Use `./foy convert --launcher --no-coop-patch` for the original behavior. |
+| [Frame pacing](runtime/native/README.md#metal-presentation) | Unity renders directly to the display surface to avoid showing older frames and limits buffering to reduce delay. |
+| [Rendering](titles/foy/GRAPHICS.md#masked-volume-effects) | Preserves scene detail behind underwater fog and other masked effects. [TextMesh Pro](integrations/packages/text/README.md) skips unused glyphs that triggered Metal validation errors. |
+| [Controllers](integrations/packages/input/README.md) | Maps Mac Xbox controller inputs to the game’s Windows bindings and keeps the original PlayStation layouts. |
+| [Steam](integrations/packages/steam/README.md) | Uses the native Mac Steam library and prompts you to open Steam if it’s closed. |
 
-## Porting another Unity game
+### Optional settings
 
-`./foy` selects the [FOY profile](titles/foy/README.md) for the shared
-[converter](cli/README.md). To use your own profile, pass its path before
-the command. Choose a separate output directory for each game.
+All three launcher options start off. **Play** saves your choices and starts
+the game. You can also change them with `./foy fixes` and the flags below.
 
-```sh
-./unity-port --profile /path/to/profile.toml doctor "/path/to/Windows install" --full
-./unity-port --profile /path/to/profile.toml convert "/path/to/Windows install" -o "ports/My Game"
-```
-
-The [profile guide](cli/README.md) describes the supported Unity build,
-inventory format and package requirements. A stock player needs no Steam
-or launcher. A different engine version or a required native plug-in without
-a Mac implementation needs additional work.
-
-## Repository layout
-
-| Directory | Responsibility |
+| Option | Effect |
 | --- | --- |
-| [compiler](compiler/README.md) | Independent Rust workspace for Unity data, shaders and macOS packaging |
-| [cli](cli/README.md) | Profile loading, builds, verification, installation and recovery |
-| [integrations](integrations/README.md) | Optional managed package recipes and shader capabilities |
-| [runtime](runtime/native/README.md) | Optional native startup, embedded settings panel and hang recorder |
-| [titles/foy](titles/foy/README.md) | Title profile, input hashes, expected results and notes |
+| MetalFX Spatial (`--metalfx`) | Renders gameplay at 75% of each dimension and upscales it, keeping the HUD at full resolution. Requires macOS 13 or later and a supported GPU. |
+| Warm up shaders (`--prewarm`) | Moves some shader work to startup to reduce first-use stutter. The first pass can take several minutes. |
+| Save local hang reports (`--hang-reports`) | Records thread samples during long stalls. Run `./foy hangs` for a summary. Review raw reports for private paths before sharing. |
 
-Run `make source` to export the complete `foy-mac` converter and the standalone
-`unity-mac` compiler from the current commit. Use `make -C compiler source`
-for the compiler alone. The archives in `dist/` exclude game data, captures,
-Python, experiments and generated binaries.
+Use `./foy fixes --reset` to turn all three off. To reduce texture memory
+budgets, add `--memory compact` when converting. Changing this requires a rebuild.
 
-The Git checkout keeps earlier C# instrumentation and research in `experiments/`.
-The [diagnostic notes](diagnostics/README.md) distinguish current checks from
-measurements made with the private host and island viewer.
+## Known limitations
+
+- **Co-op is experimental.** Match the Photon region and `Coop_1854` version.
+  A Mac host saved and reloaded a private world, but [Windows cross-play](diagnostics/CROSSPLAY.md)
+  remains unverified in both directions. Two [host freezes](diagnostics/ERRORS.md#host-freezes)
+  required force-quitting. Back up your world before testing.
+- Testing used an M5 Pro. Performance on an 8 GB M1 remains unverified,
+  even with compact memory settings. A Bluetooth DualSense worked in play.
+  Physical Xbox controllers and Steam Input remapping still need testing.
+
+## Verify, update and recover
+
+Keep the app and its companion files together in `out/`. With
+`FOY_GAME_DIR` set, run `./foy verify --offline --gpu` to check the installation.
+If an older installation fails verification, build in a fresh folder with
+`./foy convert --launcher -o "ports/New Build"`. Pass the same `-o` path to
+`verify`, `play` and other commands that use that installation.
+
+Quit the game and launcher before rerunning `./foy convert` to update.
+Use `./foy rollback` to restore the previous build and its settings, or
+`./foy recover` after an interrupted update. Neither restores saved games.
+
+In Finder, open **Go → Go to Folder** and enter
+`~/Library/Application Support/local.foy.prototype/`. Back up `saves/` for
+solo play and the entire `saves_coop/` folder, including `players/`, for co-op.
+
+See `./foy --help` for commands, [release checks](RELEASE.md) for testing,
+[dependency credits](titles/foy/SOURCES.md) for sources and notices, and
+[the profile guide](cli/README.md) for adapting the converter to another game.

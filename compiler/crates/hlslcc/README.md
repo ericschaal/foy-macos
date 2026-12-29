@@ -225,5 +225,5 @@ starts after the last rewrite.
   Then [replay the same bytecode](../../shaders/README.md#fxc-and-replay)
   and check reflection, stage linking and GPU readback. The
   [array fixtures](../../shaders/src/gpu/bytecode/array.rs) exercise
-  both code shape and pixel values. Use [paired GPU timings](../../shaders/src/gpu/timing.rs)
+  both code shape and pixel values. Use [paired GPU timings](../../shaders/src/probe/timing.rs)
   to measure a speedup.
