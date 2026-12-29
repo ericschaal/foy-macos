@@ -6,16 +6,14 @@ preparation and hang reporting. The [entry builder](../src/launcher/) takes a va
 panel and the game share one signed ARM64 executable. Both launch paths
 read the same settings.
 
-Build with `convert --launcher` for a profile that uses Steam and the
-post-processing integration. Sign in to Steam, then open the converted
-app in Finder or run `play --launcher`. Use `play` to skip the panel.
-Set `UNITY_PORT_PROFILE` to the [profile](../../cli/README.md) you are testing.
+Fresh FOY installs include the panel with MetalFX Spatial and shader warmup
+enabled. Local hang reports start off. Other [profiles](../../cli/README.md)
+can choose their own defaults. Updates keep existing choices.
 
-A fresh build omits the panel unless you request it. Use `--no-launcher`
-during conversion to build only the player. The CLI settings commands
-work with either build.
-
-All three checkboxes are independent and off by default.
+Use `convert --no-launcher` to omit the panel or `convert --launcher` to
+add it back. Sign in to Steam and open the app in Finder or run
+`play --launcher` for settings. Use `play` to skip the panel. The CLI
+settings commands work with either build.
 
 * [**MetalFX Spatial**](../../integrations/packages/postprocessing/README.md#metalfx-spatial)
   renders gameplay at 75% of each selected dimension and upscales before
@@ -26,7 +24,7 @@ All three checkboxes are independent and off by default.
 
 Choose anti-aliasing, graphics presets, resolution and window mode in the
 game. **Play** checks for the Steam client, saves your choices and starts
-Unity. **Save** records them for the next launch. **Restore Defaults**
+Unity. **Save** records them for the next launch. **Turn All Off**
 unchecks all three options and saves the change.
 
 ```sh
@@ -37,7 +35,7 @@ unchecks all three options and saves the change.
 ```
 
 Each command preserves any choice you leave out, except `--reset` which
-restores the defaults. The options also work during conversion.
+turns all three options off. The options also work during conversion.
 
 The panel and [CLI](../src/options.rs) share `unity-port-fixes.json` beside
 the game. Both check the control list in the build manifest before updating
@@ -236,7 +234,7 @@ In a logged-in macOS session, `make test-ui` runs the
 [offscreen panel and progress tests](../src/launcher/fixtures/ui.rs).
 They use synthetic bundle identifiers and temporary home folders. The panel
 checks **Retry** after correcting an invalid settings file, then exercises
-each checkbox, Restore Defaults, Save and Play after both
+each checkbox, Turn All Off, Save and Play after both
 a missing Steam client and a missing app ID. The test follows Play through
 the same executable and checks the process ID, saved options and arguments
 at a substitute Unity entry point. The progress host checks completion in

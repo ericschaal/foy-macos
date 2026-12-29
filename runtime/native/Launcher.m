@@ -153,7 +153,7 @@
     _status = [NSTextField wrappingLabelWithString:@""];
     _status.font = [NSFont systemFontOfSize:12];
     [self add:_status frame:NSMakeRect(25, 48, 390, 33)];
-    _reset = [NSButton buttonWithTitle:@"Restore Defaults" target:self action:@selector(save:)];
+    _reset = [NSButton buttonWithTitle:@"Turn All Off" target:self action:@selector(save:)];
     _reset.toolTip = @"Turn off MetalFX Spatial, shader warmup and hang reports.";
     [self add:_reset frame:NSMakeRect(18, 14, 146, 32)];
     _save = [NSButton buttonWithTitle:@"Save" target:self action:@selector(save:)];

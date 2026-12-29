@@ -42,10 +42,20 @@ pub struct Profile {
     #[serde(default)]
     pub runtime: bool,
     #[serde(default)]
+    pub defaults: Defaults,
+    #[serde(default)]
     pub gpu_instancer: bool,
     #[serde(default)]
     pub crest: bool,
     pub coop: Option<Coop>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Defaults {
+    pub launcher: bool,
+    pub metalfx: bool,
+    pub prewarm: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -168,6 +178,11 @@ impl Profile {
         ensure!(
             !self.runtime || self.packages.has_steam() && self.packages.has_postprocessing(),
             "native runtime requires Steamworks.NET and postprocessing"
+        );
+        ensure!(
+            self.runtime
+                || !(self.defaults.launcher || self.defaults.metalfx || self.defaults.prewarm),
+            "launcher, MetalFX and warmup defaults require the native runtime"
         );
         if self.coop_patch {
             self.receive_patch()?;
@@ -405,6 +420,9 @@ mod tests {
         assert!(p.validate().is_err());
         p.runtime = false;
         p.validate()?;
+        p.defaults.launcher = true;
+        assert!(p.validate().is_err());
+        p.defaults.launcher = false;
         p.coop_patch = true;
         assert!(p.validate().is_err());
         Ok(())

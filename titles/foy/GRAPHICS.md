@@ -35,7 +35,7 @@ evidence to skip preparation after a driver, hardware or content change.
 
 ### Optional startup and scene warmup
 
-Enable **Warm up shaders** in the launcher or run `./foy fixes --prewarm`.
+Fresh installs enable **Warm up shaders**. Re-enable it with `./foy fixes --prewarm`.
 Disable with `./foy fixes --no-prewarm`. The setting applies at next launch.
 On first use the game prepares the full list and shows progress. A
 [completion record](../../runtime/native/README.md#first-launch-preparation)
@@ -140,7 +140,7 @@ would reach only currently loaded shaders and give up explicit layouts.
 ```sh
 make -C compiler
 make -C compiler test-gpu
-./foy convert "/path/to/Windows install" --launcher
+./foy convert "/path/to/Windows install"
 ./foy verify "/path/to/Windows install" --gpu --json
 ```
 

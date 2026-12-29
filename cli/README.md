@@ -113,6 +113,7 @@ requires a fresh output directory.
 | `[packages]` | Select specific [source builds](../integrations/README.md). Matching upstream version numbers alone are insufficient. |
 | `steam_id` | Decimal Steam app ID as a string. Requires `packages.steamworks`. The CLI checks any included app manifest and writes `steam_appid.txt` beside the app. |
 | `runtime = true` | Enable the [native entry and settings](../runtime/native/README.md). Requires Steamworks.NET and post-processing. Add `--launcher` during conversion for an embedded panel. |
+| `[defaults]` | With `runtime = true`, set `launcher`, `metalfx` and `prewarm` for fresh installs. Each defaults to false. Saved choices take precedence on updates, and explicit CLI flags override both. |
 | `gpu_instancer = true` | Validate GPU Instancer settings and run the [dispatch tests](compatibility/README.md). |
 | `crest = true` | Run the [Crest and FFT probes](compatibility/README.md) for the supported kernel layouts. |
 | `[coop]` | Check the named text `resource` against `version` and preserve listed `assemblies` byte for byte. An optional `receive_patch_sha256` pins the [co-op DLL](../integrations/packages/coop/) for `convert --coop-patch`. |

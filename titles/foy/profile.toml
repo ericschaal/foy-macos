@@ -21,6 +21,11 @@ windows_plugins = [
     "steam_api64.dll", "xaudio2_9redist.dll",
 ]
 
+[defaults]
+launcher = true
+metalfx = true
+prewarm = true
+
 [packages]
 steamworks = "20.1.0"
 textmeshpro = "3.0.6"

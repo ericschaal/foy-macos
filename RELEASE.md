@@ -13,7 +13,7 @@ Use the same directory for every command that operates on this build.
 export FOY_GAME_DIR="/path/to/Survival Fountain of Youth"
 candidate="ports/Release Test"
 ./foy doctor --full
-./foy convert --launcher -o "$candidate"
+./foy convert -o "$candidate"
 ./foy verify --offline --gpu --json -o "$candidate"
 ./foy play --launcher -o "$candidate"
 ```
@@ -22,7 +22,8 @@ candidate="ports/Release Test"
    the co-op audit. Expect `crossplay.coop_patch` to be true and
    `crossplay.network_tested` to be false. Run GPU verification on each
    target Mac.
-2. Open the app from Finder with Steam closed. Check the prompt, sign in
+2. Confirm MetalFX and shader warmup are checked and hang reports are off.
+   Open the app from Finder with Steam closed. Check the prompt, sign in
    and retry. Save launcher settings and confirm direct play uses them.
    Check [display preference isolation](diagnostics/README.md#isolating-display-preferences)
    before changing resolution.

@@ -10,7 +10,7 @@ Select **MetalFX Spatial** in [the launcher](../../../runtime/native/README.md)
 or use `fixes --metalfx`. Use `fixes --no-metalfx` for full resolution.
 [LayerPolicy.cs](LayerPolicy.cs) reads `unity-port-fixes.json` beside the Mac app
 once, when setting up the first render context. Restart after changing this
-file. The default file is `{"version":2}`.
+file. Fresh FOY installs write `{"version":2,"metalfx":true,"prewarm":true}`.
 
 The integer `version` is required. The optional switches `metalfx`, `prewarm`
 and `hang_reports` accept JSON booleans. Each key can appear once, in any

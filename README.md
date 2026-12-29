@@ -23,7 +23,7 @@ set the path to the folder containing both and run the following commands.
 ```sh
 export FOY_GAME_DIR="/path/to/Survival Fountain of Youth"
 ./foy doctor --full
-./foy convert --launcher
+./foy convert
 ./foy play --launcher
 ```
 
@@ -31,7 +31,8 @@ export FOY_GAME_DIR="/path/to/Survival Fountain of Youth"
 If a hash fails, check the build number and restore any modified files.
 Conversion builds the tools automatically and writes the app to `out/`.
 
-Click **Play** in the launcher. Allow a minute for the first launch.
+Click **Play** in the launcher. The first launch can take several minutes
+while the game warms up shaders.
 After that, open `out/Survival Fountain of Youth.app` in Finder for settings
 or run `./foy play` to skip the launcher. Steam’s own **Play** button
 targets Windows and can report “Invalid platform” on macOS.
@@ -50,7 +51,7 @@ The following patches are on by default.
 
 | Area | Change |
 | --- | --- |
-| [Co-op](integrations/packages/coop/README.md) | The sender queues floors and other supports before resting items to reduce drops through missing floors when someone joins. Guests process more messages per frame so buildings can appear sooner. Use `./foy convert --launcher --no-coop-patch` for the original behavior. |
+| [Co-op](integrations/packages/coop/README.md) | The sender queues floors and other supports before resting items to reduce drops through missing floors when someone joins. Guests process more messages per frame so buildings can appear sooner. Use `./foy convert --no-coop-patch` for the original behavior. |
 | [Frame pacing](runtime/native/README.md#metal-presentation) | Unity renders directly to the display surface to avoid showing older frames and limits buffering to reduce delay. |
 | [Rendering](titles/foy/GRAPHICS.md#masked-volume-effects) | Preserves scene detail behind underwater fog and other masked effects. [TextMesh Pro](integrations/packages/text/README.md) skips unused glyphs that triggered Metal validation errors. |
 | [Controllers](integrations/packages/input/README.md) | Maps Mac Xbox controller inputs to the game’s Windows bindings and keeps the original PlayStation layouts. |
@@ -58,8 +59,13 @@ The following patches are on by default.
 
 ### Optional settings
 
-All three launcher options start off. **Play** saves your choices and starts
-the game. You can also change them with `./foy fixes` and the flags below.
+Fresh installs include the launcher with **MetalFX Spatial** and **Warm up
+shaders** enabled. Local hang reports start off. **Play** saves your choices
+and starts the game. Updates preserve your settings and launcher choice.
+
+Use `--no-launcher`, `--no-metalfx` or `--no-prewarm` with `./foy convert`
+to opt out individually. Skipping the launcher leaves both graphics options
+enabled on a fresh install. You can change them later with `./foy fixes`.
 
 | Option | Effect |
 | --- | --- |
@@ -85,7 +91,7 @@ budgets, add `--memory compact` when converting. Changing this requires a rebuil
 Keep the app and its companion files together in `out/`. With
 `FOY_GAME_DIR` set, run `./foy verify --offline --gpu` to check the installation.
 If an older installation fails verification, build in a fresh folder with
-`./foy convert --launcher -o "ports/New Build"`. Pass the same `-o` path to
+`./foy convert -o "ports/New Build"`. Pass the same `-o` path to
 `verify`, `play` and other commands that use that installation.
 
 Quit the game and launcher before rerunning `./foy convert` to update.

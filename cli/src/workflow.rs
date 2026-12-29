@@ -10,7 +10,10 @@ use anyhow::{Context, Result, ensure};
 use clap::Args;
 use serde_json::{Value, json};
 use unity_packager::{Assembly, Installation, ShaderBackend};
-use unity_port_runtime::{launcher, options::Overrides};
+use unity_port_runtime::{
+    launcher,
+    options::{Overrides, Settings},
+};
 
 use crate::{
     Input,
@@ -47,6 +50,23 @@ pub struct Conversion {
 }
 
 impl Conversion {
+    fn launch_options(
+        &self,
+        profile: &Profile,
+        previous: Option<(bool, Settings)>,
+    ) -> (bool, Settings) {
+        let (launcher, settings) = previous.unwrap_or_else(|| {
+            let mut settings = Settings::default();
+            settings.metalfx = profile.defaults.metalfx;
+            settings.prewarm = profile.defaults.prewarm;
+            (profile.defaults.launcher, settings)
+        });
+        (
+            self.launcher || (!self.no_launcher && launcher),
+            self.overrides.apply(settings),
+        )
+    }
+
     fn resolve(&self, profile: &Profile) -> Result<(ShaderBackend, Option<Assembly>)> {
         let backend = self.shader_backend.unwrap_or(profile.shader_backend);
         let patch = (self.coop_patch || (profile.coop_patch && !self.no_coop_patch))
@@ -123,8 +143,10 @@ pub fn convert(
     );
     let tx = publish::begin(&output, profile)?;
     let previous = tx.current();
-    let launcher =
-        opts.launcher || (!opts.no_launcher && previous.is_some_and(|p| p.launcher.enabled()));
+    let (launcher, settings) = opts.launch_options(
+        profile,
+        previous.map(|p| (p.launcher.enabled(), p.settings)),
+    );
     let memory = opts.memory.unwrap_or_else(|| {
         if previous.is_some_and(|p| p.memory == "compact") {
             Memory::Compact
@@ -132,9 +154,6 @@ pub fn convert(
             Memory::Game
         }
     });
-    let settings = opts
-        .overrides
-        .apply(previous.map(|p| p.settings).unwrap_or_default());
     unity_packager::cache_directory(&cache)?;
     let build = Build {
         root,
@@ -236,15 +255,42 @@ mod tests {
     use super::*;
     use clap::Parser;
 
+    fn conversion(args: &[&str]) -> Result<Conversion> {
+        let command = ["foy", "--profile", "profile.toml", "convert"];
+        let cli = crate::Cli::try_parse_from(command.into_iter().chain(args.iter().copied()))?;
+        let crate::Action::Convert { options, .. } = cli.action else {
+            unreachable!()
+        };
+        Ok(options)
+    }
+
+    #[test]
+    fn fresh_install_respects_profile_and_saved_choices() -> Result<()> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../titles/foy/profile.toml");
+        let profile = Profile::load(&path)?;
+        let plain = conversion(&[])?;
+        let (launcher, settings) = plain.launch_options(&profile, None);
+        assert!(launcher && settings.metalfx && settings.prewarm && !settings.hang_reports);
+        let off = (false, Settings::default());
+        assert_eq!(
+            plain.launch_options(&crate::profile::test_profile(), None),
+            off
+        );
+        assert_eq!(plain.launch_options(&profile, Some(off)), off);
+        let disabled = conversion(&["--no-launcher", "--no-metalfx", "--no-prewarm"])?;
+        assert_eq!(disabled.launch_options(&profile, None), off);
+        let enabled = conversion(&["--launcher", "--metalfx", "--prewarm"])?;
+        assert_eq!(
+            enabled.launch_options(&profile, Some(off)),
+            (launcher, settings)
+        );
+        Ok(())
+    }
+
     #[test]
     fn conversion_defaults_and_overrides() -> Result<()> {
         let resolve = |profile: &Profile, args: &[&str]| -> Result<_> {
-            let command = ["foy", "--profile", "profile.toml", "convert"];
-            let cli = crate::Cli::try_parse_from(command.into_iter().chain(args.iter().copied()))?;
-            let crate::Action::Convert { options, .. } = cli.action else {
-                unreachable!()
-            };
-            let (backend, patch) = options.resolve(profile)?;
+            let (backend, patch) = conversion(args)?.resolve(profile)?;
             Ok((backend, patch.is_some()))
         };
         let stock = crate::profile::test_profile();
