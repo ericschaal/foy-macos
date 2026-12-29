@@ -22,3 +22,16 @@ Use `make test-app` with the original Windows installation and a populated
 cache to check this profile. See [developer checks](../../RELEASE.md#developer-checks)
 for the environment variables and [the profile guide](../../cli/README.md)
 for other games.
+
+## Sloped roofs
+
+The original placement box reaches about 1.7 cm into a normal roof at a
+valley. During construction, the game also checks the larger rain collider.
+The FoY profile trims 18 cm from the lower end of each slope's placement
+box. This also gives objects in that narrow strip more clearance. Snapping
+points, support rules, solid colliders and rain coverage stay unchanged.
+
+To check in game, build two adjacent peaks (`/\/\`) with walls under the
+low edges. Try both tiers in either order, including a blueprint at the
+middle join. The valley should snap and a second roof in the same space
+should still be blocked. Each player checks their own placements locally.

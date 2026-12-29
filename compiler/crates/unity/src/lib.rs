@@ -37,6 +37,8 @@ pub use archive::check_builtin_ids;
 pub use archive::{Inspection, inspect};
 pub use compute::ComputeLayout;
 pub use interface::Parser as MetalInterfaceParser;
+#[cfg(feature = "packaging")]
+pub use overlay::replace as replace_objects;
 pub use overlay::write_overlay;
 pub use pipelines::{Pipelines, Request};
 pub use prepare::{Bytecode, prepare, prepare_with_instancing};

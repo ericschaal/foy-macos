@@ -157,6 +157,10 @@ impl Build<'_> {
                 .map_or(&[], |plan| plan.shader_resources.as_slice()),
             None,
         )?;
+        if profile.foy_roof_valleys {
+            crate::roofs::apply(&app.data)?;
+            metadata.insert("foy_roof_valleys".into(), json!(true));
+        }
         let gpu = profile
             .gpu_instancer
             .then(|| instancer::apply(&app.data))
@@ -168,6 +172,7 @@ impl Build<'_> {
             .chain(meshes.converted.keys())
             .map(String::as_str)
             .chain(["globalgamemanagers", "Resources/unity default resources"])
+            .chain(profile.foy_roof_valleys.then_some(crate::roofs::FILE))
             .chain(gpu.iter().map(|g| g.file.as_str()))
         {
             if !hashes.contains_key(name) {

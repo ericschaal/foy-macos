@@ -327,6 +327,15 @@ pub fn application(
         );
     }
     let checked = assets(profile, &source.data, &app.data, &report)?;
+    let valleys = &report["foy_roof_valleys"];
+    ensure!(
+        valleys.is_null() || (profile.foy_roof_valleys && valleys == true),
+        "unexpected roof placement patch"
+    );
+    if profile.foy_roof_valleys {
+        // Earlier installations have no manifest flag and retain the original bounds.
+        crate::roofs::verify(&source.data, &app.data, valleys == true)?;
+    }
     let mut crossplay = same_program(profile, source, &app)?;
     if profile.coop.is_some() {
         crossplay["coop_patch"] = json!(report["coop_patch"] == true);

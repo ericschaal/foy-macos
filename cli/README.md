@@ -50,6 +50,9 @@ inventory_sha256 = ""
   `--no-coop-patch` to override the profile for a single conversion.
   The opt-out omits the DLL and startup hook, restoring the original
   scene order and dispatch rate.
+* `foy_roof_valleys = true` adjusts the two sloped roof placement boxes
+  for Fountain of Youth build `27436499`. It applies independently of
+  the co-op patch.
 
 ## Recording the Windows files
 

@@ -100,7 +100,7 @@ impl Writer {
 /// Replace objects only in a private staging tree. Validate a fresh read of
 /// each replacement before atomically exchanging the asset.
 #[cfg(feature = "packaging")]
-pub(crate) fn replace(path: &Path, updates: &BTreeMap<i64, Vec<u8>>) -> Result<()> {
+pub fn replace(path: &Path, updates: &BTreeMap<i64, Vec<u8>>) -> Result<()> {
     if updates.is_empty() {
         return Ok(());
     }

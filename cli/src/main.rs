@@ -4,6 +4,7 @@ mod gpu;
 mod hangs;
 mod profile;
 mod publish;
+mod roofs;
 mod verify;
 mod workflow;
 

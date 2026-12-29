@@ -52,6 +52,7 @@ The following patches are on by default.
 | Area | Change |
 | --- | --- |
 | [Co-op](integrations/packages/coop/README.md) | The sender queues floors and other supports before resting items to reduce drops through missing floors when someone joins. Guests process more messages per frame so buildings can appear sooner. Use `./foy convert --no-coop-patch` for the original behavior. |
+| [Sloped roofs](titles/foy/README.md#sloped-roofs) | Normal and improved slopes can meet at both peaks and valleys (`/\/\`). In co-op, have the player using the updated app place the roof. |
 | [Frame pacing](runtime/native/README.md#metal-presentation) | Unity renders directly to the display surface to avoid showing older frames and limits buffering to reduce delay. |
 | [Rendering](titles/foy/GRAPHICS.md#masked-volume-effects) | Preserves scene detail behind underwater fog and other masked effects. [TextMesh Pro](integrations/packages/text/README.md) skips unused glyphs that triggered Metal validation errors. |
 | [Controllers](integrations/packages/input/README.md) | Maps Mac Xbox controller inputs to the game’s Windows bindings and keeps the original PlayStation layouts. |

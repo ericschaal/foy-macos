@@ -14,6 +14,24 @@ use crate::archive::{Archive, Schemas};
 
 const SCRIPT_FILE: &str = "globalgamemanagers.assets";
 
+/// Read the exact serialized components a title has pinned by local path ID.
+pub fn components(path: &Path, ids: &[i64]) -> Result<BTreeMap<i64, Vec<u8>>> {
+    let archive = Archive::open(path)?;
+    let mut records = BTreeMap::new();
+    for &id in ids {
+        let info = archive
+            .file
+            .get_object_info(id)
+            .with_context(|| format!("missing component {id}"))?;
+        ensure!(
+            info.m_ClassID == ClassId::MonoBehaviour,
+            "expected MonoBehaviour {id}"
+        );
+        records.insert(id, archive.raw(info)?);
+    }
+    Ok(records)
+}
+
 #[derive(Deserialize)]
 struct MonoScript {
     #[serde(rename = "m_AssemblyName")]

@@ -40,6 +40,8 @@ pub struct Profile {
     #[serde(default)]
     pub coop_patch: bool,
     #[serde(default)]
+    pub foy_roof_valleys: bool,
+    #[serde(default)]
     pub runtime: bool,
     #[serde(default)]
     pub defaults: Defaults,
@@ -186,6 +188,12 @@ impl Profile {
         );
         if self.coop_patch {
             self.receive_patch()?;
+        }
+        if self.foy_roof_valleys {
+            ensure!(
+                self.steam_id.as_deref() == Some("1967630") && self.build == "27436499",
+                "roof valleys require Fountain of Youth build 27436499"
+            );
         }
         if let Some(coop) = &self.coop {
             ensure!(
@@ -405,6 +413,9 @@ mod tests {
     #[test]
     fn validates_profile_paths_and_feature_dependencies() -> Result<()> {
         test_profile().validate()?;
+        let mut p = test_profile();
+        p.foy_roof_valleys = true;
+        assert!(p.validate().is_err());
         let mut p = test_profile();
         p.executable = "../other".into();
         assert!(p.validate().is_err());
