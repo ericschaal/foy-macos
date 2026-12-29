@@ -99,3 +99,9 @@ solo play and the entire `saves_coop/` folder, including `players/`, for co-op.
 See `./foy --help` for commands, [release checks](RELEASE.md) for testing,
 [dependency credits](titles/foy/SOURCES.md) for sources and notices, and
 [the profile guide](cli/README.md) for adapting the converter to another game.
+
+## License
+
+The original code and documentation in this project are available under the
+[MIT License](LICENSE). [Third-party components](titles/foy/SOURCES.md)
+retain their own licenses. The MIT license does not cover the game or its assets.
