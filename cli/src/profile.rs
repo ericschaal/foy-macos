@@ -56,6 +56,7 @@ pub struct Profile {
 pub struct Patches {
     pub coop: bool,
     pub roof_valleys: bool,
+    pub saw_rack: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,10 +220,10 @@ impl Profile {
         if self.patches.coop {
             self.receive_patch()?;
         }
-        if self.patches.roof_valleys {
+        if self.patches.roof_valleys || self.patches.saw_rack {
             ensure!(
                 self.steam_id.as_deref() == Some("1967630") && self.build == "27436499",
-                "roof valleys require Fountain of Youth build 27436499"
+                "FoY patches require Fountain of Youth build 27436499"
             );
         }
         if let Some(coop) = &self.coop {
@@ -282,6 +283,9 @@ impl Profile {
         );
         self.managed =
             expected_assemblies(originals, RUNTIME.inventory, self.packages.assemblies())?;
+        if self.patches.saw_rack {
+            crate::saw_rack::assembly(self)?;
+        }
         if let Some(coop) = &self.coop {
             if let Some(hash) = &coop.receive_patch_sha256 {
                 ensure!(
@@ -403,7 +407,7 @@ mod tests {
         let mut p = test_profile();
         assert_eq!(p.defaults.memory, Memory::Game);
         assert_eq!(p.defaults.settings(), Settings::default());
-        assert!(!p.patches.coop && !p.patches.roof_valleys);
+        assert!(!p.patches.coop && !p.patches.roof_valleys && !p.patches.saw_rack);
         p.defaults = toml::from_str(
             r#"
             jobs = 2

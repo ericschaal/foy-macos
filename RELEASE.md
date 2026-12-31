@@ -19,7 +19,8 @@ candidate="ports/Release Test"
 ```
 
 1. Check `foy-checks.json` for ARM64 binaries, shaders, hardware results and
-   the co-op audit. Expect `crossplay.coop_patch` to be true and
+   the co-op audit. With the bundled profile, expect `crossplay.coop_patch`
+   and `crossplay.saw_rack` to be true, five matching assemblies and
    `crossplay.network_tested` to be false. Run GPU verification on each
    target Mac.
 2. Confirm MetalFX and shader warmup are checked and hang reports are off.
@@ -41,6 +42,9 @@ release candidate with disposable saves.
   in both directions. Compare house loading and resting items with and without
   the [co-op patch](integrations/packages/coop/README.md). Investigate
   [host freezes and loading, save and exit errors](diagnostics/ERRORS.md).
+- **Weapon racks** — With the saw fix on both Macs, store all four saws,
+  check their placement, save and rejoin. Have the guest retrieve each saw
+  and check its durability. Remove all saws before testing with Windows.
 - **Memory** — On a physical 8 GB M1, compare `memory = "game"` and
   `memory = "compact"` under `[defaults]` on the same route with a guest.
   Measure frame times, memory pressure and swap during travel and reloading. See the

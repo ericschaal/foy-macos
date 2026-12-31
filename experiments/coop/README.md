@@ -19,6 +19,10 @@ With the Windows installation under `game/`, close the game and run
 `titles/foy/profile.toml` and reconvert to omit the patch, including
 optional fields on scene messages and pacing replies.
 
+The converter also enables `patches.saw_rack` separately. The co-op ZIP
+doesn't include that fix. Empty racks of saws before playing with
+someone who only has the ZIP.
+
 To turn off only fast join for one launch, quit the game and run this
 from the converter root. Either player can opt out.
 

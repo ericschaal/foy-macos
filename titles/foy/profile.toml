@@ -23,6 +23,7 @@ windows_plugins = [
 [patches]
 coop = true
 roof_valleys = true
+saw_rack = true # All co-op players need this fix to store saws on racks.
 
 [defaults]
 # Read on every conversion.

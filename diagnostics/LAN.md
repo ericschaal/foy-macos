@@ -8,7 +8,7 @@ This would let two to four players use a local lobby and relay. The host still r
 
 ## What has to work
 
-The [current profile](../titles/foy/profile.toml) identifies the six protected assemblies. All six and the startup scene matched between the supplied Windows build and the converted Mac app. I checked the current game methods and used them where possible in the tests. The live results in [CROSSPLAY.md](CROSSPLAY.md) cover an earlier build.
+The [current profile](../titles/foy/profile.toml) identifies the six protected assemblies. All six and the startup scene matched in the comparison below, which predates the [saw rack fix](../titles/foy/README.md#saws-on-weapon-racks). The live results in [CROSSPLAY.md](CROSSPLAY.md) cover an earlier build.
 
 | Step | What this build expects |
 | --- | --- |
@@ -114,7 +114,7 @@ I repeated the two-client test with the compiled add-on. The test supplied a Uni
 
 With the guest pause raised to 33 ms, a separate pair measured 6,500 ms and 191 ms building delay, respectively, with neither client patched and only the guest patched. All 14 runs delivered all expected messages. A slower or faster reply here measures delay only. The test host granted every request. It cannot establish that the patch resolves actual ownership locks, movement corrections or item loss.
 
-The co-op package selected by `patches.coop` adds one assembly and registers one callback before signing the app. Extra dispatch waits for a second player, a local spawn and the end of the loading transition. Negotiation and scene sends can begin earlier. The 1 ms check runs between dispatches and cannot interrupt a costly callback. Check frame times and both players' views in a disposable world before relying on it.
+The co-op package selected by `patches.coop` adds one assembly and registers one callback before signing the app. The separate `patches.saw_rack` setting controls the edit to the gameplay assembly. Extra dispatch waits for a second player, a local spawn and the end of the loading transition. Negotiation and scene sends can begin earlier. The 1 ms check runs between dispatches and cannot interrupt a costly callback. Check frame times and both players' views in a disposable world before relying on it.
 
 The [210-piece replay](PHOTON.md#large-base-replay) compares guest frame rates before support ordering and pacing recovery. The [interaction test](PHOTON.md#interactions-during-a-join) measures ownership requests behind queued scene messages with and without the new catch-up behavior.
 

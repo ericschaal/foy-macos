@@ -46,17 +46,19 @@ inventory_sha256 = ""
 * `shader_backend` selects `cpp` (default), `rust` or `hybrid`.
 
 Select gameplay fixes under `[patches]`. Omitted switches default to
-`false`. The [FoY profile](../titles/foy/profile.toml) enables both.
+`false`. The [FoY profile](../titles/foy/profile.toml) enables all three.
 
 ```toml
 [patches]
 coop = true
 roof_valleys = true
+saw_rack = true
 ```
 
 The `coop` switch adds the co-op DLL and startup hook. It requires
-`receive_patch_sha256` in the separate `[coop]` table. The `roof_valleys`
-switch adjusts [sloped roof placement](../titles/foy/README.md#sloped-roofs)
+`receive_patch_sha256` in the separate `[coop]` table. The other two
+switches adjust [sloped roof placement](../titles/foy/README.md#sloped-roofs)
+and enable [saw storage](../titles/foy/README.md#saws-on-weapon-racks)
 on Fountain of Youth build `27436499`.
 
 Put build settings and initial player preferences under `[defaults]`.
@@ -143,11 +145,13 @@ requires a fresh output directory.
 | `runtime = true` | Enable the [native entry and settings](../runtime/native/README.md). Requires Steamworks.NET and post-processing. Set `launcher = true` under `[defaults]` to embed the panel. |
 | `gpu_instancer = true` | Validate GPU Instancer settings and run the [dispatch tests](compatibility/README.md). |
 | `crest = true` | Run the [Crest and FFT probes](compatibility/README.md) for the supported kernel layouts. |
-| `[coop]` | Check the named text `resource` against `version` and preserve listed `assemblies` byte for byte. The optional `receive_patch_sha256` pins the [co-op DLL](../integrations/packages/coop/) when `patches.coop` is enabled. |
+| `[coop]` | Check the named text `resource` against `version` and protect the listed `assemblies`. The optional `receive_patch_sha256` pins the [co-op DLL](../integrations/packages/coop/) when `patches.coop` is enabled. |
 
 Put top-level fields before the first TOML table. Start with only the
-integrations your title requires. A rebuild of a gameplay or network DLL
-listed in `coop.assemblies` is rejected.
+integrations your title requires. A profile cannot replace a DLL listed
+in `coop.assemblies` with an arbitrary binary. The converter accepts one
+separately pinned `Assembly-CSharp.dll` for `patches.saw_rack` on FoY build
+`27436499` and reports it as rebuilt.
 
 ## Regression tests
 

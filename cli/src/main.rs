@@ -5,6 +5,7 @@ mod hangs;
 mod profile;
 mod publish;
 mod roofs;
+mod saw_rack;
 mod verify;
 mod workflow;
 

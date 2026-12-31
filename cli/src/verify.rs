@@ -15,10 +15,15 @@ use walkdir::WalkDir;
 use crate::{
     convert::{self, CATALOG, PREFIX, PROGRESS},
     profile::{self, Profile},
-    publish,
+    publish, saw_rack,
 };
 
-fn same_program(profile: &Profile, source: &Installation, app: &Bundle) -> Result<Value> {
+fn same_program(
+    profile: &Profile,
+    source: &Installation,
+    app: &Bundle,
+    report: &Value,
+) -> Result<Value> {
     let win = settings::player(&source.data)?;
     let mac = settings::player(&app.data)?;
     ensure!(
@@ -61,7 +66,14 @@ fn same_program(profile: &Profile, source: &Installation, app: &Bundle) -> Resul
         "network_tested":false});
     if let Some(coop) = &profile.coop {
         checks["photon_version"] = json!(coop.version);
-        checks["matching_assemblies"] = json!(coop.assemblies.len());
+        let matching = coop
+            .assemblies
+            .iter()
+            .filter(|name| report["managed"][name.as_str()]["source"] == "original")
+            .count();
+        checks["matching_assemblies"] = json!(matching);
+        checks["coop_patch"] = json!(report["coop_patch"] == true);
+        checks["saw_rack"] = json!(report["foy_saw_rack"] == true);
     }
     if let Some(id) = &profile.steam_id {
         checks["steam_app_id"] = json!(id);
@@ -82,6 +94,14 @@ fn assets(profile: &Profile, source: &Path, data: &Path, manifest: &Value) -> Re
     let mut expected = BTreeSet::new();
     let prefix = format!("{}_Data/", profile.product);
     let mut managed = json!(profile.managed);
+    if !manifest["foy_saw_rack"].is_null() {
+        ensure!(
+            manifest["foy_saw_rack"] == true,
+            "invalid saw rack patch flag"
+        );
+        managed[saw_rack::DLL] = json!(saw_rack::assembly(profile)?);
+        saw_rack::verify(source, data)?;
+    }
     let mut startup = if manifest["coop_patch"] == true {
         let patch = profile.receive_patch()?;
         let name = format!("Managed/{}", coop::DLL);
@@ -113,11 +133,7 @@ fn assets(profile: &Profile, source: &Path, data: &Path, manifest: &Value) -> Re
         }
         let stock = original.to_string();
         let digest = if let Some(assembly) = rel.strip_prefix("Managed/") {
-            &profile
-                .managed
-                .get(assembly)
-                .context("missing assembly provenance")?
-                .sha256
+            required_digest(&managed[assembly]["sha256"], assembly)?
         } else if rel == "globalgamemanagers"
             || rel == "Resources/unity default resources"
             || rel == "Resources/unity_builtin_extra"
@@ -336,10 +352,7 @@ pub fn application(
         // Earlier installations have no manifest flag and retain the original bounds.
         crate::roofs::verify(&source.data, &app.data, valleys == true)?;
     }
-    let mut crossplay = same_program(profile, source, &app)?;
-    if profile.coop.is_some() {
-        crossplay["coop_patch"] = json!(report["coop_patch"] == true);
-    }
+    let crossplay = same_program(profile, source, &app, &report)?;
     let threads = if profile.gpu_instancer {
         let mut dispatch = instancer::verify(&app.data)?;
         // Only the pre-conversion state is historical.

@@ -105,6 +105,10 @@ impl Build<'_> {
                 self.offline,
             )?;
         }
+        if profile.patches.saw_rack {
+            eprintln!("Enabling saws on weapon racks. All co-op players need this option.");
+            crate::saw_rack::build(&self.source.data, &built)?;
+        }
 
         eprintln!("Compiling Metal shaders");
         let pack = self.compile(work.path())?;
@@ -151,6 +155,10 @@ impl Build<'_> {
             crate::roofs::apply(&app.data)?;
             metadata.insert("foy_roof_valleys".into(), json!(true));
         }
+        if profile.patches.saw_rack {
+            crate::saw_rack::apply(&app.data)?;
+            metadata.insert("foy_saw_rack".into(), json!(true));
+        }
         let gpu = profile
             .gpu_instancer
             .then(|| instancer::apply(&app.data))
@@ -163,6 +171,7 @@ impl Build<'_> {
             .map(String::as_str)
             .chain(["globalgamemanagers", "Resources/unity default resources"])
             .chain(profile.patches.roof_valleys.then_some(crate::roofs::FILE))
+            .chain(profile.patches.saw_rack.then_some(crate::saw_rack::FILE))
             .chain(gpu.iter().map(|g| g.file.as_str()))
         {
             if !hashes.contains_key(name) {

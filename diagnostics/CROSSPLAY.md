@@ -24,7 +24,12 @@ for a different destination.
 ```
 
 The `crossplay` object records the Photon version, Steam ID and build,
-six identical assemblies, 17 scenes and five streams. The verifier sets
+17 scenes and five streams. The bundled profile enables the
+[saw rack fix](../titles/foy/README.md#saws-on-weapon-racks). Expect
+`saw_rack` to be true and five matching assemblies. The verifier checks
+the Mac gameplay DLL against a separate digest. Setting `saw_rack = false`
+under `[patches]` keeps all six assemblies identical to Windows.
+Remove saws from racks before testing with unpatched players. The verifier sets
 `network_tested` to false. Only a separate live test can establish that
 both directions work.
 
@@ -41,8 +46,8 @@ checks compare the signed contents with independent release inputs.
 * The verifier derives the 148 baseline DLL digests from the Windows release,
   pinned Unity inventories and reviewed package recipes. It also checks the
   manifest against that result. The six gameplay and
-  networking assemblies below, `app.info`, levels
-  and scene streams must match the original bytes. The two Unity resource
+  networking assemblies below (except the optional saw rack edit), `app.info`,
+  levels and scene streams must match the original bytes. The two Unity resource
   files are compared with the converter's output hashes. The check resolves
   the Photon version, scene order and Unity player identity on each side.
 * With `coop = false` under `[patches]`, both startup manifests must match
@@ -70,7 +75,7 @@ both two-player tests below open.
 ## What matched in the playable bundle
 
 The 27 December comparison used Steam build **27436499** under `game/`
-and the default Mac conversion. Full SHA-256 digests matched for the files
+and predates the saw rack fix. Full SHA-256 digests matched for the files
 below. These prefixes identify the compared revisions.
 
 | Managed file | SHA-256 prefix on both platforms |

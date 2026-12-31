@@ -111,12 +111,16 @@ fn profile_checks_conversion_choices_before_building() -> Result<()> {
     let path = root.join("Sample Title/profile.toml");
     let profile = fs::read_to_string(&path)?;
     for (fields, reason) in [
+        ("[patches]\nsaw_rack = true", "Fountain of Youth"),
         ("[patches]\nroof_valleys = true", "Fountain of Youth"),
         ("[patches]\ncoop = true", "receive_patch_sha256"),
+        ("[patches]\nsaw_racks = true", "unknown field"),
+        ("saw_rack = true", "unknown field"),
         ("[defaults]\nlauncher = true", "native runtime"),
         ("[defaults]\nhang_reports = true", "native runtime"),
         ("[defaults]\nmemory = 'small'", "small"),
         ("[defaults]\njobs = 0", "jobs"),
+        ("[defaults]\nsaw_rack = true", "unknown field"),
     ] {
         fs::write(&path, format!("{profile}\n{fields}"))?;
         let error = invoke(root, &["convert"], 1)?;
