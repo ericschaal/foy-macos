@@ -43,16 +43,41 @@ inventory_sha256 = ""
   release use the Steam build number.
 * `inventory` is relative to the profile directory. Both files must be
   regular files. Unknown profile keys and unrecognized packages are errors.
-* `shader_backend` selects `cpp` (default), `rust` or `hybrid`. Override it
-  for a single conversion with `--shader-backend`.
-* `coop_patch = true` includes the pinned co-op patch by default.
-  It requires `receive_patch_sha256` in `[coop]`. Use `--coop-patch` or
-  `--no-coop-patch` to override the profile for a single conversion.
-  The opt-out omits the DLL and startup hook, restoring the original
-  item physics, bed exits, docking, scene loading and message formats.
-* `foy_roof_valleys = true` adjusts the two sloped roof placement boxes
-  for Fountain of Youth build `27436499`. It applies independently of
-  the co-op patch.
+* `shader_backend` selects `cpp` (default), `rust` or `hybrid`.
+
+Select gameplay fixes under `[patches]`. Omitted switches default to
+`false`. The [FoY profile](../titles/foy/profile.toml) enables both.
+
+```toml
+[patches]
+coop = true
+roof_valleys = true
+```
+
+The `coop` switch adds the co-op DLL and startup hook. It requires
+`receive_patch_sha256` in the separate `[coop]` table. The `roof_valleys`
+switch adjusts [sloped roof placement](../titles/foy/README.md#sloped-roofs)
+on Fountain of Youth build `27436499`.
+
+Put build settings and initial player preferences under `[defaults]`.
+For example, the following profile section uses two shader workers and
+smaller texture budgets.
+
+```toml
+[defaults]
+jobs = 2
+memory = "compact"
+launcher = true
+metalfx = true
+prewarm = true
+hang_reports = false
+```
+
+Each build uses the selected `jobs` (positive integer, default 4),
+`memory` (`"game"` by default or `"compact"`) and `launcher` (default false).
+`metalfx`, `prewarm` and `hang_reports` default to false and initialize
+fresh installs. Updates preserve saved player preferences. The launcher
+and enabled player preferences require `runtime = true`.
 
 ## Recording the Windows files
 
@@ -115,11 +140,10 @@ requires a fresh output directory.
 | `windows_plugins` | Exact list of filenames under `_Data/Plugins/` that the Mac build omits. Review each dependency and its Mac replacement before adding it. |
 | `[packages]` | Select specific [source builds](../integrations/README.md). Matching upstream version numbers alone are insufficient. |
 | `steam_id` | Decimal Steam app ID as a string. Requires `packages.steamworks`. The CLI checks any included app manifest and writes `steam_appid.txt` beside the app. |
-| `runtime = true` | Enable the [native entry and settings](../runtime/native/README.md). Requires Steamworks.NET and post-processing. Add `--launcher` during conversion for an embedded panel. |
-| `[defaults]` | With `runtime = true`, set `launcher`, `metalfx` and `prewarm` for fresh installs. Each defaults to false. Saved choices take precedence on updates, and explicit CLI flags override both. |
+| `runtime = true` | Enable the [native entry and settings](../runtime/native/README.md). Requires Steamworks.NET and post-processing. Set `launcher = true` under `[defaults]` to embed the panel. |
 | `gpu_instancer = true` | Validate GPU Instancer settings and run the [dispatch tests](compatibility/README.md). |
 | `crest = true` | Run the [Crest and FFT probes](compatibility/README.md) for the supported kernel layouts. |
-| `[coop]` | Check the named text `resource` against `version` and preserve listed `assemblies` byte for byte. An optional `receive_patch_sha256` pins the [co-op DLL](../integrations/packages/coop/) for `convert --coop-patch`. |
+| `[coop]` | Check the named text `resource` against `version` and preserve listed `assemblies` byte for byte. The optional `receive_patch_sha256` pins the [co-op DLL](../integrations/packages/coop/) when `patches.coop` is enabled. |
 
 Put top-level fields before the first TOML table. Start with only the
 integrations your title requires. A rebuild of a gameplay or network DLL

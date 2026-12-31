@@ -329,10 +329,10 @@ pub fn application(
     let checked = assets(profile, &source.data, &app.data, &report)?;
     let valleys = &report["foy_roof_valleys"];
     ensure!(
-        valleys.is_null() || (profile.foy_roof_valleys && valleys == true),
+        valleys.is_null() || (profile.patches.roof_valleys && valleys == true),
         "unexpected roof placement patch"
     );
-    if profile.foy_roof_valleys {
+    if profile.patches.roof_valleys {
         // Earlier installations have no manifest flag and retain the original bounds.
         crate::roofs::verify(&source.data, &app.data, valleys == true)?;
     }

@@ -10,10 +10,11 @@ Fresh FOY installs include the panel with MetalFX Spatial and shader warmup
 enabled. Local hang reports start off. Other [profiles](../../cli/README.md)
 can choose their own defaults. Updates keep existing choices.
 
-Use `convert --no-launcher` to omit the panel or `convert --launcher` to
-add it back. Sign in to Steam and open the app in Finder or run
-`play --launcher` for settings. Use `play` to skip the panel. The CLI
-settings commands work with either build.
+Set `launcher = false` under `[defaults]` in the title profile to omit
+the panel or `launcher = true` to include it on the next build.
+Sign in to Steam and open the app in Finder or run `play --launcher`
+for settings. Use `play` to skip the panel. The CLI settings commands
+work with either build.
 
 * [**MetalFX Spatial**](../../integrations/packages/postprocessing/README.md#metalfx-spatial)
   renders gameplay at 75% of each selected dimension and upscales before
@@ -35,7 +36,8 @@ unchecks all three options and saves the change.
 ```
 
 Each command preserves any choice you leave out, except `--reset` which
-turns all three options off. The options also work during conversion.
+turns all three options off. For a fresh install, set `metalfx`, `prewarm`
+and `hang_reports` in the profile's `[defaults]` table.
 
 The panel and [CLI](../src/options.rs) share `unity-port-fixes.json` beside
 the game. Both check the control list in the build manifest before updating

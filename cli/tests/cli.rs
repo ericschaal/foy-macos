@@ -73,13 +73,6 @@ fn stock_profile_needs_no_packages_or_steam() -> Result<()> {
     assert_eq!(report["windows"]["hashes"], true);
     assert!(report.get("dotnet").is_none());
     assert!(report.get("steam_build").is_none());
-    invoke(root, &["convert", "Windows", "--launcher"], 1)?;
-    let failed = invoke(root, &["convert", "Windows", "--coop-patch"], 1)?;
-    assert!(
-        failed["error"]
-            .as_str()
-            .is_some_and(|s| s.contains("--coop-patch"))
-    );
     invoke(root, &["fixes", "--metalfx"], 1)?;
     assert!(!root.join("out").exists());
     fs::write(root.join("Sample Title/windows.json"), b"{}")?;
@@ -89,6 +82,55 @@ fn stock_profile_needs_no_packages_or_steam() -> Result<()> {
             .as_str()
             .is_some_and(|m| m.contains("checksum"))
     );
+    Ok(())
+}
+
+#[test]
+fn convert_help_only_requires_a_profile_when_unset() -> Result<()> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_unity-port"));
+    command
+        .args(["convert", "--help"])
+        .env_remove("UNITY_PORT_PROFILE");
+    for supplied in [false, true] {
+        if supplied {
+            command.env("UNITY_PORT_PROFILE", "sample.toml");
+        }
+        let help = command.output()?;
+        assert!(help.status.success());
+        let text = String::from_utf8(help.stdout)?;
+        assert_eq!(text.contains("--profile <PROFILE>"), !supplied, "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn profile_checks_conversion_choices_before_building() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    kit(root)?;
+    let path = root.join("Sample Title/profile.toml");
+    let profile = fs::read_to_string(&path)?;
+    for (fields, reason) in [
+        ("[patches]\nroof_valleys = true", "Fountain of Youth"),
+        ("[patches]\ncoop = true", "receive_patch_sha256"),
+        ("[defaults]\nlauncher = true", "native runtime"),
+        ("[defaults]\nhang_reports = true", "native runtime"),
+        ("[defaults]\nmemory = 'small'", "small"),
+        ("[defaults]\njobs = 0", "jobs"),
+    ] {
+        fs::write(&path, format!("{profile}\n{fields}"))?;
+        let error = invoke(root, &["convert"], 1)?;
+        assert!(
+            error["error"].as_str().is_some_and(|s| s.contains(reason)),
+            "{error}"
+        );
+    }
+    fs::write(
+        &path,
+        format!("{profile}\n[patches]\ncoop = false\n[defaults]\nmemory = 'compact'\njobs = 2"),
+    )?;
+    invoke(root, &["doctor", "Windows"], 0)?;
+    assert!(!root.join("out").exists());
     Ok(())
 }
 

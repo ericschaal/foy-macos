@@ -12,7 +12,7 @@ game or Steam. App assembly separately installs Unity's macOS default resources.
 The converter translates DXBC into Metal Shading Language ahead of time.
 The Unity assets contain Metal source. [Compiler checks](../../compiler/graphics/check.m)
 compile each distinct program on the build Mac. For build `27436499` with
-`--shader-backend rust`, 25,545 programs compiled and the
+`shader_backend = "rust"`, 25,545 programs compiled and the
 [link test](../../compiler/graphics/links.m) created all 27,033 requested
 graphics pipelines with synthetic descriptors.
 Those tests discard the libraries and pipeline objects after validation.

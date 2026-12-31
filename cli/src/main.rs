@@ -29,7 +29,7 @@ use unity_port_runtime::options;
 )]
 struct Cli {
     /// Trusted title profile (TOML). Inventory paths are relative to this file.
-    #[arg(long, env = "UNITY_PORT_PROFILE")]
+    #[arg(long, env = "UNITY_PORT_PROFILE", required = env::var_os("UNITY_PORT_PROFILE").is_none())]
     profile: PathBuf,
     /// Path to the source kit that contains the compiler and native adapters.
     #[arg(long, global = true, env = "UNITY_PORT_ROOT", hide = true)]
@@ -77,13 +77,10 @@ enum Action {
         #[arg(env = "UNITY_PORT_GAME_DIR")]
         game: PathBuf,
     },
-    /// Build, sign, verify and install a native Mac game without launching it.
-    Convert {
-        #[command(flatten)]
-        input: Input,
-        #[command(flatten)]
-        options: workflow::Conversion,
-    },
+    /// Build, sign, verify and install the game without launching it.
+    ///
+    /// Choose patches, rendering settings and launcher defaults in the title's TOML profile.
+    Convert(Input),
     /// Compare a signed game with the Windows build and its shader evidence.
     Verify {
         #[command(flatten)]
@@ -221,9 +218,7 @@ fn run(cli: Cli) -> Result<Value> {
             let player = profile::RUNTIME.provision(&cache, cli.offline)?;
             Ok(json!({"runtime":player.path(), "unity":player.version}))
         }
-        Action::Convert { input, options } => {
-            workflow::convert(&root, &profile, input, &cache, cli.offline, options)
-        }
+        Action::Convert(input) => workflow::convert(&root, &profile, input, &cache, cli.offline),
         Action::Verify { input, gpu } => workflow::verify(&root, &profile, input, gpu),
         Action::Fixes { dest, overrides } => {
             workflow::fixes(&dest.path(&root), &profile, overrides)
@@ -278,4 +273,17 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+#[test]
+fn convert_only_needs_input_and_output_paths() -> Result<()> {
+    use clap::CommandFactory;
+    let cli = Cli::command();
+    let convert = cli.find_subcommand("convert").context("convert")?;
+    let args: Vec<_> = convert
+        .get_arguments()
+        .map(|arg| arg.get_id().as_str())
+        .collect();
+    assert_eq!(args, ["game", "output"]);
+    Ok(())
 }

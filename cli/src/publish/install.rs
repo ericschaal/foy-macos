@@ -29,7 +29,6 @@ impl Launcher {
 #[derive(Debug)]
 pub struct Installed {
     pub launcher: Launcher,
-    pub memory: String,
     pub settings: Settings,
     pub legacy_settings: bool,
 }
@@ -191,7 +190,6 @@ pub(super) fn identify<'a>(
         } else {
             Launcher::None
         },
-        memory: report.memory,
         settings,
         legacy_settings,
     })

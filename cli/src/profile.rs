@@ -2,16 +2,17 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    num::NonZeroUsize,
     path::{Component, Path, PathBuf},
 };
 
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use unity_integrations::Packages;
 pub use unity_packager::UNITY_2022_3_7F1 as RUNTIME;
 use unity_packager::{Assembly, Installation, Inventory, Origin, expected_assemblies};
-use unity_port_runtime::Player;
+use unity_port_runtime::{Player, options::Settings};
 
 pub const COMPILER_TOOLS: &str = "compiler/target/release";
 
@@ -38,9 +39,7 @@ pub struct Profile {
     #[serde(default)]
     pub shader_backend: unity_packager::ShaderBackend,
     #[serde(default)]
-    pub coop_patch: bool,
-    #[serde(default)]
-    pub foy_roof_valleys: bool,
+    pub patches: Patches,
     #[serde(default)]
     pub runtime: bool,
     #[serde(default)]
@@ -54,10 +53,38 @@ pub struct Profile {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct Patches {
+    pub coop: bool,
+    pub roof_valleys: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Memory {
+    #[default]
+    Game,
+    Compact,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Defaults {
+    pub jobs: Option<NonZeroUsize>,
+    pub memory: Memory,
     pub launcher: bool,
     pub metalfx: bool,
     pub prewarm: bool,
+    pub hang_reports: bool,
+}
+
+impl Defaults {
+    pub fn settings(&self) -> Settings {
+        let mut settings = Settings::default();
+        settings.metalfx = self.metalfx;
+        settings.prewarm = self.prewarm;
+        settings.hang_reports = self.hang_reports;
+        settings
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,13 +210,16 @@ impl Profile {
         );
         ensure!(
             self.runtime
-                || !(self.defaults.launcher || self.defaults.metalfx || self.defaults.prewarm),
-            "launcher, MetalFX and warmup defaults require the native runtime"
+                || !(self.defaults.launcher
+                    || self.defaults.metalfx
+                    || self.defaults.prewarm
+                    || self.defaults.hang_reports),
+            "launcher, MetalFX, warmup and hang report defaults require the native runtime"
         );
-        if self.coop_patch {
+        if self.patches.coop {
             self.receive_patch()?;
         }
-        if self.foy_roof_valleys {
+        if self.patches.roof_valleys {
             ensure!(
                 self.steam_id.as_deref() == Some("1967630") && self.build == "27436499",
                 "roof valleys require Fountain of Youth build 27436499"
@@ -277,7 +307,7 @@ impl Profile {
             .coop
             .as_ref()
             .and_then(|c| c.receive_patch_sha256.clone())
-            .context("this profile does not support --coop-patch")?;
+            .context("patches.coop requires receive_patch_sha256 under [coop]")?;
         Ok(Assembly {
             source: Origin::Rebuilt,
             sha256,
@@ -369,6 +399,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn profile_controls_build_and_initial_player_settings() -> Result<()> {
+        let mut p = test_profile();
+        assert_eq!(p.defaults.memory, Memory::Game);
+        assert_eq!(p.defaults.settings(), Settings::default());
+        assert!(!p.patches.coop && !p.patches.roof_valleys);
+        p.defaults = toml::from_str(
+            r#"
+            jobs = 2
+            memory = "compact"
+            launcher = true
+            metalfx = true
+            prewarm = true
+            hang_reports = true
+        "#,
+        )?;
+        p.validate()?;
+        assert_eq!(p.defaults.jobs, NonZeroUsize::new(2));
+        assert_eq!(p.defaults.memory, Memory::Compact);
+        let settings = p.defaults.settings();
+        assert!(
+            p.defaults.launcher && settings.metalfx && settings.prewarm && settings.hang_reports
+        );
+        Ok(())
+    }
+
+    #[test]
     fn rejects_ambiguous_build_ids() {
         let manifest = "\"appid\"\t\"42\"\n\"buildid\"\t\"123\"";
         assert!(check_manifest(manifest, "42", "123").is_ok());
@@ -414,7 +470,7 @@ mod tests {
     fn validates_profile_paths_and_feature_dependencies() -> Result<()> {
         test_profile().validate()?;
         let mut p = test_profile();
-        p.foy_roof_valleys = true;
+        p.patches.roof_valleys = true;
         assert!(p.validate().is_err());
         let mut p = test_profile();
         p.executable = "../other".into();
@@ -434,7 +490,7 @@ mod tests {
         p.defaults.launcher = true;
         assert!(p.validate().is_err());
         p.defaults.launcher = false;
-        p.coop_patch = true;
+        p.patches.coop = true;
         assert!(p.validate().is_err());
         Ok(())
     }

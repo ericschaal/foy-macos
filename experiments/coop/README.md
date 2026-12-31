@@ -15,11 +15,12 @@ Play through the usual Steam and Photon region menus.
 With the Windows installation under `game/`, close the game and run
 `./foy convert`. If all inputs are cached, add `--offline`. The app in
 `out/` includes the patch. Launch it normally. The verifier reports
-`crossplay.coop_patch` as true.
-Use `./foy convert --no-coop-patch` to omit the entire patch, including
-optional fields on scene messages and pacing replies. To turn off only
-fast join for one launch, quit the game and run this from the converter
-root. Either player can opt out.
+`crossplay.coop_patch` as true. Set `coop = false` under `[patches]` in
+`titles/foy/profile.toml` and reconvert to omit the patch, including
+optional fields on scene messages and pacing replies.
+
+To turn off only fast join for one launch, quit the game and run this
+from the converter root. Either player can opt out.
 
 ```sh
 /usr/bin/open --env FOY_FAST_JOIN=0 "out/Survival Fountain of Youth.app"

@@ -6,7 +6,7 @@ contains data and documentation only.
 
 | File | Purpose |
 | --- | --- |
-| [profile.toml](profile.toml) | Player identity, Unity and Steam releases, omitted Windows plug-ins, package versions, renderer checks and protected co-op data |
+| [profile.toml](profile.toml) | Player identity, game fixes, build settings, initial player preferences, package versions and co-op checks |
 | [Windows inventory](checksums/windows-27436499.json) | Sizes and SHA-256 digests of the executable and 227 data files for build `27436499` |
 | [expected.json](expected.json) | Regression checks for the offline build, including assembly origins, shader placements, meshes, warmup and co-op |
 | [Graphics notes](GRAPHICS.md) | Rendering behavior and measured results for this release |
@@ -27,9 +27,10 @@ for other games.
 
 The original placement box reaches about 1.7 cm into a normal roof at a
 valley. During construction, the game also checks the larger rain collider.
-The FoY profile trims 18 cm from the lower end of each slope's placement
-box. This also gives objects in that narrow strip more clearance. Snapping
-points, support rules, solid colliders and rain coverage stay unchanged.
+With `roof_valleys = true` under `[patches]`, the converter trims 18 cm
+from the lower end of each slope's placement box. This also gives objects
+in that narrow strip more clearance. Snapping points, support rules,
+solid colliders and rain coverage stay unchanged.
 
 To check in game, build two adjacent peaks (`/\/\`) with walls under the
 low edges. Try both tiers in either order, including a blueprint at the

@@ -230,7 +230,7 @@ errors and nine at exit. Their strict diagnostic result remained a failure.
 ### Compact memory measurements
 
 On 15 December 2026 a single private host on the M5 Pro reloaded the same
-test world twice with `--memory compact`, TAA and hang reports enabled.
+test world twice with compact texture budgets, TAA and hang reports enabled.
 Both runs used 720p Low, a 30 FPS limit and the movement check followed by
 45 seconds of control. Metal validation and frame captures were off.
 

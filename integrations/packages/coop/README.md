@@ -28,14 +28,13 @@ from the converter root.
 The regular app in `out/` uses the existing saves. Back up the entire
 `saves_coop/` folder, including `players/`, before testing a real world.
 The verification report shows `crossplay.coop_patch` as true by default.
-Use `./foy convert --no-coop-patch` to omit all co-op changes. The report then
-shows `false`, the app has no `FoyCoop.dll` and both startup files match
-the Windows installation.
+Set `coop = false` under `[patches]` in the
+[profile](../../../titles/foy/profile.toml) and reconvert to omit the
+co-op package. The report then shows `false` and the app has no `FoyCoop.dll`.
 
 The [builder](../../src/coop.rs) adds `FoyCoop.dll` and its startup
 registration before signing. It checks the DLL against the
-[title profile](../../../titles/foy/profile.toml). The original gameplay
-and Photon DLLs stay unchanged.
+title profile. This package leaves the gameplay and Photon DLLs unchanged.
 
 ## Bed exits
 
@@ -71,8 +70,8 @@ seats. See the [replay and live checks](../../../diagnostics/PHOTON.md#boat-dock
 
 The host and each guest negotiate separately. A stock guest or a different
 version still asks for the scene with event 11. The default patch also
-adds optional fields to existing game messages. Use `--no-coop-patch`
-when you need the exact original format.
+adds optional fields to existing game messages. Set `coop = false` under
+`[patches]` when you need the exact original format.
 
 To keep the physics and pacing fixes but disable fast join, quit the game
 and launch from the repository root with this setting. It lasts one launch.

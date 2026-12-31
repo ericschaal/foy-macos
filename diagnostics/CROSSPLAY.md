@@ -45,7 +45,8 @@ checks compare the signed contents with independent release inputs.
   and scene streams must match the original bytes. The two Unity resource
   files are compared with the converter's output hashes. The check resolves
   the Photon version, scene order and Unity player identity on each side.
-* With `--no-coop-patch`, both startup manifests must match the Windows bytes.
+* With `coop = false` under `[patches]`, both startup manifests must match
+  the Windows bytes.
   With the default [co-op patch](../integrations/packages/coop/) the verifier rebuilds
   the two expected lists from the checked Windows inputs, appends the single
   co-op startup callback and checks the exact result. The one additional DLL must

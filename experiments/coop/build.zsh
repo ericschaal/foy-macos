@@ -10,7 +10,7 @@ data="$contents/Resources/Data"
 managed="$data/Managed"
 checks=$(./foy verify --offline "$stock" -o "$base" --json) || { print -ru2 -- "$checks"; exit 1; }
 [[ $(plutil -extract crossplay.coop_patch raw -o - - <<< "$checks") == true ]] ||
-    { echo "Use ./foy convert --coop-patch first." >&2; exit 1; }
+    { echo "Set coop = true under [patches] in titles/foy/profile.toml and run ./foy convert first." >&2; exit 1; }
 runtime=$(./foy runtime --offline --json | plutil -extract runtime raw -o - -)
 mkdir -p .build
 work=$(mktemp -d "$PWD/.build/foy-coop.XXXXXXXX")

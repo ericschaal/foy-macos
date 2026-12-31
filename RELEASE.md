@@ -27,9 +27,10 @@ candidate="ports/Release Test"
    and retry. Save launcher settings and confirm direct play uses them.
    Check [display preference isolation](diagnostics/README.md#isolating-display-preferences)
    before changing resolution.
-3. Reconvert into the same folder and confirm the launcher and preferences
-   persist. Rebuild with `--reset --memory game --no-launcher`, then run
-   `./foy rollback -o "$candidate"` and check that the previous settings return.
+3. Reconvert into the same folder and confirm saved preferences persist.
+   Set `launcher = false` under `[defaults]` in the profile and rebuild.
+   Run `./foy fixes --reset -o "$candidate"`, then `./foy rollback -o "$candidate"`.
+   Check that the previous launcher and settings return. Restore the profile.
 
 ## Open gameplay checks
 
@@ -40,9 +41,9 @@ release candidate with disposable saves.
   in both directions. Compare house loading and resting items with and without
   the [co-op patch](integrations/packages/coop/README.md). Investigate
   [host freezes and loading, save and exit errors](diagnostics/ERRORS.md).
-- **Memory** — On a physical 8 GB M1, compare `--memory game` and
-  `--memory compact` on the same route with a guest. Measure frame times,
-  memory pressure and swap during travel and reloading. See the
+- **Memory** — On a physical 8 GB M1, compare `memory = "game"` and
+  `memory = "compact"` under `[defaults]` on the same route with a guest.
+  Measure frame times, memory pressure and swap during travel and reloading. See the
   [M1 checks](cli/compatibility/README.md) and [previous measurements](diagnostics/README.md#compact-memory-measurements).
 - **Graphics** — Check [waterline crossings](diagnostics/README.md#underwater-camera),
   [ocean gaps](diagnostics/VIEWER.md#ocean-coverage), particle instancing,

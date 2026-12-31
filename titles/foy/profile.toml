@@ -9,8 +9,6 @@ inventory = "checksums/windows-27436499.json"
 inventory_sha256 = "a4956c40c43236c1333a9c7937e3371eae57a5eb9b19e833520584bf0e175cd4"
 
 shader_backend = "rust"
-coop_patch = true
-foy_roof_valleys = true
 
 # Opt into the native entry, persistent controls and middleware checks.
 runtime = true
@@ -22,10 +20,20 @@ windows_plugins = [
     "steam_api64.dll", "xaudio2_9redist.dll",
 ]
 
+[patches]
+coop = true
+roof_valleys = true
+
 [defaults]
+# Read on every conversion.
+jobs = 4
+memory = "game"
 launcher = true
+
+# Fresh installs only. Updates keep saved player preferences.
 metalfx = true
 prewarm = true
+hang_reports = false
 
 [packages]
 steamworks = "20.1.0"

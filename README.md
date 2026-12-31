@@ -30,6 +30,8 @@ export FOY_GAME_DIR="/path/to/Survival Fountain of Youth"
 `doctor --full` checks your tools and hashes the game files.
 If a hash fails, check the build number and restore any modified files.
 Conversion builds the tools automatically and writes the app to `out/`.
+To customize the build, edit [`titles/foy/profile.toml`](titles/foy/profile.toml)
+and run `./foy convert` again. Quit the game first.
 
 Click **Play** in the launcher. The first launch can take several minutes
 while the game warms up shaders.
@@ -40,44 +42,43 @@ targets Windows and can report “Invalid platform” on macOS.
 ## How it works
 
 The [converter](titles/foy/README.md) pairs your game data with the ARM64
-Unity 2022.3.7f1 player. Mono runs the original gameplay and networking
-assemblies. The [shader compiler](titles/foy/GRAPHICS.md) translates
+Unity 2022.3.7f1 player. Mono runs the game with the fixes selected in the
+profile. The [shader compiler](titles/foy/GRAPHICS.md) translates
 Direct3D bytecode to Metal, and the converter rebuilds platform-specific
 packages, tests the shaders on your GPU and signs the app locally.
 
 ## What changes in the Mac build
 
-The following patches are on by default.
+The [FoY profile](titles/foy/profile.toml) enables these changes by default.
+Edit `[patches]` to switch gameplay changes on or off independently.
 
 | Area | Change |
 | --- | --- |
-| [Co-op](integrations/packages/coop/README.md) | Protects resting items during joins, keeps items falling after supports are removed and speeds up [scene loading](integrations/packages/coop/README.md#fast-join) between patched players. Use `./foy convert --no-coop-patch` for the original co-op behavior. |
+| [Co-op](integrations/packages/coop/README.md) | Protects resting items during joins, keeps items falling after supports are removed and speeds up [scene loading](integrations/packages/coop/README.md#fast-join) between patched players. Set `coop = false` to omit the co-op package. |
 | [Boat docking](integrations/packages/coop/README.md#boat-docking) | The co-op patch sends the boat’s position and heading together when it snaps to a dock. This keeps the passenger’s copy from arriving sideways in the pier. |
 | [Waking under a roof](integrations/packages/coop/README.md#bed-exits) | If a sloped roof blocks the usual bed exit, the sleeper gets up where they stood before lying down. Each co-op player needs the fix on their own Mac. |
-| [Sloped roofs](titles/foy/README.md#sloped-roofs) | Normal and improved slopes can meet at both peaks and valleys (`/\/\`). In co-op, have the player using the updated app place the roof. |
+| [Sloped roofs](titles/foy/README.md#sloped-roofs) | With `roof_valleys = true`, normal and improved slopes can meet at both peaks and valleys (`/\/\`). In co-op, have the player using the updated app place the roof. |
 | [Frame pacing](runtime/native/README.md#metal-presentation) | Unity renders directly to the display surface to avoid showing older frames and limits buffering to reduce delay. |
 | [Rendering](titles/foy/GRAPHICS.md#masked-volume-effects) | Preserves scene detail behind underwater fog and other masked effects. [TextMesh Pro](integrations/packages/text/README.md) skips unused glyphs that triggered Metal validation errors. |
 | [Controllers](integrations/packages/input/README.md) | Maps Mac Xbox controller inputs to the game’s Windows bindings and keeps the original PlayStation layouts. |
 | [Steam](integrations/packages/steam/README.md) | Uses the native Mac Steam library and prompts you to open Steam if it’s closed. |
 
-### Optional settings
+### Build and launch settings
 
-Fresh installs include the launcher with **MetalFX Spatial** and **Warm up
-shaders** enabled. Local hang reports start off. **Play** saves your choices
-and starts the game. Updates preserve your settings and launcher choice.
+Under `[defaults]` in the profile, set `jobs` to limit parallel shader work,
+`memory = "compact"` for smaller texture budgets or `launcher = false` to
+omit the settings panel. Each conversion reads those choices.
 
-Use `--no-launcher`, `--no-metalfx` or `--no-prewarm` with `./foy convert`
-to opt out individually. Skipping the launcher leaves both graphics options
-enabled on a fresh install. You can change them later with `./foy fixes`.
+The remaining defaults initialize a fresh install. Updates preserve the
+settings you saved in the launcher or with `./foy fixes`.
 
 | Option | Effect |
 | --- | --- |
-| MetalFX Spatial (`--metalfx`) | Renders gameplay at 75% of each dimension and upscales it, keeping the HUD at full resolution. Requires macOS 13 or later and a supported GPU. |
-| Warm up shaders (`--prewarm`) | Moves some shader work to startup to reduce first-use stutter. The first pass can take several minutes. |
-| Save local hang reports (`--hang-reports`) | Records thread samples during long stalls. Run `./foy hangs` for a summary. Review raw reports for private paths before sharing. |
+| MetalFX Spatial (`metalfx = true`) | Renders gameplay at 75% of each dimension and upscales it, keeping the HUD at full resolution. Requires macOS 13 or later and a supported GPU. |
+| Warm up shaders (`prewarm = true`) | Moves some shader work to startup to reduce first-use stutter. The first pass can take several minutes. |
+| Save local hang reports (`hang_reports = false`) | When enabled, records thread samples during long stalls. Run `./foy hangs` for a summary. Review raw reports for private paths before sharing. |
 
-Use `./foy fixes --reset` to turn all three off. To reduce texture memory
-budgets, add `--memory compact` when converting. Changing this requires a rebuild.
+Use `./foy fixes --reset` to turn all three off without rebuilding.
 
 ## Known limitations
 

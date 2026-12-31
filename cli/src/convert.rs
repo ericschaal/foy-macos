@@ -8,16 +8,14 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use clap::ValueEnum;
 use plist::Dictionary;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use unity_integrations::coop;
 use unity_packager::{Bundle, Compilation, Identity, Installation, Source, bundle, sha256};
 use unity_serialized::{instancer, managed, mesh, settings, warmup};
 
-use crate::profile::{self, Profile};
+use crate::profile::{self, Memory, Profile};
 use unity_port_runtime::{
     launcher,
     options::{CONTROLS, Settings, VERSION},
@@ -26,14 +24,6 @@ use unity_port_runtime::{
 pub const PROGRESS: &str = "Helpers/UnityPortShaderProgress";
 pub const CATALOG: &str = "UnityPortWarmup.tsv";
 pub const PREFIX: &str = "unityportshaderwarmup";
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Memory {
-    #[default]
-    Game,
-    Compact,
-}
 
 /// Keep the graphics cache dependent only on rendering inputs. Sorting keys
 /// makes the result independent of insertion order or the location of the app.
@@ -65,14 +55,9 @@ pub fn write_report(path: &Path, report: &Value) -> Result<()> {
 pub struct Build<'a> {
     pub root: &'a Path,
     pub profile: &'a Profile,
-    pub coop_patch: Option<unity_packager::Assembly>,
     pub cache: &'a Path,
     pub source: &'a Installation,
-    pub jobs: NonZeroUsize,
-    pub shader_backend: unity_packager::ShaderBackend,
     pub offline: bool,
-    pub memory: Memory,
-    pub launcher: bool,
     pub settings: Settings,
 }
 
@@ -83,13 +68,18 @@ impl Build<'_> {
                 source: self.source.data.clone(),
                 tools: Some(self.root.join(profile::COMPILER_TOOLS)),
             },
-            jobs: self.jobs,
+            jobs: self
+                .profile
+                .defaults
+                .jobs
+                .or(NonZeroUsize::new(4))
+                .context("jobs")?,
             cache: Some(self.cache.join("unity-mac/cache")),
         };
         bundle::build_with_backend(
             &options,
             &work.join("metal.shaderpack"),
-            self.shader_backend,
+            self.profile.shader_backend,
         )
     }
 
@@ -151,13 +141,13 @@ impl Build<'_> {
             .transpose()?;
         let config = settings::apply(
             &app.data,
-            self.memory == Memory::Compact,
+            profile.defaults.memory == Memory::Compact,
             warmup
                 .as_ref()
                 .map_or(&[], |plan| plan.shader_resources.as_slice()),
             None,
         )?;
-        if profile.foy_roof_valleys {
+        if profile.patches.roof_valleys {
             crate::roofs::apply(&app.data)?;
             metadata.insert("foy_roof_valleys".into(), json!(true));
         }
@@ -172,7 +162,7 @@ impl Build<'_> {
             .chain(meshes.converted.keys())
             .map(String::as_str)
             .chain(["globalgamemanagers", "Resources/unity default resources"])
-            .chain(profile.foy_roof_valleys.then_some(crate::roofs::FILE))
+            .chain(profile.patches.roof_valleys.then_some(crate::roofs::FILE))
             .chain(gpu.iter().map(|g| g.file.as_str()))
         {
             if !hashes.contains_key(name) {
@@ -196,11 +186,11 @@ impl Build<'_> {
             ("player".into(), json!(profile.unity)),
             ("bundle_identifier".into(), json!(profile.identifier)),
             ("diagnostic".into(), json!(false)),
-            ("memory".into(), json!(self.memory)),
+            ("memory".into(), json!(profile.defaults.memory)),
             (
                 "graphics".into(),
                 json!({
-                    "backend": self.shader_backend,
+                    "backend": profile.shader_backend,
                     "files": shaders, "summary": pack.summary, "cache_hits": pack.cache_hits,
                     "render_pipeline_requests":pack.render_pipeline_requests,
                     "unmatched_fragment_variants":pack.unmatched_fragment_variants,
@@ -214,7 +204,8 @@ impl Build<'_> {
         if let Some(coop) = &profile.coop {
             report["photon_version"] = json!(coop.version);
         }
-        if let Some(patch) = &self.coop_patch {
+        if profile.patches.coop {
+            let patch = profile.receive_patch()?;
             eprintln!("Building and verifying the co-op patch");
             coop::build(self.root, runtime.path(), &app.data, &patch.sha256)?;
             report["managed"][coop::DLL] = json!(patch);
@@ -227,7 +218,8 @@ impl Build<'_> {
         if let Some(plan) = warmup {
             report["warmup"] = json!(plan);
             report["fixes"] = json!({"version":VERSION,"controls":CONTROLS});
-            report["embedded_launcher"] = json!(self.launcher);
+            let embedded = profile.defaults.launcher;
+            report["embedded_launcher"] = json!(embedded);
             extra.insert(
                 "UnityPortShaderWarmupKey".into(),
                 warmup_key(&report)?.into(),
@@ -236,9 +228,9 @@ impl Build<'_> {
                 "UnityPortShaderWarmupRows".into(),
                 u64::try_from(plan.rows)?.into(),
             );
-            extra.insert(launcher::EMBEDDED_KEY.into(), self.launcher.into());
+            extra.insert(launcher::EMBEDDED_KEY.into(), embedded.into());
             eprintln!("Building native player entry");
-            launcher::entry(self.root, &app.contents, profile.player()?, self.launcher)?;
+            launcher::entry(self.root, &app.contents, profile.player()?, embedded)?;
             self.settings.write(stage)?;
         }
         let identity = Identity {
@@ -338,23 +330,16 @@ mod tests {
         let build = Build {
             root,
             profile: &profile,
-            coop_patch: profile
-                .coop_patch
-                .then(|| profile.receive_patch())
-                .transpose()?,
             cache: &cache,
             source: &source,
-            jobs: NonZeroUsize::new(4).context("jobs")?,
-            shader_backend: profile.shader_backend,
             offline: true,
-            launcher: profile.runtime,
-            memory: Memory::Game,
-            settings: Settings::default(),
+            settings: profile.defaults.settings(),
         };
         build.assemble(stage.path())?;
         let current = publish::staged(stage.path(), &profile)?;
         let checked = crate::verify::application(stage.path(), &profile, &source, None, &current)?;
-        assert_eq!(checked["launcher"], profile.runtime);
+        assert_eq!(checked["launcher"], profile.defaults.launcher);
+        assert_eq!(current.settings, profile.defaults.settings());
         assert!(checked["hardware"].is_null());
         let report: Value = serde_json::from_slice(&fs::read(stage.path().join("manifest.json"))?)?;
         let results =

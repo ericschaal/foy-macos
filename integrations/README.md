@@ -21,7 +21,7 @@ Different inputs need a separate recipe review.
 
 The [co-op patch](packages/coop/) is an additional assembly pinned
 by the title's `[coop]` table. Fountain of Youth includes it by default.
-Use `convert --no-coop-patch` to omit it.
+Set `coop = false` under `[patches]` to omit it.
 
 | Integration | What changes |
 | --- | --- |
