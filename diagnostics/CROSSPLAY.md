@@ -50,12 +50,12 @@ checks compare the signed contents with independent release inputs.
   levels and scene streams must match the original bytes. The two Unity resource
   files are compared with the converter's output hashes. The check resolves
   the Photon version, scene order and Unity player identity on each side.
-* With `coop = false` under `[patches]`, both startup manifests must match
-  the Windows bytes.
-  With the default [co-op patch](../integrations/packages/coop/) the verifier rebuilds
-  the two expected lists from the checked Windows inputs, appends the single
-  co-op startup callback and checks the exact result. The one additional DLL must
-  match the title profile pin. The report sets `crossplay.coop_patch` to true.
+* With both `coop = false` and `auto_lights = false` under `[patches]`,
+  both startup manifests must match the Windows bytes. Otherwise the verifier
+  appends the selected [co-op](../integrations/packages/coop/) and
+  [lights](../titles/foy/README.md#automatic-lights) callbacks to the original
+  lists in that order. It checks both lists and each added DLL's exact digest.
+  The report shows `crossplay.coop_patch` and `crossplay.auto_lights`.
   This verifies installation. Each guest negotiates [fast join](../integrations/packages/coop/README.md#fast-join)
   separately at runtime. Only a matching host and guest use events 195 and 196.
 * The [Steamworks.NET build](../integrations/packages/steam/README.md) pins the wrapper and

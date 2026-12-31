@@ -54,6 +54,7 @@ Edit `[patches]` to switch gameplay changes on or off independently.
 
 | Area | Change |
 | --- | --- |
+| [Automatic lights](titles/foy/README.md#automatic-lights) | Fueled lamps and lanterns turn on at 9 p.m. and off at 6:30 a.m. in game. Manual changes last until the next switch or reload. Set `auto_lights = false` for manual control only. |
 | [Co-op](integrations/packages/coop/README.md) | Protects resting items during joins, keeps items falling after supports are removed and speeds up [scene loading](integrations/packages/coop/README.md#fast-join) between patched players. Set `coop = false` to omit the co-op package. |
 | [Weapon racks](titles/foy/README.md#saws-on-weapon-racks) | Store stone, obsidian, copper and iron saws upright. **Every co-op player needs this fix** to store saws safely. Remove saws before playing with an unpatched client or setting `saw_rack = false`. |
 | [Boat docking](integrations/packages/coop/README.md#boat-docking) | The co-op patch sends the boat’s position and heading together when it snaps to a dock. This keeps the passenger’s copy from arriving sideways in the pier. |

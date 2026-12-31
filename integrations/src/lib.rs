@@ -1,7 +1,7 @@
 //! Opt-in Unity packages built from verified sources. Only the private staging
 //! directory's `Contents` subtree goes into a player.
 mod checks;
-pub mod coop;
+pub mod foy;
 mod scripts;
 mod steam;
 mod unity;

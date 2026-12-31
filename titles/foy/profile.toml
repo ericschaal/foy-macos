@@ -21,6 +21,7 @@ windows_plugins = [
 ]
 
 [patches]
+auto_lights = true
 coop = true
 roof_valleys = true
 saw_rack = true # All co-op players need this fix to store saws on racks.

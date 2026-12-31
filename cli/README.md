@@ -46,17 +46,20 @@ inventory_sha256 = ""
 * `shader_backend` selects `cpp` (default), `rust` or `hybrid`.
 
 Select gameplay fixes under `[patches]`. Omitted switches default to
-`false`. The [FoY profile](../titles/foy/profile.toml) enables all three.
+`false`. The [FoY profile](../titles/foy/profile.toml) enables all four.
 
 ```toml
 [patches]
+auto_lights = true
 coop = true
 roof_valleys = true
 saw_rack = true
 ```
 
-The `coop` switch adds the co-op DLL and startup hook. It requires
-`receive_patch_sha256` in the separate `[coop]` table. The other two
+The `auto_lights` switch adds [automatic oil lamps](../titles/foy/README.md#automatic-lights)
+on Fountain of Youth build `27436499`. The independent `coop` switch adds
+the co-op DLL and startup hook. It requires `receive_patch_sha256` in the
+separate `[coop]` table. The other two
 switches adjust [sloped roof placement](../titles/foy/README.md#sloped-roofs)
 and enable [saw storage](../titles/foy/README.md#saws-on-weapon-racks)
 on Fountain of Youth build `27436499`.

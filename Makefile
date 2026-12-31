@@ -58,7 +58,8 @@ source:
 		titles/foy/profile.toml titles/foy/checksums/windows-27436499.json titles/foy/expected.json \
 		integrations/Cargo.toml integrations/packages/steam/CheckLayout.cs \
 		integrations/packages/input/xbox-paths.patch integrations/packages/text/ActiveQuadIndices.cs \
-		integrations/src/coop.rs integrations/packages/coop/ReceivePump.cs integrations/packages/coop/SceneSender.cs \
+		integrations/src/foy.rs integrations/packages/lights/AutoLights.cs \
+		integrations/packages/coop/ReceivePump.cs integrations/packages/coop/SceneSender.cs \
 		integrations/packages/coop/RestCheck.cs integrations/packages/coop/BedExit.cs integrations/packages/coop/JoinPacing.cs \
 		integrations/packages/coop/PendingSupports.cs integrations/packages/coop/ScenePacket.cs \
 		integrations/packages/coop/SceneQueue.cs integrations/packages/coop/SceneStream.cs \

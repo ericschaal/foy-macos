@@ -19,8 +19,8 @@ candidate="ports/Release Test"
 ```
 
 1. Check `foy-checks.json` for ARM64 binaries, shaders, hardware results and
-   the co-op audit. With the bundled profile, expect `crossplay.coop_patch`
-   and `crossplay.saw_rack` to be true, five matching assemblies and
+   the co-op audit. With the bundled profile, expect `crossplay.auto_lights`,
+   `crossplay.coop_patch` and `crossplay.saw_rack` to be true, five matching assemblies and
    `crossplay.network_tested` to be false. Run GPU verification on each
    target Mac.
 2. Confirm MetalFX and shader warmup are checked and hang reports are off.
@@ -38,6 +38,10 @@ candidate="ports/Release Test"
 Earlier M5 Pro tests include prototype builds. Repeat these checks on the
 release candidate with disposable saves.
 
+- **Automatic lights** — Leave an oil lamp, an empty lamp and a campfire
+  together. Only the fueled lamp should switch at dusk and dawn. Try a
+  manual change, sleep through dawn and refuel an empty lamp at night.
+  Confirm a guest sees the owner's changes.
 - **Co-op** — Run the [Mac and Windows join matrix](diagnostics/CROSSPLAY.md)
   in both directions. Compare house loading and resting items with and without
   the [co-op patch](integrations/packages/coop/README.md). Investigate

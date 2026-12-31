@@ -25,8 +25,8 @@ bench=experiments/coop/bench
 ```
 
 The first command tests the UDP relay, input checks and reporting. The
-second checks the sandbox, dispatch guard and managed game logic without
-a server. The remaining commands need the [local server](#local-server)
+second checks the sandbox, dispatch guard, [automatic lights](../../../integrations/packages/lights/AutoLightsTests.cs)
+and managed game logic without a server. The remaining commands need the [local server](#local-server)
 and free UDP ports 27000–27003. Run one suite at a time.
 
 ```sh

@@ -19,9 +19,10 @@ and rebuilt assembly against their recorded digests. The [Steam recipe](src/stea
 checks SDK and wrapper compatibility against the original Windows player.
 Different inputs need a separate recipe review.
 
-The [co-op patch](packages/coop/) is an additional assembly pinned
-by the title's `[coop]` table. Fountain of Youth includes it by default.
-Set `coop = false` under `[patches]` to omit it.
+Fountain of Youth also loads [automatic lights](../titles/foy/README.md#automatic-lights)
+and the [co-op patch](packages/coop/) as separate assemblies. Under
+`[patches]`, set `auto_lights = false` or `coop = false` to omit either.
+The [builder](src/foy.rs) checks each DLL and adds its startup callback.
 
 | Integration | What changes |
 | --- | --- |

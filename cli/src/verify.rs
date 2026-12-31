@@ -4,9 +4,9 @@ use std::{collections::BTreeSet, fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use unity_integrations::coop;
+use unity_integrations::foy;
 use unity_packager::{
-    Bundle, Installation, SHADER_RECEIPT, audit_binaries, bundle, gpu, sha256, verify,
+    Assembly, Bundle, Installation, SHADER_RECEIPT, audit_binaries, bundle, gpu, sha256, verify,
     verify_signature,
 };
 use unity_serialized::{instancer, settings, warmup};
@@ -72,6 +72,7 @@ fn same_program(
             .filter(|name| report["managed"][name.as_str()]["source"] == "original")
             .count();
         checks["matching_assemblies"] = json!(matching);
+        checks["auto_lights"] = json!(report["foy_auto_lights"] == true);
         checks["coop_patch"] = json!(report["coop_patch"] == true);
         checks["saw_rack"] = json!(report["foy_saw_rack"] == true);
     }
@@ -102,16 +103,26 @@ fn assets(profile: &Profile, source: &Path, data: &Path, manifest: &Value) -> Re
         managed[saw_rack::DLL] = json!(saw_rack::assembly(profile)?);
         saw_rack::verify(source, data)?;
     }
-    let mut startup = if manifest["coop_patch"] == true {
-        let patch = profile.receive_patch()?;
-        let name = format!("Managed/{}", coop::DLL);
-        verify(&data.join(&name), &patch.sha256)?;
+    let mut patches = Vec::new();
+    let mut add = |patch: foy::Patch, assembly: Assembly| -> Result<()> {
+        let name = format!("Managed/{}", patch.dll);
+        verify(&data.join(&name), &assembly.sha256)?;
         expected.insert(name);
-        managed[coop::DLL] = json!(patch);
-        coop::startup(source)?
-    } else {
-        Default::default()
+        managed[patch.dll] = json!(assembly);
+        patches.push(patch);
+        Ok(())
     };
+    if manifest["coop_patch"] == true {
+        add(foy::COOP, profile.receive_patch()?)?;
+    }
+    if !manifest["foy_auto_lights"].is_null() {
+        ensure!(
+            manifest["foy_auto_lights"] == true,
+            "invalid automatic lights patch flag"
+        );
+        add(foy::AUTO_LIGHTS, profile.auto_lights_patch()?)?;
+    }
+    let mut startup = foy::startup(source, &patches)?;
     ensure!(
         managed == manifest["managed"],
         "assembly inventory differs from the supported release"
@@ -127,7 +138,7 @@ fn assets(profile: &Profile, source: &Path, data: &Path, manifest: &Value) -> Re
         if let Some(bytes) = startup.remove(rel) {
             ensure!(
                 fs::read(data.join(rel))? == bytes,
-                "unexpected co-op registration in {rel}"
+                "unexpected startup registration in {rel}"
             );
             continue;
         }
@@ -149,7 +160,7 @@ fn assets(profile: &Profile, source: &Path, data: &Path, manifest: &Value) -> Re
     }
     ensure!(
         startup.is_empty(),
-        "missing co-op startup files in source inventory"
+        "missing startup files in source inventory"
     );
     let count = expected.len();
     for entry in WalkDir::new(data) {
@@ -194,7 +205,7 @@ fn receive_patch_requires_the_pinned_dll_and_exact_startup_edits() -> Result<()>
     let stock = json!({"managed":{}});
     assert_eq!(assets(&profile, source.path(), data, &stock)?, 2);
     fs::create_dir(data.join("Managed"))?;
-    let dll = data.join("Managed").join(coop::DLL);
+    let dll = data.join("Managed").join(foy::COOP.dll);
     fs::write(&dll, b"expected")?;
     assert!(assets(&profile, source.path(), data, &stock).is_err());
     profile.coop = Some(profile::Coop {
@@ -203,14 +214,15 @@ fn receive_patch_requires_the_pinned_dll_and_exact_startup_edits() -> Result<()>
         assemblies: vec!["Network.dll".into()],
         receive_patch_sha256: Some(sha256(&dll)?),
     });
-    let mut report = json!({"coop_patch":true,"managed":{(coop::DLL):profile.receive_patch()?}});
+    let mut report =
+        json!({"coop_patch":true,"managed":{(foy::COOP.dll):profile.receive_patch()?}});
     assert!(assets(&profile, source.path(), data, &report).is_err());
-    for (name, bytes) in coop::startup(source.path())? {
+    for (name, bytes) in foy::startup(source.path(), &[foy::COOP])? {
         fs::write(data.join(name), bytes)?;
     }
     assert_eq!(assets(&profile, source.path(), data, &report)?, 3);
     fs::write(&dll, b"other")?;
-    report["managed"][coop::DLL]["sha256"] = json!(sha256(&dll)?);
+    report["managed"][foy::COOP.dll]["sha256"] = json!(sha256(&dll)?);
     assert!(assets(&profile, source.path(), data, &report).is_err());
     Ok(())
 }

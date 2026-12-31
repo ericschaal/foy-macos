@@ -1,4 +1,5 @@
 {
+  "/manifest/foy_auto_lights": true,
   "/manifest/foy_roof_valleys": true,
   "/manifest/foy_saw_rack": true,
   "/manifest/meshes/meshes": 5070,
@@ -13,12 +14,13 @@
   "/manifest/graphics/backend": "rust",
   "/manifest/graphics/summary/placements": 52083,
   "/verification/launcher_mode": "embedded",
+  "/verification/crossplay/auto_lights": true,
   "/verification/crossplay/coop_patch": true,
   "/verification/crossplay/saw_rack": true,
   "/verification/crossplay/matching_assemblies": 5,
   "/verification/crossplay/matching_scenes": 17,
   "/verification/crossplay/matching_scene_streams": 5,
-  "/verification/data_files": 220,
+  "/verification/data_files": 221,
   "/assembly_origins": {
     "mono": 22,
     "original": 55,

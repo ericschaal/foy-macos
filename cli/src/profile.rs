@@ -9,7 +9,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use unity_integrations::Packages;
+use unity_integrations::{Packages, foy};
 pub use unity_packager::UNITY_2022_3_7F1 as RUNTIME;
 use unity_packager::{Assembly, Installation, Inventory, Origin, expected_assemblies};
 use unity_port_runtime::{Player, options::Settings};
@@ -54,6 +54,7 @@ pub struct Profile {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Patches {
+    pub auto_lights: bool,
     pub coop: bool,
     pub roof_valleys: bool,
     pub saw_rack: bool,
@@ -220,7 +221,7 @@ impl Profile {
         if self.patches.coop {
             self.receive_patch()?;
         }
-        if self.patches.roof_valleys || self.patches.saw_rack {
+        if self.patches.auto_lights || self.patches.roof_valleys || self.patches.saw_rack {
             ensure!(
                 self.steam_id.as_deref() == Some("1967630") && self.build == "27436499",
                 "FoY patches require Fountain of Youth build 27436499"
@@ -286,11 +287,14 @@ impl Profile {
         if self.patches.saw_rack {
             crate::saw_rack::assembly(self)?;
         }
+        if self.patches.auto_lights {
+            self.auto_lights_patch()?;
+        }
         if let Some(coop) = &self.coop {
             if let Some(hash) = &coop.receive_patch_sha256 {
                 ensure!(
                     hex::decode(hash).is_ok_and(|bytes| bytes.len() == 32)
-                        && !self.managed.contains_key(unity_integrations::coop::DLL),
+                        && !self.managed.contains_key(foy::COOP.dll),
                     "invalid co-op patch pin or conflicting player assembly"
                 );
             }
@@ -304,6 +308,17 @@ impl Profile {
             }
         }
         Ok(())
+    }
+
+    pub fn auto_lights_patch(&self) -> Result<Assembly> {
+        ensure!(
+            self.patches.auto_lights && !self.managed.contains_key(foy::AUTO_LIGHTS.dll),
+            "unexpected automatic lights patch or conflicting player assembly"
+        );
+        Ok(Assembly {
+            source: Origin::Rebuilt,
+            sha256: "224eec7f9906241d1c6f18f791a84f60fef1a2314d2dc9d97d8ab0a7a2a081cd".into(),
+        })
     }
 
     pub fn receive_patch(&self) -> Result<Assembly> {
@@ -407,7 +422,12 @@ mod tests {
         let mut p = test_profile();
         assert_eq!(p.defaults.memory, Memory::Game);
         assert_eq!(p.defaults.settings(), Settings::default());
-        assert!(!p.patches.coop && !p.patches.roof_valleys && !p.patches.saw_rack);
+        assert!(
+            !p.patches.auto_lights
+                && !p.patches.coop
+                && !p.patches.roof_valleys
+                && !p.patches.saw_rack
+        );
         p.defaults = toml::from_str(
             r#"
             jobs = 2

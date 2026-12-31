@@ -68,12 +68,15 @@ def prepare(work, managed, patch, digest):
     build("Player.dll", [HERE / (name + ".cs") for name in sources], libs + unity + ["UnityEngine.dll"], "exe")
     coop = ROOT / "integrations/packages/coop"
     build("Checks.dll", [coop / "ReceivePump.cs", coop / "ReceivePumpTests.cs"], kind="exe")
+    lights = ROOT / "integrations/packages/lights"
+    build("Lights.dll", [lights / "AutoLights.cs", lights / "AutoLightsTests.cs"], kind="exe")
     options = {"tfm": "net11.0", "framework": {"name": "Microsoft.NETCore.App", "version": "11.0.0"}}
     (work / "Player.runtimeconfig.json").write_text(json.dumps({"runtimeOptions": options}))
     sandbox_check(work, env)
     client = client_command(work) + [dotnet]
-    sp.run(client + ["exec", "--runtimeconfig", "Player.runtimeconfig.json", "Checks.dll"],
-           cwd=work, env=env, check=True, stdout=sys.stderr, timeout=30)
+    for checks in ("Checks.dll", "Lights.dll"):
+        sp.run(client + ["exec", "--runtimeconfig", "Player.runtimeconfig.json", checks],
+               cwd=work, env=env, check=True, stdout=sys.stderr, timeout=30)
     return client + [work / "Player.dll"], env
 
 

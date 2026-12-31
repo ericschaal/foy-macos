@@ -31,8 +31,10 @@ The verification report shows `crossplay.coop_patch` as true by default.
 Set `coop = false` under `[patches]` in the
 [profile](../../../titles/foy/profile.toml) and reconvert to omit the
 co-op package. The report then shows `false` and the app has no `FoyCoop.dll`.
+Disable [automatic lights](../../../titles/foy/README.md#automatic-lights)
+as well to keep both original Windows startup files.
 
-The [builder](../../src/coop.rs) adds `FoyCoop.dll` and its startup
+The [builder](../../src/foy.rs) adds `FoyCoop.dll` and its startup
 registration before signing. It checks the DLL against the
 title profile. This package leaves the gameplay and Photon DLLs unchanged.
 The separate [saw rack fix](../../../titles/foy/README.md#saws-on-weapon-racks)

@@ -23,6 +23,30 @@ cache to check this profile. See [developer checks](../../RELEASE.md#developer-c
 for the environment variables and [the profile guide](../../cli/README.md)
 for other games.
 
+## Automatic lights
+
+The [profile](profile.toml) enables `auto_lights = true` under `[patches]`.
+After quitting the game, run `./foy convert` to install it. To remove it,
+set the switch to `false` and convert again.
+
+The [mod](../../integrations/packages/lights/AutoLights.cs) uses the game's
+daylight hours. It lights fueled lamps at 9 p.m. and extinguishes them at
+6:30 a.m., including during sleep. It also checks the time when you load
+a region, finish a lamp or refill an empty one. You can still switch a lamp
+manually. It stays that way until the next dawn, dusk or reload unless
+weather or an empty tank puts it out.
+
+This covers the Lamp, Primitive Lamp, Natives' Lamp, Pumpkin Lantern, Moon
+Lantern and the Ark's wall lamps. Automatic ignition skips the fire-starting
+action. Oil burns at the usual rate. Campfires, workstations, handheld
+torches and fixed island and temple lights are unaffected.
+
+In co-op only the player who owns a lamp can automate it. A new owner
+may reset the lamp to match the time of day. Install the mod on each
+player's Mac for coverage when ownership changes. It works with either
+setting of `patches.coop` and uses the game's existing synchronization.
+Check for `crossplay.auto_lights` in `./foy verify --offline --json`.
+
 ## Sloped roofs
 
 The original placement box reaches about 1.7 cm into a normal roof at a

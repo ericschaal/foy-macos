@@ -111,6 +111,7 @@ fn profile_checks_conversion_choices_before_building() -> Result<()> {
     let path = root.join("Sample Title/profile.toml");
     let profile = fs::read_to_string(&path)?;
     for (fields, reason) in [
+        ("[patches]\nauto_lights = true", "Fountain of Youth"),
         ("[patches]\nsaw_rack = true", "Fountain of Youth"),
         ("[patches]\nroof_valleys = true", "Fountain of Youth"),
         ("[patches]\ncoop = true", "receive_patch_sha256"),

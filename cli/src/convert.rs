@@ -11,7 +11,7 @@ use anyhow::{Context, Result, ensure};
 use plist::Dictionary;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use unity_integrations::coop;
+use unity_integrations::foy;
 use unity_packager::{Bundle, Compilation, Identity, Installation, Source, bundle, sha256};
 use unity_serialized::{instancer, managed, mesh, settings, warmup};
 
@@ -216,9 +216,16 @@ impl Build<'_> {
         if profile.patches.coop {
             let patch = profile.receive_patch()?;
             eprintln!("Building and verifying the co-op patch");
-            coop::build(self.root, runtime.path(), &app.data, &patch.sha256)?;
-            report["managed"][coop::DLL] = json!(patch);
+            foy::COOP.build(self.root, runtime.path(), &app.data, &patch.sha256)?;
+            report["managed"][foy::COOP.dll] = json!(patch);
             report["coop_patch"] = json!(true);
+        }
+        if profile.patches.auto_lights {
+            let patch = profile.auto_lights_patch()?;
+            eprintln!("Building and verifying automatic lights");
+            foy::AUTO_LIGHTS.build(self.root, runtime.path(), &app.data, &patch.sha256)?;
+            report["managed"][foy::AUTO_LIGHTS.dll] = json!(patch);
+            report["foy_auto_lights"] = json!(true);
         }
         if let Some(dispatch) = gpu {
             report["gpu_instancer"] = json!(dispatch);
