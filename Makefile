@@ -55,7 +55,7 @@ source:
 		compiler/notices/MetalPort-MIT.txt compiler/notices/shaderconv-LICENSE.txt \
 		compiler/runtime/2022.3.7f1-mono.json \
 		cli/Cargo.toml cli/CMakeLists.txt cli/src/main.rs cli/compatibility/metal_audit.mm \
-		titles/foy/profile.toml titles/foy/checksums/windows-27436499.json titles/foy/expected.json \
+		titles/foy/profile.toml titles/foy/checksums/windows-27697416.json titles/foy/expected.json \
 		integrations/Cargo.toml integrations/packages/steam/CheckLayout.cs \
 		integrations/packages/input/xbox-paths.patch integrations/packages/text/ActiveQuadIndices.cs \
 		integrations/src/foy.rs integrations/packages/lights/AutoLights.cs \

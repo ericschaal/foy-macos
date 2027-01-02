@@ -39,5 +39,5 @@ temporary.
 * The [compiler](../../compiler/Cargo.lock) and [converter](../../Cargo.lock) each pin
   Rust dependencies and registry checksums. The managed metadata reader `dotnetdll` 0.5.1 declares GPL-3.0+
   in its crate metadata. Review the dependency licenses before distribution.
-* The [Windows inventory](checksums/windows-27436499.json) records file
+* The [Windows inventory](checksums/windows-27697416.json) records file
   names, lengths and digests. The user supplies the original installation.

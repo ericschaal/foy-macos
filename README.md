@@ -5,9 +5,9 @@ Windows Steam copy of **Survival: Fountain of Youth**. It leaves the Windows
 installation untouched. The game runs on Apple silicon with Metal, without
 Wine or Rosetta.
 
-Only **Steam build `27436499`** is supported. You need to own the game and
-sign in to Steam on your Mac to play. Keep the converted app for personal
-use. No game files are included.
+This version supports **Steam build `27697416`** ([Hotfix 1861](https://steamdb.info/patchnotes/27697416/)).
+You need to own the game and sign in to Steam on your Mac to play.
+Keep the converted app for personal use. No game files are included.
 
 ## Convert
 
@@ -84,7 +84,7 @@ Use `./foy fixes --reset` to turn all three off without rebuilding.
 
 ## Known limitations
 
-- **Co-op is experimental.** Match the Photon region and `Coop_1854` version.
+- **Co-op is experimental.** Match the Photon region and `master_1861` version.
   A Mac host saved and reloaded a private world, but [Windows cross-play](diagnostics/CROSSPLAY.md)
   remains unverified in both directions. Two [host freezes](diagnostics/ERRORS.md#host-freezes)
   required force-quitting. Back up your world before testing.

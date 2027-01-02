@@ -14,6 +14,8 @@
   "/manifest/graphics/backend": "rust",
   "/manifest/graphics/summary/placements": 52083,
   "/verification/launcher_mode": "embedded",
+  "/verification/crossplay/steam_build": "27697416",
+  "/verification/crossplay/photon_version": "master_1861",
   "/verification/crossplay/auto_lights": true,
   "/verification/crossplay/coop_patch": true,
   "/verification/crossplay/saw_rack": true,

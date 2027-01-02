@@ -12,13 +12,16 @@ fn requires_the_pinned_gameplay_assembly() -> Result<()> {
     let mut profile = Profile::load(&path)?;
     profile.patches.saw_rack = true;
     let patch = assembly(&profile)?;
+    profile.build = "27436499".into();
+    assert!(assembly(&profile).is_err());
+    profile.build = FOY_BUILD.into();
     profile.managed.get_mut(DLL).context(DLL)?.sha256 = patch.sha256;
     assert!(assembly(&profile).is_err());
     Ok(())
 }
 
 #[test]
-#[ignore = "requires FoY build 27436499 and the cached Unity runtime"]
+#[ignore = "requires the profiled FoY build and the cached Unity runtime"]
 fn saw_rack_transfers_and_display() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

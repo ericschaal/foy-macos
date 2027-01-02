@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-#[ignore = "requires Windows player build 27436499 and Metal"]
+#[ignore = "requires the Windows FoY shaders and Metal"]
 fn timing() -> Result<()> {
     let data = PathBuf::from(
         env::var_os("PLAYER_DATA").context("set PLAYER_DATA to Survival Fountain of Youth_Data")?,

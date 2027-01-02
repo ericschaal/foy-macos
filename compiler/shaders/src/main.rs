@@ -70,7 +70,7 @@ struct Args {
 enum Action {
     /// Freeze Fountain of Youth graphics jobs and Rust and C++ outputs for offline replay.
     FreezeIslands {
-        /// Local Windows build 27436499 Data directory.
+        /// Local Windows Survival Fountain of Youth_Data directory.
         data: PathBuf,
         /// New private bundle directory.
         output: PathBuf,

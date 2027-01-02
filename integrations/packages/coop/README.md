@@ -146,7 +146,7 @@ departure or room change. A missing support times out after 30 seconds
 without another confirmed scene object from the expected support owner.
 This never sets a position, changes gravity or grants ownership.
 It cannot recover an item that already fell. The original handlers in
-build `27436499` ignore these optional fields.
+build `27697416` ignore these optional fields.
 
 The [owner's rest check](RestCheck.cs) runs before the game's position
 check. When a loose item's linear kinetic energy per unit mass exceeds its

@@ -32,8 +32,8 @@ def prepare(work, managed, patch, digest):
     scratch.mkdir(mode=0o700)
     env = dict(PATH="/usr/bin:/bin", HOME=str(scratch), TMPDIR=str(scratch), DOTNET_CLI_HOME=str(scratch),
                DOTNET_EnableDiagnostics="0", DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1")
-    index = ROOT / "titles/foy/checksums/windows-27436499.json"
-    files = json.loads(checked(index, "a4956c40c43236c1333a9c7937e3371eae57a5eb9b19e833520584bf0e175cd4"))["files"]
+    index = ROOT / "titles/foy/checksums/windows-27697416.json"
+    files = json.loads(checked(index, "25e1ff463b9adab51319221683c33366fbb641671a657e8ad9df4048797e72f7"))["files"]
     libs = []
     for lib in LIBRARIES:
         name = lib + ".dll"

@@ -281,7 +281,7 @@ fn packed_player() -> Result<()> {
     let mut post = vec![0; 33 * 4];
     post[26 * 4] = one;
     let mut counts = BTreeMap::new();
-    // The compiled digests differ by backend. Pin the source placements in 27436499.
+    // The compiled digests differ by backend. Pin the FoY source placements.
     let table = |file: &str, id, count| {
         snapshot
             .programs

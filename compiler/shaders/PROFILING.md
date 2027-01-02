@@ -2,7 +2,7 @@
 
 Use a captured frame to find expensive programs, then measure one compiler
 change at a time. The first set covers seven prepared graphics jobs from
-Survival Fountain of Youth build 27436499. It runs 22 offscreen draws
+Survival Fountain of Youth builds 27436499 and 27697416. It runs 22 offscreen draws
 with deterministic synthetic inputs. Both tools work without launching the game.
 
 ## Freeze once

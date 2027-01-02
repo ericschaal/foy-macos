@@ -7,9 +7,9 @@ base=${base:A}
 name="Survival Fountain of Youth.app"
 info="$base/$name/Contents/Info.plist"
 [[ -f "$info" && $(plutil -extract CFBundleIdentifier raw -o - "$info") == local.foy.prototype &&
-   $(plutil -extract CFBundleVersion raw -o - "$info") == 27436499 &&
+   $(plutil -extract CFBundleVersion raw -o - "$info") == 27697416 &&
    $(cat "$base/steam_appid.txt") == 1967630 ]] ||
-    { echo "Select the folder containing the Mac port of Steam build 27436499." >&2; exit 1; }
+    { echo "Select the folder containing the Mac port of Steam build 27697416." >&2; exit 1; }
 (cd "$kit" && shasum -a 256 -c patch.sha256)
 preview="${base:h}/out-preview"
 mkdir -p "$preview"

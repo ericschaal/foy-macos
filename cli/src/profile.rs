@@ -15,6 +15,7 @@ use unity_packager::{Assembly, Installation, Inventory, Origin, expected_assembl
 use unity_port_runtime::{Player, options::Settings};
 
 pub const COMPILER_TOOLS: &str = "compiler/target/release";
+pub const FOY_BUILD: &str = "27697416";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -223,8 +224,8 @@ impl Profile {
         }
         if self.patches.auto_lights || self.patches.roof_valleys || self.patches.saw_rack {
             ensure!(
-                self.steam_id.as_deref() == Some("1967630") && self.build == "27436499",
-                "FoY patches require Fountain of Youth build 27436499"
+                self.steam_id.as_deref() == Some("1967630") && self.build == FOY_BUILD,
+                "FoY patches require Fountain of Youth build {FOY_BUILD}"
             );
         }
         if let Some(coop) = &self.coop {

@@ -1,4 +1,4 @@
-//! FoY build 27436499. Both 45° roof tiers share the same placement box.
+//! Both FoY 45° roof tiers share the same placement box.
 use std::{collections::BTreeMap, path::Path};
 
 use anyhow::{Result, ensure};

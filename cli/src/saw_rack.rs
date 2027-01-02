@@ -1,4 +1,4 @@
-//! Optional FoY 27436499 patch. Only HOUSE_T1_WEAPON_RACK uses ContentFilter.Handheld.
+//! Only HOUSE_T1_WEAPON_RACK uses ContentFilter.Handheld.
 use std::{
     collections::BTreeMap,
     fs::{self, File},
@@ -11,23 +11,23 @@ use sha2::{Digest, Sha256};
 use unity_packager::{Assembly, Origin};
 use unity_serialized::{managed, replace_objects};
 
-use crate::profile::Profile;
+use crate::profile::{FOY_BUILD, Profile};
 
 pub const DLL: &str = "Assembly-CSharp.dll";
 pub const FILE: &str = "resources.assets";
-const ORIGINAL: &str = "ecdad44bdb2fe99c46f510ffb4374f6cd95e8b12267477eb381412278adf5b7b";
-const PATCHED: &str = "b88b7c8a3dad99ca37c3495a3b0b971446c2f01a77c4ab0c2ea14a93b5f2842a";
+const ORIGINAL: &str = "1db767ba67bc90107a58328770e3bba237268d03ee9b2b87f17a9721dcb2e569";
+const PATCHED: &str = "a34ac6b7901ab0537e3d282d7b75263405384e2f90f1171f8812b8e947503ae2";
 
 pub fn assembly(profile: &Profile) -> Result<Assembly> {
     ensure!(
         profile.patches.saw_rack
             && profile.steam_id.as_deref() == Some("1967630")
-            && profile.build == "27436499"
+            && profile.build == FOY_BUILD
             && profile
                 .managed
                 .get(DLL)
                 .is_some_and(|dll| dll.source == Origin::Original && dll.sha256 == ORIGINAL),
-        "patches.saw_rack requires the original Fountain of Youth build 27436499 gameplay assembly"
+        "patches.saw_rack requires the original Fountain of Youth build {FOY_BUILD} gameplay assembly"
     );
     Ok(Assembly {
         source: Origin::Rebuilt,
@@ -43,7 +43,7 @@ pub fn build(source: &Path, packages: &Path) -> Result<()> {
     );
     // ResourcesContainer.GetFreeSpace (MethodDef 0x3a08). Keep every other method,
     // metadata token and save type intact by fitting the change in this method.
-    const IL: usize = 0x11a1b4;
+    const IL: usize = 0x11a290;
     let code = &mut image[IL..IL + 320];
     let saw = [
         0x03, // ldarg.1

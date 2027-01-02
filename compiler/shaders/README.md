@@ -192,10 +192,11 @@ The two slices use opposite vertical orientations.
 
 `test-pack` reads Metal back from a converted app or shader pack. It checks
 Crest depth, color and depth blitting, both copy variants, the original
-two-target Unity shader and unlit color. For build 27436499 it also draws eight SpeedTree8
-and Leafy Grass instances with different transforms and LOD fades. A second
-draw combines a nonzero Metal base instance with a Unity draw offset. The
-grass vertices sample a wind map and a 3D interaction volume.
+two-target Unity shader and unlit color. For Fountain of Youth it also draws
+eight SpeedTree8 and Leafy Grass instances with different transforms and
+LOD fades. A second draw combines a nonzero Metal base instance with a
+Unity draw offset. The grass vertices sample a wind map and a 3D interaction
+volume.
 
 The packed lighting check feeds a vertex shader a zero normal, a normal
 of length 2⁻⁵⁰ and a unit normal. The first must contribute zero probe
@@ -208,7 +209,8 @@ validation can hide a rounding difference. Both runs keep API validation
 enabled. Run once per backend. Each pass must match the CPU reference for
 every attachment.
 
-`bench-islands` takes the **Windows** data directory from build 27436499.
+`bench-islands` takes the **Windows** data directory from Fountain of Youth
+build 27436499 or 27697416.
 It translates four [pinned fragment shaders](src/gpu/player/islands.rs)
 with both backends. It runs ten 320 × 320 cases covering cubemap blur,
 ambient occlusion with and without sky, four terrain layer patterns and

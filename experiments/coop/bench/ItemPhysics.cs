@@ -457,7 +457,7 @@ namespace Bench
                 .Invoke(null, null);
             Check(client.ConnectUsingSettings(new AppSettings {
                 Server = "127.0.0.1", FixedRegion = "eu", AppIdRealtime = "00000000-0000-4000-8000-000000000001",
-                AppVersion = "Coop_1854", Protocol = ConnectionProtocol.Udp, EnableProtocolFallback = false
+                AppVersion = "master_1861", Protocol = ConnectionProtocol.Udp, EnableProtocolFallback = false
             }), "connect");
             while (client.State != ClientState.ConnectedToMasterServer) yield return null;
             var enter = new EnterRoomArgs { RoomName = RoomName };

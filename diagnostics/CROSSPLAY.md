@@ -39,7 +39,7 @@ the app's local code signature and nested resource seals through macOS
 `codesign`. The signature establishes local integrity. The following
 checks compare the signed contents with independent release inputs.
 
-* The [tracked release checksums](../titles/foy/checksums/windows-27436499.json) cover
+* The [tracked release checksums](../titles/foy/checksums/windows-27697416.json) cover
   the original managed DLLs, startup files, Windows Steam library, scene
   files, streams and two Unity files used to resolve the build name.
   Changing the same file on both sides fails this comparison.
@@ -74,28 +74,35 @@ both two-player tests below open.
 
 ## What matched in the playable bundle
 
-The 27 December comparison used Steam build **27436499** under `game/`
-and predates the saw rack fix. Full SHA-256 digests matched for the files
-below. These prefixes identify the compared revisions.
+For Steam build **27697416** (Hotfix 1861), five of the six protected
+assemblies match Windows byte for byte. The saw rack fix changes only
+`ResourcesContainer.GetFreeSpace` in `Assembly-CSharp.dll`. The Windows
+digest starts with `1db767ba67bc9010` and the patched Mac digest starts
+with `a34ac6b7901ab053`.
+
+The local co-op tests used the Windows gameplay assembly and the rebuilt
+Mac co-op patch. In the four-player fast-join test, all three guests
+received 350 creations and 197 updates each. The loopback server and
+synthetic scene do not exercise Steam matchmaking or Windows clients.
 
 | Managed file | SHA-256 prefix on both platforms |
 | --- | --- |
-| `Assembly-CSharp.dll` | `ecdad44bdb2fe99c` |
 | `Assembly-CSharp-firstpass.dll` | `f84043b1ad9c015c` |
 | `Photon.Realtime.dll` | `509c3ea90fe86009` |
 | `PhotonClient.dll` | `b551b383869ea210` |
 | `Photon.Chat.dll` | `40e1573a1b99c091` |
 | `Newtonsoft.Json.dll` | `a56146202232958f` |
 
-- [x] All 17 level files and five scene streams match byte for byte. Scene order,
-  the scripting assembly list and startup callback registrations match too.
+- [x] All 17 level files and five scene streams match byte for byte. The
+  app keeps the original scene order, script list and startup callbacks,
+  then adds the co-op and automatic lights assemblies and their callbacks.
   The playable app contains no diagnostic assembly.
 - [x] The executable, Unity player, Mono runtime and native Steam library
   have ARM64 slices. The [Mac Steam wrapper](../integrations/packages/steam/README.md) and native
   library match the verified Mac build. The Mac wrapper uses four-byte
   packing for local Steam callbacks. Photon serializes gameplay separately.
 - [x] The startup scene supplies the same Photon Realtime application
-  settings. `BuildInfo` resolves the embedded build name to **Coop_1854**
+  settings. `BuildInfo` resolves the embedded build name to **master_1861**
   on both platforms. `NetworkConnectionManager.MaintainConnection` supplies
   this value as the Photon app version. The Photon client library version
   is **5.1.5.0**. Its `RealtimeClient` selects **GpBinaryV18**. Both builds

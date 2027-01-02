@@ -339,7 +339,7 @@ namespace FoyDiagnostics
                 StopHost("complete");
                 return;
             }
-            if (state != "JoinedLobby" || version != "Coop_1854") return;
+            if (state != "JoinedLobby" || version != "master_1861") return;
             switch (hostStep)
             {
                 case "lobby":

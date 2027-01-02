@@ -11,7 +11,7 @@ game or Steam. App assembly separately installs Unity's macOS default resources.
 
 The converter translates DXBC into Metal Shading Language ahead of time.
 The Unity assets contain Metal source. [Compiler checks](../../compiler/graphics/check.m)
-compile each distinct program on the build Mac. For build `27436499` with
+compile each distinct program on the build Mac. For build `27697416` with
 `shader_backend = "rust"`, 25,545 programs compiled and the
 [link test](../../compiler/graphics/links.m) created all 27,033 requested
 graphics pipelines with synthetic descriptors.
@@ -72,7 +72,7 @@ that specific Metal shader. In this build, 192 rows use a shader name
 shared by multiple objects. For 107 of those rows another object with
 the same name lacks the requested pass or keyword combination.
 
-For Steam build 26728037 the 190,752-byte plan contains 1,702 rows
+For Steam build 27697416 the 190,752-byte plan contains 1,702 rows
 across 55 shader names. Of the 201,227 material slots on 183,975 stored
 mesh renderers, 200,392 have at least one candidate. **99.59% describes
 stored slots only.** A slot can have many passes and each draw can use

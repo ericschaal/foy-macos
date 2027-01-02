@@ -79,7 +79,7 @@ pub(super) fn freeze(data: &Path, dir: &Path) -> Result<()> {
     {
         let job = *inputs
             .get(id)
-            .with_context(|| format!("missing {id} from build 27436499"))?;
+            .with_context(|| format!("missing pinned FoY shader {id} in this build"))?;
         ensure!(job.stage == stage, "wrong shader stage for {id}");
         let code = programs.get(job.bytecode)?;
         fs::write(dir.join(format!("{}.dxbc", job.bytecode)), code)?;

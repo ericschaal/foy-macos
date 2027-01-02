@@ -108,7 +108,7 @@ try
     {
         var settings = new AppSettings {
             Server = "127.0.0.1", FixedRegion = "eu", AppIdRealtime = "00000000-0000-4000-8000-000000000001",
-            AppVersion = "Coop_1854", Protocol = ConnectionProtocol.Udp, EnableProtocolFallback = false
+            AppVersion = "master_1861", Protocol = ConnectionProtocol.Udp, EnableProtocolFallback = false
         };
         CustomTypesProject.Register();
         typeof(RealtimeClient).Assembly.GetType("Photon.Realtime.CustomTypesUnity", true)

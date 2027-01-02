@@ -168,6 +168,6 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel \
 cmake --build build --target luxon_server
 ```
 
-The accompanying local test archive contains only source, a patch, a license notice, a restricted loopback configuration and instructions. It requires the user's own libraries from [build 27436499](../titles/foy/profile.toml) and a separately sourced server. No release binaries or game files are included.
+The accompanying local test archive contains only source, a patch, a license notice, a restricted loopback configuration and instructions. It requires the user's own libraries from [build 27436499](https://github.com/ericschaal/foy-macos/blob/727cd39441d5babbc8952147bbb645f69ace4b02/titles/foy/checksums/windows-27436499.json) and a separately sourced server. No release binaries or game files are included.
 
 On the research Mac, `.build/foy-lan-check-20261227/local/README.txt` gives a one-command test using the retained patched executable. The last check of this local copy passed lobby refresh, clean leave, private joining and the slower four-player readiness test. It delivered all 1,260 measured updates with a maximum navigation delay of 2.385 s. These generated files are ignored by Git and can disappear in a clean build.

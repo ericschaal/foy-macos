@@ -7,14 +7,14 @@ contains data and documentation only.
 | File | Purpose |
 | --- | --- |
 | [profile.toml](profile.toml) | Player identity, game fixes, build settings, initial player preferences, package versions and co-op checks |
-| [Windows inventory](checksums/windows-27436499.json) | Sizes and SHA-256 digests of the executable and 227 data files for build `27436499` |
+| [Windows inventory](checksums/windows-27697416.json) | Sizes and SHA-256 digests of the executable and 227 data files for build `27697416` |
 | [expected.json](expected.json) | Regression checks for the offline build, including assembly origins, shader placements, meshes, warmup and co-op |
 | [Graphics notes](GRAPHICS.md) | Rendering behavior and measured results for this release |
 | [Sources](SOURCES.md) | Provenance, license notices and dependency pins |
 
 The profile keeps the bundle ID `local.foy.prototype`. The native player
 therefore uses the existing Mac save location. The converter checks the
-`build_name` resource for `Coop_1854` and verifies all six gameplay and
+`build_name` resource for `master_1861` and verifies all six gameplay and
 networking assemblies, including the saw fix below. Test a real session with the
 [Windows co-op checklist](../../diagnostics/CROSSPLAY.md) before release.
 

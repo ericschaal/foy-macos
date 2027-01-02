@@ -4,7 +4,7 @@ use std::{env, fs, path::Path, process::Command};
 use unity_shader_plan::Digest;
 
 #[test]
-#[ignore = "requires Windows build 27436499, native replay tools, Metal and gpudebug"]
+#[ignore = "requires the Windows FoY shaders, native replay tools, Metal and gpudebug"]
 fn frozen_rust_round_trip() -> Result<()> {
     let tool = env!("CARGO_BIN_EXE_shader-library");
     let data =

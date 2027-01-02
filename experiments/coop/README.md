@@ -1,6 +1,6 @@
 # FoY co-op patch for Apple silicon
 
-For the Mac port of Steam build `27436499` (`Coop_1854`). Patch the **host**
+For the Mac port of Steam build `27697416` (`master_1861`). Patch the **host**
 to send supports first and recover from short stalls. Patch the **guest**
 to process incoming messages faster. Patch the player who owns a loose item
 to keep it falling after demolition. If someone else owns the floor, the

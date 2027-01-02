@@ -57,12 +57,12 @@ saw_rack = true
 ```
 
 The `auto_lights` switch adds [automatic oil lamps](../titles/foy/README.md#automatic-lights)
-on Fountain of Youth build `27436499`. The independent `coop` switch adds
+on Fountain of Youth build `27697416`. The independent `coop` switch adds
 the co-op DLL and startup hook. It requires `receive_patch_sha256` in the
 separate `[coop]` table. The other two
 switches adjust [sloped roof placement](../titles/foy/README.md#sloped-roofs)
 and enable [saw storage](../titles/foy/README.md#saws-on-weapon-racks)
-on Fountain of Youth build `27436499`.
+on Fountain of Youth build `27697416`.
 
 Put build settings and initial player preferences under `[defaults]`.
 For example, the following profile section uses two shader workers and
@@ -154,7 +154,7 @@ Put top-level fields before the first TOML table. Start with only the
 integrations your title requires. A profile cannot replace a DLL listed
 in `coop.assemblies` with an arbitrary binary. The converter accepts one
 separately pinned `Assembly-CSharp.dll` for `patches.saw_rack` on FoY build
-`27436499` and reports it as rebuilt.
+`27697416` and reports it as rebuilt.
 
 ## Regression tests
 

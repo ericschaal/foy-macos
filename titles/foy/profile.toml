@@ -4,9 +4,9 @@ executable = "FountainOfYouth"
 identifier = "local.foy.prototype"
 unity = "2022.3.7f1"
 steam_id = "1967630"
-build = "27436499"
-inventory = "checksums/windows-27436499.json"
-inventory_sha256 = "a4956c40c43236c1333a9c7937e3371eae57a5eb9b19e833520584bf0e175cd4"
+build = "27697416"
+inventory = "checksums/windows-27697416.json"
+inventory_sha256 = "25e1ff463b9adab51319221683c33366fbb641671a657e8ad9df4048797e72f7"
 
 shader_backend = "rust"
 
@@ -45,7 +45,7 @@ postprocessing = "3.0.1"
 
 [coop]
 resource = "build_name"
-version = "Coop_1854"
+version = "master_1861"
 receive_patch_sha256 = "ad704aa0d399948f1db33ec30ae4bd79c73a266fcf831257af0e5591d110c277"
 assemblies = [
     "Assembly-CSharp.dll", "Assembly-CSharp-firstpass.dll",

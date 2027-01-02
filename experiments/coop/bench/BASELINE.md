@@ -193,8 +193,8 @@ within a run and then the median across repeats, except where noted.
 
 ## Reproducibility
 
-The game libraries are pinned by the
-[input manifest](../../../titles/foy/checksums/windows-27436499.json).
+The [original input manifest](https://github.com/ericschaal/foy-macos/blob/727cd39441d5babbc8952147bbb645f69ace4b02/titles/foy/checksums/windows-27436499.json)
+pins the game libraries used for these measurements.
 The server uses LuxonServer `4579c68` with the
 [two loopback changes](luxon/loopback.patch). SHA-256 of the measured inputs
 appears below.
